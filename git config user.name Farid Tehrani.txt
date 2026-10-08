@@ -1,2 +1,0 @@
-git config user.name "Farid Tehrani"
-git config user.email "tehrani.smart51@gmail.com"
