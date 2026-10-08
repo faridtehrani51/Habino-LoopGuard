@@ -74,6 +74,21 @@ assert(dropsPermissivePolicy && dropsCompanyPermissive, {
     : 'خطا: مایگریشن جدید پالیسی‌های قدیمی را به صورت صریح Drop نکرده است!'
 });
 
+// 1.2.1 Verify strict tenant isolation policies on company_settings
+const hasCompanySettingsRls = hardeningSql.includes('tenant_isolation_company_settings_select') &&
+  hardeningSql.includes('tenant_isolation_company_settings_insert') &&
+  hardeningSql.includes('tenant_isolation_company_settings_update') &&
+  hardeningSql.includes('tenant_isolation_company_settings_delete');
+
+assert(hasCompanySettingsRls, {
+  id: 'SEC-02B',
+  name: 'جداسازی چندمستأجری سخت‌گیرانه برای تنظیمات شرکت (Strict RLS on company_settings)',
+  category: 'RLS_ISOLATION',
+  message: hasCompanySettingsRls
+    ? 'تایید شد: جدول company_settings دارای ۴ سیاست سخت‌گیرانه برای تفکیک کامل سازمان‌ها است و دسترسی عمومی باز مسدود شد.'
+    : 'خطا: جدول company_settings فاقد سیاست‌های جامع جداسازی چندمستأجری است!'
+});
+
 // 1.3 Verify current_tenant_id() has NO fallback to 'tenant-main' and returns NULL for anon
 const currentTenantIdDef = hardeningSql.substring(
   hardeningSql.indexOf('FUNCTION public.current_tenant_id()'),
@@ -115,6 +130,31 @@ assert(checksCallerTenant, {
   message: checksCallerTenant
     ? 'تایید شد: تابع SECURITY DEFINER هویت مستأجر فراخواننده را با ادعای JWT تطبیق داده و مانع از ثبت سند برای سازمان دیگر می‌شود.'
     : 'خطا: تابع rpc_register_invoice_atomic پارامتر p_tenant_id را بدون کنترل هویت کاربر می‌پذیرد!'
+});
+
+// 2.1.1 Anti-Hijacking: Verifies tenant ownership for existing invoice ID
+const checksExistingInvoiceOwnership = rpcRegisterDef.includes('TENANT_OWNERSHIP_VIOLATION') &&
+  rpcRegisterDef.includes('v_existing_tenant <> p_tenant_id');
+
+assert(checksExistingInvoiceOwnership, {
+  id: 'SEC-04B',
+  name: 'جلوگیری از تصاحب فاکتور مستأجر دیگر با شناسه موجود (Prevent Cross-Tenant Invoice Hijacking)',
+  category: 'RPC_SECURITY',
+  message: checksExistingInvoiceOwnership
+    ? 'تایید شد: پایگاه داده پیش از ویرایش فاکتور، تعلق شناسه موجود به مستأجر جاری را بررسی و دستکاری بین سازمانی را مسدود می‌کند.'
+    : 'خطا: کنترل مالکیت شناسه فاکتور موجود در تابع rpc_register_invoice_atomic وجود ندارد!'
+});
+
+// 2.1.2 Scoped Ledger Deletion: Deletes only entries belonging to p_tenant_id
+const scopesLedgerDeletion = /DELETE\s+FROM\s+(?:public\.)?accounting_entries\s+WHERE\s+reference_id\s*=\s*v_inv_id::text\s+AND\s+tenant_id\s*=\s*p_tenant_id/i.test(rpcRegisterDef);
+
+assert(scopesLedgerDeletion, {
+  id: 'SEC-04C',
+  name: 'پاکسازی امن ردیف‌های دفتر کل با شرط صریح مستأجر (Scoped Ledger Deletion by Tenant)',
+  category: 'RPC_SECURITY',
+  message: scopesLedgerDeletion
+    ? 'تایید شد: حذف ردیف‌های پیشین دفتر کل در ثبت مجدد سند، منحصراً به شناسه مستأجر جاری محدود است و ردیف‌های سازمان‌های دیگر مصون هستند.'
+    : 'خطا: حذف ردیف‌های دفتر کل بدون محدودسازی به tenant_id انجام می‌شود!'
 });
 
 // 2.2 Rule 1 Database Enforcement: Mandatory Contact check
@@ -199,6 +239,7 @@ assert(doesNotSetPaidOnSign, {
 class MockPostgreSqlRlsEngine {
   private invoices: any[] = [];
   private entries: any[] = [];
+  private companySettings: any[] = [];
 
   public current_tenant_id(callerRole: 'anon' | 'authenticated', jwtClaims?: { tenant_id?: string }): string | null {
     if (callerRole === 'anon') return null;
@@ -248,9 +289,31 @@ class MockPostgreSqlRlsEngine {
       return { success: false, errorCode: 'LEDGER_UNBALANCED', error: 'مجموع بدهکار و بستانکار متوازن نیست.' };
     }
 
-    this.invoices.push({ ...p_invoice, tenant_id: p_tenant_id });
-    for (const e of p_entries) {
-      this.entries.push({ ...e, tenant_id: p_tenant_id });
+    // 4. Tenant Ownership Verification for existing invoices
+    const invId = p_invoice.id || `inv-${Date.now()}`;
+    const existingIndex = this.invoices.findIndex(i => i.id === invId);
+
+    if (existingIndex >= 0) {
+      const existing = this.invoices[existingIndex];
+      if (existing.tenant_id !== p_tenant_id) {
+        return {
+          success: false,
+          errorCode: 'TENANT_OWNERSHIP_VIOLATION',
+          error: 'دسترسی غیرمجاز: فاکتور با این شناسه متعلق به سازمان یا مستأجر دیگری است و قابل تغییر نیست.'
+        };
+      }
+      // Authorized update in same tenant
+      this.invoices[existingIndex] = { ...p_invoice, id: invId, tenant_id: p_tenant_id };
+    } else {
+      this.invoices.push({ ...p_invoice, id: invId, tenant_id: p_tenant_id });
+    }
+
+    // 5. Scoped ledger deletion: only delete entries belonging to p_tenant_id
+    if (p_entries && p_entries.length > 0) {
+      this.entries = this.entries.filter(e => !(e.reference_id === invId && e.tenant_id === p_tenant_id));
+      for (const e of p_entries) {
+        this.entries.push({ ...e, reference_id: invId, tenant_id: p_tenant_id });
+      }
     }
 
     return { success: true };
@@ -260,6 +323,38 @@ class MockPostgreSqlRlsEngine {
     const activeTenant = this.current_tenant_id(callerRole, jwtClaims);
     if (!activeTenant) return []; // Anon or unassigned sees 0 rows
     return this.invoices.filter(i => i.tenant_id === activeTenant);
+  }
+
+  public query_ledger_table(callerRole: 'anon' | 'authenticated', jwtClaims?: { tenant_id?: string }): any[] {
+    const activeTenant = this.current_tenant_id(callerRole, jwtClaims);
+    if (!activeTenant) return [];
+    return this.entries.filter(e => e.tenant_id === activeTenant);
+  }
+
+  public upsert_company_settings(callerRole: 'anon' | 'authenticated', jwtClaims: { tenant_id?: string } | undefined, settings: any, tenantId: string): boolean {
+    const activeTenant = this.current_tenant_id(callerRole, jwtClaims);
+    if (!activeTenant || activeTenant !== tenantId) return false;
+    const idx = this.companySettings.findIndex(s => s.tenant_id === tenantId);
+    if (idx >= 0) {
+      this.companySettings[idx] = { ...settings, tenant_id: tenantId };
+    } else {
+      this.companySettings.push({ ...settings, tenant_id: tenantId });
+    }
+    return true;
+  }
+
+  public query_company_settings(callerRole: 'anon' | 'authenticated', jwtClaims?: { tenant_id?: string }): any[] {
+    const activeTenant = this.current_tenant_id(callerRole, jwtClaims);
+    if (!activeTenant) return [];
+    return this.companySettings.filter(s => s.tenant_id === activeTenant);
+  }
+
+  public getInvoiceById(id: string): any {
+    return this.invoices.find(i => i.id === id);
+  }
+
+  public getEntriesByReference(refId: string): any[] {
+    return this.entries.filter(e => e.reference_id === refId);
   }
 }
 
@@ -281,6 +376,89 @@ assert(!spoofingResult.success && spoofingResult.errorCode === 'TENANT_MISMATCH'
   message: !spoofingResult.success
     ? 'تایید شد: تلاش کاربر tenant-alpha برای ثبت سند در tenant-beta با خطای TENANT_MISMATCH مسدود شد.'
     : 'خطا: سیستم اجازه ثبت سند بین دو مستأجر مختلف را داد!'
+});
+
+// Simulation 1B: Negative Test - Cross-Tenant Invoice Hijacking Attempt
+// First seed legitimate invoice for tenant-alpha
+const targetInvoiceId = 'inv-uuid-alpha-999';
+const seedAlphaResult = db.rpc_register_invoice_atomic(
+  'authenticated',
+  { tenant_id: 'tenant-alpha' },
+  { id: targetInvoiceId, invoiceNumber: 'ALPHA-999', clientId: 'client-alpha', grandTotal: 500000, type: 'sale' },
+  [
+    { accountCode: '101', debit: 500000, credit: 0, description: 'حساب دریافتنی آلفا' },
+    { accountCode: '401', debit: 0, credit: 500000, description: 'فروش آلفا' }
+  ],
+  'tenant-alpha'
+);
+
+// Now tenant-beta attempts to update/overwrite tenant-alpha's existing invoice ID
+const hijackingResult = db.rpc_register_invoice_atomic(
+  'authenticated',
+  { tenant_id: 'tenant-beta' },
+  { id: targetInvoiceId, invoiceNumber: 'BETA-HIJACK', clientId: 'client-beta', grandTotal: 999999, type: 'sale' },
+  [
+    { accountCode: '101', debit: 999999, credit: 0, description: 'تلاش جعل بتا' },
+    { accountCode: '401', debit: 0, credit: 999999, description: 'تلاش جعل بتا' }
+  ],
+  'tenant-beta'
+);
+
+assert(!hijackingResult.success && hijackingResult.errorCode === 'TENANT_OWNERSHIP_VIOLATION', {
+  id: 'SEC-10B',
+  name: 'آزمون منفی: دفع تصاحب یا بازنویسی فاکتور مستأجر دیگر با شناسه موجود (Blocked Cross-Tenant Hijacking)',
+  category: 'RPC_SECURITY',
+  message: !hijackingResult.success && hijackingResult.errorCode === 'TENANT_OWNERSHIP_VIOLATION'
+    ? 'تایید شد: تلاش کاربر tenant-beta برای تغییر یا بازنویسی فاکتور متعلق به tenant-alpha با خطای TENANT_OWNERSHIP_VIOLATION مسدود گردید.'
+    : 'خطا: سیستم اجازه بازنویسی فاکتور سازمان دیگر را داد!'
+});
+
+// Simulation 1C: Negative Test - Cross-Tenant Ledger Integrity Check
+// Verify that tenant-alpha's invoice and ledger entries were NOT mutated or deleted
+const alphaInvoiceAfterAttack = db.getInvoiceById(targetInvoiceId);
+const alphaEntriesAfterAttack = db.getEntriesByReference(targetInvoiceId);
+const ledgerUntouched = alphaInvoiceAfterAttack?.invoiceNumber === 'ALPHA-999' &&
+  alphaInvoiceAfterAttack?.tenant_id === 'tenant-alpha' &&
+  alphaEntriesAfterAttack.length === 2 &&
+  alphaEntriesAfterAttack.every(e => e.tenant_id === 'tenant-alpha');
+
+assert(ledgerUntouched, {
+  id: 'SEC-10C',
+  name: 'آزمون منفی: مصونیت کامل ردیف‌های دفتر کل و فاکتور پس از حمله (Ledger Untouched After Hijack Attempt)',
+  category: 'RPC_SECURITY',
+  message: ledgerUntouched
+    ? 'تایید شد: اسناد فاکتور و ردیف‌های دفتر کل مستأجر قربانی بدون هیچ‌گونه دستکاری یا حذف دست‌نخورده باقی ماندند.'
+    : 'خطا: اطلاعات فاکتور یا ردیف‌های دفتر کل مستأجر قربانی در اثر تلاش ناموفق مخدوش شد!'
+});
+
+// Simulation 1D: Positive Test - Authorized Update in Same Tenant
+// tenant-alpha legitimately updates its own invoice
+const legitimateUpdateResult = db.rpc_register_invoice_atomic(
+  'authenticated',
+  { tenant_id: 'tenant-alpha' },
+  { id: targetInvoiceId, invoiceNumber: 'ALPHA-999-REV', clientId: 'client-alpha', grandTotal: 650000, type: 'sale' },
+  [
+    { accountCode: '101', debit: 650000, credit: 0, description: 'اصلاح حساب دریافتنی آلفا' },
+    { accountCode: '401', debit: 0, credit: 650000, description: 'اصلاح فروش آلفا' }
+  ],
+  'tenant-alpha'
+);
+
+const updatedAlphaInvoice = db.getInvoiceById(targetInvoiceId);
+const updatedAlphaEntries = db.getEntriesByReference(targetInvoiceId);
+const updateSuccessful = legitimateUpdateResult.success &&
+  updatedAlphaInvoice?.invoiceNumber === 'ALPHA-999-REV' &&
+  updatedAlphaInvoice?.grandTotal === 650000 &&
+  updatedAlphaEntries.length === 2 &&
+  updatedAlphaEntries[0].debit === 650000;
+
+assert(updateSuccessful, {
+  id: 'SEC-10D',
+  name: 'آزمون مثبت: به‌روزرسانی مجاز فاکتور و جایگزینی اتمیک دفتر کل در همان مستأجر (Authorized Update in Same Tenant)',
+  category: 'RPC_SECURITY',
+  message: updateSuccessful
+    ? 'تایید شد: ویرایش مجاز فاکتور در همان سازمان با موفقیت اعمال شده و ردیف‌های دفتر کل به صورت اتمیک جایگزین شدند.'
+    : 'خطا: به‌روزرسانی مجاز فاکتور در همان سازمان ناموفق بود!'
 });
 
 // Simulation 2: Rule 1 violation attempt
@@ -333,13 +511,34 @@ const anonInvoices = db.query_invoices_table('anon');
 const alphaInvoices = db.query_invoices_table('authenticated', { tenant_id: 'tenant-alpha' });
 const betaInvoices = db.query_invoices_table('authenticated', { tenant_id: 'tenant-beta' });
 
-assert(anonInvoices.length === 0 && alphaInvoices.length === 1 && betaInvoices.length === 0, {
+assert(anonInvoices.length === 0 && alphaInvoices.length === 2 && betaInvoices.length === 0, {
   id: 'SEC-13',
   name: 'آزمون شبیه‌سازی: عدم نشت داده به anon و مستأجر دیگر (Zero Anon Leakage & Strict Isolation)',
   category: 'RLS_ISOLATION',
   message: anonInvoices.length === 0 && betaInvoices.length === 0
     ? 'تایید شد: کاربر ناشناس و کاربر tenant-beta به هیچ‌یک از اسناد مالی tenant-alpha دسترسی ندارند.'
     : 'خطا: نشت داده بین مستأجران یا به سمت کاربر anon رخ داد!'
+});
+
+// Simulation 4B: Company Settings RLS Isolation
+db.upsert_company_settings('authenticated', { tenant_id: 'tenant-alpha' }, { name: 'شرکت آلفا', currency: 'IRT' }, 'tenant-alpha');
+db.upsert_company_settings('authenticated', { tenant_id: 'tenant-beta' }, { name: 'کارگاه بتا', currency: 'IRT' }, 'tenant-beta');
+
+const anonSettings = db.query_company_settings('anon');
+const alphaSettings = db.query_company_settings('authenticated', { tenant_id: 'tenant-alpha' });
+const betaSettings = db.query_company_settings('authenticated', { tenant_id: 'tenant-beta' });
+
+const companySettingsIsolated = anonSettings.length === 0 &&
+  alphaSettings.length === 1 && alphaSettings[0].name === 'شرکت آلفا' &&
+  betaSettings.length === 1 && betaSettings[0].name === 'کارگاه بتا';
+
+assert(companySettingsIsolated, {
+  id: 'SEC-13B',
+  name: 'آزمون شبیه‌سازی: ایزولاسیون کامل تنظیمات شرکت (Strict company_settings RLS Isolation)',
+  category: 'RLS_ISOLATION',
+  message: companySettingsIsolated
+    ? 'تایید شد: تنظیمات شرکت هر مستأجر کاملاً تفکیک شده، کاربران ناشناس دسترسی مستقیم ندارند و نشت اطلاعات بین مستأجران غیرممکن است.'
+    : 'خطا: نشت داده در جدول تنظیمات شرکت یا دسترسی غیرمجاز کاربر ناشناس شناسایی شد!'
 });
 
 // ------------------------------------------------------------------------------

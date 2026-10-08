@@ -1886,6 +1886,15 @@ export class SupabaseSyncEngine {
       if (!rpcErr && rpcRes && rpcRes.success) {
         return true;
       }
+
+      if (rpcRes && !rpcRes.success) {
+        console.error('[SyncInvoice] RPC atomic register rejected by DB:', rpcRes.errorCode, rpcRes.error);
+        // Security or business rule violations MUST NOT fall back to raw table upsert
+        if (['TENANT_MISMATCH', 'TENANT_OWNERSHIP_VIOLATION', 'AUTH_TENANT_MISSING', 'RULE_1_MANDATORY_CONTACT_VIOLATION', 'LEDGER_UNBALANCED', 'UNAUTHENTICATED'].includes(rpcRes.errorCode)) {
+          return false;
+        }
+      }
+
       if (rpcErr) {
         console.warn('[SyncInvoice] RPC atomic register fallback to adaptiveUpsert:', rpcErr.message);
       }

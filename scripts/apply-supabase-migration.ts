@@ -73,6 +73,18 @@ async function runMigrationPipeline() {
       name: 'توابع امن فاکتور عمومی و امضا بر پایه توکن اشتراک',
       status: sqlContent.includes('get_public_invoice_by_token') && sqlContent.includes('submit_public_invoice_signature') ? 'VERIFIED' : 'PENDING',
       details: 'دسترسی عمومی تنها از طریق RPCهای توکن‌محور مجاز بوده و کوئری مستقیم جدول مسدود است.'
+    },
+    {
+      id: 'MIG-06',
+      name: 'کنترل مالکیت شناسه فاکتور و ایزولاسیون ردیف‌های دفتر کل',
+      status: sqlContent.includes('TENANT_OWNERSHIP_VIOLATION') && sqlContent.includes('tenant_id = p_tenant_id') ? 'VERIFIED' : 'PENDING',
+      details: 'از دستکاری یا بازنویسی فاکتور سازمان‌های دیگر و حذف ردیف‌های دفتر کل آن‌ها در ثبت اتمیک جلوگیری می‌شود.'
+    },
+    {
+      id: 'MIG-07',
+      name: 'جداسازی چندمستأجری سخت‌گیرانه برای جدول تنظیمات شرکت',
+      status: sqlContent.includes('tenant_isolation_company_settings_select') && sqlContent.includes('tenant_isolation_company_settings_update') ? 'VERIFIED' : 'PENDING',
+      details: 'سیاست permissive قدیمی حذف و ۴ سیاست RLS مجزا برای ایزولاسیون کامل جدول company_settings مستقر شدند.'
     }
   ];
 

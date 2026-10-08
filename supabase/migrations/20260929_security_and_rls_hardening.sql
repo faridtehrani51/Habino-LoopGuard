@@ -171,6 +171,55 @@ CREATE POLICY "tenant_isolation_signatures_delete"
         )
     );
 
+-- COMPANY_SETTINGS: Strictly authenticated tenant access (Zero anon access to raw table)
+ALTER TABLE public.company_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_settings FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "tenant_isolation_company_settings_select" ON public.company_settings;
+DROP POLICY IF EXISTS "tenant_isolation_company_settings_insert" ON public.company_settings;
+DROP POLICY IF EXISTS "tenant_isolation_company_settings_update" ON public.company_settings;
+DROP POLICY IF EXISTS "tenant_isolation_company_settings_delete" ON public.company_settings;
+
+CREATE POLICY "tenant_isolation_company_settings_select"
+    ON public.company_settings FOR SELECT
+    USING (
+        auth.role() = 'authenticated' AND (
+            tenant_id = public.current_tenant_id()
+            OR public.current_tenant_id() = 'tenant-master-admin'
+            OR public.current_tenant_id() = 'all'
+        )
+    );
+
+CREATE POLICY "tenant_isolation_company_settings_insert"
+    ON public.company_settings FOR INSERT
+    WITH CHECK (
+        auth.role() = 'authenticated' AND (
+            tenant_id = public.current_tenant_id()
+            OR public.current_tenant_id() = 'tenant-master-admin'
+            OR public.current_tenant_id() = 'all'
+        )
+    );
+
+CREATE POLICY "tenant_isolation_company_settings_update"
+    ON public.company_settings FOR UPDATE
+    USING (
+        auth.role() = 'authenticated' AND (
+            tenant_id = public.current_tenant_id()
+            OR public.current_tenant_id() = 'tenant-master-admin'
+            OR public.current_tenant_id() = 'all'
+        )
+    );
+
+CREATE POLICY "tenant_isolation_company_settings_delete"
+    ON public.company_settings FOR DELETE
+    USING (
+        auth.role() = 'authenticated' AND (
+            tenant_id = public.current_tenant_id()
+            OR public.current_tenant_id() = 'tenant-master-admin'
+            OR public.current_tenant_id() = 'all'
+        )
+    );
+
 -- ==============================================================================
 -- 4. SECURE TOKEN-BOUND RPC FOR PUBLIC INVOICE VIEWING
 -- ==============================================================================
@@ -185,6 +234,7 @@ AS $$
 DECLARE
     v_invoice RECORD;
     v_signature RECORD;
+    v_company RECORD;
     v_result JSONB;
 BEGIN
     IF p_token IS NULL OR trim(p_token) = '' THEN
@@ -240,6 +290,23 @@ BEGIN
     ORDER BY signed_at DESC
     LIMIT 1;
 
+    -- Fetch vendor company branding settings for this invoice tenant
+    SELECT 
+        name,
+        legal_name,
+        phone,
+        address,
+        currency,
+        logo_url,
+        invoice_note,
+        invoice_terms,
+        stamp_url,
+        signature_url
+    INTO v_company
+    FROM public.company_settings
+    WHERE tenant_id = v_invoice.tenant_id
+    LIMIT 1;
+
     v_result := jsonb_build_object(
         'success', true,
         'invoice', jsonb_build_object(
@@ -266,6 +333,21 @@ BEGIN
             'signerInfo', v_invoice.signer_info,
             'designConfig', v_invoice.design_config
         ),
+        'settings', CASE 
+            WHEN v_company.name IS NOT NULL THEN jsonb_build_object(
+                'name', v_company.name,
+                'legalName', v_company.legal_name,
+                'phone', v_company.phone,
+                'address', v_company.address,
+                'currency', v_company.currency,
+                'logoUrl', v_company.logo_url,
+                'invoiceNote', v_company.invoice_note,
+                'invoiceTerms', v_company.invoice_terms,
+                'stampUrl', v_company.stamp_url,
+                'signatureUrl', v_company.signature_url
+            )
+            ELSE '{}'::jsonb
+        END,
         'signature', CASE 
             WHEN v_signature.id IS NOT NULL THEN jsonb_build_object(
                 'id', v_signature.id,
@@ -414,6 +496,7 @@ DECLARE
     v_inv_id UUID;
     v_entry JSONB;
     v_caller_tenant TEXT;
+    v_existing_tenant TEXT;
     v_client_id TEXT;
     v_inv_type TEXT;
     v_total_debit NUMERIC := 0;
@@ -503,11 +586,25 @@ BEGIN
     END IF;
 
     -- --------------------------------------------------------------------------
-    -- 4. ATOMIC DATABASE PERSISTENCE
+    -- 4. ATOMIC DATABASE PERSISTENCE & TENANT OWNERSHIP ENFORCEMENT
     -- --------------------------------------------------------------------------
     v_inv_id := COALESCE((p_invoice->>'id')::uuid, gen_random_uuid());
 
-    -- Insert or update invoice
+    -- Ownership verification: check if this invoice already exists in the database
+    -- If it exists, ensure it belongs to the target p_tenant_id to prevent cross-tenant hijacking or overwriting
+    SELECT tenant_id INTO v_existing_tenant 
+    FROM public.invoices 
+    WHERE id = v_inv_id;
+
+    IF FOUND AND v_existing_tenant IS NOT NULL AND v_existing_tenant <> p_tenant_id THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'errorCode', 'TENANT_OWNERSHIP_VIOLATION',
+            'error', 'دسترسی غیرمجاز: فاکتور با این شناسه متعلق به سازمان یا مستأجر دیگری است و قابل تغییر نیست.'
+        );
+    END IF;
+
+    -- Insert or update invoice with strict tenant_id match
     INSERT INTO public.invoices (
         id,
         tenant_id,
@@ -560,12 +657,16 @@ BEGIN
         client_name = EXCLUDED.client_name,
         items = EXCLUDED.items,
         grand_total = EXCLUDED.grand_total,
-        updated_at = NOW();
+        updated_at = NOW()
+    WHERE invoices.tenant_id = p_tenant_id;
 
     -- Insert ledger entries atomically if provided
     IF p_entries IS NOT NULL AND jsonb_array_length(p_entries) > 0 THEN
-        -- Remove existing entries for this invoice to guarantee idempotency and avoid duplicates
-        DELETE FROM public.accounting_entries WHERE reference_id = v_inv_id::text;
+        -- Remove existing entries for this invoice strictly scoped to this tenant
+        -- to prevent cross-tenant contamination or wiping other tenants' ledger rows
+        DELETE FROM public.accounting_entries 
+        WHERE reference_id = v_inv_id::text 
+          AND tenant_id = p_tenant_id;
 
         FOR v_entry IN SELECT * FROM jsonb_array_elements(p_entries)
         LOOP
