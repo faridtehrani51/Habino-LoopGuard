@@ -89,6 +89,49 @@ assert(hasCompanySettingsRls, {
     : 'خطا: جدول company_settings فاقد سیاست‌های جامع جداسازی چندمستأجری است!'
 });
 
+// 1.2.2 Verify append-only, tenant-scoped human UAT result storage
+const humanUatMigrationPath = path.join(migrationsDir, '20261009_human_uat_results.sql');
+const humanUatSql = fs.existsSync(humanUatMigrationPath)
+  ? fs.readFileSync(humanUatMigrationPath, 'utf8')
+  : '';
+const hasTenantScopedHumanUatStorage =
+  humanUatSql.includes('CREATE TABLE IF NOT EXISTS public.human_uat_results') &&
+  humanUatSql.includes('ALTER TABLE public.human_uat_results FORCE ROW LEVEL SECURITY') &&
+  humanUatSql.includes('tenant_id = public.current_tenant_id()') &&
+  humanUatSql.includes('created_by = auth.uid()') &&
+  humanUatSql.includes('scenario_snapshot JSONB NOT NULL') &&
+  humanUatSql.includes('human_uat_pass_requires_evidence') &&
+  humanUatSql.includes("status IN ('pending', 'passed', 'failed', 'blocked')") &&
+  humanUatSql.includes('GRANT SELECT, INSERT ON TABLE public.human_uat_results TO authenticated') &&
+  !/GRANT\s+[^;]*(?:UPDATE|DELETE|ALL)\s+ON\s+TABLE\s+public\.human_uat_results/i.test(humanUatSql);
+
+assert(hasTenantScopedHumanUatStorage, {
+  id: 'SEC-UAT-01',
+  name: 'ذخیره تغییرناپذیر و مستأجرمحور نتایج آزمون انسانی (Append-only Tenant-scoped UAT Results)',
+  category: 'RLS_ISOLATION',
+  message: hasTenantScopedHumanUatStorage
+    ? 'تایید شد: سوابق UAT فقط برای نشست احراز‌شده و مستأجر مجاز خوانده/درج می‌شوند و مجوز ویرایش یا حذف ندارند.'
+    : 'خطا: مایگریشن نتایج UAT فاقد RLS مستأجرمحور یا محدودیت دسترسی append-only است!'
+});
+
+const uatRepositoryPath = path.join(process.cwd(), 'src', 'lib', 'humanUatRepository.ts');
+const uatRepositorySource = fs.existsSync(uatRepositoryPath)
+  ? fs.readFileSync(uatRepositoryPath, 'utf8')
+  : '';
+const hasVerifiedUatTenantBinding =
+  uatRepositorySource.includes('claims.tenant_id') &&
+  !uatRepositorySource.includes('user_metadata?.tenant_id') &&
+  uatRepositorySource.includes('claimedTenant !== tenantId');
+
+assert(hasVerifiedUatTenantBinding, {
+  id: 'SEC-UAT-02',
+  name: 'اتصال نشست معتبر به سازمان فعال در فرم آزمون انسانی (Verified UAT Tenant Binding)',
+  category: 'RPC_SECURITY',
+  message: hasVerifiedUatTenantBinding
+    ? 'تایید شد: برنامه برای درج ابری، ادعای tenant از app_metadata احراز‌شده را با سازمان فعال تطبیق می‌دهد.'
+    : 'خطا: اتصال مستأجر فرم UAT به ادعای معتبر نشست احراز هویت کافی نیست!'
+});
+
 // 1.3 Verify current_tenant_id() has NO fallback to 'tenant-main' and returns NULL for anon
 const currentTenantIdDef = hardeningSql.substring(
   hardeningSql.indexOf('FUNCTION public.current_tenant_id()'),
@@ -143,6 +186,24 @@ assert(checksExistingInvoiceOwnership, {
   message: checksExistingInvoiceOwnership
     ? 'تایید شد: پایگاه داده پیش از ویرایش فاکتور، تعلق شناسه موجود به مستأجر جاری را بررسی و دستکاری بین سازمانی را مسدود می‌کند.'
     : 'خطا: کنترل مالکیت شناسه فاکتور موجود در تابع rpc_register_invoice_atomic وجود ندارد!'
+});
+
+// 2.1.1B: The conditional upsert must succeed before any ledger rows are changed
+const upsertResultIndex = rpcRegisterDef.indexOf('RETURNING id INTO v_upsert_affected');
+const upsertFailureGuardIndex = rpcRegisterDef.indexOf('IF v_upsert_affected IS NULL');
+const ledgerMutationIndex = rpcRegisterDef.indexOf('DELETE FROM public.accounting_entries');
+const guardsConcurrentOwnershipRace = upsertResultIndex >= 0 &&
+  upsertFailureGuardIndex > upsertResultIndex &&
+  ledgerMutationIndex > upsertFailureGuardIndex &&
+  rpcRegisterDef.includes('WHERE invoices.tenant_id = p_tenant_id');
+
+assert(guardsConcurrentOwnershipRace, {
+  id: 'SEC-04D',
+  name: 'توقف ثبت دفتر کل در صورت شکست upsert هم‌زمان فاکتور (Concurrent Upsert Ownership Guard)',
+  category: 'RPC_SECURITY',
+  message: guardsConcurrentOwnershipRace
+    ? 'تایید شد: نتیجه upsert مشروط به مستأجر بررسی می‌شود و در صورت عدم تغییر فاکتور، تابع پیش از دست‌کاری دفتر کل متوقف می‌گردد.'
+    : 'خطا: تابع پیش از تغییر دفتر کل موفقیت upsert و تطبیق مستأجر را بررسی نمی‌کند!'
 });
 
 // 2.1.2 Scoped Ledger Deletion: Deletes only entries belonging to p_tenant_id

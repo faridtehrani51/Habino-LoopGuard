@@ -502,6 +502,7 @@ DECLARE
     v_total_debit NUMERIC := 0;
     v_total_credit NUMERIC := 0;
     v_discrepancy NUMERIC := 0;
+    v_upsert_affected UUID;
 BEGIN
     -- --------------------------------------------------------------------------
     -- 1. SECURITY & TENANT AUTHORIZATION CHECK
@@ -658,7 +659,20 @@ BEGIN
         items = EXCLUDED.items,
         grand_total = EXCLUDED.grand_total,
         updated_at = NOW()
-    WHERE invoices.tenant_id = p_tenant_id;
+    WHERE invoices.tenant_id = p_tenant_id
+    RETURNING id INTO v_upsert_affected;
+
+    -- Concurrency Race Condition Guard:
+    -- Verify that exactly 1 invoice belonging to the authorized tenant was inserted or updated.
+    -- If the invoice existed under another tenant, ON CONFLICT WHERE will filter out the update,
+    -- leaving v_upsert_affected NULL. We must immediately abort before modifying any ledger entries!
+    IF v_upsert_affected IS NULL THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'errorCode', 'TENANT_OWNERSHIP_VIOLATION',
+            'error', 'دسترسی غیرمجاز: فاکتور با این شناسه متعلق به مستأجر دیگری است و درج یا ویرایش آن انجام نشد.'
+        );
+    END IF;
 
     -- Insert ledger entries atomically if provided
     IF p_entries IS NOT NULL AND jsonb_array_length(p_entries) > 0 THEN

@@ -12,8 +12,17 @@ import {
   PreLaunchAcceptanceEngine,
   AutomatedAiTestItem,
   HumanUatScenario,
-  HumanTestStatus
+  HumanTestStatus,
+  INITIAL_HUMAN_UAT_SCENARIOS
 } from '../lib/preLaunchAcceptanceEngine';
+import {
+  HumanUatHistoryEntry,
+  HumanUatStorageMode,
+  loadHumanUatResults,
+  loadLocalHumanUatScenarios,
+  saveHumanUatResult,
+  saveLocalUatScenarioSnapshot
+} from '../lib/humanUatRepository';
 import { QaDocumentationPdfModal } from './QaDocumentationPdfModal';
 import {
   ShieldCheck,
@@ -78,7 +87,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
   const [aiTests, setAiTests] = useState<AutomatedAiTestItem[]>([]);
   const [aiPassedCount, setAiPassedCount] = useState<number>(0);
   const [aiFailedCount, setAiFailedCount] = useState<number>(0);
-  const [aiHealthScore, setAiHealthScore] = useState<number>(100);
+  const [aiHealthScore, setAiHealthScore] = useState<number>(0);
   const [aiDurationMs, setAiDurationMs] = useState<number>(0);
   const [aiSignatureHash, setAiSignatureHash] = useState<string>('');
   const [aiLastExecutedAt, setAiLastExecutedAt] = useState<string>('');
@@ -86,8 +95,12 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
 
   // Human UAT Matrix State
   const [humanScenarios, setHumanScenarios] = useState<HumanUatScenario[]>(() => {
-    return PreLaunchAcceptanceEngine.loadHumanUatScenarios();
+    return loadLocalHumanUatScenarios(activeTenantId);
   });
+  const [humanUatStorageMode, setHumanUatStorageMode] = useState<HumanUatStorageMode | 'loading' | 'error'>('loading');
+  const [humanUatHistoryCount, setHumanUatHistoryCount] = useState<number>(0);
+  const [humanUatRecentHistory, setHumanUatRecentHistory] = useState<HumanUatHistoryEntry[]>([]);
+  const [humanUatStorageError, setHumanUatStorageError] = useState<string | null>(null);
   const [humanCategoryFilter, setHumanCategoryFilter] = useState<string>('all');
   const [humanStatusFilter, setHumanStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -95,10 +108,15 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
 
   // Active Tester Form Editing
   const [editingScenarioId, setEditingScenarioId] = useState<string | null>(null);
-  const [testerNameInput, setTesterNameInput] = useState<string>('مهندس فرید تهرانی');
-  const [deviceInfoInput, setDeviceInfoInput] = useState<string>('Samsung Galaxy S23, Android 14, Cafe Bazaar 12.4');
+  const [testerNameInput, setTesterNameInput] = useState<string>('');
+  const [deviceInfoInput, setDeviceInfoInput] = useState<string>('');
+  const [appVersionInput, setAppVersionInput] = useState<string>('');
+  const [observedResultInput, setObservedResultInput] = useState<string>('');
+  const [evidenceReferenceInput, setEvidenceReferenceInput] = useState<string>('');
   const [testerNotesInput, setTesterNotesInput] = useState<string>('');
-  const [selectedStatusInput, setSelectedStatusInput] = useState<HumanTestStatus>('passed');
+  const [executionDurationInput, setExecutionDurationInput] = useState<string>('');
+  const [selectedStatusInput, setSelectedStatusInput] = useState<HumanTestStatus>('pending');
+  const [savingUatResult, setSavingUatResult] = useState<boolean>(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
   const [runningUat11, setRunningUat11] = useState<boolean>(false);
@@ -116,15 +134,34 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
     try {
       const result = await PreLaunchAcceptanceEngine.executeUatOfflineVoiceGateScenario(activeTenantId);
       setUat11Result(result);
-      setHumanScenarios(PreLaunchAcceptanceEngine.loadHumanUatScenarios());
-      setSaveSuccessNotice('سناریوی UAT-OFF-11 با موفقیت اجرا و در شناسنامه ممیزی ثبت گردید.');
+      setSaveSuccessNotice('آزمون خودکار شبیه‌سازی شد؛ نتیجه انسانی را پس از بررسی واقعی در فرم ثبت کنید.');
       setTimeout(() => setSaveSuccessNotice(null), 3000);
     } catch (e) {
       console.error('UAT-OFF-11 execution failed:', e);
+      setHumanUatStorageError(e instanceof Error ? e.message : 'اجرای آزمون شبیه‌سازی ناموفق بود.');
     } finally {
       setRunningUat11(false);
     }
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    setHumanUatStorageMode('loading');
+    setHumanUatStorageError(null);
+    loadHumanUatResults(activeTenantId).then(result => {
+      if (cancelled) return;
+      setHumanScenarios(result.scenarios);
+      setHumanUatStorageMode(result.storageMode);
+      setHumanUatHistoryCount(result.historyCount);
+      setHumanUatRecentHistory(result.recentHistory);
+    }).catch(error => {
+      if (cancelled) return;
+      console.error('Failed to load human UAT results:', error);
+      setHumanUatStorageMode('error');
+      setHumanUatStorageError(error instanceof Error ? error.message : 'بارگذاری نتایج آزمون انسانی ناموفق بود.');
+    });
+    return () => { cancelled = true; };
+  }, [activeTenantId]);
 
   // اجرای خودکار آزمون هوش مصنوعی در بارگذاری اولیه
   useEffect(() => {
@@ -161,54 +198,96 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
     }
   };
 
-  // ذخیره نتیجه ارزیابی انسانی
-  const handleSaveScenarioResult = (scenarioId: string) => {
-    const updated = PreLaunchAcceptanceEngine.updateScenarioResult(scenarioId, {
-      status: selectedStatusInput,
-      testerName: testerNameInput || 'ارزیاب کیفیت هابینو',
-      deviceInfo: deviceInfoInput,
-      testerNotes: testerNotesInput,
-      executionDurationMinutes: 5
-    });
-    setHumanScenarios(updated);
-    setEditingScenarioId(null);
-    setSaveSuccessNotice('نتیجه ارزیابی انسانی با موفقیت در سیستم ثبت گردید.');
-    setTimeout(() => setSaveSuccessNotice(null), 3500);
-  };
+  const handleSaveScenarioResult = async (scenario: HumanUatScenario) => {
+    const testerName = testerNameInput.trim();
+    const deviceInfo = deviceInfoInput.trim();
+    const appVersion = appVersionInput.trim();
+    const observedResult = observedResultInput.trim();
+    const evidenceReference = evidenceReferenceInput.trim();
+    const duration = executionDurationInput.trim() ? Number(executionDurationInput) : null;
+    if (!testerName || deviceInfo.length < 5 || !appVersion || !observedResult) {
+      setHumanUatStorageError('نام ارزیاب، مشخصات دستگاه/مرورگر (حداقل ۵ نویسه)، نسخه دقیق برنامه و نتیجه مشاهده‌شده را وارد کنید.');
+      return;
+    }
+    if (selectedStatusInput === 'passed' && !evidenceReference) {
+      setHumanUatStorageError('برای ثبت نتیجه «پاس شد»، مرجع مدرک قابل بازبینی (مانند شناسه تیکت یا فایل امن) الزامی است.');
+      return;
+    }
+    if (duration !== null && (!Number.isInteger(duration) || duration < 0 || duration > 10080)) {
+      setHumanUatStorageError('مدت آزمون باید عدد صحیح بین صفر تا ۱۰٬۰۸۰ دقیقه باشد.');
+      return;
+    }
 
-  // تایید سریع یک سناریو
-  const handleQuickStatusChange = (scenarioId: string, status: HumanTestStatus) => {
-    const updated = PreLaunchAcceptanceEngine.updateScenarioResult(scenarioId, {
-      status,
-      testerName: testerNameInput || 'مهندس فرید تهرانی',
-      deviceInfo: deviceInfoInput,
-      testerNotes: status === 'passed' ? 'تست روی دستگاه واقعی انجام و تایید شد.' : 'در انتظار بررسی دقیق‌تر.'
-    });
-    setHumanScenarios(updated);
+    setSavingUatResult(true);
+    setHumanUatStorageError(null);
+    try {
+      const result = await saveHumanUatResult(activeTenantId, {
+        scenarioId: scenario.id,
+        scenarioCode: scenario.code,
+        scenarioSnapshot: {
+          title: scenario.title,
+          objective: scenario.objective,
+          prerequisites: scenario.prerequisites,
+          steps: scenario.steps,
+          expectedResult: scenario.expectedResult,
+          testerRole: scenario.testerRole,
+          importance: scenario.importance
+        },
+        status: selectedStatusInput,
+        testerName,
+        deviceInfo,
+        appVersion,
+        observedResult,
+        evidenceReference,
+        testerNotes: testerNotesInput,
+        executionDurationMinutes: duration
+      });
+      setHumanScenarios(result.scenarios);
+      setHumanUatStorageMode(result.storageMode);
+      setHumanUatHistoryCount(result.historyCount);
+      setHumanUatRecentHistory(result.recentHistory);
+      setEditingScenarioId(null);
+      setSaveSuccessNotice(result.storageMode === 'cloud'
+        ? 'نتیجه به‌صورت مرکزی و مستأجرمحور در سوپابیس ثبت شد.'
+        : 'نتیجه فقط در همین مرورگر و برای سازمان فعال ذخیره شد.');
+      setTimeout(() => setSaveSuccessNotice(null), 3500);
+    } catch (error) {
+      console.error('Failed to save human UAT result:', error);
+      setHumanUatStorageError(error instanceof Error ? error.message : 'ذخیره نتیجه آزمون ناموفق بود.');
+    } finally {
+      setSavingUatResult(false);
+    }
   };
 
   // بازنشانی همه سناریوهای انسانی
   const handleResetHumanScenarios = () => {
-    if (window.confirm('آیا از بازنشانی وضعیت کلیه سناریوهای آزمون انسانی به حالت اولیه اطمینان دارید؟')) {
-      const resetList = PreLaunchAcceptanceEngine.resetHumanUatScenarios();
+    if (
+      humanUatStorageMode === 'local' &&
+      window.confirm('فقط نتایج محلی این مرورگر پاک شود؟ سابقه ابری (در صورت وجود) حذف نمی‌شود.')
+    ) {
+      const resetList = INITIAL_HUMAN_UAT_SCENARIOS;
+      saveLocalUatScenarioSnapshot(activeTenantId, resetList);
       setHumanScenarios(resetList);
+      setHumanUatHistoryCount(0);
+      setHumanUatRecentHistory([]);
+      setHumanUatStorageError(null);
     }
   };
 
-  // تایید دسته‌جمعی نمونه برای سناریوهای بدون باگ
-  const handleSimulateAllPassed = () => {
-    const updated = humanScenarios.map(s => ({
-      ...s,
-      status: 'passed' as HumanTestStatus,
-      testerName: 'مهندس فرید تهرانی',
-      deviceInfo: 'Android 14 Physical Device, Cafe Bazaar Release Test',
-      testedAt: new Date().toLocaleString('fa-IR'),
-      testerNotes: 'صحه‌گذاری کامل عملکرد طبق استانداردهای پیش از انتشار در کافه‌بازار.'
-    }));
-    PreLaunchAcceptanceEngine.saveHumanUatScenarios(updated);
-    setHumanScenarios(updated);
-    setSaveSuccessNotice('تمامی سناریوهای آزمون انسانی به وضعیت «پاس شده» به‌روزرسانی شدند.');
-    setTimeout(() => setSaveSuccessNotice(null), 3500);
+  const handleRefreshHumanUat = async () => {
+    setHumanUatStorageMode('loading');
+    setHumanUatStorageError(null);
+    try {
+      const result = await loadHumanUatResults(activeTenantId);
+      setHumanScenarios(result.scenarios);
+      setHumanUatStorageMode(result.storageMode);
+      setHumanUatHistoryCount(result.historyCount);
+      setHumanUatRecentHistory(result.recentHistory);
+    } catch (error) {
+      console.error('Failed to refresh human UAT results:', error);
+      setHumanUatStorageMode('error');
+      setHumanUatStorageError(error instanceof Error ? error.message : 'بروزرسانی نتایج آزمون ناموفق بود.');
+    }
   };
 
   // شاخص کلی آمادگی انتشار
@@ -392,9 +471,35 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
 
     return cats.map(c => ({
       ...c,
-      rate: c.total > 0 ? Math.round((c.passed / c.total) * 100) : 100
+      rate: c.total > 0 ? Math.round((c.passed / c.total) * 100) : 0
     }));
   }, [aiTests]);
+
+  const auditCategorySummary = (category: string) => {
+    const summary = categoryStats.find(item => item.key === category);
+    return summary || { passed: 0, total: 0, rate: 0 };
+  };
+  const renderAuditOutcome = (summary: { passed: number; total: number }) => {
+    const isPassed = summary.total > 0 && summary.passed === summary.total;
+    const isFailed = summary.passed < summary.total;
+    const label = summary.total === 0
+      ? 'اجرا نشده'
+      : isPassed
+        ? 'آزمون‌های ثبت‌شده پاس'
+        : `${summary.total - summary.passed} ناموفق/ناقص`;
+    return (
+      <span className={`px-2 py-0.5 rounded font-bold ${
+        isPassed ? 'text-emerald-700 bg-emerald-100' : isFailed ? 'text-amber-700 bg-amber-100' : 'text-slate-600 bg-slate-100'
+      }`}>{label}</span>
+    );
+  };
+  const certificateAuditStats = {
+    accounting: auditCategorySummary('nine_accounting_rules'),
+    tenantSecurity: auditCategorySummary('multi_tenant_rls'),
+    taxpayer: auditCategorySummary('taxpayer_verhoeff'),
+    printer: auditCategorySummary('thermal_escpos'),
+    bazaar: auditCategorySummary('bazaar_iap_fintech')
+  };
 
   return (
     <div className="space-y-6 text-slate-800 font-sans pb-12" dir="rtl">
@@ -414,7 +519,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 کافه‌بازار | مایکت | گوگل‌پلی | PWA
               </span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/10 text-slate-300">
-                Release Candidate v1.0.4
+                Release Candidate · شناسه بیلد را در نتایج UAT ثبت کنید
               </span>
             </div>
 
@@ -422,7 +527,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
               <span>ماژول ممیزی جامع و صحه‌گذاری پیش از انتشار در استور</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
-              سنجش دوگانه پلتفرم هابینو: ممیزی خودکار کد و معماری توسط هوش مصنوعی و آزمون‌های واقعی کاربری (UAT) توسط مهندس فرید تهرانی و تیم ارزیابی، جهت تضمین پایداری ۱۰۰٪ قبل از انتشار عمومی.
+              داشبورد کمکی برای ردیابی آزمون‌های خودکار و آزمون‌های واقعی کاربری. این شاخص به‌تنهایی تضمین انتشار یا گواهی مستقل کیفیت نیست.
             </p>
           </div>
 
@@ -443,7 +548,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
               />
             </div>
             <span className="text-[10px] mt-1.5 font-medium text-slate-300">
-              {readinessIndex.isReadyForStoreSubmission ? 'آماده بارگذاری در کافه‌بازار' : `${readinessIndex.criticalBlockersCount} مورد معلق`}
+              {readinessIndex.isReadyForStoreSubmission ? 'آستانه داخلی طی شد؛ بازبینی انتشار لازم است' : `${readinessIndex.criticalBlockersCount} مورد بحرانی معلق`}
             </span>
           </div>
         </div>
@@ -513,7 +618,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
               }`}
             >
               <Award className="w-4 h-4 text-emerald-300" />
-              <span>۳. گواهی رسمی آمادگی انتشار (Certificate)</span>
+              <span>۳. گزارش وضعیت آزمون‌ها</span>
             </button>
           </div>
 
@@ -521,10 +626,10 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
           <button
             onClick={() => setIsPdfModalOpen(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-black rounded-xl shadow-lg hover:shadow-emerald-500/25 transition-all cursor-pointer active:scale-98"
-            title="خروجی رسمی مستندات QA در قالب فایل PDF با لوگوی هابینو"
+            title="خروجی گزارش داخلی QA در قالب PDF"
           >
             <Download className="w-4 h-4 text-slate-950 stroke-[2.5]" />
-            <span>خروجی رسمی مستندات QA (فایل PDF)</span>
+            <span>خروجی گزارش QA (فایل PDF)</span>
           </button>
         </div>
       </div>
@@ -616,7 +721,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 mt-2 truncate">
-                {readinessIndex.isReadyForStoreSubmission ? 'تایید نهایی انتشار' : 'معلق بودن سناریوهای UAT'}
+                {readinessIndex.isReadyForStoreSubmission ? 'آستانه داخلی تکمیل شده' : 'سناریوهای UAT معلق هستند'}
               </div>
             </div>
           </div>
@@ -788,29 +893,33 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
               <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
                 <h4 className="text-xs font-bold text-slate-800 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  وضعیت نهایی آزمون و تاییدیه استور
+                  وضعیت فعلی آزمون‌ها (گزارش داخلی)
                 </h4>
 
                 <div className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                  currentPassMetrics.failed === 0
+                  currentPassMetrics.total > 0 && currentPassMetrics.failed === 0 && currentPassMetrics.passed === currentPassMetrics.total
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                    : currentPassMetrics.failed > 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
                 }`}>
-                  {currentPassMetrics.failed === 0 ? (
+                  {currentPassMetrics.failed > 0 ? (
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  ) : currentPassMetrics.total > 0 && currentPassMetrics.passed === currentPassMetrics.total ? (
                     <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <Info className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                   )}
                   <div className="text-xs space-y-1">
                     <div className="font-bold">
-                      {currentPassMetrics.failed === 0
-                        ? 'تمام آزمون‌های فعال با موفقیت پاس شدند'
-                        : `${currentPassMetrics.failed} مورد خطا در ارزیابی شناسایی شد`}
+                      {currentPassMetrics.failed > 0
+                        ? `${currentPassMetrics.failed} آزمون ناموفق`
+                        : currentPassMetrics.total > 0 && currentPassMetrics.passed === currentPassMetrics.total
+                          ? 'تمام آزمون‌های ثبت‌شده در این نما پاس شده‌اند'
+                          : 'آزمون‌ها هنوز کامل اجرا یا ثبت نشده‌اند'}
                     </div>
                     <div className="text-slate-600 leading-relaxed text-[11px]">
-                      {currentPassMetrics.failed === 0
-                        ? 'هسته حسابداری و رابط کاربری هابینو آمادگی کامل را برای تست نهایی و انتشار در استورهای رسمی دارد.'
-                        : 'جهت جلوگیری از ریجکت در کافه‌بازار یا مایکت، خطاهای فوق را برطرف کنید.'}
+                      نتیجه، فقط وضعیت فعلی سناریوهای ثبت‌شده را نشان می‌دهد و جایگزین بازبینی staging، دیتابیس و انتشار است.
                     </div>
                   </div>
                 </div>
@@ -827,19 +936,11 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                   </button>
 
                   <button
-                    onClick={handleSimulateAllPassed}
-                    className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 active:scale-98 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 text-emerald-600" />
-                    <span>تایید دسته‌جمعی سناریوهای انسانی (UAT Pass)</span>
-                  </button>
-
-                  <button
                     onClick={() => setIsPdfModalOpen(true)}
                     className="w-full py-2.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shadow-blue-600/20 active:scale-98"
                   >
                     <FileText className="w-4 h-4 text-blue-200" />
-                    <span>خروجی رسمی مستندات QA (فایل PDF)</span>
+                    <span>خروجی گزارش QA (فایل PDF)</span>
                   </button>
 
                   <button
@@ -847,7 +948,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                     className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Award className="w-4 h-4 text-amber-500" />
-                    <span>مشاهده و چاپ شناسنامه ممیزی رسمی</span>
+                    <span>مشاهده و چاپ گزارش ممیزی</span>
                   </button>
                 </div>
               </div>
@@ -984,7 +1085,9 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
             <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs flex items-center justify-between">
               <div>
                 <span className="text-xs text-slate-500 font-medium block">ایزولاسیون RLS و چندمستأجری</span>
-                <span className="text-sm font-black text-emerald-700">۱۰۰٪ ایزوله</span>
+                <span className="text-sm font-black text-slate-700">
+                  {certificateAuditStats.tenantSecurity.passed}/{certificateAuditStats.tenantSecurity.total} تست ثبت‌شده
+                </span>
               </div>
               <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
                 <Lock className="w-5 h-5" />
@@ -1128,7 +1231,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
           <div className="bg-slate-900 text-white p-4 rounded-xl text-xs font-mono flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Terminal className="w-4 h-4 text-emerald-400" />
-              <span>امضای دیجیتال ممیزی هوش مصنوعی (SHA-256):</span>
+              <span>هش محلی اجرای ممیزی خودکار (SHA-256؛ امضای دیجیتال نیست):</span>
               <span className="text-emerald-300 select-all">{aiSignatureHash || 'CALCULATING...'}</span>
             </div>
             <span className="text-slate-400 text-[11px]">زمان ممیزی: {aiLastExecutedAt}</span>
@@ -1156,21 +1259,68 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={handleSimulateAllPassed}
-                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                  title="پر کردن سریع آزمون‌ها برای شرایط تست و شبیه‌سازی"
+                  onClick={handleRefreshHumanUat}
+                  disabled={humanUatStorageMode === 'loading'}
+                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
                 >
-                  تایید نمونه کلیه سناریوها (Sample Sign-off)
+                  {humanUatStorageMode === 'loading' ? 'در حال بارگذاری…' : 'بروزرسانی سوابق'}
                 </button>
                 <button
                   onClick={handleResetHumanScenarios}
+                  disabled={humanUatStorageMode !== 'local'}
                   className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors"
-                  title="بازنشانی نتایج تست‌ها"
+                  title={humanUatStorageMode === 'local' ? 'پاک‌کردن وضعیت محلی این مرورگر' : 'سوابق ابری تغییرناپذیر هستند'}
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
               </div>
             </div>
+
+            <div className={`rounded-xl border p-3 text-xs ${
+              humanUatStorageMode === 'cloud'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : humanUatStorageMode === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}>
+              <div className="font-bold">
+                {humanUatStorageMode === 'cloud'
+                  ? `ذخیره‌سازی مرکزی فعال | ${humanUatHistoryCount} سابقه در سازمان ${activeTenant?.name || activeTenantId}`
+                  : humanUatStorageMode === 'loading'
+                    ? 'در حال بررسی نشست و بارگذاری سوابق آزمون…'
+                    : humanUatStorageMode === 'error'
+                      ? 'بارگذاری یا ذخیره‌سازی نتایج با خطا مواجه شد'
+                      : `حالت محلی مرورگر | نتایج فقط برای همین دستگاه و سازمان ${activeTenant?.name || activeTenantId} ذخیره می‌شوند`}
+              </div>
+              {humanUatStorageMode === 'local' && (
+                <p className="mt-1">برای اشتراک‌گذاری تیمی، باید Supabase پیکربندی شده باشد، نشست کاربر احراز هویت شده باشد و مایگریشن UAT اجرا شده باشد.</p>
+              )}
+              {humanUatStorageError && <p className="mt-1 font-semibold">{humanUatStorageError}</p>}
+            </div>
+
+            {humanUatRecentHistory.length > 0 && (
+              <details className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <summary className="cursor-pointer text-xs font-bold text-slate-700">
+                  مشاهده سوابق ثبت‌شده اخیر ({humanUatRecentHistory.length}{humanUatStorageMode === 'cloud' ? ' از ' + humanUatHistoryCount : ''})
+                </summary>
+                <div className="mt-3 max-h-72 overflow-y-auto divide-y divide-slate-200">
+                  {humanUatRecentHistory.map(entry => (
+                    <div key={entry.id} className="py-2 text-[11px] text-slate-700">
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span>{entry.scenarioCode} · {entry.testerName}</span>
+                        <span>{entry.status} · {new Date(entry.testedAt).toLocaleString('fa-IR')}</span>
+                      </div>
+                      <div className="mt-1 text-slate-500">
+                        {entry.appVersion}{entry.deviceInfo ? ` · ${entry.deviceInfo}` : ''}
+                        {entry.executionDurationMinutes !== undefined ? ` · ${entry.executionDurationMinutes} دقیقه` : ''}
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap">{entry.observedResult}</p>
+                      {entry.evidenceReference && <div className="mt-1 break-all text-blue-700">مدرک: {entry.evidenceReference}</div>}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
 
             {/* Verdict Indicator */}
             <div className="p-3.5 rounded-xl border bg-slate-50 border-slate-200/80 flex items-center justify-between text-xs">
@@ -1226,6 +1376,8 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 <option value="synapse_voice">هوش صوتی</option>
                 <option value="mobile_ux_rtl">موبایل و راست‌چین</option>
                 <option value="backup_recovery">پشتیبان‌گیری</option>
+                <option value="multi_tenant_security">امنیت چندمستأجری</option>
+                <option value="financial_reports">گزارش‌های مالی</option>
               </select>
             </div>
           </div>
@@ -1362,11 +1514,11 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               <div className="flex items-center gap-2">
                                 <Sparkles className="w-5 h-5 text-amber-400 animate-pulse" />
                                 <span className="font-bold text-sm text-indigo-100">
-                                  موتور شبیه‌سازی بلادرنگ گیت تایید صوتی فرید تهرانی و صف آفلاین
+                                  شبیه‌سازی خودکار گیت صوتی صف آفلاین (غیر از آزمون انسانی)
                                 </span>
                               </div>
                               <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                                اجرای آزمایشگاهی تراکنش ویرایشی فاکتور در وضعیت آفلاین، بررسی بلاک همگام‌سازی سوپابیس و تایید صوتی با عبارت کلیدی احراز هویت
+                                آزمون داخلی صف آفلاین؛ این شبیه‌سازی، اجرای واقعی روی دستگاه یا ارسال به دیتابیس Supabase را جایگزین نمی‌کند.
                               </p>
                             </div>
 
@@ -1388,7 +1540,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               ) : (
                                 <>
                                   <Play className="w-4 h-4 fill-current" />
-                                  <span>اجرای زنده تست UAT-OFF-11</span>
+                                  <span>اجرای شبیه‌سازی UAT-OFF-11</span>
                                 </>
                               )}
                             </button>
@@ -1439,7 +1591,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               </p>
                               {uat11Result?.stage3SyncAllowed && (
                                 <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-bold mt-2">
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> همگام‌سازی مجاز اعلام شد
+                                  <CheckCircle2 className="w-3.5 h-3.5" /> آیتم برای همگام‌سازی آزاد شد (ارسال واقعی بررسی نشده)
                                 </span>
                               )}
                             </div>
@@ -1486,6 +1638,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               <label className="text-[11px] font-bold text-slate-600 block mb-1">نام ارزیاب:</label>
                               <input
                                 type="text"
+                                required
                                 value={testerNameInput}
                                 onChange={(e) => setTesterNameInput(e.target.value)}
                                 className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2"
@@ -1496,15 +1649,67 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               <label className="text-[11px] font-bold text-slate-600 block mb-1">مشخصات دستگاه تست فیزیکی:</label>
                               <input
                                 type="text"
+                                required
                                 value={deviceInfoInput}
                                 onChange={(e) => setDeviceInfoInput(e.target.value)}
                                 placeholder="مثلاً: Samsung S23, Android 14"
                                 className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono text-[11px]"
                               />
                             </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-600 block mb-1">نسخه/شناسه دقیق بیلد:</label>
+                              <input
+                                type="text"
+                                required
+                                value={appVersionInput}
+                                onChange={(e) => setAppVersionInput(e.target.value)}
+                                placeholder="مثلاً: 1.2.0 (145) / build SHA"
+                                className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono text-[11px]"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-600 block mb-1">مدت واقعی آزمون (دقیقه):</label>
+                              <input
+                                type="number"
+                                min="0"
+                                max="10080"
+                                step="1"
+                                value={executionDurationInput}
+                                onChange={(e) => setExecutionDurationInput(e.target.value)}
+                                placeholder="اختیاری"
+                                className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2"
+                              />
+                            </div>
                           </div>
 
                           <div>
+                            <label className="text-[11px] font-bold text-slate-600 block mb-1">نتیجه واقعی مشاهده‌شده (الزامی):</label>
+                            <textarea
+                              rows={3}
+                              required
+                              value={observedResultInput}
+                              onChange={(e) => setObservedResultInput(e.target.value)}
+                              placeholder="رفتار واقعی برنامه و مقادیر/پیام‌های مشاهده‌شده را دقیق ثبت کنید؛ با نتیجه مورد انتظار مقایسه شود."
+                              className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-600 block mb-1">مرجع مدرک/گزارش (اختیاری):</label>
+                              <input
+                                type="text"
+                                value={evidenceReferenceInput}
+                                onChange={(e) => setEvidenceReferenceInput(e.target.value)}
+                                placeholder="شناسه تیکت، نام فایل امن یا مسیر مستندات"
+                                required={selectedStatusInput === 'passed'}
+                                className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2"
+                              />
+                              {selectedStatusInput === 'passed' && (
+                                <span className="mt-1 block text-[10px] text-amber-700">برای نتیجه پاس، مرجع مدرک الزامی است؛ فایل حساس را در این فیلد بارگذاری نکنید.</span>
+                              )}
+                            </div>
+                            <div>
                             <label className="text-[11px] font-bold text-slate-600 block mb-1">توضیحات و گزارش رفتار مشاهده‌شده:</label>
                             <textarea
                               rows={2}
@@ -1513,6 +1718,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               placeholder="شرح چگونگی اجرای تست، هرگونه تاخیر یا نکته خاص..."
                               className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2"
                             />
+                            </div>
                           </div>
 
                           <div className="flex items-center justify-end gap-2 pt-2">
@@ -1523,10 +1729,11 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                               انصراف
                             </button>
                             <button
-                              onClick={() => handleSaveScenarioResult(scenario.id)}
-                              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer shadow-xs"
+                              onClick={() => void handleSaveScenarioResult(scenario)}
+                              disabled={savingUatResult || humanUatStorageMode === 'loading'}
+                              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer shadow-xs"
                             >
-                              ذخیره قطعی در شناسنامه ممیزی
+                              {savingUatResult ? 'در حال ذخیره…' : 'ثبت نتیجه و افزودن به سابقه'}
                             </button>
                           </div>
                         </div>
@@ -1543,6 +1750,15 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                             {scenario.deviceInfo && (
                               <div className="text-[11px] text-slate-500 font-mono">دستگاه: {scenario.deviceInfo}</div>
                             )}
+                            {scenario.appVersion && (
+                              <div className="text-[11px] text-slate-500 font-mono">نسخه/بیلد: {scenario.appVersion}</div>
+                            )}
+                            {scenario.observedResult && (
+                              <div className="text-[11px] text-slate-700 whitespace-pre-wrap">نتیجه مشاهده‌شده: {scenario.observedResult}</div>
+                            )}
+                            {scenario.evidenceReference && (
+                              <div className="text-[11px] text-slate-500 break-all">مرجع مدرک: {scenario.evidenceReference}</div>
+                            )}
                             {scenario.testerNotes && (
                               <div className="text-[11px] text-slate-600 italic">«{scenario.testerNotes}»</div>
                             )}
@@ -1550,16 +1766,20 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
 
                           <div className="flex items-center gap-2">
                             <button
-                              onClick={() => handleQuickStatusChange(scenario.id, 'passed')}
-                              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
-                            >
-                              تایید سریع (پاس شد)
-                            </button>
-                            <button
                               onClick={() => {
                                 setEditingScenarioId(scenario.id);
                                 setSelectedStatusInput(scenario.status);
+                                setTesterNameInput(scenario.testerName || '');
+                                setDeviceInfoInput(scenario.deviceInfo || '');
+                                setAppVersionInput(scenario.appVersion || '');
+                                setObservedResultInput(scenario.observedResult || '');
+                                setEvidenceReferenceInput(scenario.evidenceReference || '');
                                 setTesterNotesInput(scenario.testerNotes || '');
+                                setExecutionDurationInput(
+                                  scenario.executionDurationMinutes === undefined
+                                    ? ''
+                                    : String(scenario.executionDurationMinutes)
+                                );
                               }}
                               className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors cursor-pointer"
                             >
@@ -1578,7 +1798,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
       )}
 
       {/* ============================================================ */}
-      {/* تب سوم: شناسنامه و گواهی رسمی آمادگی انتشار (Official Store Certificate) */}
+      {/* تب سوم: گزارش وضعیت ممیزی و نتایج ثبت‌شده */}
       {/* ============================================================ */}
       {activeTab === 'audit_certificate' && (
         <div className="space-y-6">
@@ -1596,19 +1816,23 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 <div>
                   <h2 className="text-xl font-black text-slate-950">سامانه حسابداری هوشمند هابینو</h2>
                   <span className="text-xs text-slate-600 font-bold block">
-                    شناسنامه رسمی ممیزی کیفیت و تاییدیه پیش از انتشار (Store Release Readiness Certificate)
+                    گزارش وضعیت فعلی آزمون‌ها (Store Readiness Report)
                   </span>
                   <span className="text-[11px] text-slate-400 font-mono">
-                    Certificate ID: HABINO-AUDIT-2026-REL-01
+                    Report ID: HABINO-UAT-{activeTenantId}
                   </span>
                 </div>
               </div>
 
               <div className="text-left sm:text-right">
-                <span className="text-xs text-slate-500 block">تاریخ صدور تاییدیه:</span>
+                <span className="text-xs text-slate-500 block">تاریخ تولید گزارش:</span>
                 <span className="text-sm font-bold font-mono text-slate-800">{new Date().toLocaleDateString('fa-IR')}</span>
-                <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-bold block mt-1">
-                  وضعیت: معتبر و رسمی
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold block mt-1 ${
+                  readinessIndex.isReadyForStoreSubmission
+                    ? 'text-amber-800 bg-amber-100'
+                    : 'text-slate-700 bg-slate-100'
+                }`}>
+                  {readinessIndex.isReadyForStoreSubmission ? 'آستانه داخلی طی شده؛ تایید بیرونی لازم است' : 'هنوز در دست تکمیل'}
                 </span>
               </div>
             </div>
@@ -1624,8 +1848,8 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 <span className="font-mono text-slate-800">{activeTenantId || 'tenant_production_default'}</span>
               </div>
               <div>
-                <span className="text-slate-400 block mb-0.5">نسخه نهایی بیلد:</span>
-                <span className="font-mono font-bold text-slate-800">1.0.4-Release (Bazaar)</span>
+                <span className="text-slate-400 block mb-0.5">نسخه بیلد:</span>
+                <span className="font-mono font-bold text-slate-800">از هر اجرای UAT ثبت شود</span>
               </div>
               <div>
                 <span className="text-slate-400 block mb-0.5">پلتفرم هدف:</span>
@@ -1656,60 +1880,62 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">هسته حسابداری و قوانین ۹‌گانه مالی</td>
                       <td className="p-3 text-slate-500">خودکار (AI Engine)</td>
-                      <td className="p-3 font-mono">3</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">3</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">۱۰۰٪</td>
-                      <td className="p-3"><span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded font-bold">پاس شد</span></td>
+                      <td className="p-3 font-mono">{certificateAuditStats.accounting.total}</td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">{certificateAuditStats.accounting.passed}</td>
+                      <td className="p-3 font-mono">{certificateAuditStats.accounting.rate}٪</td>
+                      <td className="p-3">{renderAuditOutcome(certificateAuditStats.accounting)}</td>
                     </tr>
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">ایزولاسیون چندمستأجری و RLS امنیت</td>
                       <td className="p-3 text-slate-500">خودکار (Database Audit)</td>
-                      <td className="p-3 font-mono">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">۱۰۰٪</td>
-                      <td className="p-3"><span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded font-bold">پاس شد</span></td>
+                      <td className="p-3 font-mono">{certificateAuditStats.tenantSecurity.total}</td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">{certificateAuditStats.tenantSecurity.passed}</td>
+                      <td className="p-3 font-mono">{certificateAuditStats.tenantSecurity.rate}٪</td>
+                      <td className="p-3">{renderAuditOutcome(certificateAuditStats.tenantSecurity)}</td>
                     </tr>
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">سامانه مودیان و الگوریتم ریاضی ورهوف</td>
                       <td className="p-3 text-slate-500">الگوریتم ریاضی Verhoeff</td>
-                      <td className="p-3 font-mono">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">۱۰۰٪</td>
-                      <td className="p-3"><span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded font-bold">پاس شد</span></td>
+                      <td className="p-3 font-mono">{certificateAuditStats.taxpayer.total}</td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">{certificateAuditStats.taxpayer.passed}</td>
+                      <td className="p-3 font-mono">{certificateAuditStats.taxpayer.rate}٪</td>
+                      <td className="p-3">{renderAuditOutcome(certificateAuditStats.taxpayer)}</td>
                     </tr>
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">درایور چاپگر حرارتی و فرامین ESC/POS</td>
                       <td className="p-3 text-slate-500">فرامین باینری سخت‌افزار</td>
-                      <td className="p-3 font-mono">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">۱۰۰٪</td>
-                      <td className="p-3"><span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded font-bold">پاس شد</span></td>
+                      <td className="p-3 font-mono">{certificateAuditStats.printer.total}</td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">{certificateAuditStats.printer.passed}</td>
+                      <td className="p-3 font-mono">{certificateAuditStats.printer.rate}٪</td>
+                      <td className="p-3">{renderAuditOutcome(certificateAuditStats.printer)}</td>
                     </tr>
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">پرداخت بازار، محافظ ضد تکرار و اج‌فانکشن</td>
                       <td className="p-3 text-slate-500">فین‌تک و رمزنگاری RSA</td>
-                      <td className="p-3 font-mono">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">1</td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">۱۰۰٪</td>
-                      <td className="p-3"><span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded font-bold">پاس شد</span></td>
+                      <td className="p-3 font-mono">{certificateAuditStats.bazaar.total}</td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">{certificateAuditStats.bazaar.passed}</td>
+                      <td className="p-3 font-mono">{certificateAuditStats.bazaar.rate}٪</td>
+                      <td className="p-3">{renderAuditOutcome(certificateAuditStats.bazaar)}</td>
                     </tr>
                     <tr className="hover:bg-slate-50">
                       <td className="p-3 font-bold text-slate-800">آزمون‌های کاربری انسانی (Human UAT)</td>
-                      <td className="p-3 text-slate-500">تست روی گوشی فیزیکی</td>
+                      <td className="p-3 text-slate-500">اجرای انسانی در محیط هدف</td>
                       <td className="p-3 font-mono">{readinessIndex.totalHumanCount}</td>
                       <td className="p-3 font-mono text-blue-600 font-bold">{readinessIndex.passedHumanCount}</td>
                       <td className="p-3 font-mono text-blue-600 font-bold">
-                        {Math.round((readinessIndex.passedHumanCount / readinessIndex.totalHumanCount) * 100)}٪
+                        {readinessIndex.totalHumanCount > 0
+                          ? Math.round((readinessIndex.passedHumanCount / readinessIndex.totalHumanCount) * 100)
+                          : 0}٪
                       </td>
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded font-bold ${
-                            readinessIndex.criticalBlockersCount === 0
+                            readinessIndex.isReadyForStoreSubmission
                               ? 'text-emerald-700 bg-emerald-100'
                               : 'text-amber-700 bg-amber-100'
                           }`}
                         >
-                          {readinessIndex.criticalBlockersCount === 0 ? 'تایید نهایی' : 'در دست تکمیل'}
+                          {readinessIndex.isReadyForStoreSubmission ? 'آستانه داخلی طی شده' : 'در دست تکمیل'}
                         </span>
                       </td>
                     </tr>
@@ -1718,34 +1944,26 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
               </div>
             </div>
 
-            {/* Official Verdict Statement */}
-            <div className="p-6 bg-emerald-50 rounded-2xl border-2 border-emerald-500/40 text-emerald-950 space-y-2">
-              <span className="font-black text-sm block text-emerald-900">بیانیه رسمی تاییدیه انتشار:</span>
+            <div className="p-6 bg-amber-50 rounded-2xl border-2 border-amber-300 text-amber-950 space-y-2">
+              <span className="font-black text-sm block">محدودیت این گزارش:</span>
               <p className="text-xs leading-relaxed">
-                بدین‌وسیله گواهی می‌شود کلیه ماژول‌های پلتفرم «هابینو حسابداری» با استانداردهای ۹‌گانه مالی، ایزولاسیون کامل دیتابیس چندمستأجری، الزامات سامانه مودیان مالیاتی کشور، پروتکل پرداخت درون‌برنامه‌ای کافه‌بازار و کارکرد صحیح سخت‌افزاری چاپگر حرارتی مطابقت کامل داشته و جهت بارگذاری در بازار و استورهای معتبر نرم‌افزاری مورد صحه‌گذاری قطعی قرار گرفته است.
+                این صفحه فقط خلاصه نتایج آزمون‌های اجرا و ثبت‌شده است و گواهی رسمی، امضای دیجیتال معتبر یا تایید آمادگی production صادر نمی‌کند. آزمون RLS و همزمانی باید روی محیط staging با مایگریشن نصب‌شده انجام شود و نتایج UAT باید با شواهد واقعی بازبینی شوند.
               </p>
             </div>
 
-            {/* Signatures & Seal */}
             <div className="pt-8 border-t-2 border-slate-900 flex flex-col sm:flex-row items-center justify-between gap-6">
               <div className="space-y-1 text-center sm:text-right">
-                <span className="text-xs text-slate-500 block">معمار و مدیر ارشد پروژه:</span>
-                <span className="text-sm font-bold text-slate-900 block">مهندس فرید تهرانی</span>
-                <span className="text-[11px] text-blue-600 font-medium block">Lead Architect & Founder</span>
-              </div>
-
-              <div className="w-28 h-28 rounded-full border-4 border-dashed border-slate-400 p-2 flex flex-col items-center justify-center text-center text-slate-500 rotate-12">
-                <span className="text-[9px] font-bold">مهر کنترل کیفیت</span>
-                <span className="text-xs font-black text-slate-800">HABINO QA</span>
-                <span className="text-[8px] font-mono">PASSED v1.0.4</span>
+                <span className="text-xs text-slate-500 block">مبنای وضعیت انسانی:</span>
+                <span className="text-sm font-bold text-slate-900 block">{readinessIndex.passedHumanCount} از {readinessIndex.totalHumanCount} سناریو پاس شده</span>
+                <span className="text-[11px] text-slate-500 font-medium block">بلاکر بحرانی باقی‌مانده: {readinessIndex.criticalBlockersCount}</span>
               </div>
 
               <div className="space-y-1 text-center sm:text-left">
-                <span className="text-xs text-slate-500 block">هش اعتبارسنجی دیجیتال:</span>
+                <span className="text-xs text-slate-500 block">هش محلی ممیزی خودکار (امضای دیجیتال نیست):</span>
                 <span className="text-[10px] font-mono text-slate-700 bg-slate-100 p-1 rounded block select-all">
-                  {aiSignatureHash ? aiSignatureHash.slice(0, 32) : 'HABINO-CRYPTOGRAPHIC-SEAL'}
+                  {aiSignatureHash ? aiSignatureHash.slice(0, 32) : 'هنوز تولید نشده'}
                 </span>
-                <span className="text-[10px] text-emerald-600 font-bold block">Cryptographically Verified</span>
+                <span className="text-[10px] text-slate-500 font-bold block">نیازمند بازبینی مستقل</span>
               </div>
             </div>
           </div>
@@ -1753,7 +1971,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
           {/* Action Bar for Certificate */}
           <div className="flex flex-col sm:flex-row items-center justify-between no-print gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
             <div className="text-xs text-slate-600">
-              جهت ارائه به بازبین‌های کافه‌بازار یا آرشیو اسناد، می‌توانید این شناسنامه و کارنامه کامل را در قالب فایل PDF رسمی با لوگوی هابینو دریافت فرمایید.
+              می‌توانید خلاصه وضعیت فعلی را برای بازبینی داخلی در قالب PDF دریافت کنید؛ این خروجی تاییدیه رسمی انتشار نیست.
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <button
@@ -1761,7 +1979,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer active:scale-98"
               >
                 <Download className="w-4 h-4 text-white" />
-                <span>دانلود فایل رسمی PDF (با لوگوی هابینو)</span>
+                <span>دانلود گزارش PDF</span>
               </button>
               <button
                 onClick={() => window.print()}

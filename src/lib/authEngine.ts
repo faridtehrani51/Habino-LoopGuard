@@ -390,6 +390,8 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
   ],
   hubino_support: [
     'platform:view_all_data',
+    'platform:manage_tenants',
+    'tenant:manage_license',
     'accounting:view_reports'
   ],
   tenant_owner: [
@@ -713,7 +715,8 @@ export class HabinoAuthEngine {
         'backup',
         'user_management',
         'settings',
-        'license'
+        'license',
+        'admin_panel'
       ];
       if (!allowedForSupport.includes(moduleId)) {
         return {
@@ -723,6 +726,15 @@ export class HabinoAuthEngine {
         };
       }
       return { allowed: true };
+    }
+
+    // Platform admin console is strictly protected for platform admins
+    if (moduleId === 'admin_panel') {
+      return {
+        allowed: false,
+        reasonFa: 'کنسول مدیریت و ابزارهای پشتیبانی منحصراً در اختیار مدیران ارشد و کارشناسان پشتیبانی هابینو قرار دارد.',
+        gateType: 'role'
+      };
     }
 
     // LEVEL 2: Check Tenant Subscription Plan Entitlement & Modular Add-ons (Feature Gates)

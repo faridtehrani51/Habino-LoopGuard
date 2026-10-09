@@ -43,6 +43,20 @@ async function runMigrationPipeline() {
   const sqlContent = fs.readFileSync(migrationFile, 'utf8');
   console.log(`📄 مایگریشن هدف:       20260929_security_and_rls_hardening.sql (${sqlContent.length} بایت)\n`);
 
+  const humanUatMigrationFile = path.join(process.cwd(), 'supabase', 'migrations', '20261009_human_uat_results.sql');
+  if (!fs.existsSync(humanUatMigrationFile)) {
+    console.error(`❌ مایگریشن ذخیره نتایج آزمون انسانی یافت نشد: ${humanUatMigrationFile}`);
+    process.exit(1);
+  }
+
+  const humanUatSql = fs.readFileSync(humanUatMigrationFile, 'utf8');
+  const hasHumanUatRls = humanUatSql.includes('public.human_uat_results') &&
+    humanUatSql.includes('human_uat_results_tenant_select') &&
+    humanUatSql.includes('human_uat_results_tenant_insert') &&
+    humanUatSql.includes('FORCE ROW LEVEL SECURITY');
+  console.log(`📄 مایگریشن UAT:        20261009_human_uat_results.sql (${humanUatSql.length} بایت)`);
+  console.log(`🔒 سیاست‌های RLS UAT:   ${hasHumanUatRls ? 'موجود در فایل؛ استقرار دیتابیس نیازمند اجرای دستی است' : 'بررسی ناموفق'}\n`);
+
   const checks: MigrationCheck[] = [
     {
       id: 'MIG-01',
@@ -85,6 +99,12 @@ async function runMigrationPipeline() {
       name: 'جداسازی چندمستأجری سخت‌گیرانه برای جدول تنظیمات شرکت',
       status: sqlContent.includes('tenant_isolation_company_settings_select') && sqlContent.includes('tenant_isolation_company_settings_update') ? 'VERIFIED' : 'PENDING',
       details: 'سیاست permissive قدیمی حذف و ۴ سیاست RLS مجزا برای ایزولاسیون کامل جدول company_settings مستقر شدند.'
+    },
+    {
+      id: 'MIG-08',
+      name: 'ذخیره append-only نتایج آزمون انسانی با RLS مستأجرمحور',
+      status: hasHumanUatRls ? 'MANUAL_REQUIRED' : 'PENDING',
+      details: 'ساختار و سیاست‌ها در فایل مایگریشن موجودند؛ اجرای آن روی پروژه Supabase باید جداگانه انجام و تایید شود.'
     }
   ];
 
@@ -92,7 +112,11 @@ async function runMigrationPipeline() {
   console.log('گزارش ممیزی قطعات مایگریشن امنیتی هابینو:');
   console.log('--------------------------------------------------------------------------------');
   checks.forEach((c, idx) => {
-    const icon = c.status === 'VERIFIED' ? '\x1b[32m✔ تایید\x1b[0m' : '\x1b[31m✖ معلق\x1b[0m';
+    const icon = c.status === 'VERIFIED'
+      ? '\x1b[32m✔ تایید ایستا\x1b[0m'
+      : c.status === 'MANUAL_REQUIRED'
+        ? '\x1b[33m⚠ نیازمند اجرای دستی\x1b[0m'
+        : '\x1b[31m✖ معلق\x1b[0m';
     console.log(`${idx + 1}. [${c.id}] ${icon} | ${c.name}`);
     console.log(`   ↳ ${c.details}`);
   });
@@ -117,9 +141,11 @@ async function runMigrationPipeline() {
     console.log('\n💡 راهنمای استقرار در پروژه ابری Supabase:');
     console.log('   ۱. وارد پنل کاربری Supabase شوید: https://supabase.com/dashboard');
     console.log('   ۲. بخش SQL Editor را باز کنید.');
-    console.log('   ۳. محتوای فایل زیر را کپی و دکمه RUN را بزنید:');
+    console.log('   ۳. ابتدا مایگریشن امنیتی را اجرا کنید:');
     console.log(`      ${migrationFile}`);
-    console.log('   ۴. تمامی ۵ ستون امنیتی بدون تداخل با دیتای قبلی فعال و پایدار خواهند شد.\n');
+    console.log('   ۴. سپس برای فعال‌شدن ذخیره‌سازی مرکزی نتایج UAT، این مایگریشن را اجرا کنید:');
+    console.log(`      ${humanUatMigrationFile}`);
+    console.log('   ۵. نتیجه اجرای هر دو فایل را در دیتابیس staging بررسی کنید؛ این ابزار مایگریشن UAT را اجرا نمی‌کند.\n');
   }
 
   console.log('================================================================================');

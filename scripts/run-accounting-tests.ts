@@ -72,9 +72,9 @@ console.log(` • شناسه گواهی ممیزی:        ${colors.magenta}${re
 console.log(` • زمان کل پردازش:           ${colors.cyan}${result.totalExecutionTimeMs} میلی‌ثانیه${colors.reset}\n`);
 
 if (result.failedScenarios > 0) {
-  console.log(colors.bgRed + colors.bright + ' ✖ تست‌های خودکار با خطا مواجه شدند! لطفاً گزارش بالا را بررسی فرمایید. ' + colors.reset + '\n');
+  console.log(colors.bgRed + colors.bright + ` ✖ از میان ${result.totalScenarios} سناریو، ${result.failedScenarios} سناریو با خطا مواجه شدند! لطفاً گزارش بالا را بررسی فرمایید. ` + colors.reset + '\n');
   process.exit(1);
 } else {
-  console.log(colors.bgGreen + colors.bright + ' ✔ تمامی ۲۴ سناریوی آزمون با موفقیت ۱۰۰٪ و تراز کامل سپری شدند. ' + colors.reset + '\n');
+  console.log(colors.bgGreen + colors.bright + ` ✔ تمامی ${result.totalScenarios} سناریوی آزمون با موفقیت ۱۰۰٪ و تراز کامل سپری شدند. ` + colors.reset + '\n');
   process.exit(0);
 }

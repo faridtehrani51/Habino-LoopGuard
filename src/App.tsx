@@ -44,6 +44,7 @@ const PreLaunchAcceptanceStudio = lazy(() => import('./components/PreLaunchAccep
 const AccountingVerificationStudio = lazy(() => import('./components/AccountingVerificationStudio').then(m => ({ default: m.AccountingVerificationStudio })));
 const StressTestEngineStudio = lazy(() => import('./components/StressTestEngineStudio').then(m => ({ default: m.StressTestEngineStudio })));
 const TenantIsolationVerificationStudio = lazy(() => import('./components/TenantIsolationVerificationStudio').then(m => ({ default: m.TenantIsolationVerificationStudio })));
+const HabinoAdminPanel = lazy(() => import('./components/HabinoAdminPanel').then(m => ({ default: m.HabinoAdminPanel })));
 const PublicInvoiceView = lazy(() => import('./components/PublicInvoiceView').then(m => ({ default: m.PublicInvoiceView })));
 
 import {
@@ -52,6 +53,7 @@ import {
   FileText,
   CreditCard,
   Layers,
+  Headphones,
   ArrowLeftRight,
   Users,
   Wrench,
@@ -188,6 +190,7 @@ const MainLayout: React.FC = () => {
     { id: 'accounting_verification', label: 'آزمون خودکار تراز و دفتر کل', icon: Scale },
     { id: 'stress_test', label: 'شبیه‌ساز بار سنگین (Stress Test ۱۰۰۰ سند)', icon: Zap },
     { id: 'agents_studio', label: 'استودیو ۵ ایجنت هابینو', icon: Cpu },
+    { id: 'admin_panel', label: 'کنسول مدیریت و پشتیبانی پیشرفته', icon: Headphones },
     { id: 'user_management', label: 'مدیریت اعضا، نقش‌ها و مستأجران (RBAC)', icon: ShieldCheck },
     { id: 'tenant_isolation', label: 'آزمون ایزولاسیون مستأجران (RLS Studio)', icon: ShieldAlert },
     { id: 'license', label: 'مدیریت لایسنس', icon: Key },
@@ -251,6 +254,21 @@ const MainLayout: React.FC = () => {
               <Database className="w-3.5 h-3.5 text-emerald-600" />
               <span className="hidden md:inline">تست زنده سوپابیس</span>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            </button>
+
+            {/* Admin & Support Master Console Quick Access Button */}
+            <button
+              onClick={() => setActiveTab('admin_panel')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer ${
+                activeTab === 'admin_panel'
+                  ? 'bg-slate-900 text-amber-300 ring-2 ring-amber-400/50'
+                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200'
+              }`}
+              title="کنسول مدیریت کلان و ابزارهای پشتیبانی اصناف هابینو"
+            >
+              <Headphones className="w-3.5 h-3.5 text-indigo-600" />
+              <span className="hidden lg:inline">پنل پشتیبانی و ادمین</span>
+              <span className="lg:hidden">ادمین</span>
             </button>
 
             {/* Auth & RBAC Profile Button */}
@@ -445,6 +463,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'accounting_verification' && <AccountingVerificationStudio standalone={true} />}
               {activeTab === 'stress_test' && <StressTestEngineStudio standalone={true} />}
               {activeTab === 'agents_studio' && <LiveAgentDiagnosticStudio />}
+              {activeTab === 'admin_panel' && <HabinoAdminPanel />}
               {activeTab === 'user_management' && <UserManagementView />}
               {activeTab === 'tenant_isolation' && <TenantIsolationVerificationStudio />}
               {activeTab === 'license' && <LicenseManager />}

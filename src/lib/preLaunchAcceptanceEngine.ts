@@ -58,7 +58,9 @@ export type HumanTestCategory =
   | 'offline_network'
   | 'synapse_voice'
   | 'mobile_ux_rtl'
-  | 'backup_recovery';
+  | 'backup_recovery'
+  | 'multi_tenant_security'
+  | 'financial_reports';
 
 export interface HumanUatScenario {
   id: string;
@@ -76,6 +78,9 @@ export interface HumanUatScenario {
   status: HumanTestStatus;
   testerName?: string;
   deviceInfo?: string; // e.g., "Samsung A54, Android 14, Cafe Bazaar 12.4.1"
+  appVersion?: string;
+  observedResult?: string;
+  evidenceReference?: string;
   testerNotes?: string;
   testedAt?: string;
   executionDurationMinutes?: number;
@@ -318,6 +323,94 @@ export const INITIAL_HUMAN_UAT_SCENARIOS: HumanUatScenario[] = [
     ],
     expectedResult: 'توقف ارسال سند در صف تا زمان تایید، باز شدن قفل با فرمان صوتی و عملکرد بی‌نقص فونت‌های فارسی در قطعی کامل شبکه.',
     testerRole: 'مهندس فرید تهرانی / بنیانگذار',
+    importance: 'high',
+    status: 'pending'
+  },
+  {
+    id: 'uat-12-tenant-isolation',
+    code: 'UAT-SEC-12',
+    category: 'multi_tenant_security',
+    categoryFa: 'امنیت و جداسازی سازمان‌ها',
+    title: 'آزمون عدم دسترسی بین دو سازمان و جلوگیری از نشت داده',
+    objective: 'اطمینان از اینکه کاربر سازمان الف فقط اسناد، اشخاص، تنظیمات و نتایج آزمون سازمان خود را می‌بیند و نمی‌تواند داده سازمان ب را بخواند یا تغییر دهد.',
+    prerequisites: [
+      'دو سازمان آزمایشی مستقل با کاربران جداگانه و داده‌های ساختگی',
+      'دسترسی به گزارش‌های فعالیت یا شبکه مرورگر برای مشاهده پاسخ‌های دسترسی'
+    ],
+    steps: [
+      'با کاربر سازمان الف وارد شوید و فاکتور و طرف‌حساب آزمایشی بسازید.',
+      'با کاربر سازمان ب وارد شوید و بررسی کنید هیچ‌یک از داده‌های سازمان الف نمایش داده نمی‌شوند.',
+      'در محیط آزمون مجاز، شناسه یک رکورد سازمان الف را از نشست سازمان ب درخواست کنید.',
+      'تلاش برای ثبت یا ویرایش همان شناسه با tenant سازمان ب را انجام دهید و نتیجه را ثبت کنید.'
+    ],
+    expectedResult: 'خواندن یا نوشتن بین‌سازمانی رد شود؛ هیچ فاکتور، ردیف دفتر کل یا تنظیماتی تغییر نکند. آزمون باید روی دیتابیس آزمون با نقش‌های واقعی Supabase اجرا شود.',
+    testerRole: 'بازبین امنیت / مدیر سامانه',
+    importance: 'critical_blocker',
+    status: 'pending'
+  },
+  {
+    id: 'uat-13-concurrent-invoice-update',
+    code: 'UAT-DB-13',
+    category: 'invoicing_inventory',
+    categoryFa: 'یکپارچگی دفتر کل و همزمانی',
+    title: 'آزمون ثبت همزمان فاکتور و جلوگیری از آرتیکل یتیم',
+    objective: 'اعتبارسنجی تراکنش اتمیک هنگام درخواست‌های همزمان برای یک شناسه فاکتور و اطمینان از توازن دفتر کل.',
+    prerequisites: [
+      'محیط staging با مایگریشن‌های آخر و دو نشست آزمایشی مستقل',
+      'فاکتور و شناسه‌های داده ساختگی؛ اجرای این سناریو روی داده واقعی ممنوع است'
+    ],
+    steps: [
+      'از دو نشست، برای یک شناسه فاکتور مشترک با دو tenant متفاوت درخواست ثبت همزمان ارسال کنید.',
+      'پاسخ هر دو درخواست را ذخیره کنید.',
+      'جدول فاکتورها و accounting_entries را برای همان شناسه و tenant بررسی کنید.',
+      'جمع بدهکار و بستانکار و نبود ردیف دفتر کل بدون فاکتور متناظر را کنترل کنید.'
+    ],
+    expectedResult: 'حداکثر یک مالک مجاز برای فاکتور باقی بماند؛ درخواست ناسازگار رد شود و هیچ آرتیکل یتیم یا ناترازی ایجاد نشود. ثبت موفق و دفتر کل باید در یک تراکنش باشند.',
+    testerRole: 'مهندس QA پایگاه داده',
+    importance: 'critical_blocker',
+    status: 'pending'
+  },
+  {
+    id: 'uat-14-backup-restore',
+    code: 'UAT-BCK-14',
+    category: 'backup_recovery',
+    categoryFa: 'پشتیبان‌گیری و بازیابی',
+    title: 'آزمون بازیابی کامل نسخه پشتیبان در فضای ایزوله',
+    objective: 'اطمینان از اینکه نسخه پشتیبان معتبر را می‌توان بازیابی کرد و تعداد و مجموع اسناد قبل و بعد از بازیابی تطبیق دارند.',
+    prerequisites: [
+      'محیط staging ایزوله و نسخه پشتیبان رمزگذاری‌شده از داده ساختگی',
+      'ثبت تعداد فاکتورها، اشخاص، اقلام دفتر کل و جمع بدهکار/بستانکار پیش از بازیابی'
+    ],
+    steps: [
+      'از مجموعه داده ساختگی نسخه پشتیبان تهیه کنید و فایل را خارج از پوشه عمومی امن نگه دارید.',
+      'فایل را در محیط staging پاک یا جداگانه بازیابی کنید؛ داده تولید را بازنویسی نکنید.',
+      'تعداد رکوردها و مجموع گردش بدهکار و بستانکار را با مقادیر ثبت‌شده مقایسه کنید.',
+      'چند فاکتور، طرف‌حساب و پیوست نمونه را از رابط کاربری بازبینی کنید.'
+    ],
+    expectedResult: 'بازیابی بدون خطا انجام شود؛ داده‌ها و مجموع‌های مالی با مبدا برابر باشند و ارتباط فاکتور، طرف‌حساب و دفتر کل حفظ شود.',
+    testerRole: 'مدیر پایگاه داده / مسئول تداوم کسب‌وکار',
+    importance: 'critical_blocker',
+    status: 'pending'
+  },
+  {
+    id: 'uat-15-financial-reports',
+    code: 'UAT-RPT-15',
+    category: 'financial_reports',
+    categoryFa: 'گزارش‌های مالی',
+    title: 'تطبیق گزارش‌ها و خروجی‌ها با دفتر کل',
+    objective: 'اطمینان از صحت دوره، فیلترها، جمع‌ها و ارقام در گزارش‌های مالی و فایل خروجی.',
+    prerequisites: [
+      'مجموعه داده ساختگی با فاکتور، دریافت، پرداخت و سند اصلاحی در دو دوره',
+      'تعیین جمع‌های مورد انتظار توسط حسابدار بازبین'
+    ],
+    steps: [
+      'گزارش دوره اول و دوم را جداگانه با بازه‌های تاریخ مشخص اجرا کنید.',
+      'جمع بدهکار، بستانکار، مانده اشخاص و فروش را با دفتر کل تطبیق دهید.',
+      'گزارش را به قالب خروجی موجود صادر و چند ردیف و جمع کل را با صفحه تطبیق دهید.',
+      'فیلتر مستأجر و دوره را تغییر دهید و نبود داده خارج از محدوده را بررسی کنید.'
+    ],
+    expectedResult: 'مبالغ و مانده‌ها با دفتر کل برابر باشند؛ فیلتر تاریخ و مستأجر دقیق اعمال شود و خروجی فاقد سطر تکراری یا داده متعلق به دوره/سازمان دیگر باشد.',
+    testerRole: 'حسابدار ارشد / بازبین مالی',
     importance: 'high',
     status: 'pending'
   }
@@ -914,29 +1007,10 @@ export class PreLaunchAcceptanceEngine {
     stage1PendingBlocked: boolean;
     stage2VoiceConfirmed: boolean;
     stage3SyncAllowed: boolean;
-    updatedScenario: HumanUatScenario;
   }> {
     const startTime = performance.now();
     const workflowRes = await HabinoOfflineQueue.testVoiceConfirmationWorkflow(tenantId);
     const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-
-    const scenarioId = 'uat-11-offline-voice-gate';
-    const testedAt = new Date().toLocaleString('fa-IR');
-    const testerName = 'مهندس فرید تهرانی (بنیانگذار)';
-    const deviceInfo = 'PWA Offline Client / Synapse Neural Link (Voice Hot-mic)';
-    const testerNotes = workflowRes.passed
-      ? 'آزمون عملیاتی گیت تایید صوتی سیناپس و پایداری صف آفلاین با موفقیت کامل ۱۰۰٪ تایید شد: سند ویرایشی تا زمان دریافت فرمان صوتی صریح فرید تهرانی مسدود ماند و پس از دریافت تاییدیه، قفل آن باز و برای همگام‌سازی آزاد گردید.'
-      : 'خطا در گیت صوتی سیناپس یا صف آفلاین.';
-
-    const updatedList = this.updateScenarioResult(scenarioId, {
-      status: workflowRes.passed ? 'passed' : 'failed',
-      testerName,
-      deviceInfo,
-      testerNotes,
-      executionDurationMinutes: 1
-    });
-
-    const updated = updatedList.find(s => s.id === scenarioId) || (INITIAL_HUMAN_UAT_SCENARIOS.find(s => s.id === scenarioId) as HumanUatScenario);
 
     return {
       passed: workflowRes.passed,
@@ -944,9 +1018,7 @@ export class PreLaunchAcceptanceEngine {
       detailsFa: workflowRes.detailsFa,
       stage1PendingBlocked: workflowRes.stage1PendingBlocked,
       stage2VoiceConfirmed: workflowRes.stage2VoiceConfirmed,
-      stage3SyncAllowed: workflowRes.stage3SyncAllowed,
-      updatedScenario: updated
+      stage3SyncAllowed: workflowRes.stage3SyncAllowed
     };
   }
 }
-

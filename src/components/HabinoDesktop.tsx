@@ -33,6 +33,7 @@ import { FinancialAnalyticsDashboard } from './FinancialAnalyticsDashboard';
 import { LiveSupabaseTester } from './LiveSupabaseTester';
 import { PreLaunchAcceptanceStudio } from './PreLaunchAcceptanceStudio';
 import { AccountingVerificationStudio } from './AccountingVerificationStudio';
+import { HabinoAdminPanel } from './HabinoAdminPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecurityGate } from './common/SecurityGates';
@@ -43,6 +44,7 @@ import {
   FileText,
   CreditCard,
   Layers,
+  Headphones,
   ArrowLeftRight,
   Users,
   Wrench,
@@ -189,6 +191,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     { id: 'reports', title: 'صورت‌های مالی و P&L', icon: BarChart3, color: 'from-emerald-600 to-green-700', category: 'گزارش‌ها' },
     { id: 'synapse', title: 'دستیار صوتی سایرافلو', icon: Bot, color: 'from-blue-600 via-indigo-600 to-purple-600', category: 'هوش مصنوعی' },
     { id: 'agents_studio', title: 'استودیو ۵ ایجنت هابینو', icon: Cpu, color: 'from-purple-600 via-indigo-600 to-pink-600', category: 'هوش مصنوعی و ایجنت‌ها' },
+    { id: 'admin_panel', title: 'کنسول مدیریت و پشتیبانی پیشرفته', icon: Headphones, color: 'from-slate-900 via-indigo-950 to-slate-900', category: 'مدیریت و پشتیبانی' },
     { id: 'user_management', title: 'مدیریت اعضا، نقش‌ها و مستأجران (RBAC)', icon: ShieldCheck, color: 'from-blue-600 via-indigo-700 to-purple-800', category: 'امنیت و دسترسی' },
     { id: 'diagnostics', title: 'عیب‌یاب و ترازنامه', icon: Activity, color: 'from-rose-500 to-red-600', category: 'ممیزی' },
     { id: 'supabase_tester', title: 'تست زنده سوپابیس', icon: Database, color: 'from-emerald-600 to-teal-700', category: 'زیرساخت و اتصال' },
@@ -595,6 +598,8 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
         return <LiveAgentDiagnosticStudio />;
       case 'user_management':
         return <UserManagementView />;
+      case 'admin_panel':
+        return <HabinoAdminPanel />;
       case 'roadmap':
         return <RoadmapStudio />;
       case 'hub':
@@ -655,6 +660,10 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
             <span className="hover:text-emerald-300 text-slate-300 cursor-pointer flex items-center gap-1" onClick={() => openApp('user_management')}>
               <ShieldCheck className="w-3 h-3 text-emerald-400" />
               <span>کاربران و RBAC</span>
+            </span>
+            <span className="hover:text-amber-300 text-amber-300/90 font-bold cursor-pointer flex items-center gap-1" onClick={() => openApp('admin_panel')}>
+              <Headphones className="w-3 h-3 text-amber-400" />
+              <span>پنل ادمین پشتیبانی</span>
             </span>
             <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('diagnostics')}>وضعیت تراز</span>
           </div>
