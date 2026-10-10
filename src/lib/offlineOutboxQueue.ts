@@ -11,7 +11,7 @@ import { indexedDbEngine } from './indexedDbEngine';
 
 export interface OutboxItem<T = any> {
   id: string;
-  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'check';
+  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'check' | 'entries';
   tenantId: string;
   payload: T;
   createdAt: number;
@@ -252,6 +252,11 @@ class OfflineOutboxQueue {
     switch (item.type) {
       case 'signature':
         return await this.syncSignatureItem(item);
+      case 'entries': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        await SupabaseSyncEngine.syncAccountingEntries(item.payload, item.tenantId);
+        return true;
+      }
       case 'transaction':
       case 'invoice':
       case 'client':

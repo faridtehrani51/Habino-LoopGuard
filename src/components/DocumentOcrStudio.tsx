@@ -49,7 +49,7 @@ export const DocumentOcrStudio: React.FC<DocumentOcrStudioProps> = ({ onNavigate
   const {
     clients,
     addClient,
-    addAccountingEntry,
+    addAccountingEntries,
     accountingEntries,
     addInvoice,
     addTransaction
@@ -177,9 +177,7 @@ export const DocumentOcrStudio: React.FC<DocumentOcrStudioProps> = ({ onNavigate
         customCreditMoein
       );
 
-      for (const entry of generated.entries) {
-        await addAccountingEntry(entry);
-      }
+      await addAccountingEntries(generated.entries);
 
       // ۳. ثبت متقارن در ماژول فاکتورها یا تراکنش‌ها برای تداوم سابقه
       if (currentDoc.documentType === 'purchase_invoice' || currentDoc.documentType === 'project_contractor') {

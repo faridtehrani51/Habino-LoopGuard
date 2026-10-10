@@ -461,7 +461,7 @@ export const UserManagementView: React.FC = () => {
 
                   {/* Actions */}
                   <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                    <button
+                    {import.meta.env.DEV && <button
                       onClick={() => loginAsPredefined(user.id)}
                       disabled={isCurrent}
                       className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors ${
@@ -471,7 +471,7 @@ export const UserManagementView: React.FC = () => {
                       }`}
                     >
                       {isCurrent ? 'آنلاین' : 'ورود مستقیم'}
-                    </button>
+                    </button>}
 
                     {isOwner && !isCurrent && (
                       <div className="flex items-center gap-1">

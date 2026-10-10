@@ -1,17 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting } from '../lib/store';
 import {
   ROLE_DETAILS_FA,
   PLAN_LIMITS,
   HABINO_ADDONS
 } from '../lib/authEngine';
-import {
-  generateSerialKey,
-  generateAddonSerialKey,
-  getRemainingDays
-} from '../lib/licenseEngine';
 import { Tenant, UserRole, LicenseTier, SubscriptionPlanType } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { addSupportNote, issuePlatformAddonLicense, issuePlatformLicense, listSupportNotes, SupportNote, SupportNoteCategory } from '../lib/platformSupportService';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -56,15 +52,6 @@ import {
   ExternalLink
 } from 'lucide-react';
 
-interface SupportNote {
-  id: string;
-  tenantId: string;
-  author: string;
-  timestamp: string;
-  category: 'license' | 'accounting_fix' | 'onboarding' | 'bug_report';
-  content: string;
-}
-
 export const HabinoAdminPanel: React.FC = () => {
   const {
     currentUser,
@@ -79,18 +66,15 @@ export const HabinoAdminPanel: React.FC = () => {
     accountingEntries,
     license,
     switchTenant,
-    loginAsPredefined,
-    activateLicense,
-    upgradeTenantSubscription,
-    activateAddon,
+    extendTenantTrial,
     hasAddon,
-    repairAndSelfHealSystem,
-    reconcileLedgerAndOpeningBalances,
     triggerManualBackup,
     syncFromSupabase,
     pushToSupabase,
     isOnline
   } = useAccounting();
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isPlatformSupport = currentUser?.role === 'hubino_support';
 
   // Active Admin Sub-tab
   const [activeTab, setActiveTab] = useState<'tenants' | 'rescue' | 'license' | 'outbox_telemetry' | 'notes'>('tenants');
@@ -104,12 +88,6 @@ export const HabinoAdminPanel: React.FC = () => {
   const selectedTenant = useMemo(() => {
     return availableTenants.find(t => t.id === selectedTenantId) || activeTenant;
   }, [availableTenants, selectedTenantId, activeTenant]);
-
-  // Support Pin Gate
-  const [supportPin, setSupportPin] = useState<string>('');
-  const [isPinUnlocked, setIsPinUnlocked] = useState<boolean>(() => {
-    return currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
-  });
 
   // Action status messages
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
@@ -126,39 +104,48 @@ export const HabinoAdminPanel: React.FC = () => {
   const [generatedAddonSerial, setGeneratedAddonSerial] = useState<string | null>(null);
   const [copiedAddonKey, setCopiedAddonKey] = useState<boolean>(false);
 
-  // Support Notes / Call Logs (stored in localStorage for persistence)
-  const [supportNotes, setSupportNotes] = useState<SupportNote[]>(() => {
-    try {
-      const saved = localStorage.getItem('habino_support_call_notes');
-      return saved ? JSON.parse(saved) : [
-        {
-          id: 'sn-01',
-          tenantId: 'tenant-main',
-          author: 'تیم پشتیبانی هابینو',
-          timestamp: '۱۴۰۳/۰۷/۱۵ ۱۰:۴۵',
-          category: 'onboarding',
-          content: 'پیکربندی اولیه سیستم برای مهندس تهرانی با سطح سازمانی و تراز ۱۰۰٪ دفتر کل.'
-        },
-        {
-          id: 'sn-02',
-          tenantId: 'tenant-alborz',
-          author: 'پشتیبان فنی هابینو',
-          timestamp: '۱۴۰۳/۰۷/۱۶ ۱۴:۲۰',
-          category: 'license',
-          content: 'تمدید دوره ۳۰ روزه به درخواست مشتری جهت اتصال دستگاه پوز بانکی PC-POS.'
-        }
-      ];
-    } catch {
-      return [];
-    }
-  });
+  const [supportNotes, setSupportNotes] = useState<SupportNote[]>([]);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const [notesLoading, setNotesLoading] = useState(false);
 
   const [newNoteContent, setNewNoteContent] = useState<string>('');
-  const [newNoteCategory, setNewNoteCategory] = useState<SupportNote['category']>('onboarding');
+  const [newNoteCategory, setNewNoteCategory] = useState<SupportNoteCategory>('onboarding');
+
+  useEffect(() => {
+    if (!isSuperAdmin && !isPlatformSupport) return;
+    let cancelled = false;
+    setNotesLoading(true);
+    setNotesError(null);
+    listSupportNotes(selectedTenantId)
+      .then(notes => {
+        if (!cancelled) setSupportNotes(notes);
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setSupportNotes([]);
+          setNotesError(error instanceof Error ? error.message : 'بارگذاری پرونده پشتیبانی ناموفق بود.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setNotesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTenantId, isSuperAdmin, isPlatformSupport]);
+
+  useEffect(() => {
+    if (!isSuperAdmin && (activeTab === 'rescue' || activeTab === 'license')) {
+      setActiveTab('tenants');
+    }
+  }, [activeTab, isSuperAdmin]);
 
   // Instant Ledger Audit for Selected Tenant
   const ledgerAudit = useMemo(() => {
-    const tenantEntries = accountingEntries.filter(e => !e.tenantId || e.tenantId === selectedTenantId);
+    if (selectedTenantId !== activeTenant.id) {
+      return { totalEntries: 0, totalDebit: 0, totalCredit: 0, discrepancy: 0, isBalanced: false };
+    }
+    const tenantEntries = accountingEntries.filter(e => e.tenantId === selectedTenantId);
     let totalDebit = 0;
     let totalCredit = 0;
     tenantEntries.forEach(entry => {
@@ -173,7 +160,7 @@ export const HabinoAdminPanel: React.FC = () => {
       discrepancy,
       isBalanced: discrepancy === 0
     };
-  }, [accountingEntries, selectedTenantId]);
+  }, [accountingEntries, selectedTenantId, activeTenant.id]);
 
   // Filtered tenants list
   const filteredTenants = useMemo(() => {
@@ -195,14 +182,22 @@ export const HabinoAdminPanel: React.FC = () => {
 
   // Handle Switch to Tenant in Impersonation Mode
   const handleImpersonateTenant = async (tenantId: string) => {
+    if (!isSuperAdmin) {
+      setActionFeedback({ type: 'error', message: 'تغییر فضای کاری مستأجر فقط برای سوپرادمین مجاز است.' });
+      return;
+    }
     setIsProcessing(true);
     setActionFeedback({ type: 'info', message: `در حال فعال‌سازی حالت ممیزی و انتقال به مستأجر ${tenantId}...` });
     try {
-      await switchTenant(tenantId);
+      const result = await switchTenant(tenantId);
+      if (!result.success) {
+        setActionFeedback({ type: 'error', message: result.message });
+        return;
+      }
       setSelectedTenantId(tenantId);
       setActionFeedback({
         type: 'success',
-        message: `حالت ممیزی فعال شد: اکنون در حال مشاهده حساب مستأجر «${selectedTenant?.name}» هستید.`
+        message: `فضای کاری به مستأجر «${availableTenants.find(tenant => tenant.id === tenantId)?.name || tenantId}» منتقل شد.`
       });
     } catch (err: any) {
       setActionFeedback({ type: 'error', message: err.message || 'خطا در تعویض مستأجر' });
@@ -215,16 +210,10 @@ export const HabinoAdminPanel: React.FC = () => {
   const handleExtendTrial = async (days: number) => {
     setIsProcessing(true);
     try {
-      const currentDays = selectedTenant?.subscription?.trialDaysRemaining || 0;
-      const newDays = currentDays + days;
-      if (selectedTenant && selectedTenant.subscription) {
-        selectedTenant.subscription.trialDaysRemaining = newDays;
-        selectedTenant.subscription.isSuspended = false;
-        selectedTenant.subscription.status = 'trial';
-      }
+      const result = await extendTenantTrial(selectedTenantId, days);
       setActionFeedback({
-        type: 'success',
-        message: `دوره آزمایشی مستأجر «${selectedTenant.name}» با موفقیت ${toPersianDigits(days)} روز تمدید شد (مجموع: ${toPersianDigits(newDays)} روز).`
+        type: result.success ? 'success' : 'error',
+        message: result.message
       });
     } catch (err: any) {
       setActionFeedback({ type: 'error', message: err.message || 'خطا در تمدید مهلت تست' });
@@ -233,26 +222,17 @@ export const HabinoAdminPanel: React.FC = () => {
     }
   };
 
-  // Handle Instant Plan Upgrade
-  const handleUpgradePlan = async (plan: SubscriptionPlanType) => {
-    setIsProcessing(true);
-    try {
-      const res = await upgradeTenantSubscription(plan);
-      setActionFeedback({
-        type: res.success ? 'success' : 'error',
-        message: res.message
-      });
-    } catch (err: any) {
-      setActionFeedback({ type: 'error', message: err.message || 'خطا در ارتقای پلن' });
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
   // Handle Emergency Backup Export for customer
   const handleExportEmergencyBackup = () => {
+    if (!isSuperAdmin || selectedTenantId !== activeTenant.id) {
+      setActionFeedback({ type: 'error', message: 'برای جلوگیری از خروجی اشتباه، ابتدا همان مستأجر را به‌عنوان فضای کاری فعال انتخاب کنید.' });
+      return;
+    }
     try {
       const snapshot = triggerManualBackup();
+      if (snapshot.tenantId !== selectedTenantId) {
+        throw new Error('شناسه مستأجر نسخه پشتیبان با مستأجر انتخاب‌شده همخوانی ندارد.');
+      }
       const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(snapshot, null, 2));
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute('href', dataStr);
@@ -269,74 +249,65 @@ export const HabinoAdminPanel: React.FC = () => {
     }
   };
 
-  // Handle One-click self-healing repair
-  const handleRunSystemRepair = async () => {
-    setIsProcessing(true);
-    setActionFeedback({ type: 'info', message: 'در حال اجرای ممیزی هسته، رفع رکوردهای یتیم و تراز دفاتر...' });
-    try {
-      const res = await repairAndSelfHealSystem();
-      reconcileLedgerAndOpeningBalances();
-      setActionFeedback({
-        type: res.success ? 'success' : 'error',
-        message: `نتیجه ممیزی و اصلاح: ${res.message} | رکوردهای یتیم اصلاح‌شده: ${toPersianDigits(res.repairedOrphans)} | طرف‌حساب‌های تراز شده: ${toPersianDigits(res.repairedClients)}`
-      });
-    } catch (err: any) {
-      setActionFeedback({ type: 'error', message: err.message || 'خطا در اجرای ترمیم سیستم' });
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
   // Handle Generate License Key
   const handleGenerateLicense = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = generateSerialKey(genTier, genDuration, selectedTenant?.name || 'مشتری هابینو');
-    setGeneratedSerial(res.serialKey);
-    setCopiedKey(false);
+    if (!isSuperAdmin || !selectedTenant) return;
+    const plan = genTier === 'solo' ? 'starter' : genTier === 'enterprise' ? 'enterprise' : 'professional';
+    setIsProcessing(true);
+    setActionFeedback(null);
+    issuePlatformLicense(selectedTenant.id, plan, genDuration)
+      .then(result => {
+        setGeneratedSerial(result.serialKey);
+        setCopiedKey(false);
+        setActionFeedback({
+          type: 'success',
+          message: `لایسنس در سرویس امن برای «${selectedTenant.name}» صادر شد${result.isLifetime ? ' (مادام‌العمر)' : ''}.`
+        });
+      })
+      .catch(error => {
+        setActionFeedback({ type: 'error', message: error instanceof Error ? error.message : 'صدور لایسنس ناموفق بود.' });
+      })
+      .finally(() => setIsProcessing(false));
   };
 
   // Handle Generate Addon Serial
-  const handleGenerateAddonKey = (e: React.FormEvent) => {
+  const handleGenerateAddonKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    const key = generateAddonSerialKey(selectedAddonId, selectedTenantId);
-    setGeneratedAddonSerial(key);
-    setCopiedAddonKey(false);
-  };
-
-  // Direct Apply Addon to Tenant
-  const handleApplyAddonToTenant = async () => {
-    if (!generatedAddonSerial) return;
+    if (!isSuperAdmin) return;
+    const selectedAddon = HABINO_ADDONS.find(addon => addon.id === selectedAddonId);
+    if (!selectedAddon || selectedAddon.status !== 'available') {
+      setActionFeedback({ type: 'error', message: 'صدور کلید فقط برای افزونه‌های منتشرشده مجاز است.' });
+      return;
+    }
     setIsProcessing(true);
     try {
-      const res = await activateAddon(selectedAddonId, generatedAddonSerial);
-      setActionFeedback({
-        type: res.success ? 'success' : 'error',
-        message: `نتیجه فعال‌سازی افزونه: ${res.message}`
-      });
+      const result = await issuePlatformAddonLicense(selectedTenantId, selectedAddonId);
+      setGeneratedAddonSerial(result.serialKey);
+      setCopiedAddonKey(false);
+      setActionFeedback({ type: 'success', message: `کلید افزونه برای «${selectedTenant?.name}» از سرویس امن صادر شد.` });
     } catch (err: any) {
-      setActionFeedback({ type: 'error', message: err.message || 'خطا در فعال‌سازی افزونه' });
+      setActionFeedback({ type: 'error', message: err.message || 'خطا در صدور کلید افزونه' });
     } finally {
       setIsProcessing(false);
     }
   };
 
   // Save Support Call Note
-  const handleAddSupportNote = (e: React.FormEvent) => {
+  const handleAddSupportNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNoteContent.trim()) return;
-    const newNote: SupportNote = {
-      id: `sn-${Date.now()}`,
-      tenantId: selectedTenantId,
-      author: currentUser?.fullName || 'کارشناس پشتیبانی',
-      timestamp: new Date().toLocaleDateString('fa-IR') + ' ' + new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
-      category: newNoteCategory,
-      content: newNoteContent.trim()
-    };
-    const updated = [newNote, ...supportNotes];
-    setSupportNotes(updated);
-    localStorage.setItem('habino_support_call_notes', JSON.stringify(updated));
-    setNewNoteContent('');
-    setActionFeedback({ type: 'success', message: 'یادداشت تماس پشتیبانی با موفقیت ثبت شد.' });
+    if (!newNoteContent.trim() || (!isSuperAdmin && !isPlatformSupport)) return;
+    try {
+      const newNote = await addSupportNote(selectedTenantId, newNoteCategory, newNoteContent);
+      setSupportNotes(notes => [newNote, ...notes]);
+      setNewNoteContent('');
+      setNotesError(null);
+      setActionFeedback({ type: 'success', message: 'یادداشت تماس در پرونده ابری و مشترک ثبت شد.' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'ثبت یادداشت تماس ناموفق بود.';
+      setNotesError(message);
+      setActionFeedback({ type: 'error', message });
+    }
   };
 
   // Copy text helper
@@ -350,6 +321,15 @@ export const HabinoAdminPanel: React.FC = () => {
       setTimeout(() => setCopiedAddonKey(false), 2500);
     }
   };
+
+  if (!isSuperAdmin && !isPlatformSupport) {
+    return (
+      <div className="max-w-3xl mx-auto p-8 bg-rose-50 border border-rose-200 rounded-3xl text-rose-900" dir="rtl">
+        <h2 className="font-black text-lg">دسترسی به کنسول پشتیبانی مجاز نیست</h2>
+        <p className="text-sm mt-2">این بخش فقط برای سوپرادمین و اعضای احراز‌شده تیم پشتیبانی هابینو در دسترس است.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 font-sans space-y-6" dir="rtl">
@@ -370,37 +350,17 @@ export const HabinoAdminPanel: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                ابزارهای جامع بازرسی، رفع مشکل، تمدید مهلت تست، صدور سریال و ممیزی مالی برای بهترین سرویس‌دهی به مشتریان
+                میزکار پشتیبانی؛ عملیات مالی و مدیریتی حساس فقط در اختیار سوپرادمین است.
               </p>
             </div>
           </div>
 
-          {/* Quick Operator Switch */}
-          <div className="flex flex-wrap items-center gap-2 bg-slate-800/80 p-2 rounded-2xl border border-slate-700/80">
-            <button
-              type="button"
-              onClick={() => loginAsPredefined('super_admin')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                currentUser?.role === 'super_admin'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-              }`}
-            >
-              <Crown className="w-3.5 h-3.5 text-amber-400" />
-              <span>مهندس فرید تهرانی (سوپرادمین)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => loginAsPredefined('hubino_support')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                currentUser?.role === 'hubino_support'
-                  ? 'bg-teal-600 text-white shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5 text-teal-300" />
-              <span>پشتیبان فنی هابینو</span>
-            </button>
+          <div className="bg-slate-800/80 px-4 py-3 rounded-2xl border border-slate-700/80 text-xs">
+            <span className="block text-slate-400 mb-1">اپراتور واردشده</span>
+            <span className="font-bold text-white">{currentUser?.fullName}</span>
+            <span className={`mr-2 px-2 py-0.5 rounded-md ${isSuperAdmin ? 'bg-amber-500/20 text-amber-300' : 'bg-teal-500/20 text-teal-200'}`}>
+              {isSuperAdmin ? 'سوپرادمین' : 'پشتیبانی فنی'}
+            </span>
           </div>
         </div>
 
@@ -417,12 +377,14 @@ export const HabinoAdminPanel: React.FC = () => {
             </span>
           </div>
 
+          {isSuperAdmin && selectedTenantId === activeTenant.id && (
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span className="text-slate-400">وضعیت تراز دفاتر:</span>
             <span className={`px-2 py-0.5 rounded font-bold ${ledgerAudit.isBalanced ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700' : 'bg-rose-900/60 text-rose-300 border border-rose-700'}`}>
               {ledgerAudit.isBalanced ? 'کاملاً تراز (۰ ریال اختلاف) ✓' : `اختلاف: ${formatCurrency(ledgerAudit.discrepancy, 'IRT')}`}
             </span>
           </div>
+          )}
         </div>
       </div>
 
@@ -466,7 +428,7 @@ export const HabinoAdminPanel: React.FC = () => {
           <span>میزکار و دایرکتوری مستأجران ({availableTenants.length})</span>
         </button>
 
-        <button
+        {isSuperAdmin && <button
           type="button"
           onClick={() => setActiveTab('rescue')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
@@ -477,9 +439,9 @@ export const HabinoAdminPanel: React.FC = () => {
         >
           <HeartPulse className="w-4 h-4 text-rose-500" />
           <span>امداد مالی و عیب‌یابی فوری مستأجر</span>
-        </button>
+        </button>}
 
-        <button
+        {isSuperAdmin && <button
           type="button"
           onClick={() => setActiveTab('license')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
@@ -490,7 +452,7 @@ export const HabinoAdminPanel: React.FC = () => {
         >
           <Key className="w-4 h-4 text-amber-500" />
           <span>تولید لایسنس و فعال‌سازی افزونه‌ها</span>
-        </button>
+        </button>}
 
         <button
           type="button"
@@ -592,10 +554,10 @@ export const HabinoAdminPanel: React.FC = () => {
                         <span className="text-slate-400">مالک:</span>
                         <span className="font-semibold text-slate-800">{t.ownerName || 'ثبت‌نشده'}</span>
                       </div>
-                      <div className="flex items-center justify-between">
+                      {isSuperAdmin && <div className="flex items-center justify-between">
                         <span className="text-slate-400">شماره تماس:</span>
                         <span className="font-mono text-slate-800">{t.ownerPhone || '—'}</span>
-                      </div>
+                      </div>}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">پلن و اشتراک:</span>
                         <span className="font-bold text-indigo-700">{sub?.planNameFa || 'پایه'}</span>
@@ -616,6 +578,7 @@ export const HabinoAdminPanel: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
+                    {isSuperAdmin ? <>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -641,6 +604,18 @@ export const HabinoAdminPanel: React.FC = () => {
                       <HeartPulse className="w-3.5 h-3.5 text-rose-600" />
                       <span>امداد</span>
                     </button>
+                    </> : <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedTenantId(t.id);
+                        setActiveTab('notes');
+                      }}
+                      className="w-full px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>پرونده تماس‌ها</span>
+                    </button>}
                   </div>
                 </div>
               );
@@ -650,7 +625,7 @@ export const HabinoAdminPanel: React.FC = () => {
       )}
 
       {/* TAB 2: Financial Rescue & Instant Health Tools */}
-      {activeTab === 'rescue' && (
+      {isSuperAdmin && activeTab === 'rescue' && (
         <div className="space-y-6">
           {/* Header Info */}
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -713,15 +688,9 @@ export const HabinoAdminPanel: React.FC = () => {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleRunSystemRepair}
-                disabled={isProcessing}
-                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>اجرای خودکار ترمیم تراز و اسناد یتیم</span>
-              </button>
+              <p className="text-[11px] leading-relaxed text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                ترمیم خودکار تا زمان پیاده‌سازی تراکنش اتمیک و گزارش تغییرات غیرفعال است؛ این بخش فقط وضعیت دفتر را نشان می‌دهد.
+              </p>
             </div>
 
             {/* Column 2: Extend Trial & Quick Subscription Unlock */}
@@ -732,7 +701,7 @@ export const HabinoAdminPanel: React.FC = () => {
               </h3>
 
               <p className="text-xs text-slate-500 leading-relaxed">
-                اگر مشتری در حین کار با پیام انقضای دوره ۳۰ روزه یا تعلیق مواجه شده، کارشناس پشتیبانی می‌تواند بلافاصله مهلت او را تمدید کند:
+                سوپرادمین می‌تواند با ثبت رویداد حسابرسی، مهلت آزمایشی مستأجر را تمدید کند:
               </p>
 
               <div className="grid grid-cols-3 gap-2">
@@ -766,23 +735,9 @@ export const HabinoAdminPanel: React.FC = () => {
               </div>
 
               <div className="pt-3 border-t border-slate-100">
-                <span className="block text-xs font-semibold text-slate-700 mb-2">ارتقای آنی پلن مشتری:</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleUpgradePlan('professional')}
-                    className="flex-1 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl text-[11px] font-bold cursor-pointer"
-                  >
-                    ارتقا به سطح ۲ (حرفه‌ای)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleUpgradePlan('enterprise')}
-                    className="flex-1 py-2 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-xl text-[11px] font-bold cursor-pointer"
-                  >
-                    ارتقا به سطح ۳ (سازمانی)
-                  </button>
-                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  ارتقای پلن با صدور و فعال‌سازی لایسنس سروری انجام می‌شود؛ از تب «لایسنس» برای صدور کلید مختص همین مستأجر استفاده کنید.
+                </p>
               </div>
             </div>
 
@@ -794,23 +749,29 @@ export const HabinoAdminPanel: React.FC = () => {
               </h3>
 
               <p className="text-xs text-slate-500 leading-relaxed">
-                در صورت سرقت، خرابی گوشی یا مفقودی مرورگر کاربر، پشتیبان می‌تواند فایل JSON ساختاریافته کامل مستأجر را دانلود و برای کاربر ارسال نماید:
+                خروجی کامل داده‌های مالی فقط برای سوپرادمین و فضای کاری فعال در دسترس است:
               </p>
 
               <button
                 type="button"
                 onClick={handleExportEmergencyBackup}
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                disabled={selectedTenantId !== activeTenant.id || isProcessing}
+                className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
                 <span>دانلود فوری فایل پشتیبان JSON</span>
               </button>
 
-              <div className="bg-slate-50 p-3 rounded-2xl text-[11px] text-slate-600 space-y-1">
+              {selectedTenantId === activeTenant.id && <div className="bg-slate-50 p-3 rounded-2xl text-[11px] text-slate-600 space-y-1">
                 <div className="flex justify-between">
                   <span>تعداد فاکتورها:</span>
                   <span className="font-bold">{toPersianDigits(invoices.length)} فقره</span>
-                </div>
+                </div>}
+                {selectedTenantId !== activeTenant.id && (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                    برای جلوگیری از تهیه بکاپ از مستأجر اشتباه، ابتدا همین مستأجر را در فضای کاری فعال کنید.
+                  </p>
+                )}
                 <div className="flex justify-between">
                   <span>تعداد طرف‌های حساب:</span>
                   <span className="font-bold">{toPersianDigits(clients.length)} مخاطب</span>
@@ -826,7 +787,7 @@ export const HabinoAdminPanel: React.FC = () => {
       )}
 
       {/* TAB 3: License & Add-on Control Plane */}
-      {activeTab === 'license' && (
+      {isSuperAdmin && activeTab === 'license' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Box 1: Core License Serial Generator */}
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5">
@@ -836,7 +797,7 @@ export const HabinoAdminPanel: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-bold text-slate-900 text-sm">تولیدکننده کلید لایسنس هابینو</h3>
-                <p className="text-xs text-slate-400">فرمت استاندارد HAB-[TIER]-[TENANT]-[DURATION]-[CHECKSUM]</p>
+                <p className="text-xs text-slate-400">کلید تصادفی صادرشده و ثبت‌شده در سرویس امن لایسنس</p>
               </div>
             </div>
 
@@ -851,7 +812,6 @@ export const HabinoAdminPanel: React.FC = () => {
                   <option value="solo">سطح ۱: مبتدی (Solo / Starter)</option>
                   <option value="pro">سطح ۲: متوسط (Business / Pro)</option>
                   <option value="enterprise">سطح ۳: پیشرفته (Enterprise / Master)</option>
-                  <option value="bazaar">نسخه کافه‌بازار (کامل ویژه اصناف)</option>
                 </select>
               </div>
 
@@ -872,10 +832,11 @@ export const HabinoAdminPanel: React.FC = () => {
 
               <button
                 type="submit"
+                disabled={isProcessing}
                 className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <Key className="w-4 h-4" />
-                <span>تولید کلید سریال معتبر</span>
+                <span>{isProcessing ? 'در حال صدور امن...' : 'صدور کلید از سرویس امن'}</span>
               </button>
             </form>
 
@@ -906,8 +867,8 @@ export const HabinoAdminPanel: React.FC = () => {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">فعال‌سازی آنی افزونه‌های ماژولار هابینو</h3>
-                <p className="text-xs text-slate-400">الحاق افزونه به حساب مشتری بدون نیاز به ارتقای سطح کل پلن</p>
+                <h3 className="font-bold text-slate-900 text-sm">صدور کلید افزونه‌های ماژولار هابینو</h3>
+                <p className="text-xs text-slate-400">صدور کلید امن برای افزونه‌های منتشرشده؛ فعال‌سازی را مشتری در فضای کاری خودش انجام می‌دهد.</p>
               </div>
             </div>
 
@@ -919,7 +880,7 @@ export const HabinoAdminPanel: React.FC = () => {
                   onChange={e => setSelectedAddonId(e.target.value)}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                 >
-                  {HABINO_ADDONS.map(addon => (
+                  {HABINO_ADDONS.filter(addon => addon.status === 'available').map(addon => (
                     <option key={addon.id} value={addon.id}>
                       {addon.title} ({addon.badge})
                     </option>
@@ -935,10 +896,11 @@ export const HabinoAdminPanel: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  disabled={isProcessing}
+                  className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Key className="w-4 h-4" />
-                  <span>تولید سریال اختصاصی افزونه</span>
+                  <span>{isProcessing ? 'در حال صدور امن...' : 'صدور کلید افزونه از سرویس امن'}</span>
                 </button>
               </div>
             </form>
@@ -959,15 +921,6 @@ export const HabinoAdminPanel: React.FC = () => {
                 <div className="font-mono text-sm tracking-wider text-purple-300 bg-slate-950 p-3 rounded-xl select-all break-all">
                   {generatedAddonSerial}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleApplyAddonToTenant}
-                  disabled={isProcessing}
-                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>تزریق و فعال‌سازی مستقیم روی حساب مستأجر جاری</span>
-                </button>
               </div>
             )}
           </div>
@@ -1016,10 +969,10 @@ export const HabinoAdminPanel: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">کنترل صف خروجی آفلاین و همگام‌سازی ابری</h3>
-                <p className="text-xs text-slate-500">اگر اسناد مشتری در صف محلی مانده باشد، پشتیبان می‌تواند همگام‌سازی را فورس کند</p>
+                <p className="text-xs text-slate-500">عملیات ارسال و دریافت داده فقط در اختیار سوپرادمین است.</p>
               </div>
 
-              <div className="flex items-center gap-2">
+              {isSuperAdmin && <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={async () => {
@@ -1057,8 +1010,13 @@ export const HabinoAdminPanel: React.FC = () => {
                   <Upload className="w-3.5 h-3.5" />
                   <span>ارسال فوری صف به سرور ابری</span>
                 </button>
-              </div>
+              </div>}
             </div>
+            {!isSuperAdmin && (
+              <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">
+                نمای پشتیبانی فقط‌خواندنی است و امکان دریافت، ارسال یا مشاهده اطلاعات مالی وجود ندارد.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1073,12 +1031,15 @@ export const HabinoAdminPanel: React.FC = () => {
               ثبت یادداشت تماس برای: {selectedTenant?.name}
             </h3>
 
+            {notesError && (
+              <p role="alert" className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-3">{notesError}</p>
+            )}
             <form onSubmit={handleAddSupportNote} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">دسته‌بندی تماس:</label>
                 <select
                   value={newNoteCategory}
-                  onChange={e => setNewNoteCategory(e.target.value as any)}
+                  onChange={e => setNewNoteCategory(e.target.value as SupportNoteCategory)}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
                 >
                   <option value="onboarding">راهنمایی اولیه و آنبوردینگ</option>
@@ -1101,7 +1062,8 @@ export const HabinoAdminPanel: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                disabled={notesLoading || !newNoteContent.trim()}
+                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>ثبت در پرونده مشتری</span>
@@ -1116,9 +1078,11 @@ export const HabinoAdminPanel: React.FC = () => {
               <span className="text-xs text-slate-400">تعداد کل: {toPersianDigits(currentTenantNotes.length)} یادداشت</span>
             </div>
 
-            {currentTenantNotes.length === 0 ? (
+            {notesLoading ? (
+              <div className="text-center py-12 text-slate-400 text-xs">در حال بارگذاری پرونده تماس‌ها از سرور...</div>
+            ) : currentTenantNotes.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-xs">
-                هنوز هیچ یادداشت تماسی برای این مستأجر ثبت نشده است.
+                {notesError ? 'پرونده تماس از سرور دریافت نشد.' : 'هنوز یادداشتی برای این مستأجر ثبت نشده است.'}
               </div>
             ) : (
               <div className="space-y-3">
@@ -1126,12 +1090,16 @@ export const HabinoAdminPanel: React.FC = () => {
                   <div key={n.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900">{n.author}</span>
+                        <span className="font-bold text-slate-900">
+                          {n.authorId === currentUser?.id ? currentUser.fullName : `کاربر ${n.authorId.slice(0, 8)}`}
+                        </span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800">
                           {n.category === 'onboarding' ? 'آنبوردینگ' : n.category === 'license' ? 'لایسنس' : n.category === 'accounting_fix' ? 'اصلاح حسابداری' : 'گزارش اشکال'}
                         </span>
                       </div>
-                      <span className="text-slate-400 font-mono text-[11px]">{n.timestamp}</span>
+                      <span className="text-slate-400 font-mono text-[11px]">
+                        {new Date(n.timestamp).toLocaleString('fa-IR')}
+                      </span>
                     </div>
                     <p className="text-xs text-slate-700 leading-relaxed">{n.content}</p>
                   </div>

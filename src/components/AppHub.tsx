@@ -40,15 +40,8 @@ interface AppHubProps {
 }
 
 export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
-  const { license, activateMarketFullEdition } = useAccounting();
+  const { license } = useAccounting();
   const [showComparisonModal, setShowComparisonModal] = useState(false);
-  const [activationMsg, setActivationMsg] = useState<string | null>(null);
-
-  const handleInstantMarketActivation = async () => {
-    const res = await activateMarketFullEdition('کسب‌وکار فعال نسخه بازار');
-    setActivationMsg(res.message);
-    setTimeout(() => setActivationMsg(null), 5000);
-  };
 
   // ۱۱ ماژول و افزونه کلیدی نسخه رودمپ یکماهه
   const roadmapModules = [
@@ -422,22 +415,9 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
               <span>مشاهده جدول مقایسه دمو و بازار</span>
             </button>
-            <button
-              onClick={handleInstantMarketActivation}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
-            >
-              <Zap className="w-4 h-4" />
-              <span>فعال‌سازی فوری کلیه امکانات بازار</span>
-            </button>
           </div>
         </div>
 
-        {activationMsg && (
-          <div className="mt-4 p-3 bg-emerald-500/20 border border-emerald-400/40 rounded-xl text-xs text-emerald-200 flex items-center gap-2 animate-in fade-in">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            <span>{activationMsg}</span>
-          </div>
-        )}
       </div>
 
       {/* ۱۱ ماژول و افزونه کلیدی نسخه رودمپ یکماهه هابینو */}

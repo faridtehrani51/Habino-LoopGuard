@@ -3,15 +3,12 @@ import { useAccounting } from '../lib/store';
 import {
   TIER_DETAILS,
   getRemainingDays,
-  generateSerialKey,
-  generateAddonSerialKey,
-  GeneratedKeyResult,
-  verifyPurchaseMock,
   DEMO_VS_MARKET_COMPARISON
 } from '../lib/licenseEngine';
-import { LicenseTier } from '../types';
+import { SubscriptionPlanType } from '../types';
 import { formatCurrency } from '../lib/currencyUtils';
 import { UpgradeModal } from './UpgradeModal';
+import { issuePlatformAddonLicense, issuePlatformLicense } from '../lib/platformSupportService';
 import {
   ShieldCheck,
   Key,
@@ -30,7 +27,6 @@ import {
   Users,
   Bot,
   ShoppingBag,
-  Zap,
   Database,
   Layers,
   ArrowLeftRight,
@@ -42,10 +38,9 @@ export const LicenseManager: React.FC = () => {
   const {
     license,
     activeTenant,
+    currentUser,
     hasAddon,
-    activateAddon,
     activateLicense,
-    activateMarketFullEdition,
     loadDemoData,
     switchToCleanMarketData,
     settings
@@ -62,24 +57,18 @@ export const LicenseManager: React.FC = () => {
   const [isActivating, setIsActivating] = useState<boolean>(false);
 
   // Master Generator State (For Farid Tehrani)
-  const [genTier, setGenTier] = useState<LicenseTier>('bazaar');
+  const [genTier, setGenTier] = useState<SubscriptionPlanType>('starter');
   const [genDuration, setGenDuration] = useState<number>(365);
-  const [genClientName, setGenClientName] = useState<string>('');
-  const [generatedKey, setGeneratedKey] = useState<GeneratedKeyResult | null>(null);
+  const [generatedKey, setGeneratedKey] = useState<{ serialKey: string; expiresAt: string | null; isLifetime: boolean } | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
 
-  // Master Addon Serial Generator State
-  const [genAddonId, setGenAddonId] = useState<string>('synapse_voice');
-  const [genAddonTenantId, setGenAddonTenantId] = useState<string>(activeTenant?.id || 'tenant-main');
+  const [genAddonId, setGenAddonId] = useState<string>('addon_synapse');
   const [generatedAddonKey, setGeneratedAddonKey] = useState<string | null>(null);
   const [copiedAddon, setCopiedAddon] = useState<boolean>(false);
-  const [addonActivating, setAddonActivating] = useState<boolean>(false);
-  const [addonDirectMsg, setAddonDirectMsg] = useState<string | null>(null);
 
-  // Purchase Mock State
-  const [purchasingTier, setPurchasingTier] = useState<LicenseTier | null>(null);
   const [envMsg, setEnvMsg] = useState<string | null>(null);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   const remaining = getRemainingDays(license.expiresAt);
   const currentTierInfo = TIER_DETAILS[license.tier] || TIER_DETAILS.bazaar || TIER_DETAILS.pro;
@@ -102,17 +91,30 @@ export const LicenseManager: React.FC = () => {
     }
   };
 
-  const handleInstantMarketActivation = async () => {
-    setIsActivating(true);
-    const res = await activateMarketFullEdition('کسب‌وکار فعال نسخه بازار');
-    setIsActivating(false);
-    setActivationMsg({ type: 'success', text: res.message });
+  const handleUnavailablePurchase = () => {
+    setActivationMsg({
+      type: 'error',
+      text: 'درگاه پرداخت درون‌برنامه‌ای هنوز به سرویس پرداخت متصل نیست؛ برای ارتقا از کلید لایسنس معتبر استفاده کنید.'
+    });
   };
 
-  const handleGenerateSerial = (e: React.FormEvent) => {
+  const handleGenerateSerial = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = generateSerialKey(genTier, genDuration, genClientName || 'مشتری بازار');
-    setGeneratedKey(result);
+    if (!isSuperAdmin || !activeTenant) return;
+    setIsActivating(true);
+    setActivationMsg(null);
+    try {
+      const result = await issuePlatformLicense(activeTenant.id, genTier, genDuration);
+      setGeneratedKey(result);
+      setCopied(false);
+    } catch (error) {
+      setActivationMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'صدور لایسنس از سرویس امن ناموفق بود.'
+      });
+    } finally {
+      setIsActivating(false);
+    }
   };
 
   const handleCopyKey = (key: string) => {
@@ -121,40 +123,34 @@ export const LicenseManager: React.FC = () => {
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const handleGenerateAddonKey = (e: React.FormEvent) => {
+  const handleGenerateAddonKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    const tId = genAddonTenantId.trim() || activeTenant?.id || 'tenant-main';
-    const key = generateAddonSerialKey(genAddonId, tId);
-    setGeneratedAddonKey(key);
-    setCopiedAddon(false);
-    setAddonDirectMsg(null);
+    if (!isSuperAdmin || !activeTenant) return;
+    const addon = HABINO_ADDONS.find(item => item.id === genAddonId && item.status === 'available');
+    if (!addon) {
+      setActivationMsg({ type: 'error', text: 'صدور کلید فقط برای افزونه‌های منتشرشده مجاز است.' });
+      return;
+    }
+    setIsActivating(true);
+    setActivationMsg(null);
+    try {
+      const result = await issuePlatformAddonLicense(activeTenant.id, genAddonId);
+      setGeneratedAddonKey(result.serialKey);
+      setCopiedAddon(false);
+    } catch (error) {
+      setActivationMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'صدور کلید افزونه از سرویس امن ناموفق بود.'
+      });
+    } finally {
+      setIsActivating(false);
+    }
   };
 
   const handleCopyAddonKey = (key: string) => {
     navigator.clipboard.writeText(key);
     setCopiedAddon(true);
     setTimeout(() => setCopiedAddon(false), 2500);
-  };
-
-  const handleInstantApplyAddon = async (key: string) => {
-    setAddonActivating(true);
-    setAddonDirectMsg(null);
-    const res = await activateAddon(genAddonId, key);
-    setAddonActivating(false);
-    setAddonDirectMsg(res.message);
-  };
-
-  const handleMockPurchase = async (tier: LicenseTier) => {
-    setPurchasingTier(tier);
-    try {
-      const res = await verifyPurchaseMock(tier, `tx-mock-${Date.now()}`);
-      if (res.success && res.license) {
-        await activateLicense(res.license.licenseKey, res.license.holderName);
-        setActivationMsg({ type: 'success', text: `بسته ${TIER_DETAILS[tier].title} با موفقیت از طریق درگاه بازار فعال شد.` });
-      }
-    } finally {
-      setPurchasingTier(null);
-    }
   };
 
   const handleLoadDemo = () => {
@@ -254,17 +250,19 @@ export const LicenseManager: React.FC = () => {
           <span>محیط داده (سوئیچ دمو / کار واقعی)</span>
         </button>
 
-        <button
-          onClick={() => setActiveTab('master')}
-          className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'master'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Crown className="w-4 h-4" />
-          <span>پنل صدور سریال مستر (مدیریت کل)</span>
-        </button>
+        {isSuperAdmin && (
+          <button
+            onClick={() => setActiveTab('master')}
+            className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'master'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Crown className="w-4 h-4" />
+            <span>پنل صدور لایسنس (مدیریت کل)</span>
+          </button>
+        )}
       </div>
 
       {/* Active License Overview Card */}
@@ -333,13 +331,6 @@ export const LicenseManager: React.FC = () => {
               <span>خرید و تمدید اشتراک</span>
             </button>
             <button
-              onClick={handleInstantMarketActivation}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Zap className="w-4 h-4" />
-              <span>فعال‌سازی آنی کلیه امکانات</span>
-            </button>
-            <button
               onClick={() => handleCopyKey(license.licenseKey)}
               className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-medium border border-white/20 transition-all cursor-pointer"
             >
@@ -375,11 +366,11 @@ export const LicenseManager: React.FC = () => {
 
             <div className="bg-emerald-50/50 p-5 rounded-2xl border border-emerald-200 shadow-xs space-y-2">
               <div className="flex items-center justify-between text-emerald-700 text-xs font-bold">
-                <span>وضعیت در نسخه بازار</span>
+                <span>وضعیت فعال‌سازی قابلیت‌ها</span>
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-2xl font-bold text-emerald-800">۱۰۰٪ فعال و عملیاتی</div>
-              <p className="text-[11px] text-emerald-700">تمام قابلیت‌ها بدون نیاز به افزونه جانبی فعال شده‌اند.</p>
+              <div className="text-2xl font-bold text-emerald-800">وابسته به اشتراک معتبر</div>
+              <p className="text-[11px] text-emerald-700">دسترسی پس از تأیید لایسنس و افزونه‌های فعال نمایش داده می‌شود.</p>
             </div>
 
             <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-200 shadow-xs space-y-2">
@@ -387,8 +378,8 @@ export const LicenseManager: React.FC = () => {
                 <span>محدودیت یا بخش غیرفعال</span>
                 <ShieldCheck className="w-4 h-4 text-blue-600" />
               </div>
-              <div className="text-2xl font-bold text-blue-800">صفر (دسترسی نامحدود)</div>
-              <p className="text-[11px] text-blue-700">امکان ثبت نامحدود سند، صدور فاکتور و گزارش‌گیری رسمی.</p>
+              <div className="text-2xl font-bold text-blue-800">بر اساس پلن</div>
+              <p className="text-[11px] text-blue-700">محدودیت‌ها مطابق سطح اشتراک و افزونه‌های تأییدشده اعمال می‌شوند.</p>
             </div>
           </div>
 
@@ -404,13 +395,6 @@ export const LicenseManager: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                onClick={handleInstantMarketActivation}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
-              >
-                <Zap className="w-4 h-4" />
-                <span>تایید و فعال‌سازی فوری همه قابلیت‌ها</span>
-              </button>
             </div>
 
             <div className="overflow-x-auto">
@@ -422,7 +406,7 @@ export const LicenseManager: React.FC = () => {
                     <th className="p-4">دسته‌بندی</th>
                     <th className="p-4">وضعیت در نسخه دمو</th>
                     <th className="p-4">وضعیت در نسخه بازار</th>
-                    <th className="p-4 text-center">وضعیت فعال‌سازی</th>
+                    <th className="p-4 text-center">شرط دسترسی</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -445,9 +429,8 @@ export const LicenseManager: React.FC = () => {
                         {item.bazaarStatus}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-full font-bold text-[11px]">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          فعال در بازار
+                        <span className="inline-flex items-center gap-1 px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full font-bold text-[11px]">
+                          پلن یا افزونه معتبر
                         </span>
                       </td>
                     </tr>
@@ -495,11 +478,10 @@ export const LicenseManager: React.FC = () => {
                 </ul>
               </div>
               <button
-                onClick={() => handleMockPurchase('bazaar')}
-                disabled={purchasingTier === 'bazaar'}
+                onClick={handleUnavailablePurchase}
                 className="mt-6 w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
-                {purchasingTier === 'bazaar' ? 'در حال اتصال به بازار...' : license.tier === 'bazaar' ? 'اشتراک بازار فعال است' : 'خرید مستقیم درون‌برنامه‌ای بازار'}
+                {license.tier === 'bazaar' ? 'اشتراک بازار فعال است' : 'اطلاعات خرید درون‌برنامه‌ای'}
               </button>
             </div>
 
@@ -530,11 +512,10 @@ export const LicenseManager: React.FC = () => {
                 </ul>
               </div>
               <button
-                onClick={() => handleMockPurchase('pro')}
-                disabled={purchasingTier === 'pro'}
+                onClick={handleUnavailablePurchase}
                 className="mt-6 w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
               >
-                {purchasingTier === 'pro' ? 'در حال فعال‌سازی...' : license.tier === 'pro' ? 'تمدید اشتراک حرفه‌ای' : 'انتخاب طرح حرفه‌ای'}
+                {license.tier === 'pro' ? 'تمدید اشتراک حرفه‌ای' : 'اطلاعات طرح حرفه‌ای'}
               </button>
             </div>
 
@@ -568,11 +549,10 @@ export const LicenseManager: React.FC = () => {
                 </ul>
               </div>
               <button
-                onClick={() => handleMockPurchase('enterprise')}
-                disabled={purchasingTier === 'enterprise'}
+                onClick={handleUnavailablePurchase}
                 className="mt-6 w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
-                {purchasingTier === 'enterprise' ? 'در حال فعال‌سازی...' : license.tier === 'enterprise' ? 'طرح سازمانی فعال است' : 'خرید پکیج سازمانی + سیناپس'}
+                {license.tier === 'enterprise' ? 'طرح سازمانی فعال است' : 'اطلاعات طرح سازمانی'}
               </button>
             </div>
           </div>
@@ -703,7 +683,7 @@ export const LicenseManager: React.FC = () => {
       )}
 
       {/* TAB 4: MASTER ADMIN GENERATOR */}
-      {activeTab === 'master' && (
+      {activeTab === 'master' && isSuperAdmin && (
         <div className="rounded-3xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-white to-slate-50 p-6 md:p-8 shadow-sm space-y-6 animate-in fade-in">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -711,27 +691,26 @@ export const LicenseManager: React.FC = () => {
                 <Crown className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900">پنل مستر صدور لایسنس (مخصوص مهندس فرید تهرانی)</h3>
-                <p className="text-xs text-slate-500 mt-0.5">تولید سریال‌های معتبر جهت فروش مستقیم به مشتریان و شرکت‌ها</p>
+                <h3 className="text-base font-bold text-slate-900">صدور لایسنس از سرویس امن</h3>
+                <p className="text-xs text-slate-500 mt-0.5">کلید فقط برای فضای کاری جاری صادر می‌شود و باید امن تحویل داده شود.</p>
               </div>
             </div>
             <span className="text-[11px] font-bold px-3 py-1 bg-indigo-100 text-indigo-800 rounded-full border border-indigo-200">
-              Master Key Generator
+              Super Admin
             </span>
           </div>
 
-          <form onSubmit={handleGenerateSerial} className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <form onSubmit={handleGenerateSerial} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div>
               <label className="font-bold text-slate-700 block mb-1.5">نوع پلن اشتراک</label>
               <select
                 value={genTier}
-                onChange={e => setGenTier(e.target.value as LicenseTier)}
+                onChange={e => setGenTier(e.target.value as SubscriptionPlanType)}
                 className="w-full p-2.5 bg-white border border-slate-200 rounded-xl"
               >
-                <option value="bazaar">نسخه رسمی بازار (Cafe Bazaar)</option>
-                <option value="pro">حرفه‌ای (Pro Service)</option>
-                <option value="enterprise">سازمانی (Enterprise + AI)</option>
-                <option value="trial">آزمایشی (Trial 14 Days)</option>
+                <option value="starter">پایه</option>
+                <option value="professional">حرفه‌ای</option>
+                <option value="enterprise">سازمانی</option>
               </select>
             </div>
 
@@ -742,32 +721,27 @@ export const LicenseManager: React.FC = () => {
                 onChange={e => setGenDuration(Number(e.target.value))}
                 className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono"
               >
-                <option value={14}>۱۴ روز (تست)</option>
+                <option value={30}>۳۰ روز</option>
                 <option value={90}>۹۰ روز (سه ماهه)</option>
                 <option value={180}>۱۸۰ روز (شش ماهه)</option>
                 <option value={365}>۳۶۵ روز (یک ساله)</option>
-                <option value={730}>۷۳۰ روز (دو ساله)</option>
+                <option value={9999}>مادام‌العمر</option>
               </select>
             </div>
 
             <div>
-              <label className="font-bold text-slate-700 block mb-1.5">نام مشتری / کسب‌وکار خریدار</label>
-              <input
-                type="text"
-                placeholder="مثلاً: شرکت مهندسی آریا"
-                value={genClientName}
-                onChange={e => setGenClientName(e.target.value)}
-                className="w-full p-2.5 bg-white border border-slate-200 rounded-xl"
-              />
+              <label className="font-bold text-slate-700 block mb-1.5">فضای کاری مقصد</label>
+              <div className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl">{activeTenant?.name || 'یافت نشد'}</div>
             </div>
 
-            <div className="flex items-end">
+            <div className="flex items-end md:col-span-3">
               <button
                 type="submit"
-                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-colors shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                disabled={isActivating || !activeTenant}
+                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-colors shadow-sm cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>تولید سریال لایسنس</span>
+                <span>{isActivating ? 'در حال صدور از سرویس امن...' : 'صدور کلید لایسنس'}</span>
               </button>
             </div>
           </form>
@@ -776,8 +750,10 @@ export const LicenseManager: React.FC = () => {
             <div className="p-4 rounded-2xl bg-white border border-indigo-200 flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-indigo-700">سریال تولید شده برای {generatedKey.clientName}:</span>
-                  <span className="text-[10px] px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded">مدت: {generatedKey.durationDays} روز</span>
+                  <span className="text-xs font-bold text-indigo-700">کلید صادرشده برای {activeTenant?.name}:</span>
+                  <span className="text-[10px] px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded">
+                    اعتبار: {generatedKey.isLifetime ? 'مادام‌العمر' : generatedKey.expiresAt ? new Date(generatedKey.expiresAt).toLocaleDateString('fa-IR') : 'نامشخص'}
+                  </span>
                 </div>
                 <p className="font-mono text-base font-bold text-slate-800 tracking-wider">
                   {generatedKey.serialKey}
@@ -794,7 +770,7 @@ export const LicenseManager: React.FC = () => {
             </div>
           )}
 
-          {/* ADDON CRYPTOGRAPHIC GENERATOR */}
+          {/* Server-issued add-on license */}
           <div className="pt-6 border-t border-indigo-200/80 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -802,12 +778,12 @@ export const LicenseManager: React.FC = () => {
                   <PackagePlus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-800">تولید سریال رمزنگاری‌شده افزونه‌ها (Cryptographic Add-on Generator)</h4>
-                  <p className="text-[11px] text-slate-500">امضای دیجیتال افزونه با سالت مستر هابینو بر مبنای شناسه اختصاصی هر سازمان</p>
+                  <h4 className="text-sm font-bold text-slate-800">صدور کلید امن افزونه</h4>
+                  <p className="text-[11px] text-slate-500">صدور فقط برای افزونه منتشرشده و فضای کاری جاری؛ فعال‌سازی را مشتری انجام می‌دهد.</p>
                 </div>
               </div>
               <span className="text-[10px] font-bold px-2.5 py-0.5 bg-purple-50 text-purple-700 rounded-full border border-purple-200">
-                HMAC-SHA256 Signed
+                Server issued
               </span>
             </div>
 
@@ -819,33 +795,27 @@ export const LicenseManager: React.FC = () => {
                   onChange={e => setGenAddonId(e.target.value)}
                   className="w-full p-2.5 bg-white border border-slate-200 rounded-xl"
                 >
-                  {HABINO_ADDONS.map(addon => (
+                  {HABINO_ADDONS.filter(addon => addon.status === 'available').map(addon => (
                     <option key={addon.id} value={addon.id}>
-                      {addon.title} ({addon.category}) {addon.status === 'coming_soon' ? '⏳ رودمپ' : '⚡ آماده'}
+                      {addon.title}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1.5">شناسه مستأجر خریدار (Tenant ID)</label>
-                <input
-                  type="text"
-                  placeholder="مثلاً: tenant-main یا شناسه سازمان"
-                  value={genAddonTenantId}
-                  onChange={e => setGenAddonTenantId(e.target.value)}
-                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono text-left"
-                  dir="ltr"
-                />
+                <label className="font-bold text-slate-700 block mb-1.5">فضای کاری مقصد</label>
+                <div className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl">{activeTenant?.name || 'یافت نشد'}</div>
               </div>
 
               <div className="flex items-end">
                 <button
                   type="submit"
-                  className="w-full py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold transition-colors shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                  disabled={isActivating || !activeTenant}
+                  className="w-full py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold transition-colors shadow-sm cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Key className="w-4 h-4" />
-                  <span>تولید کلید رمزنگاری‌شده افزونه</span>
+                  <span>{isActivating ? 'در حال صدور...' : 'صدور کلید افزونه'}</span>
                 </button>
               </div>
             </form>
@@ -856,7 +826,7 @@ export const LicenseManager: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-purple-800">کلید تولید شده:</span>
                     <span className="text-[10px] px-2 py-0.5 bg-white text-purple-700 rounded border border-purple-200 font-mono">
-                      Tenant: {genAddonTenantId}
+                      {activeTenant?.name}
                     </span>
                   </div>
                   <p className="font-mono text-base font-bold text-slate-900 tracking-wider">
@@ -873,22 +843,7 @@ export const LicenseManager: React.FC = () => {
                     <span>{copiedAddon ? 'کپی شد' : 'کپی کلید'}</span>
                   </button>
 
-                  <button
-                    onClick={() => handleInstantApplyAddon(generatedAddonKey)}
-                    disabled={addonActivating}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <Zap className="w-4 h-4" />
-                    <span>{addonActivating ? 'در حال فعال‌سازی...' : 'فعال‌سازی برای این سازمان'}</span>
-                  </button>
                 </div>
-              </div>
-            )}
-
-            {addonDirectMsg && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{addonDirectMsg}</span>
               </div>
             )}
           </div>

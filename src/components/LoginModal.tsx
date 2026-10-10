@@ -204,6 +204,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setViewMode('login');
       setSuccessMsg('با موفقیت از حساب کاربری خارج شدید.');
       setTimeout(() => setSuccessMsg(''), 2500);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'خروج از سامانه ناموفق بود.');
     } finally {
       setIsSubmitting(false);
     }

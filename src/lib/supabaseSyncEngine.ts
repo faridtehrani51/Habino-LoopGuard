@@ -108,6 +108,48 @@ const ensureValidUuid = (id: string, salt: string = 'habino'): string => {
   return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 };
 
+async function validateTenantSyncAccess(
+  client: any,
+  tenantId: string
+): Promise<{ allowed: boolean; isSuperAdmin: boolean; message?: string }> {
+  const { data, error } = await client.auth.getUser();
+  if (error) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      message: `اعتبارسنجی نشست Supabase ناموفق بود: ${error.message}`
+    };
+  }
+
+  const user = data?.user;
+  if (!user) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      message: 'برای همگام‌سازی ابری، ابتدا با حساب احراز‌شده Supabase وارد شوید.'
+    };
+  }
+
+  const isSuperAdmin = user.app_metadata?.role === 'super_admin';
+  const userTenantId = user.app_metadata?.tenant_id;
+  if (tenantId === 'all' && !isSuperAdmin) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      message: 'دریافت یا ارسال بین‌مستأجری فقط برای ادمین ارشد احراز‌شده مجاز است.'
+    };
+  }
+  if (!isSuperAdmin && userTenantId !== tenantId) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      message: 'شناسه مستأجر نشست Supabase با فضای کاری فعال مطابقت ندارد.'
+    };
+  }
+
+  return { allowed: true, isSuperAdmin };
+}
+
 /**
  * حافظه کش ستون‌های ناموجود در پایگاه داده سوپابیس برای پیشگیری از تلاش‌های ناموفق مکرر (PGRST204)
  */
@@ -474,74 +516,85 @@ export class SupabaseSyncEngine {
     const counts: Record<string, number> = {};
 
     try {
+      const access = await validateTenantSyncAccess(client, tenantId);
+      if (!access.allowed || (isSuperAdmin && !access.isSuperAdmin)) {
+        return {
+          success: false,
+          counts,
+          message: access.allowed
+            ? 'نقش ادمین ارشد در نشست معتبر Supabase تأیید نشد.'
+            : access.message || 'دسترسی به مستأجر در Supabase تأیید نشد.'
+        };
+      }
+
       // 1. Invoices
       let invQuery = client.from('invoices').select('*');
-      if (!isSuperAdmin && tenantId && tenantId !== 'all') invQuery = invQuery.eq('tenant_id', tenantId);
+      if (tenantId && tenantId !== 'all') invQuery = invQuery.eq('tenant_id', tenantId);
       let { data: invRows, error: invErr } = await invQuery;
       if (invErr) console.warn('Supabase fetch invoices error:', invErr);
-      // Fallback: if tenant-specific query returned 0 rows, check if records exist in tenant-main or without tenant
-      if ((!invRows || invRows.length === 0) && !isSuperAdmin && tenantId && tenantId !== 'all') {
-        const { data: fallbackInv } = await client.from('invoices').select('*').limit(50);
-        if (fallbackInv && fallbackInv.length > 0) invRows = fallbackInv;
-      }
 
       // 2. Transactions
       let txQuery = client.from('transactions').select('*');
-      if (!isSuperAdmin && tenantId && tenantId !== 'all') txQuery = txQuery.eq('tenant_id', tenantId);
+      if (tenantId && tenantId !== 'all') txQuery = txQuery.eq('tenant_id', tenantId);
       let { data: txRows, error: txErr } = await txQuery;
       if (txErr) console.warn('Supabase fetch transactions error:', txErr);
-      if ((!txRows || txRows.length === 0) && !isSuperAdmin && tenantId && tenantId !== 'all') {
-        const { data: fallbackTx } = await client.from('transactions').select('*').limit(50);
-        if (fallbackTx && fallbackTx.length > 0) txRows = fallbackTx;
-      }
 
       // 3. Clients
       let clQuery = client.from('clients').select('*');
-      if (!isSuperAdmin && tenantId && tenantId !== 'all') clQuery = clQuery.eq('tenant_id', tenantId);
+      if (tenantId && tenantId !== 'all') clQuery = clQuery.eq('tenant_id', tenantId);
       let { data: clRows, error: clErr } = await clQuery;
       if (clErr) console.warn('Supabase fetch clients error:', clErr);
-      if ((!clRows || clRows.length === 0) && !isSuperAdmin && tenantId && tenantId !== 'all') {
-        const { data: fallbackCl } = await client.from('clients').select('*').limit(50);
-        if (fallbackCl && fallbackCl.length > 0) clRows = fallbackCl;
-      }
 
       // 4. Checks
       let chkQuery = client.from('checks').select('*');
-      if (!isSuperAdmin && tenantId && tenantId !== 'all') chkQuery = chkQuery.eq('tenant_id', tenantId);
+      if (tenantId && tenantId !== 'all') chkQuery = chkQuery.eq('tenant_id', tenantId);
       let { data: chkRows, error: chkErr } = await chkQuery;
       if (chkErr) console.warn('Supabase fetch checks error:', chkErr);
-      if ((!chkRows || chkRows.length === 0) && !isSuperAdmin && tenantId && tenantId !== 'all') {
-        const { data: fallbackChk } = await client.from('checks').select('*').limit(50);
-        if (fallbackChk && fallbackChk.length > 0) chkRows = fallbackChk;
-      }
 
       // 5. Inventory (Search inventory_items, fallback to inventory)
       let invItemRows: any[] = [];
-      const { data: iRows, error: iErr } = await client.from('inventory_items').select('*');
+      let inventoryQuery = client.from('inventory_items').select('*');
+      if (tenantId && tenantId !== 'all') inventoryQuery = inventoryQuery.eq('tenant_id', tenantId);
+      const { data: iRows, error: iErr } = await inventoryQuery;
       if (!iErr && iRows && iRows.length > 0) {
         invItemRows = iRows;
       } else {
-        const { data: altRows } = await client.from('inventory').select('*');
+        let alternateInventoryQuery = client.from('inventory').select('*');
+        if (tenantId && tenantId !== 'all') alternateInventoryQuery = alternateInventoryQuery.eq('tenant_id', tenantId);
+        const { data: altRows } = await alternateInventoryQuery;
         if (altRows && altRows.length > 0) invItemRows = altRows;
       }
 
       // 6. Bank Accounts
-      const { data: bankRows } = await client.from('bank_accounts').select('*');
+      let bankQuery = client.from('bank_accounts').select('*');
+      if (tenantId && tenantId !== 'all') bankQuery = bankQuery.eq('tenant_id', tenantId);
+      const { data: bankRows } = await bankQuery;
 
       // 7. Installments
-      const { data: instRows } = await client.from('installments').select('*');
+      let installmentQuery = client.from('installments').select('*');
+      if (tenantId && tenantId !== 'all') installmentQuery = installmentQuery.eq('tenant_id', tenantId);
+      const { data: instRows } = await installmentQuery;
 
       // 8. Projects
-      const { data: projRows } = await client.from('projects').select('*');
+      let projectQuery = client.from('projects').select('*');
+      if (tenantId && tenantId !== 'all') projectQuery = projectQuery.eq('tenant_id', tenantId);
+      const { data: projRows } = await projectQuery;
 
       // 9. Accounting Entries
-      const { data: entryRows } = await client.from('accounting_entries').select('*');
+      let entryQuery = client.from('accounting_entries').select('*');
+      if (tenantId && tenantId !== 'all') {
+        entryQuery = entryQuery.eq('tenant_id', tenantId);
+      }
+      const { data: entryRows, error: entryError } = await entryQuery;
+      if (entryError) {
+        throw new Error(`دریافت دفتر کل از سوپابیس ناموفق بود: ${entryError.message} (کد: ${entryError.code || 'نامشخص'})`);
+      }
 
       // 10. Settings
       let settingsRows: any[] | null = null;
       try {
         let setQuery = client.from('company_settings').select('*');
-        if (!isSuperAdmin && tenantId && tenantId !== 'all') {
+        if (tenantId && tenantId !== 'all') {
           setQuery = setQuery.eq('tenant_id', tenantId);
         }
         const setRes = await setQuery.limit(1);
@@ -549,7 +602,11 @@ export class SupabaseSyncEngine {
           settingsRows = setRes.data;
         } else {
           // Fallback to table 'settings' if 'company_settings' is empty or absent
-          const altRes = await client.from('settings').select('*').limit(1);
+          let alternateSettingsQuery = client.from('settings').select('*');
+          if (tenantId && tenantId !== 'all') {
+            alternateSettingsQuery = alternateSettingsQuery.eq('tenant_id', tenantId);
+          }
+          const altRes = await alternateSettingsQuery.limit(1);
           if (!altRes.error && altRes.data) settingsRows = altRes.data;
         }
       } catch (err) {
@@ -898,6 +955,16 @@ export class SupabaseSyncEngine {
     const upserted: Record<string, number> = {};
     const errors: Record<string, string> = {};
 
+    const access = await validateTenantSyncAccess(client, tenantId);
+    if (!access.allowed) {
+      return {
+        success: false,
+        message: access.message || 'دسترسی به مستأجر در Supabase تأیید نشد.',
+        upserted,
+        errors: { authorization: access.message || 'اجازه دسترسی دریافت نشد.' }
+      };
+    }
+
     const resolveTenant = (rawTenantId?: string): string => {
       if (rawTenantId && rawTenantId !== 'all') return rawTenantId;
       if (tenantId && tenantId !== 'all') return tenantId;
@@ -1184,7 +1251,7 @@ export class SupabaseSyncEngine {
       }
 
       // Step 9: Accounting entries (Full General Ledger alignment, no duplicate keys)
-      if (data.accountingEntries.length > 0) {
+      if (data.accountingEntries?.length) {
         const seenEntryIds = new Set<string>();
         const uniqueEntries: typeof data.accountingEntries = [];
         data.accountingEntries.forEach(e => {
@@ -1232,39 +1299,11 @@ export class SupabaseSyncEngine {
           };
         });
 
-        const res1 = await adaptiveUpsert(client, 'accounting_entries', rows);
-        if (!res1.error) {
+        const ledgerResult = await adaptiveUpsert(client, 'accounting_entries', rows);
+        if (!ledgerResult.error) {
           upserted.accountingEntries = rows.length;
         } else {
-          // Fallback 1: minimal columns for legacy table schema while maintaining reference_id
-          const minRows = rows.map(r => ({
-            id: r.id,
-            tenant_id: r.tenant_id,
-            document_number: r.document_number,
-            date: r.date,
-            description: r.description,
-            amount: r.amount,
-            debit_account: r.debit_account,
-            credit_account: r.credit_account,
-            client_id: null,
-            reference_id: r.reference_id || null
-          }));
-          const res2 = await adaptiveUpsert(client, 'accounting_entries', minRows);
-          if (!res2.error) {
-            upserted.accountingEntries = minRows.length;
-          } else {
-            // Fallback 2: Handle legacy unique constraint on document_number by disambiguating document_number
-            const disambiguatedRows = minRows.map((r, i) => ({
-              ...r,
-              document_number: `${r.document_number}-${i + 1}`
-            }));
-            const res3 = await adaptiveUpsert(client, 'accounting_entries', disambiguatedRows);
-            if (!res3.error) {
-              upserted.accountingEntries = disambiguatedRows.length;
-            } else {
-              errors.accountingEntries = res1.error.message;
-            }
-          }
+          errors.accountingEntries = ledgerResult.error.message || String(ledgerResult.error);
         }
       }
 
@@ -1285,12 +1324,17 @@ export class SupabaseSyncEngine {
 
       const totalUpserted = Object.values(upserted).reduce((a, b) => a + b, 0);
       const hasErrors = Object.keys(errors).length > 0;
+      const errorSummary = Object.entries(errors)
+        .map(([table, message]) => `${table}: ${message}`)
+        .join(' | ');
 
       return {
-        success: totalUpserted > 0 || !hasErrors,
-        message: totalUpserted > 0 
-          ? `تعداد ${totalUpserted} رکورد با موفقیت به سوپابیس منتقل و همگام‌سازی شدند.` 
-          : 'هیچ رکوردی برای ارسال وجود نداشت یا همه جداول همگام هستند.',
+        success: !hasErrors,
+        message: hasErrors
+          ? `${totalUpserted} رکورد ثبت شد، اما همگام‌سازی کامل نبود. خطاها: ${errorSummary}`
+          : totalUpserted > 0
+            ? `تعداد ${totalUpserted} رکورد با موفقیت به سوپابیس منتقل و همگام‌سازی شدند.`
+            : 'هیچ رکوردی برای ارسال وجود نداشت یا همه جداول همگام هستند.',
         upserted,
         errors: hasErrors ? errors : undefined
       };
@@ -1675,9 +1719,15 @@ export class SupabaseSyncEngine {
    * Sync single accounting entry directly to Supabase with referenceId monitoring
    */
   static async syncAccountingEntry(entry: AccountingEntry, tenantId?: string): Promise<boolean> {
+    if (!getSupabaseConfig().isConfigured) {
+      throw new Error('همگام‌سازی دفتر کل انجام نشد؛ اتصال Supabase پیکربندی نشده است.');
+    }
     const client = getSupabaseClient();
-    if (!client) return false;
     const tId = tenantId || entry.tenantId || 'tenant-main';
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed) {
+      throw new Error(access.message || 'دسترسی به مستأجر برای همگام‌سازی دفتر کل تأیید نشد.');
+    }
     const safeId = ensureValidUuid(entry.id, 'entry');
 
     const debitAmount = Number(entry.debit) || 0;
@@ -1717,16 +1767,29 @@ export class SupabaseSyncEngine {
     };
 
     const res = await adaptiveUpsert(client, 'accounting_entries', [row]);
-    return !res.error;
+    if (res.error) {
+      throw new Error(`ارسال سند دفتر کل به Supabase ناموفق بود: ${res.error.message || String(res.error)}`);
+    }
+    return true;
   }
 
   /**
    * Sync batch accounting entries directly to Supabase preserving referenceId
    */
-  static async syncAccountingEntries(entries: AccountingEntry[], tenantId?: string): Promise<boolean> {
+  static async syncAccountingEntries(entries: AccountingEntry[], tenantId?: string): Promise<void> {
+    if (!getSupabaseConfig().isConfigured) {
+      throw new Error('همگام‌سازی دفتر کل ناموفق بود؛ اتصال Supabase پیکربندی نشده است.');
+    }
+    if (entries.length === 0) return;
     const client = getSupabaseClient();
-    if (!client || entries.length === 0) return false;
+    if (!client) {
+      throw new Error('همگام‌سازی دفتر کل ناموفق بود؛ کلاینت Supabase در دسترس نیست.');
+    }
     const tId = tenantId || entries[0].tenantId || 'tenant-main';
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed) {
+      throw new Error(access.message || 'دسترسی نشست Supabase به مستأجر دفترکل تأیید نشد.');
+    }
 
     const rows = entries.map((entry, idx) => {
       const safeId = ensureValidUuid(entry.id, 'entry');
@@ -1768,7 +1831,16 @@ export class SupabaseSyncEngine {
     });
 
     const res = await adaptiveUpsert(client, 'accounting_entries', rows);
-    return !res.error;
+    if (res.error) {
+      console.error('[SyncAccountingEntries] Supabase upsert failed:', res.error);
+      const errorDetails = [
+        res.error.message,
+        res.error.code && `code: ${res.error.code}`,
+        res.error.details && `details: ${res.error.details}`,
+        res.error.hint && `hint: ${res.error.hint}`
+      ].filter(Boolean).join(' | ');
+      throw new Error(`ارسال گروه اسناد دفتر کل به Supabase ناموفق بود: ${errorDetails || 'خطای نامشخص پایگاه داده'}`);
+    }
   }
 
   /**
@@ -1777,6 +1849,15 @@ export class SupabaseSyncEngine {
    * guaranteeing Rule 1 & Rule 9 and pairing invoice with double-entry ledger rows atomically.
    */
   static async syncInvoice(invoice: Invoice, tenantId?: string, accountingEntries?: AccountingEntry[]): Promise<boolean> {
+    if (!getSupabaseConfig().isConfigured) {
+      offlineOutbox.enqueue('invoice', {
+        invoice,
+        accountingEntries,
+        tenantId
+      }, tenantId);
+      return false;
+    }
+
     const client = getSupabaseClient();
     if (!client) {
       // Offline fallback: enqueue to outbox queue
@@ -1948,7 +2029,13 @@ export class SupabaseSyncEngine {
     const res = await adaptiveUpsert(client, 'invoices', [row]);
     if (!res.error) {
       if (accountingEntries && accountingEntries.length > 0) {
-        await SupabaseSyncEngine.syncAccountingEntries(accountingEntries, tId).catch(() => {});
+        try {
+          await SupabaseSyncEngine.syncAccountingEntries(accountingEntries, tId);
+        } catch (error) {
+          console.error('[SyncInvoice] Invoice reached Supabase, but its ledger entries did not; queued for retry:', error);
+          offlineOutbox.enqueue('entries', accountingEntries, tId);
+          return false;
+        }
       }
       return true;
     }
@@ -2391,44 +2478,45 @@ export class SupabaseSyncEngine {
     if (isLive && client) {
       try {
         // ۱. سینک رکورد آزمایشی به سوپابیس
-        const syncSuccess = await this.syncAccountingEntries([testEntry], tenantId);
+        await this.syncAccountingEntries([testEntry], tenantId);
 
-        if (!syncSuccess) {
+        // ۲. استعلام بلافاصله رکورد ثبت‌شده برای بررسی وجود دقیق reference_id
+        const safeEntryUuid = ensureValidUuid(testEntryId, 'entry');
+        const { data: readBack, error: readErr } = await client
+          .from('accounting_entries')
+          .select('id, reference_id, reference_type, metadata, document_number')
+          .eq('id', safeEntryUuid)
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+
+        if (readErr) {
           passed = false;
-          detailsFa = 'خطا در فراخوانی syncAccountingEntries به سمت سوپابیس.';
+          detailsFa = `خطا در بازخوانی رکورد سند لجر از سوپابیس: ${readErr.message}`;
+        } else if (!readBack) {
+          passed = false;
+          detailsFa = 'رکورد آزمایشی لجر پس از ثبت، در کوئری بازخوانی سوپابیس یافت نشد.';
         } else {
-          // ۲. استعلام بلافاصله رکورد ثبت‌شده برای بررسی وجود دقیق reference_id
-          const safeEntryUuid = ensureValidUuid(testEntryId, 'entry');
-          const { data: readBack, error: readErr } = await client
+          // ارزیابی ستون فیزیکی و فیلد متادیتا
+          isRemoteDirectColumn = readBack.reference_id === testRefInvoiceId;
+          const metaRef = readBack.metadata?.reference_id || readBack.metadata?.referenceId;
+          isMetadataPreserved = metaRef === testRefInvoiceId;
+
+          passed = isRemoteDirectColumn || isMetadataPreserved;
+          detailsFa = isRemoteDirectColumn
+            ? `تایید کامل (Full Direct Column): فیلد reference_id دقیقاً برابر با ${testRefInvoiceId} در ستون فیزیکی جدول accounting_entries ذخیره و بازخوانی شد.`
+            : `تایید از طریق متادیتا (Metadata Encapsulated): فیلد reference_id در آبجکت JSONB سند با موفقیت تثبیت شده است.`;
+        }
+
+        // ۳. پاکسازی رکورد تستی
+        try {
+          const { error: cleanupError } = await client
             .from('accounting_entries')
-            .select('id, reference_id, reference_type, metadata, document_number')
+            .delete()
             .eq('id', safeEntryUuid)
-            .maybeSingle();
-
-          if (readErr) {
-            passed = false;
-            detailsFa = `خطا در بازخوانی رکورد سند لجر از سوپابیس: ${readErr.message}`;
-          } else if (!readBack) {
-            passed = false;
-            detailsFa = 'رکورد آزمایشی لجر پس از ثبت، در کوئری بازخوانی سوپابیس یافت نشد.';
-          } else {
-            // ارزیابی ستون فیزیکی و فیلد متادیتا
-            isRemoteDirectColumn = readBack.reference_id === testRefInvoiceId;
-            const metaRef = readBack.metadata?.reference_id || readBack.metadata?.referenceId;
-            isMetadataPreserved = metaRef === testRefInvoiceId;
-
-            passed = isRemoteDirectColumn || isMetadataPreserved;
-            detailsFa = isRemoteDirectColumn
-              ? `تایید کامل (Full Direct Column): فیلد reference_id دقیقاً برابر با ${testRefInvoiceId} در ستون فیزیکی جدول accounting_entries ذخیره و بازخوانی شد.`
-              : `تایید از طریق متادیتا (Metadata Encapsulated): فیلد reference_id در آبجکت JSONB سند با موفقیت تثبیت شده است.`;
-          }
-
-          // ۳. پاکسازی رکورد تستی
-          try {
-            await client.from('accounting_entries').delete().eq('id', safeEntryUuid);
-          } catch {
-            isCleanedUp = false;
-          }
+            .eq('tenant_id', tenantId);
+          if (cleanupError) isCleanedUp = false;
+        } catch {
+          isCleanedUp = false;
         }
       } catch (e: any) {
         passed = false;
@@ -2458,4 +2546,3 @@ export class SupabaseSyncEngine {
     };
   }
 }
-

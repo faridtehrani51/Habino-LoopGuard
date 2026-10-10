@@ -388,12 +388,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'tax:submit_mowadian',
     'ai:use_synapse_cfo'
   ],
-  hubino_support: [
-    'platform:view_all_data',
-    'platform:manage_tenants',
-    'tenant:manage_license',
-    'accounting:view_reports'
-  ],
+  hubino_support: [],
   tenant_owner: [
     'tenant:manage_users',
     'tenant:manage_settings',
@@ -708,20 +703,10 @@ export class HabinoAuthEngine {
 
     // LEVEL 1: Platform Support has technical/diagnostic access only
     if (user.role === 'hubino_support') {
-      const allowedForSupport = [
-        'dashboard',
-        'analytics',
-        'diagnostics',
-        'backup',
-        'user_management',
-        'settings',
-        'license',
-        'admin_panel'
-      ];
-      if (!allowedForSupport.includes(moduleId)) {
+      if (moduleId !== 'admin_panel') {
         return {
           allowed: false,
-          reasonFa: 'پشتیبان فنی هابینو به دفاتر خصوصی مالی یا صدور فاکتور مشتریان دسترسی ندارد (اصل حریم داده‌ها).',
+          reasonFa: 'پشتیبان فنی هابینو فقط به پنل پشتیبانی محدود دسترسی دارد.',
           gateType: 'role'
         };
       }
@@ -1071,4 +1056,3 @@ export interface RegisterTenantInput {
   isTrial?: boolean;
   acceptedTerms?: boolean;
 }
-

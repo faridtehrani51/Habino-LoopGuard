@@ -25,7 +25,8 @@ import {
 } from '../types';
 import { supabase, isSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
-import { validateAndParseLicenseKey, TIER_DETAILS, activateFullMarketEdition, validateAddonSerialKey } from './licenseEngine';
+import { offlineOutbox } from './offlineOutboxQueue';
+import { TIER_DETAILS, activateFullMarketEdition } from './licenseEngine';
 import { MetadataSchemaEngine } from './metadataSchemaEngine';
 import { createBackupSnapshot, triggerDailyAutoBackup } from './backupEngine';
 import {
@@ -96,8 +97,9 @@ interface AccountingContextType {
   hasPermission: (permission: UserPermission) => boolean;
   canAccessModule: (moduleId: string) => { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role'; requiredPlan?: SubscriptionPlanType };
   canMutateData: (action: 'create' | 'update' | 'delete') => { allowed: boolean; reasonFa?: string };
-  upgradeTenantSubscription: (plan: SubscriptionPlanType, serialKey?: string) => Promise<{ success: boolean; message: string }>;
-  activateAddon: (addonId: string, serialKey?: string) => Promise<{ success: boolean; message: string }>;
+  upgradeTenantSubscription: (plan: SubscriptionPlanType, serialKey?: string) => Promise<{ success: boolean; message: string }>;
+  extendTenantTrial: (tenantId: string, days: number) => Promise<{ success: boolean; message: string }>;
+  activateAddon: (addonId: string, serialKey?: string, targetTenantId?: string) => Promise<{ success: boolean; message: string }>;
   hasAddon: (addonId: string) => boolean;
   
   // Actions
@@ -138,11 +140,12 @@ interface AccountingContextType {
   closeFiscalYear: (params: CloseFiscalYearParams) => Promise<CloseFiscalYearResult>;
   
   addAccountingEntry: (entry: Omit<AccountingEntry, 'id'>) => Promise<AccountingEntry>;
+  addAccountingEntries: (entries: Omit<AccountingEntry, 'id'>[]) => Promise<AccountingEntry[]>;
   updateSettings: (settings: Partial<CompanySettings>) => Promise<{ success: boolean; message: string; savedInCloud: boolean }>;
   setCurrency: (currency: CurrencyType) => void;
   
   // License & Backup System
-  activateLicense: (serialKey: string, holderName?: string) => Promise<{ success: boolean; message: string }>;
+  activateLicense: (serialKey: string, holderName?: string, expectedPlan?: SubscriptionPlanType) => Promise<{ success: boolean; message: string }>;
   activateMarketFullEdition: (companyName?: string) => Promise<{ success: boolean; message: string }>;
   restoreFullBackup: (snapshot: BackupSnapshot) => Promise<{ success: boolean; message: string }>;
   triggerManualBackup: () => BackupSnapshot;
@@ -384,7 +387,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
   // Multi-Tenant & RBAC State
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
-    return HabinoAuthEngine.loadCurrentUser();
+const savedUser = HabinoAuthEngine.loadCurrentUser();
+if (!import.meta.env.DEV && (savedUser?.role === 'super_admin' || savedUser?.role === 'hubino_support')) {
+  return null;
+}
+return savedUser;
   });
 
   const [availableTenants, setAvailableTenants] = useState<Tenant[]>(() => {
@@ -407,7 +414,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   });
 
   const activeTenant = availableTenants.find(t => t.id === activeTenantId) || availableTenants[0];
-  const [isOnline] = useState<boolean>(isSupabaseConfigured);
+  const [isOnline] = useState<boolean>(isSupabaseConfigured());
 
   // Multi-Tenant Isolation: Per-tenant default and saved company settings
   const getTenantDefaultSettings = (tenant?: Tenant): CompanySettings => {
@@ -686,7 +693,53 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       };
     }
 
-    setCurrentUser(foundUser);
+const isPlatformUser = foundUser.role === 'super_admin' || foundUser.role === 'hubino_support';
+const requiresSupabaseAuth = !import.meta.env.DEV && isSupabaseConfigured();
+if (!import.meta.env.DEV && isPlatformUser && !requiresSupabaseAuth) {
+  return {
+    success: false,
+    message: 'ورود مدیران سامانه نیازمند اتصال و احراز هویت Supabase است.'
+  };
+}
+
+if (requiresSupabaseAuth) {
+  if (!password) {
+    return { success: false, message: 'برای ورود امن به حساب Supabase، رمز عبور الزامی است.' };
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: foundUser.email,
+    password
+  });
+  const authenticatedUser = data?.user;
+  const appMetadata = authenticatedUser?.app_metadata;
+  const claimsMatch = Boolean(
+    authenticatedUser
+    && authenticatedUser.email?.toLowerCase() === foundUser.email.toLowerCase()
+    && appMetadata?.role === foundUser.role
+    && (isPlatformUser || appMetadata?.tenant_id === foundUser.tenantId)
+  );
+
+  if (error || !claimsMatch) {
+    if (authenticatedUser) {
+      const { error: signOutError } = await supabase.auth.signOut();
+      if (signOutError) {
+        return {
+          success: false,
+          message: `نقش/مستأجر حساب با claims مجاز مطابقت نداشت؛ خروج از نشست نیز ناموفق بود: ${signOutError.message}`
+        };
+      }
+    }
+    return {
+      success: false,
+      message: error
+        ? `ورود Supabase ناموفق بود: ${error.message}`
+        : 'ورود تأیید نشد؛ نقش و شناسه مستأجر باید در app_metadata امن Supabase تنظیم شده باشند.'
+    };
+  }
+}
+
+setCurrentUser(foundUser);
     HabinoAuthEngine.saveCurrentUser(foundUser);
     setActiveTenantId(foundUser.tenantId);
 
@@ -708,6 +761,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const loginAsPredefined = async (roleOrKey: string): Promise<AppUser> => {
+    if (!import.meta.env.DEV) {
+      throw new Error('ورود آزمایشی نقش‌ها فقط در محیط توسعه مجاز است.');
+    }
+
     let target = tenantUsers.find(u => u.role === roleOrKey || u.id === roleOrKey || u.email.includes(roleOrKey));
     if (!target) {
       target = DEFAULT_USERS.find(u => u.role === roleOrKey || u.id === roleOrKey) || DEFAULT_USERS[0];
@@ -731,7 +788,18 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const logout = async (): Promise<void> => {
-    if (currentUser) {
+if (isSupabaseConfigured()) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw new Error(`بررسی نشست احراز هویت ناموفق بود: ${sessionError.message}`);
+
+  const sessionRole = sessionData.session?.user.app_metadata?.role;
+  if (sessionRole === 'super_admin' || sessionRole === 'hubino_support') {
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) throw new Error(`خروج از نشست مدیر سامانه ناموفق بود: ${signOutError.message}`);
+  }
+}
+
+if (currentUser) {
       HabinoAuthEngine.addAuditLog({
         userId: currentUser.id,
         userFullName: currentUser.fullName,
@@ -747,13 +815,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const switchTenant = async (targetTenantId: string): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser) {
+      return { success: false, message: 'برای تغییر مستأجر ابتدا وارد حساب کاربری شوید.' };
+    }
+
     const targetTenant = availableTenants.find(t => t.id === targetTenantId);
     if (!targetTenant) {
       return { success: false, message: 'مستأجر موردنظر یافت نشد.' };
     }
 
     // Permission check: super_admin can switch anywhere, otherwise user must belong to tenant
-    if (currentUser && currentUser.role !== 'super_admin' && currentUser.tenantId !== targetTenantId) {
+    if (currentUser.role !== 'super_admin' && currentUser.tenantId !== targetTenantId) {
       return {
         success: false,
         message: 'شما دسترسی لازم برای ورود به این مستأجر سازمانی را ندارید. این دسترسی مخصوص ادمین ارشد است.'
@@ -851,55 +923,71 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const upgradeTenantSubscription = async (plan: SubscriptionPlanType, serialKey?: string): Promise<{ success: boolean; message: string }> => {
-    const planInfo = PLAN_LIMITS[plan];
-    const key = serialKey?.trim() || `HABINO-${plan.toUpperCase()}-2026-ACTIVATED`;
-    const newSub: TenantSubscription = {
-      plan,
-      planNameFa: planInfo.planNameFa,
-      status: 'active',
-      maxUsers: planInfo.maxUsers,
-      expiresAt: '1405/12/29',
-      serialKey: key,
-      isLifetime: plan === 'enterprise'
-    };
+    if (!serialKey?.trim()) {
+      return { success: false, message: 'ارتقای پلن فقط با کلید لایسنس تأییدشده از سرویس امن امکان‌پذیر است.' };
+    }
+    return activateLicense(serialKey, undefined, plan);
+  };
 
+  const extendTenantTrial = async (tenantId: string, days: number): Promise<{ success: boolean; message: string }> => {
+    if (currentUser?.role !== 'super_admin') {
+      return { success: false, message: 'تمدید دوره آزمایشی فقط برای سوپرادمین مجاز است.' };
+    }
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      return { success: false, message: 'مدت تمدید باید عددی صحیح بین ۱ تا ۳۶۵ روز باشد.' };
+    }
+
+    const tenantToUpdate = availableTenants.find(t => t.id === tenantId);
+    if (!tenantToUpdate) {
+      return { success: false, message: 'مستأجر مقصد یافت نشد.' };
+    }
+
+    const subscription = tenantToUpdate.subscription || {
+      plan: 'starter' as const,
+      planNameFa: PLAN_LIMITS.starter.planNameFa,
+      status: 'trial' as const,
+      maxUsers: PLAN_LIMITS.starter.maxUsers,
+      expiresAt: new Date().toISOString()
+    };
+    const trialDaysRemaining = (subscription.trialDaysRemaining || 0) + days;
     const updatedTenant: Tenant = {
-      ...activeTenant,
-      subscription: newSub
+      ...tenantToUpdate,
+      subscription: {
+        ...subscription,
+        trialDaysRemaining,
+        trialEndsAt: new Date(Date.now() + trialDaysRemaining * 24 * 60 * 60 * 1000).toISOString(),
+        isSuspended: false,
+        status: 'trial'
+      }
     };
-
-    const updatedTenants = availableTenants.map(t => (t.id === activeTenant.id ? updatedTenant : t));
+    const updatedTenants = availableTenants.map(t => t.id === tenantId ? updatedTenant : t);
     setAvailableTenants(updatedTenants);
     HabinoAuthEngine.saveTenants(updatedTenants);
-
-    const mappedTier: LicenseTier = plan === 'starter' ? 'trial' : plan === 'professional' ? 'pro' : 'enterprise';
-    setLicense(prev => ({
-      ...prev,
-      tier: mappedTier,
-      licenseKey: key,
-      status: 'active'
-    }));
-
-    if (currentUser) {
-      HabinoAuthEngine.addAuditLog({
-        userId: currentUser.id,
-        userFullName: currentUser.fullName,
-        tenantId: activeTenant.id,
-        action: 'LICENSE_UPGRADED',
-        resource: 'LicenseManagement',
-        details: `ارتقای لایسنس مستأجر ${activeTenant.name} به ${planInfo.planNameFa} با سریال ${key}`
-      });
-      setAuditLogs(HabinoAuthEngine.loadAuditLogs());
-    }
+    HabinoAuthEngine.addAuditLog({
+      userId: currentUser.id,
+      userFullName: currentUser.fullName,
+      tenantId,
+      action: 'TRIAL_EXTENDED',
+      resource: 'LicenseManagement',
+      details: `تمدید دوره آزمایشی ${tenantToUpdate.name} به مدت ${days} روز`
+    });
+    setAuditLogs(HabinoAuthEngine.loadAuditLogs());
 
     return {
       success: true,
-      message: `اشتراک با موفقیت به «${planInfo.planNameFa}» ارتقا یافت.`
+      message: `دوره آزمایشی مستأجر «${tenantToUpdate.name}» به مدت ${days} روز تمدید و ذخیره شد.`
     };
   };
 
-  const activateAddon = async (addonId: string, serialKey?: string): Promise<{ success: boolean; message: string }> => {
-    const addon = HABINO_ADDONS.find(a => a.id === addonId);
+  const activateAddon = async (addonId: string, serialKey?: string, targetTenantId: string = activeTenant.id): Promise<{ success: boolean; message: string }> => {
+    const tenantToUpdate = availableTenants.find(t => t.id === targetTenantId);
+    if (!tenantToUpdate) {
+      return { success: false, message: 'مستأجر مقصد یافت نشد.' };
+    }
+    if (targetTenantId !== activeTenant.id) {
+      return { success: false, message: 'برای جلوگیری از ثبت اشتباه، مشتری باید افزونه را در فضای کاری خودش فعال کند.' };
+    }
+    const addon = HABINO_ADDONS.find(a => a.id === addonId);
     if (!addon) {
       return { success: false, message: 'افزونه مورد نظر در کاتالوگ هابینو یافت نشد.' };
     }
@@ -910,19 +998,32 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       };
     }
 
-    const currentAddons = activeTenant.subscription?.activeAddons || [];
+        const currentAddons = tenantToUpdate.subscription?.activeAddons || [];
     if (currentAddons.includes(addonId)) {
       return { success: true, message: `افزونه «${addon.title}» پیش‌تر فعال شده است.` };
     }
 
-    const key = serialKey?.trim() || `ADDON-${addonId.toUpperCase()}-${Math.floor(10000 + Math.random() * 90000)}-PAID`;
-    const validation = validateAddonSerialKey(addonId, activeTenant.id, key);
-    if (!validation.valid) {
-      return { success: false, message: validation.message };
+    if (!serialKey?.trim()) {
+      return { success: false, message: 'کلید صادرشده افزونه وارد نشده است.' };
+    }
+
+    if (!getSupabaseConfig().isConfigured) {
+      return { success: false, message: 'فعال‌سازی افزونه به سرویس امن هابینو نیاز دارد؛ حالت محلی نمی‌تواند اعتبار کلید را تأیید کند.' };
+    }
+    const { data, error } = await supabase.rpc('rpc_activate_habino_addon_license', {
+      p_tenant_id: targetTenantId,
+      p_addon_id: addonId,
+      p_license_key: serialKey.trim()
+    });
+    if (error) {
+      return { success: false, message: `اعتبارسنجی افزونه ناموفق بود: ${error.message}` };
+    }
+    if (data?.addon_id !== addonId) {
+      return { success: false, message: 'پاسخ سرویس اعتبارسنجی افزونه نامعتبر است.' };
     }
 
     const updatedSub: TenantSubscription = {
-      ...(activeTenant.subscription || {
+            ...(tenantToUpdate.subscription || {
         plan: 'starter',
         planNameFa: 'پکیج پایه',
         status: 'active',
@@ -933,11 +1034,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     };
 
     const updatedTenant: Tenant = {
-      ...activeTenant,
+            ...tenantToUpdate,
       subscription: updatedSub
     };
 
-    const updatedTenants = availableTenants.map(t => (t.id === activeTenant.id ? updatedTenant : t));
+        const updatedTenants = availableTenants.map(t => (t.id === targetTenantId ? updatedTenant : t));
     setAvailableTenants(updatedTenants);
     HabinoAuthEngine.saveTenants(updatedTenants);
 
@@ -945,10 +1046,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       HabinoAuthEngine.addAuditLog({
         userId: currentUser.id,
         userFullName: currentUser.fullName,
-        tenantId: activeTenant.id,
+                tenantId: targetTenantId,
         action: 'LICENSE_UPGRADED',
         resource: 'LicenseManagement',
-        details: `فعال‌سازی افزونه ${addon.title}`
+                details: `فعال‌سازی افزونه ${addon.title} برای ${tenantToUpdate.name}`
       });
       setAuditLogs(HabinoAuthEngine.loadAuditLogs());
     }
@@ -1089,7 +1190,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       SupabaseSyncEngine.syncInvoice(invoice, currentTenant, nextState.accountingEntries).catch(() => {});
     }
 
@@ -1145,7 +1246,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }
 
       const updatedInv = updatedInvoices.find(i => i.id === id);
-      if (isSupabaseConfigured && updatedInv) {
+      if (isSupabaseConfigured() && updatedInv) {
         SupabaseSyncEngine.syncInvoice(updatedInv, currentTenant).catch(() => {});
       }
       return;
@@ -1218,7 +1319,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
 
     const updatedInv = nextState.invoices.find(i => i.id === id);
-    if (isSupabaseConfigured && updatedInv) {
+    if (isSupabaseConfigured() && updatedInv) {
       SupabaseSyncEngine.syncInvoice(updatedInv, currentTenant, nextState.accountingEntries).catch(() => {});
     }
   };
@@ -1284,7 +1385,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       SupabaseSyncEngine.deleteInvoiceFromSupabase(id, activeTenantId).catch(() => {});
     }
   };
@@ -1336,7 +1437,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed on restore:', e);
     }
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       SupabaseSyncEngine.syncInvoice(restored, currentTenant).catch(() => {});
     }
   };
@@ -1621,7 +1722,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       tenantId: currentTenant
     };
     setInventory(prev => [...prev, newItem]);
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       SupabaseSyncEngine.syncInventoryItem(newItem, currentTenant).catch(() => {});
     }
     return newItem;
@@ -1636,14 +1737,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }
       return i;
     }));
-    if (isSupabaseConfigured && updatedItem) {
+    if (isSupabaseConfigured() && updatedItem) {
       SupabaseSyncEngine.syncInventoryItem(updatedItem, activeTenantId).catch(() => {});
     }
   };
 
   const deleteInventoryItem = async (id: string) => {
     setInventory(prev => prev.filter(i => i.id !== id));
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       SupabaseSyncEngine.deleteInventoryItemFromSupabase(id).catch(() => {});
     }
   };
@@ -1893,6 +1994,25 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     return newEntry;
   };
 
+  const addAccountingEntries = async (
+    entryData: Omit<AccountingEntry, 'id'>[]
+  ): Promise<AccountingEntry[]> => {
+    if (entryData.length === 0) return [];
+
+    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const newEntries: AccountingEntry[] = entryData.map(entry => ({
+      ...entry,
+      id: HabinoAccountingKernel.generateUUID(),
+      tenantId: currentTenant
+    }));
+    setAccountingEntries(prev => [...prev, ...newEntries]);
+
+    if (getSupabaseConfig().isConfigured) {
+      offlineOutbox.enqueue('entries', newEntries, currentTenant);
+    }
+    return newEntries;
+  };
+
   const updateSettings = async (newSettings: Partial<CompanySettings>): Promise<{ success: boolean; message: string; savedInCloud: boolean }> => {
     const targetTenantId = (activeTenantId && activeTenantId !== 'all') ? activeTenantId : 'tenant-main';
 
@@ -1917,7 +2037,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
 
     let savedInCloud = false;
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured()) {
       try {
         const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId);
         savedInCloud = cloudResult.success;
@@ -1937,17 +2057,75 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     updateSettings({ currency });
   };
 
-  const activateLicense = async (serialKey: string, holderName?: string): Promise<{ success: boolean; message: string }> => {
-    const result = validateAndParseLicenseKey(serialKey, holderName);
-    if (!result.valid || !result.license) {
-      return { success: false, message: result.message };
+  const activateLicense = async (serialKey: string, holderName?: string, expectedPlan?: SubscriptionPlanType): Promise<{ success: boolean; message: string }> => {
+    if (!getSupabaseConfig().isConfigured) {
+      return { success: false, message: 'فعال‌سازی لایسنس به سرویس امن هابینو نیاز دارد؛ حالت محلی نمی‌تواند اعتبار کلید را تأیید کند.' };
+    }
+    if (!serialKey.trim()) {
+      return { success: false, message: 'کلید لایسنس وارد نشده است.' };
     }
 
-    setLicense(result.license);
-    return { success: true, message: result.message };
-  };
+    const { data, error } = await supabase.rpc('rpc_activate_habino_license', {
+      p_tenant_id: activeTenant.id,
+      p_license_key: serialKey.trim(),
+      p_expected_plan: expectedPlan || null
+    });
+    if (error) {
+      return { success: false, message: `اعتبارسنجی لایسنس ناموفق بود: ${error.message}` };
+    }
+    if (!data || !['starter', 'professional', 'enterprise'].includes(data.plan)) {
+      return { success: false, message: 'پاسخ سرویس اعتبارسنجی لایسنس نامعتبر است.' };
+    }
+
+    const plan = data.plan as SubscriptionPlanType;
+    const planInfo = PLAN_LIMITS[plan];
+    const expiresAt = data.expires_at || '9999-12-31T23:59:59.999Z';
+    const updatedTenant: Tenant = {
+      ...activeTenant,
+      subscription: {
+        plan,
+        planNameFa: planInfo.planNameFa,
+        status: 'active',
+        maxUsers: planInfo.maxUsers,
+        expiresAt,
+        serialKey: serialKey.trim(),
+        isLifetime: Boolean(data.is_lifetime)
+      }
+    };
+    const updatedTenants = availableTenants.map(tenant => tenant.id === activeTenant.id ? updatedTenant : tenant);
+    setAvailableTenants(updatedTenants);
+    HabinoAuthEngine.saveTenants(updatedTenants);
+
+    const tier: LicenseTier = plan === 'starter' ? 'trial' : plan === 'professional' ? 'pro' : 'enterprise';
+    setLicense({
+      status: 'active',
+      tier,
+      licenseKey: serialKey.trim(),
+      holderName: holderName || activeTenant.ownerName || 'کاربر هابینو',
+      activatedAt: new Date().toISOString(),
+      expiresAt
+    });
+    if (currentUser) {
+      HabinoAuthEngine.addAuditLog({
+        userId: currentUser.id,
+        userFullName: currentUser.fullName,
+        tenantId: activeTenant.id,
+        action: 'LICENSE_ACTIVATED',
+        resource: 'LicenseManagement',
+        details: `فعال‌سازی لایسنس ${planInfo.planNameFa} از طریق اعتبارسنجی سرور`
+      });
+      setAuditLogs(HabinoAuthEngine.loadAuditLogs());
+    }
+    return { success: true, message: `اشتراک «${planInfo.planNameFa}» با موفقیت توسط سرویس امن تأیید شد.` };
+  };
 
   const activateMarketFullEdition = async (companyName?: string): Promise<{ success: boolean; message: string }> => {
+    if (!import.meta.env.DEV) {
+      return {
+        success: false,
+        message: 'فعال‌سازی تجاری فقط پس از تأیید خرید در سرویس معتبر بازار امکان‌پذیر است.'
+      };
+    }
     const marketLic = activateFullMarketEdition(companyName);
     setLicense(marketLic);
     return { success: true, message: 'نسخه تجاری بازار با دسترسی نامحدود برای شما با موفقیت فعال شد.' };
@@ -1966,7 +2144,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       accountingEntries,
       settings,
       license
-    });
+    }, activeTenantId);
   };
 
   const restoreFullBackup = async (snapshot: BackupSnapshot): Promise<{ success: boolean; message: string }> => {
@@ -2078,7 +2256,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
                 const existsByNum = localInv.invoiceNumber && remoteNumMap.has(localInv.invoiceNumber.trim().toLowerCase());
                 if (!existsById && !existsByNum && !localInv.is_deleted) {
                   merged.push(localInv);
-                  if (isSupabaseConfigured) {
+                  if (isSupabaseConfigured()) {
                     SupabaseSyncEngine.syncInvoice(localInv, tenant).catch(() => {});
                   }
                 }
@@ -2558,6 +2736,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     canAccessModule,
     canMutateData,
     upgradeTenantSubscription,
+    extendTenantTrial,
     activateAddon,
     hasAddon,
     addInvoice,
@@ -2589,6 +2768,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     batchSettleInvoices,
     closeFiscalYear,
     addAccountingEntry,
+    addAccountingEntries,
     updateSettings,
     setCurrency,
     activateLicense,

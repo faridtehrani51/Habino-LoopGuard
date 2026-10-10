@@ -69,7 +69,7 @@ import {
 import { PayrollSummaryCards } from './PayrollSummaryCards';
 
 export const PayrollStudio: React.FC = () => {
-  const { addAccountingEntry, settings } = useAccounting();
+  const { addAccountingEntries, settings } = useAccounting();
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<'slips' | 'employees' | 'digital_payslip' | 'sso_diskette' | 'accounting_voucher' | 'sira_audit'>('slips');
@@ -398,18 +398,7 @@ export const PayrollStudio: React.FC = () => {
         todayStr
       );
 
-      // Post each double-entry record to central ledger
-      for (const entry of entries) {
-        await addAccountingEntry({
-          documentNumber: entry.documentNumber,
-          date: entry.date,
-          accountCode: entry.accountCode,
-          accountTitle: entry.accountTitle,
-          debit: entry.debit,
-          credit: entry.credit,
-          description: entry.description
-        });
-      }
+      await addAccountingEntries(entries);
 
       // Mark period as posted
       const updatedPeriod: PayrollPeriod = {

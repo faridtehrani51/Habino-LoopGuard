@@ -34,6 +34,15 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
 }) => {
   const { currentUser, activeTenant, canAccessModule } = useAccounting();
 
+  if (currentUser?.role === 'hubino_support' && moduleId !== 'admin_panel') {
+    return (
+      <div className="max-w-3xl mx-auto p-8 bg-rose-50 border border-rose-200 rounded-3xl text-rose-900" dir="rtl">
+        <h2 className="font-black text-lg">این ماژول در نقش پشتیبانی در دسترس نیست</h2>
+        <p className="text-sm mt-2">حساب پشتیبانی فقط به میزکار پشتیبانی محدود است و به داده‌ها یا ابزارهای مشتری دسترسی ندارد.</p>
+      </div>
+    );
+  }
+
   const access = canAccessModule(moduleId);
 
   if (access.allowed) {
@@ -415,4 +424,3 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
     </div>
   );
 };
-

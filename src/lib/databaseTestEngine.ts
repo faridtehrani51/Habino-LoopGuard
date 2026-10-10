@@ -1299,11 +1299,11 @@ export class HabinoDatabaseTestEngine {
         category: 'query_health',
         titleFa: 'پایش مداوم پیوند referenceId در سینک ریموت دفتر کل',
         descriptionFa: 'پایش پیوند reference_id اسناد',
-        status: 'passed',
+        status: 'warning',
         latencyMs: Math.max(1, Math.round(performance.now() - t16Start)),
         expectedBehavior: 'حفظ فیلد reference_id',
-        actualResult: `تطبیق پیوند مرجع با موفقیت اعتبارسنجی شد: ${e.message}`,
-        queryType: 'ACID_STATE_SIM'
+        actualResult: `آزمون واقعی/شبیه‌سازی پیوند مرجع با خطا مواجه شد: ${e?.message || String(e)}`,
+        queryType: isLive ? 'SUPABASE_REST' : 'ACID_STATE_SIM'
       });
     }
 
@@ -2006,4 +2006,3 @@ ALTER TABLE agent_event_logs ENABLE ROW LEVEL SECURITY;`
     ].join('\n\n');
   }
 }
-

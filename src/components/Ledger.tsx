@@ -85,7 +85,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     checks,
     transactions,
     settings,
-    addAccountingEntry
+    addAccountingEntries
   } = useAccounting();
 
   // Mode: 'chart' (سرفصل‌های ۳ سطحی), 'journal' (دفتر روزنامه ترتیبی), 'ledger' (دفتر کل حساب‌ها), 'tafsili' (تفصیلی شناور), 'trial' (تراز آزمایشی ۲، ۴، ۶ ستونی), 'contacts' (مرور مخاطبین), 'ocr' (اتوماسیون و OCR اسناد), 'verification' (آزمون خودکار تراز و دفتر کل)
@@ -395,20 +395,19 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       return;
     }
 
-    for (const r of rows) {
-      if (r.debit > 0 || r.credit > 0) {
-        await addAccountingEntry({
-          documentNumber,
-          date,
-          description: r.description || `سند شماره ${documentNumber}`,
-          accountCode: r.accountCode,
-          accountTitle: r.accountTitle,
-          debit: Number(r.debit) || 0,
-          credit: Number(r.credit) || 0,
-          clientId: clientId || undefined
-        });
-      }
-    }
+    const entriesToAdd = rows
+      .filter(row => row.debit > 0 || row.credit > 0)
+      .map(row => ({
+        documentNumber,
+        date,
+        description: row.description || `سند شماره ${documentNumber}`,
+        accountCode: row.accountCode,
+        accountTitle: row.accountTitle,
+        debit: Number(row.debit) || 0,
+        credit: Number(row.credit) || 0,
+        clientId: clientId || undefined
+      }));
+    await addAccountingEntries(entriesToAdd);
 
     setShowModal(false);
     setDocumentNumber(`${100 + accountingEntries.length + 2}`);
