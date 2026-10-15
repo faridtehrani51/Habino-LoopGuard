@@ -29,6 +29,8 @@ import { HabinoAccountingKernel } from './accountingKernel';
 import { computeMultiColumnTrialBalance, MultiColumnTrialBalanceResult } from './trialBalanceEngine';
 import { toBaseCurrency, BASE_FINANCIAL_CURRENCY, IRT_TO_IRR_MULTIPLIER } from './currencyUtils';
 import { AccountingScenariosExtended } from './accountingScenariosExtended';
+import { AccountingCenturyScenarios } from './accountingCenturyScenarios';
+import { AccountingGoldenScenariosCentum } from './accountingGoldenScenariosCentum';
 
 /**
  * تولید هش یکتا و همگام برای گواهی ممیزی حسابداری
@@ -57,7 +59,16 @@ export type AccountingTestCategory =
   | 'trial_balance'          // تراز آزمایشی
   | 'ledger_turnover'        // گردش حساب در دفتر کل
   | 'rules_enforcement'      // قوانین ۹‌گانه مالی
-  | 'precision_stress';      // دقت ریالی و آزمون استرس
+  | 'precision_stress'       // دقت ریالی و آزمون استرس
+  | 'retail_inventory'       // اصناف فروشگاهی و خرده‌فروشی
+  | 'wholesale_distribution' // اصناف عمده‌فروشی و پخش
+  | 'manufacturing_costing'  // اصناف تولیدی و کارگاهی
+  | 'contracting_milestones' // اصناف پیمانکاری و ساختمانی
+  | 'hospitality_restaurant' // اصناف رستوران، کافه و هتلداری
+  | 'gold_jewelry_forex'     // اصناف طلا، جواهر و صرافی
+  | 'automotive_repair'      // اصناف خودرو و تعمیرگاهی
+  | 'healthcare_clinic'      // اصناف پزشکی و داروخانه
+  | 'closing_and_adjustments'; // پایان سال و بستن حساب‌ها
 
 export interface LedgerAccountCardLine {
   rowNumber: number;
@@ -4331,7 +4342,7 @@ export class AccountingAutomatedTestEngine {
   public static runScenario32_MasterEndToEndEcosystemStressAndGrandTrial = AccountingScenariosExtended.runScenario32_MasterEndToEndEcosystemStressAndGrandTrial;
 
   /**
-   * اجرای جامع و یکپارچه تمام سناریوهای آزمون خودکار حسابداری (کلیه ۳۲ سناریو)
+   * اجرای جامع سناریوهای حسابداری و مجموعه ۱۰۰ سناریوی طلایی اصناف
    */
   public static runAllScenarios(): AccountingTestSuiteSummary {
     const suiteStartTime = performance.now();
@@ -4443,6 +4454,167 @@ export class AccountingAutomatedTestEngine {
     const sc31 = AccountingScenariosExtended.runScenario31_ClientCreditLimitAndRiskExposureAudit();
     scenarios.push(sc31);
 
+    const legacyCenturyStartIndex = scenarios.length;
+
+    // مجموعه قدیمی در خروجی نهایی با نسخه طلایی یکپارچه جایگزین می‌شود.
+    // سناریوهای ۳۳ تا ۴۰: اصناف فروشگاهی و خرده‌فروشی
+    const sc33 = AccountingCenturyScenarios.runScenario33_RetailMultiBarcodeSale();
+    scenarios.push(sc33);
+    const sc34 = AccountingCenturyScenarios.runScenario34_HybridPosCashVoucherSettlement();
+    scenarios.push(sc34);
+    const sc35 = AccountingCenturyScenarios.runScenario35_RetailPartialReturnAndStockRestoration();
+    scenarios.push(sc35);
+    const sc36 = AccountingCenturyScenarios.runScenario36_BulkPurchaseWithInboundFreightCost();
+    scenarios.push(sc36);
+    const sc37 = AccountingCenturyScenarios.runScenario37_MixedTaxExemptAndVatItems();
+    scenarios.push(sc37);
+    const sc38 = AccountingCenturyScenarios.runScenario38_PurchaseReturnWithVendorCreditNote();
+    scenarios.push(sc38);
+    const sc39 = AccountingCenturyScenarios.runScenario39_InventoryPhysicalShrinkageAndOverage();
+    scenarios.push(sc39);
+    const sc40 = AccountingCenturyScenarios.runScenario40_PosDailySettlementWithPspFeeDeduction();
+    scenarios.push(sc40);
+
+    // سناریوهای ۴۱ تا ۴۸: اصناف عمده‌فروشی، پخش و توزیع
+    const sc41 = AccountingCenturyScenarios.runScenario41_WholesaleCreditLimitValidation();
+    scenarios.push(sc41);
+    const sc42 = AccountingCenturyScenarios.runScenario42_StaggeredSayadChecksCollection();
+    scenarios.push(sc42);
+    const sc43 = AccountingCenturyScenarios.runScenario43_EarlyPaymentCashDiscount();
+    scenarios.push(sc43);
+    const sc44 = AccountingCenturyScenarios.runScenario44_SayadCheckEndorsementToSupplier();
+    scenarios.push(sc44);
+    const sc45 = AccountingCenturyScenarios.runScenario45_CheckReplacementAndExtension();
+    scenarios.push(sc45);
+    const sc46 = AccountingCenturyScenarios.runScenario46_SalesCommissionAndVisitorIncentive();
+    scenarios.push(sc46);
+    const sc47 = AccountingCenturyScenarios.runScenario47_BadDebtAllowanceAndWriteOff();
+    scenarios.push(sc47);
+    const sc48 = AccountingCenturyScenarios.runScenario48_RecoveredBadDebtCashReversal();
+    scenarios.push(sc48);
+
+    // سناریوهای ۴۹ تا ۵۶: اصناف تولیدی و کارگاهی
+    const sc49 = AccountingCenturyScenarios.runScenario49_RawMaterialIssueToWip();
+    scenarios.push(sc49);
+    const sc50 = AccountingCenturyScenarios.runScenario50_DirectLaborCostAllocation();
+    scenarios.push(sc50);
+    const sc51 = AccountingCenturyScenarios.runScenario51_ManufacturingOverheadAbsorption();
+    scenarios.push(sc51);
+    const sc52 = AccountingCenturyScenarios.runScenario52_FinishedGoodsStockReceipt();
+    scenarios.push(sc52);
+    const sc53 = AccountingCenturyScenarios.runScenario53_NormalAndAbnormalScrapHandling();
+    scenarios.push(sc53);
+    const sc54 = AccountingCenturyScenarios.runScenario54_JobOrderCostingCalculation();
+    scenarios.push(sc54);
+    const sc55 = AccountingCenturyScenarios.runScenario55_ManufacturedGoodsSaleWithCogs();
+    scenarios.push(sc55);
+    const sc56 = AccountingCenturyScenarios.runScenario56_YearEndThreeTierInventoryAudit();
+    scenarios.push(sc56);
+
+    // سناریوهای ۵۷ تا ۶۴: اصناف پیمانکاری، ساختمانی و صورت‌وضعیت
+    const sc57 = AccountingCenturyScenarios.runScenario57_ContractorAdvanceWithBankGuarantee();
+    scenarios.push(sc57);
+    const sc58 = AccountingCenturyScenarios.runScenario58_ProgressBillingWithRetentionAndSocialSecurity();
+    scenarios.push(sc58);
+    const sc59 = AccountingCenturyScenarios.runScenario59_BankGuaranteeFeeAmortization();
+    scenarios.push(sc59);
+    const sc60 = AccountingCenturyScenarios.runScenario60_ProgressBillingAdvanceAmortization();
+    scenarios.push(sc60);
+    const sc61 = AccountingCenturyScenarios.runScenario61_DirectToSiteMaterialProcurement();
+    scenarios.push(sc61);
+    const sc62 = AccountingCenturyScenarios.runScenario62_SubcontractorSettlementWithDeductions();
+    scenarios.push(sc62);
+    const sc63 = AccountingCenturyScenarios.runScenario63_SubstantialCompletionAndRetentionHold();
+    scenarios.push(sc63);
+    const sc64 = AccountingCenturyScenarios.runScenario64_SocialSecurityClearanceAndRetentionRelease();
+    scenarios.push(sc64);
+
+    // سناریوهای ۶۵ تا ۷۲: اصناف رستوران، کافه و هتل‌داری
+    const sc65 = AccountingCenturyScenarios.runScenario65_RestaurantDineInWithServiceAndVat();
+    scenarios.push(sc65);
+    const sc66 = AccountingCenturyScenarios.runScenario66_OnlineDeliveryPlatformCommission();
+    scenarios.push(sc66);
+    const sc67 = AccountingCenturyScenarios.runScenario67_KitchenRecipeInventoryDepletion();
+    scenarios.push(sc67);
+    const sc68 = AccountingCenturyScenarios.runScenario68_ShiftEndStaffGratuityDistribution();
+    scenarios.push(sc68);
+    const sc69 = AccountingCenturyScenarios.runScenario69_PerishableFoodSpoilageWriteOff();
+    scenarios.push(sc69);
+    const sc70 = AccountingCenturyScenarios.runScenario70_BanquetHallBookingDepositAndSettlement();
+    scenarios.push(sc70);
+    const sc71 = AccountingCenturyScenarios.runScenario71_CorporateCateringMonthlyConsolidated();
+    scenarios.push(sc71);
+    const sc72 = AccountingCenturyScenarios.runScenario72_CashierShiftDiscrepancyAndImprest();
+    scenarios.push(sc72);
+
+    // سناریوهای ۷۳ تا ۸۰: اصناف طلا، جواهر و صرافی
+    const sc73 = AccountingCenturyScenarios.runScenario73_GoldJewelrySaleWithCaratAndLaborTax();
+    scenarios.push(sc73);
+    const sc74 = AccountingCenturyScenarios.runScenario74_ScrapGoldTradeInWithOffset();
+    scenarios.push(sc74);
+    const sc75 = AccountingCenturyScenarios.runScenario75_RawGoldAssayAndSmeltingSettlement();
+    scenarios.push(sc75);
+    const sc76 = AccountingCenturyScenarios.runScenario76_GoldCoinAndBullionCapitalGains();
+    scenarios.push(sc76);
+    const sc77 = AccountingCenturyScenarios.runScenario77_ExchangeBureauCurrencyRemittance();
+    scenarios.push(sc77);
+    const sc78 = AccountingCenturyScenarios.runScenario78_ForeignCurrencyTranslationDiffStandard16();
+    scenarios.push(sc78);
+    const sc79 = AccountingCenturyScenarios.runScenario79_GoldPawnCollateralForCreditLine();
+    scenarios.push(sc79);
+    const sc80 = AccountingCenturyScenarios.runScenario80_CustodialOffBalanceSheetGoldAccounting();
+    scenarios.push(sc80);
+
+    // سناریوهای ۸۱ تا ۸۸: اصناف خودرو، قطعات و خدمات فنی تعمیرگاهی
+    const sc81 = AccountingCenturyScenarios.runScenario81_AutomotiveSparePartsAndLaborSplit();
+    scenarios.push(sc81);
+    const sc82 = AccountingCenturyScenarios.runScenario82_SubcontractedMachiningOutsourceBilling();
+    scenarios.push(sc82);
+    const sc83 = AccountingCenturyScenarios.runScenario83_DefectiveSparePartVendorWarrantySwap();
+    scenarios.push(sc83);
+    const sc84 = AccountingCenturyScenarios.runScenario84_AutomakerWarrantyReimbursementClaim();
+    scenarios.push(sc84);
+    const sc85 = AccountingCenturyScenarios.runScenario85_SalvageCoreReturnCredit();
+    scenarios.push(sc85);
+    const sc86 = AccountingCenturyScenarios.runScenario86_SayadCheckAutoInquiryForHeavyRepair();
+    scenarios.push(sc86);
+    const sc87 = AccountingCenturyScenarios.runScenario87_InsuranceClaimAdjustmentAndCheck();
+    scenarios.push(sc87);
+    const sc88 = AccountingCenturyScenarios.runScenario88_PeriodicLubeServiceCustomerLoyalty();
+    scenarios.push(sc88);
+
+    // سناریوهای ۸۹ تا ۹۴: اصناف پزشکی، کلینیک و داروخانه
+    const sc89 = AccountingCenturyScenarios.runScenario89_ElectronicPrescriptionCopayAndInsurer();
+    scenarios.push(sc89);
+    const sc90 = AccountingCenturyScenarios.runScenario90_DentalCareSupplementalInsurance();
+    scenarios.push(sc90);
+    const sc91 = AccountingCenturyScenarios.runScenario91_PharmaceuticalWholesaleBatchDiscount();
+    scenarios.push(sc91);
+    const sc92 = AccountingCenturyScenarios.runScenario92_ExpiredMedicineDestructionOfficialProtocol();
+    scenarios.push(sc92);
+    const sc93 = AccountingCenturyScenarios.runScenario93_HealthInsuranceDeductionSettlement();
+    scenarios.push(sc93);
+    const sc94 = AccountingCenturyScenarios.runScenario94_PhysicianFeeForServiceRevenueShare();
+    scenarios.push(sc94);
+
+    // سناریوهای ۹۵ تا ۹۹: عملیات پایان دوره، تعدیلات و بستن حساب‌ها به سود و زیان
+    const sc95 = AccountingCenturyScenarios.runScenario95_AccountingCorrectionAdjustmentVoucher();
+    scenarios.push(sc95);
+    const sc96 = AccountingCenturyScenarios.runScenario96_FixedAssetDepreciationDirectLine();
+    scenarios.push(sc96);
+    const sc97 = AccountingCenturyScenarios.runScenario97_TemporaryRevenueAccountClosingToPnl();
+    scenarios.push(sc97);
+    const sc98 = AccountingCenturyScenarios.runScenario98_TemporaryExpenseAccountClosingToPnl();
+    scenarios.push(sc98);
+    const sc99 = AccountingCenturyScenarios.runScenario99_CorporateTaxLegalReserveAndRetainedEarnings();
+    scenarios.push(sc99);
+
+    scenarios.splice(legacyCenturyStartIndex);
+    const centumScenarios = AccountingGoldenScenariosCentum
+      .getAllCentumScenarios()
+      .map(runScenario => runScenario());
+    scenarios.push(...centumScenarios);
+
     // تجمیع کلیه آرتیکل‌های معتبر دوبل برای سناریوهای تراز آزمایشی و گردش حساب دفتر کل
     const accumulatedEntries: AccountingEntry[] = [
       ...sc1.simulatedEntries,
@@ -4468,8 +4640,76 @@ export class AccountingAutomatedTestEngine {
       ...sc28.simulatedEntries,
       ...sc29.simulatedEntries,
       ...sc30.simulatedEntries,
-      ...sc31.simulatedEntries
-    ];
+      ...sc31.simulatedEntries,
+      ...sc33.simulatedEntries,
+      ...sc34.simulatedEntries,
+      ...sc35.simulatedEntries,
+      ...sc36.simulatedEntries,
+      ...sc37.simulatedEntries,
+      ...sc38.simulatedEntries,
+      ...sc39.simulatedEntries,
+      ...sc40.simulatedEntries,
+      ...sc41.simulatedEntries,
+      ...sc42.simulatedEntries,
+      ...sc43.simulatedEntries,
+      ...sc44.simulatedEntries,
+      ...sc45.simulatedEntries,
+      ...sc46.simulatedEntries,
+      ...sc47.simulatedEntries,
+      ...sc48.simulatedEntries,
+      ...sc49.simulatedEntries,
+      ...sc50.simulatedEntries,
+      ...sc51.simulatedEntries,
+      ...sc52.simulatedEntries,
+      ...sc53.simulatedEntries,
+      ...sc54.simulatedEntries,
+      ...sc55.simulatedEntries,
+      ...sc56.simulatedEntries,
+      ...sc57.simulatedEntries,
+      ...sc58.simulatedEntries,
+      ...sc59.simulatedEntries,
+      ...sc60.simulatedEntries,
+      ...sc61.simulatedEntries,
+      ...sc62.simulatedEntries,
+      ...sc63.simulatedEntries,
+      ...sc64.simulatedEntries,
+      ...sc65.simulatedEntries,
+      ...sc66.simulatedEntries,
+      ...sc67.simulatedEntries,
+      ...sc68.simulatedEntries,
+      ...sc69.simulatedEntries,
+      ...sc70.simulatedEntries,
+      ...sc71.simulatedEntries,
+      ...sc72.simulatedEntries,
+      ...sc73.simulatedEntries,
+      ...sc74.simulatedEntries,
+      ...sc75.simulatedEntries,
+      ...sc76.simulatedEntries,
+      ...sc77.simulatedEntries,
+      ...sc78.simulatedEntries,
+      ...sc79.simulatedEntries,
+      ...sc80.simulatedEntries,
+      ...sc81.simulatedEntries,
+      ...sc82.simulatedEntries,
+      ...sc83.simulatedEntries,
+      ...sc84.simulatedEntries,
+      ...sc85.simulatedEntries,
+      ...sc86.simulatedEntries,
+      ...sc87.simulatedEntries,
+      ...sc88.simulatedEntries,
+      ...sc89.simulatedEntries,
+      ...sc90.simulatedEntries,
+      ...sc91.simulatedEntries,
+      ...sc92.simulatedEntries,
+      ...sc93.simulatedEntries,
+      ...sc94.simulatedEntries,
+      ...sc95.simulatedEntries,
+      ...sc96.simulatedEntries,
+      ...sc97.simulatedEntries,
+      ...sc98.simulatedEntries,
+      ...sc99.simulatedEntries
+    ].filter(entry => entry.tenantId !== 'tenant_golden_century_suite');
+    accumulatedEntries.push(...centumScenarios.flatMap(scenario => scenario.simulatedEntries));
 
     // سناریوی ۶: تراز آزمایشی ۲، ۴ و ۶ ستونی
     const sc6 = this.runScenario6_TrialBalanceMultiColumn(accumulatedEntries);
@@ -4483,9 +4723,13 @@ export class AccountingAutomatedTestEngine {
     const sc24 = this.runScenario24_ComprehensiveMasterTrialBalanceStress(accumulatedEntries);
     scenarios.push(sc24);
 
-    // سناریوی ۳۲: ممیزی کلان نهایی اکوسیستم هابینو با ۳۲ سناریو
+    // سناریوی ۳۲: ممیزی کلان اکوسیستم هابینو
     const sc32 = AccountingScenariosExtended.runScenario32_MasterEndToEndEcosystemStressAndGrandTrial(accumulatedEntries);
     scenarios.push(sc32);
+
+    // سناریوی ۱۰۰: ممیزی قرن - ارزیابی نهایی موازنه تراز ۶ ستونی ۱۰۰ سناریوی اصناف
+    const sc100 = AccountingCenturyScenarios.runScenario100_GrandCenturyGoldenRegressionAssertion(accumulatedEntries);
+    scenarios.push(sc100);
 
     const suiteDuration = Math.round(performance.now() - suiteStartTime);
     const passedCount = scenarios.filter(s => s.status === 'passed').length;
@@ -4500,10 +4744,10 @@ export class AccountingAutomatedTestEngine {
     });
 
     const totalDiscrepancy = Math.abs(totalDebitSum - totalCreditSum);
-    const allTrialBalanced = sc6.status === 'passed' && sc24.status === 'passed' && sc32.status === 'passed' && totalDiscrepancy === 0;
+    const allTrialBalanced = sc6.status === 'passed' && sc24.status === 'passed' && sc32.status === 'passed' && sc100.status === 'passed' && totalDiscrepancy === 0;
 
     // ایجاد امضا و شناسه اعتبارسنجی
-    const certString = `HABINO_ACCOUNTING_AUDIT_${passedCount}/${scenarios.length}_${totalDebitSum}_${Date.now()}`;
+    const certString = `HABINO_ACCOUNTING_GOLDEN_CENTURY_${passedCount}/${scenarios.length}_${totalDebitSum}_${Date.now()}`;
     const certHash = generateSyncAuditHash(certString);
 
     return {

@@ -364,10 +364,27 @@ export class HabinoAccountingKernel {
       }
     }
 
+    // 🛡️ اعمال شرط تغییرناپذیری تراز (Double-Entry Balance Invariant Guard - DEF-01)
+    this.assertDoubleEntryBalanceInvariant(entries, docNum);
+
     return entries.map(entry => ({
       ...entry,
       referenceId: invoice.id || entry.referenceId
     }));
+  }
+
+  /**
+   * 🛡️ گارد تغییرناپذیری تراز سند دوبل (Double-Entry Balance Invariant Guard)
+   * اگر مجموع بدهکار و بستانکار حتی ۱ ریال ناتراز باشد، بلافاصله خطا صادر کرده و مانع ثبت می‌شود.
+   */
+  public static assertDoubleEntryBalanceInvariant(entries: AccountingEntry[], docIdentifier: string): void {
+    if (!entries || entries.length === 0) return;
+    const totalDebit = entries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+    const totalCredit = entries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+    const discrepancy = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
+    if (discrepancy > 0.01) {
+      throw new Error(`[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} تراز نیست! مجموع بدهکار=${totalDebit} | مجموع بستانکار=${totalCredit} | انحراف=${discrepancy} ریال`);
+    }
   }
 
   /**

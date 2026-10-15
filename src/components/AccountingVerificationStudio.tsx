@@ -437,7 +437,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
                   دسته‌بندی:
                 </span>
                 {[
-                  { id: 'all', label: 'همه سناریوها (۳۲ سناریو)' },
+                  { id: 'all', label: suiteSummary ? `همه سناریوها (${suiteSummary.totalScenarios} سناریو)` : 'همه سناریوها' },
                   { id: 'invoice_and_returns', label: 'انواع فاکتور و مرجوعی' },
                   { id: 'project_accounting', label: 'پروژه‌ها و تسویه کارفرما' },
                   { id: 'payroll_and_salary', label: 'حقوق، دستمزد و مساعده' },

@@ -762,16 +762,12 @@ export const HabinoAdminPanel: React.FC = () => {
                 <span>دانلود فوری فایل پشتیبان JSON</span>
               </button>
 
-              {selectedTenantId === activeTenant.id && <div className="bg-slate-50 p-3 rounded-2xl text-[11px] text-slate-600 space-y-1">
+              {selectedTenantId === activeTenant.id && (
+                <div className="bg-slate-50 p-3 rounded-2xl text-[11px] text-slate-600 space-y-1">
                 <div className="flex justify-between">
                   <span>تعداد فاکتورها:</span>
                   <span className="font-bold">{toPersianDigits(invoices.length)} فقره</span>
-                </div>}
-                {selectedTenantId !== activeTenant.id && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                    برای جلوگیری از تهیه بکاپ از مستأجر اشتباه، ابتدا همین مستأجر را در فضای کاری فعال کنید.
-                  </p>
-                )}
+                </div>
                 <div className="flex justify-between">
                   <span>تعداد طرف‌های حساب:</span>
                   <span className="font-bold">{toPersianDigits(clients.length)} مخاطب</span>
@@ -780,7 +776,13 @@ export const HabinoAdminPanel: React.FC = () => {
                   <span>اقلام کالا و خدمات:</span>
                   <span className="font-bold">{toPersianDigits(inventory.length)} قلم</span>
                 </div>
-              </div>
+                </div>
+              )}
+              {selectedTenantId !== activeTenant.id && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                  برای جلوگیری از تهیه بکاپ از مستأجر اشتباه، ابتدا همین مستأجر را در فضای کاری فعال کنید.
+                </p>
+              )}
             </div>
           </div>
         </div>

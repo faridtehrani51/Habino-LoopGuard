@@ -48,6 +48,7 @@ import {
   dispatchWebhookEvent,
   getStoredGuildPlugins,
   saveGuildPlugins,
+  INITIAL_GUILD_PLUGINS,
   generateWooCommerceBridgeSnippet,
   generateApiCodeSnippet
 } from '../lib/commerceApiEngine';
@@ -1112,7 +1113,15 @@ export const OpenCommerceStudio: React.FC = () => {
               {(() => {
                 const activePlugin = plugins.find(p => p.id === activePluginTestId);
                 if (!activePlugin) return null;
-                const result = activePlugin.sampleCalculation(50000000, pluginTestInputs);
+                const calcFn = typeof activePlugin.sampleCalculation === 'function'
+                  ? activePlugin.sampleCalculation
+                  : (INITIAL_GUILD_PLUGINS.find(p => p.id === activePlugin.id)?.sampleCalculation || ((baseAmount: number) => ({
+                      adjustedAmount: baseAmount,
+                      taxAmount: 0,
+                      deductions: 0,
+                      notes: ['محاسبه استاندارد فاکتور']
+                    })));
+                const result = calcFn(50000000, pluginTestInputs);
 
                 return (
                   <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-3">

@@ -1871,6 +1871,27 @@ export class SupabaseSyncEngine {
     const tId = tenantId || (invoice as any).tenantId || localStorage.getItem('habino_active_tenant_id') || 'tenant-main';
     const safeId = ensureValidUuid(invoice.id, 'invoice');
 
+    // بررسی وجود نشست احراز هویت شده پیش از ارسال ابری (Local-First Pre-Check)
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      if (!sessionData?.session?.user) {
+        console.warn('[SyncInvoice] Local-first mode active: Supabase session is anonymous. Invoice safely enqueued in offline outbox.');
+        offlineOutbox.enqueue('invoice', {
+          invoice,
+          accountingEntries,
+          tenantId: tId
+        }, tId);
+        return false;
+      }
+    } catch {
+      offlineOutbox.enqueue('invoice', {
+        invoice,
+        accountingEntries,
+        tenantId: tId
+      }, tId);
+      return false;
+    }
+
     // ۱. بررسی کنترل همزمانی خوش‌بینانه (OCC) و حل تعارض
     let effectiveInvoice = invoice;
     try {
@@ -1969,9 +1990,19 @@ export class SupabaseSyncEngine {
       }
 
       if (rpcRes && !rpcRes.success) {
+        if (rpcRes.errorCode === 'UNAUTHENTICATED' || rpcRes.errorCode === 'AUTH_TENANT_MISSING') {
+          console.warn('[SyncInvoice] Cloud sync deferred (unauthenticated session). Document safely stored in local-first storage & offline outbox:', rpcRes.error);
+          offlineOutbox.enqueue('invoice', {
+            invoice: effectiveInvoice,
+            accountingEntries,
+            tenantId: tId
+          }, tId);
+          return false;
+        }
+
         console.error('[SyncInvoice] RPC atomic register rejected by DB:', rpcRes.errorCode, rpcRes.error);
         // Security or business rule violations MUST NOT fall back to raw table upsert
-        if (['TENANT_MISMATCH', 'TENANT_OWNERSHIP_VIOLATION', 'AUTH_TENANT_MISSING', 'RULE_1_MANDATORY_CONTACT_VIOLATION', 'LEDGER_UNBALANCED', 'UNAUTHENTICATED'].includes(rpcRes.errorCode)) {
+        if (['TENANT_MISMATCH', 'TENANT_OWNERSHIP_VIOLATION', 'RULE_1_MANDATORY_CONTACT_VIOLATION', 'LEDGER_UNBALANCED'].includes(rpcRes.errorCode)) {
           return false;
         }
       }

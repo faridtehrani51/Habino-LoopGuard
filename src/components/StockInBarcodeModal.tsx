@@ -186,15 +186,16 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
       const reader = new BrowserMultiFormatReader(hints, 300);
       codeReaderRef.current = reader;
 
-      const constraints: MediaStreamConstraints = {
-        video: { facingMode: { ideal: 'environment' } }
-      };
+      const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+      const constraints: MediaStreamConstraints = isMobile
+        ? { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        : { video: { width: { ideal: 1280 }, height: { ideal: 720 } } };
 
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       } catch (firstErr) {
-        console.warn('Environment facingMode camera failed in StockIn, falling back to generic video stream:', firstErr);
+        console.warn('Targeted constraints failed, falling back to generic video stream:', firstErr);
         stream = await navigator.mediaDevices.getUserMedia({ video: true });
       }
       streamRef.current = stream;
@@ -205,31 +206,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
         setIsTorchSupported(!!capabilities.torch);
       }
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-
       setIsCameraActive(true);
-
-      let lastScannedTime = 0;
-      let lastScannedText = '';
-
-      reader.decodeFromVideoElementContinuously(videoRef.current!, (result, error) => {
-        if (result) {
-          const text = result.getText().trim();
-          const now = Date.now();
-
-          // Debounce same item by 2 seconds
-          if (text === lastScannedText && now - lastScannedTime < 2200) {
-            return;
-          }
-
-          lastScannedTime = now;
-          lastScannedText = text;
-          handleProcessBarcode(text, defaultBatchQty);
-        }
-      });
     } catch (err: unknown) {
       console.warn('Camera error in StockIn handled:', err);
       const errorObj = err as { name?: string; message?: string };
@@ -440,13 +417,45 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
             </div>
           </div>
 
-          {/* Camera Viewfinder (if active) */}
+          {/* Camera Viewfinder */}
           {isCameraActive && (
             <div className="relative aspect-video max-h-56 w-full bg-slate-950 rounded-2xl overflow-hidden flex items-center justify-center border-2 border-emerald-500 shadow-md">
               <video
-                ref={videoRef}
+                ref={(node) => {
+                  videoRef.current = node;
+                  if (node && streamRef.current && node.srcObject !== streamRef.current) {
+                    node.srcObject = streamRef.current;
+                    node.muted = true;
+                    node.setAttribute('playsinline', 'true');
+                    node.setAttribute('autoplay', 'true');
+                    node.setAttribute('muted', 'true');
+                    node.play().then(() => {
+                      if (codeReaderRef.current) {
+                        try {
+                          let lastScannedTime = 0;
+                          let lastScannedText = '';
+                          codeReaderRef.current.decodeFromVideoElementContinuously(node, (result) => {
+                            if (result) {
+                              const text = result.getText().trim();
+                              const now = Date.now();
+                              if (text === lastScannedText && now - lastScannedTime < 2200) {
+                                return;
+                              }
+                              lastScannedTime = now;
+                              lastScannedText = text;
+                              handleProcessBarcode(text, defaultBatchQty);
+                            }
+                          });
+                        } catch (decErr) {
+                          console.warn('Decoder setup warning:', decErr);
+                        }
+                      }
+                    }).catch(playErr => console.warn('Video play warning:', playErr));
+                  }
+                }}
                 className="w-full h-full object-cover"
                 playsInline
+                autoPlay
                 muted
               />
               <div className="absolute inset-x-8 h-0.5 bg-emerald-400 shadow-[0_0_12px_#34d399] animate-[bounce_2s_infinite]" />

@@ -533,7 +533,24 @@ export function saveWebhookLogs(logs: WebhookDeliveryLog[]): void {
 export function getStoredGuildPlugins(): GuildPlugin[] {
   try {
     const raw = localStorage.getItem(PLUGINS_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed: any[] = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map(item => {
+          const initial = INITIAL_GUILD_PLUGINS.find(p => p.id === item.id);
+          return {
+            ...initial,
+            ...item,
+            sampleCalculation: initial?.sampleCalculation || item.sampleCalculation || ((baseAmount: number) => ({
+              adjustedAmount: baseAmount,
+              taxAmount: 0,
+              deductions: 0,
+              notes: ['محاسبه استاندارد فاکتور']
+            }))
+          };
+        });
+      }
+    }
   } catch (e) {
     console.error('Failed to load plugins', e);
   }

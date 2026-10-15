@@ -83,7 +83,9 @@ import {
   Crown,
   AlertTriangle,
   ShieldAlert,
-  Zap
+  Zap,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -166,37 +168,62 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  const navigationItems = [
+  const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
+    return localStorage.getItem('habino_show_advanced_studios') === 'true';
+  });
+
+  const toggleAdvancedStudios = () => {
+    setShowAdvancedStudios(prev => {
+      const next = !prev;
+      localStorage.setItem('habino_show_advanced_studios', String(next));
+      return next;
+    });
+  };
+
+  // ۱. هسته اصلی عملیات مالی و حسابداری هابینو (Core Operations V1.0)
+  const coreNavItems = [
     { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-    { id: 'analytics', label: 'داشبورد تحلیلی ماهانه', icon: BarChart3 },
-    { id: 'hub', label: 'مرکز افزونه‌ها', icon: Grid },
-    { id: 'invoices', label: 'فاکتورها', icon: FileText },
+    { id: 'invoices', label: 'فاکتورها و اسناد', icon: FileText },
     { id: 'checks', label: 'چک‌های صیادی', icon: CreditCard },
     { id: 'installments', label: 'اقساط', icon: Layers },
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight },
     { id: 'clients', label: 'طرف‌های حساب', icon: Users },
     { id: 'inventory', label: 'خدمات و کالا', icon: Wrench },
-    { id: 'barcode_scanner', label: 'بارکدخوان کالا', icon: ScanLine },
-    { id: 'banks', label: 'بانک‌ها', icon: Landmark },
+    { id: 'banks', label: 'بانک‌ها و صندوق', icon: Landmark },
     { id: 'projects', label: 'پروژه‌ها و مناقصات', icon: FolderKanban },
-    { id: 'did_protocol', label: 'پروتکل هویت W3C DID', icon: Fingerprint },
-    { id: 'open_commerce', label: 'وب‌سرویس و وب‌هوک‌ها (API)', icon: Globe },
-    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator },
     { id: 'ledger', label: 'دفتر کل و روزنامه', icon: BookOpen },
-    { id: 'reports', label: 'صورت‌های مالی و سود و زیان', icon: BarChart3 },
-    { id: 'synapse', label: 'دستیار صوتی سایرافلو', icon: Bot },
-    { id: 'diagnostics', label: 'عیب‌یاب و تست زنده سوپابیس', icon: Activity },
-    { id: 'pre_launch_qa', label: 'آزمون آمادگی انتشار (QA & UAT)', icon: ShieldCheck },
-    { id: 'accounting_verification', label: 'آزمون خودکار تراز و دفتر کل', icon: Scale },
-    { id: 'stress_test', label: 'شبیه‌ساز بار سنگین (Stress Test ۱۰۰۰ سند)', icon: Zap },
-    { id: 'agents_studio', label: 'استودیو ۵ ایجنت هابینو', icon: Cpu },
-    { id: 'admin_panel', label: 'کنسول مدیریت و پشتیبانی پیشرفته', icon: Headphones },
-    { id: 'user_management', label: 'مدیریت اعضا، نقش‌ها و مستأجران (RBAC)', icon: ShieldCheck },
-    { id: 'tenant_isolation', label: 'آزمون ایزولاسیون مستأجران (RLS Studio)', icon: ShieldAlert },
-    { id: 'license', label: 'مدیریت لایسنس', icon: Key },
-    { id: 'backup', label: 'پشتیبان‌گیری', icon: Database },
-    { id: 'roadmap', label: 'رودمپ و تصمیمات مهندسی', icon: Sparkles },
-    { id: 'settings', label: 'تنظیمات', icon: SettingsIcon },
+    { id: 'reports', label: 'صورت‌های مالی و تراز', icon: BarChart3 },
+  ];
+
+  // ۲. مرکز افزونه‌ها و لایسنسینگ ماژولار (Modular Hub & License)
+  const modularHubItems = [
+    { id: 'hub', label: 'مرکز افزونه‌ها (Hub)', icon: Grid, badge: 'فروشگاه ماژولار' },
+    { id: 'license', label: 'مدیریت لایسنس و اشتراک', icon: Key },
+  ];
+
+  // ۳. ابزارها و تنظیمات عمومی (Tools & Settings)
+  const settingsNavItems = [
+    { id: 'settings', label: 'تنظیمات سیستم', icon: SettingsIcon },
+    { id: 'backup', label: 'پشتیبان‌گیری محلی و ابری', icon: Database },
+    { id: 'user_management', label: 'مدیریت کاربران و نقش‌ها (RBAC)', icon: ShieldCheck },
+  ];
+
+  // ۴. افزونه‌ها و استودیوهای پیشرفته تخصصی (Advanced Studios & Add-ons)
+  const advancedStudioItems = [
+    { id: 'barcode_scanner', label: 'استودیو بارکدخوان و POS', icon: ScanLine, tag: 'افزونه' },
+    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator, tag: 'افزونه' },
+    { id: 'synapse', label: 'هوش صوتی سیناپس', icon: Bot, tag: 'افزونه' },
+    { id: 'analytics', label: 'داشبورد تحلیلی نقدینگی', icon: BarChart3, tag: 'تحلیلی' },
+    { id: 'did_protocol', label: 'پروتکل هویت دیجیتال DID', icon: Fingerprint, tag: 'W3C' },
+    { id: 'open_commerce', label: 'وب‌سرویس و وب‌هوک کافه‌بازار', icon: Globe, tag: 'API' },
+    { id: 'admin_panel', label: 'کنسول مدیریت و پشتیبانی', icon: Headphones, tag: 'ادمین' },
+    { id: 'accounting_verification', label: 'ممیزی ۱۰۰ سناریوی طلایی', icon: Scale, tag: 'تست' },
+    { id: 'pre_launch_qa', label: 'آزمون آمادگی انتشار (QA)', icon: ShieldCheck, tag: 'تست' },
+    { id: 'stress_test', label: 'تست استرس ۱۰۰۰ سند', icon: Zap, tag: 'تست' },
+    { id: 'tenant_isolation', label: 'آزمون ایزولاسیون RLS', icon: ShieldAlert, tag: 'تست' },
+    { id: 'diagnostics', label: 'عیب‌یاب زنده سوپابیس', icon: Activity, tag: 'تست' },
+    { id: 'agents_studio', label: 'استودیو ۵ ایجنت هابینو', icon: Cpu, tag: 'ایجنت' },
+    { id: 'roadmap', label: 'رودمپ و تصمیمات مهندسی', icon: Sparkles, tag: 'سند' },
   ];
 
   return (
@@ -390,28 +417,152 @@ const MainLayout: React.FC = () => {
             </button>
           </div>
 
-          <nav className="space-y-1">
-            {navigationItems.map(item => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+          <nav className="space-y-4">
+            {/* ۱. عملیات پایه و هسته حسابداری */}
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
+                عملیات پایه حسابداری
+              </span>
+              {coreNavItems.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ۲. مرکز افزونه‌ها و لایسنسینگ */}
+            <div className="space-y-1 pt-2 border-t border-slate-200/70">
+              <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
+                افزونه‌ها و اشتراک
+              </span>
+              {modularHubItems.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : item.id === 'hub'
+                        ? 'bg-indigo-50/80 text-indigo-900 hover:bg-indigo-100/80 border border-indigo-200/60'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : item.id === 'hub' ? 'text-indigo-600' : 'text-slate-400'}`} />
+                      <span>{item.label}</span>
+                    </div>
+                    {item.badge && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-amber-400 text-slate-950">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ۳. تنظیمات و مدیریت */}
+            <div className="space-y-1 pt-2 border-t border-slate-200/70">
+              <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
+                مدیریت سیستم
+              </span>
+              {settingsNavItems.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ۴. افزونه‌ها و استودیوهای پیشرفته (Collapsible Accordion) */}
+            <div className="space-y-1 pt-2 border-t border-slate-200/70">
+              <button
+                onClick={toggleAdvancedStudios}
+                className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>استودیوها و افزونه‌ها ({advancedStudioItems.length})</span>
+                </div>
+                {showAdvancedStudios || advancedStudioItems.some(i => i.id === activeTab) ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                )}
+              </button>
+
+              {(showAdvancedStudios || advancedStudioItems.some(i => i.id === activeTab)) && (
+                <div className="space-y-0.5 pr-1 animate-fadeIn">
+                  {advancedStudioItems.map(item => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-slate-900 text-amber-300 font-bold shadow-xs'
+                            : 'text-slate-500 hover:bg-white hover:text-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-amber-400' : 'text-slate-400'}`} />
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                        {item.tag && (
+                          <span className={`text-[9px] px-1 py-0.2 rounded shrink-0 ${
+                            isActive ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            {item.tag}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
         </aside>
 

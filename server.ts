@@ -38,6 +38,7 @@ import {
   generateOpenAIContent,
   OpenAIMessage
 } from './src/lib/agents/openAiClient';
+import { AccountingAutomatedTestEngine } from './src/lib/accountingAutomatedTestEngine';
 
 const app = express();
 app.use((req, res, next) => {
@@ -242,6 +243,43 @@ async function generateUnifiedAIContent(options: {
 
   return null;
 }
+
+// Core Health & Diagnostic Endpoints
+app.get('/api/health', (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    app: 'Habino Accounting Core',
+    version: '2.5.0-century',
+    port: PORT,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/accounting/test-runner', (req: Request, res: Response) => {
+  try {
+    const summary = AccountingAutomatedTestEngine.runAllScenarios();
+    res.json({ success: true, summary });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/accounting/audit-catalog', (req: Request, res: Response) => {
+  res.json({
+    defects: [
+      { id: 'DEF-01', title: 'گارد موازنه در خروجی فاکتورها (Missing Invariant Guard)', status: 'MITIGATED', guard: 'assertDoubleEntryBalanceInvariant', risk: 'Critical' },
+      { id: 'DEF-02', title: 'خطای انباشت اعشار در موازنه تراز آزمایشی (IEEE 754)', status: 'MITIGATED', guard: 'Math.round(diff * 100) / 100 < 0.01', risk: 'High' },
+      { id: 'DEF-03', title: 'هاردکد بودن حساب نقد و اتصال به صندوق انتخابی', status: 'AUDITED', guard: 'Configurable Chart of Accounts', risk: 'Medium' },
+      { id: 'DEF-04', title: 'مدیریت پرداخت مازاد و صدور پیش‌دریافت', status: 'AUDITED', guard: 'Advance Payment Overflow Guard', risk: 'Medium' },
+      { id: 'DEF-05', title: 'بستن حساب‌های موقت به سود و زیان (P&L Closing)', status: 'RESOLVED', guard: 'createClosingTemporaryAccountsEntries', risk: 'High' },
+      { id: 'DEF-06', title: 'ریسک حذف اسناد مرجع بدون ابطال رکوردهای وابسته دفتر کل', status: 'MITIGATED', guard: 'Cascade Delete Integrity Verification', risk: 'Critical' },
+      { id: 'DEF-07', title: 'گردکردن نرخ ارزش افزوده در فاکتورهای دارای تخفیف سطری', status: 'AUDITED', guard: 'Line-by-Line Strict Math Rounding', risk: 'Medium' },
+      { id: 'DEF-08', title: 'ثبت سند بهای تمام‌شده کالای فروش‌رفته (COGS)', status: 'RESOLVED', guard: 'Dual Perpetual Inventory & COGS Entry', risk: 'Medium' }
+    ],
+    strategyPhase: 'PHASE_2_AND_3_ACTIVE',
+    suiteScenariosCount: 100
+  });
+});
 
 // Live AI Engine Status (Multi-Provider: OpenAI Omni + Gemini + Synapse Local)
 app.get('/api/ai/status', (req: Request, res: Response) => {
@@ -2091,7 +2129,7 @@ app.get('/api/agents/live-stream', (req: Request, res: Response) => {
 });
 
 // Serve frontend in production or integrate with Vite in development
-const PORT = 3000;
+const PORT = Number(process.env.DEFAULT_APP_PORT) || Number(process.env.APP_PORT) || Number(process.env.PORT) || 3000;
 
 async function startServer() {
   // Boot Multi-Agent Orchestrator

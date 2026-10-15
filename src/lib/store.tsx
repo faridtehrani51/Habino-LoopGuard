@@ -23,7 +23,7 @@ import {
   SubscriptionPlanType,
   TenantSubscription
 } from '../types';
-import { supabase, isSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
+import { supabase, getIsSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
 import { offlineOutbox } from './offlineOutboxQueue';
 import { TIER_DETAILS, activateFullMarketEdition } from './licenseEngine';
@@ -414,7 +414,7 @@ return savedUser;
   });
 
   const activeTenant = availableTenants.find(t => t.id === activeTenantId) || availableTenants[0];
-  const [isOnline] = useState<boolean>(isSupabaseConfigured());
+  const [isOnline] = useState<boolean>(getIsSupabaseConfigured());
 
   // Multi-Tenant Isolation: Per-tenant default and saved company settings
   const getTenantDefaultSettings = (tenant?: Tenant): CompanySettings => {
@@ -694,7 +694,7 @@ return savedUser;
     }
 
 const isPlatformUser = foundUser.role === 'super_admin' || foundUser.role === 'hubino_support';
-const requiresSupabaseAuth = !import.meta.env.DEV && isSupabaseConfigured();
+const requiresSupabaseAuth = !import.meta.env.DEV && getIsSupabaseConfigured();
 if (!import.meta.env.DEV && isPlatformUser && !requiresSupabaseAuth) {
   return {
     success: false,
@@ -788,7 +788,7 @@ setCurrentUser(foundUser);
   };
 
   const logout = async (): Promise<void> => {
-if (isSupabaseConfigured()) {
+if (getIsSupabaseConfigured()) {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw new Error(`بررسی نشست احراز هویت ناموفق بود: ${sessionError.message}`);
 
@@ -1190,7 +1190,7 @@ if (currentUser) {
       console.warn('LocalStorage save failed:', e);
     }
 
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.syncInvoice(invoice, currentTenant, nextState.accountingEntries).catch(() => {});
     }
 
@@ -1246,7 +1246,7 @@ if (currentUser) {
       }
 
       const updatedInv = updatedInvoices.find(i => i.id === id);
-      if (isSupabaseConfigured() && updatedInv) {
+      if (getIsSupabaseConfigured() && updatedInv) {
         SupabaseSyncEngine.syncInvoice(updatedInv, currentTenant).catch(() => {});
       }
       return;
@@ -1319,7 +1319,7 @@ if (currentUser) {
     }
 
     const updatedInv = nextState.invoices.find(i => i.id === id);
-    if (isSupabaseConfigured() && updatedInv) {
+    if (getIsSupabaseConfigured() && updatedInv) {
       SupabaseSyncEngine.syncInvoice(updatedInv, currentTenant, nextState.accountingEntries).catch(() => {});
     }
   };
@@ -1385,7 +1385,7 @@ if (currentUser) {
       console.warn('LocalStorage save failed:', e);
     }
 
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.deleteInvoiceFromSupabase(id, activeTenantId).catch(() => {});
     }
   };
@@ -1437,7 +1437,7 @@ if (currentUser) {
       console.warn('LocalStorage save failed on restore:', e);
     }
 
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.syncInvoice(restored, currentTenant).catch(() => {});
     }
   };
@@ -1722,7 +1722,7 @@ if (currentUser) {
       tenantId: currentTenant
     };
     setInventory(prev => [...prev, newItem]);
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.syncInventoryItem(newItem, currentTenant).catch(() => {});
     }
     return newItem;
@@ -1737,14 +1737,14 @@ if (currentUser) {
       }
       return i;
     }));
-    if (isSupabaseConfigured() && updatedItem) {
+    if (getIsSupabaseConfigured() && updatedItem) {
       SupabaseSyncEngine.syncInventoryItem(updatedItem, activeTenantId).catch(() => {});
     }
   };
 
   const deleteInventoryItem = async (id: string) => {
     setInventory(prev => prev.filter(i => i.id !== id));
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.deleteInventoryItemFromSupabase(id).catch(() => {});
     }
   };
@@ -2037,7 +2037,7 @@ if (currentUser) {
     }
 
     let savedInCloud = false;
-    if (isSupabaseConfigured()) {
+    if (getIsSupabaseConfigured()) {
       try {
         const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId);
         savedInCloud = cloudResult.success;
@@ -2256,7 +2256,7 @@ if (currentUser) {
                 const existsByNum = localInv.invoiceNumber && remoteNumMap.has(localInv.invoiceNumber.trim().toLowerCase());
                 if (!existsById && !existsByNum && !localInv.is_deleted) {
                   merged.push(localInv);
-                  if (isSupabaseConfigured()) {
+                  if (getIsSupabaseConfigured()) {
                     SupabaseSyncEngine.syncInvoice(localInv, tenant).catch(() => {});
                   }
                 }

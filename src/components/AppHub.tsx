@@ -347,10 +347,10 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
     {
       id: 'accounting_verification',
       title: 'آزمون خودکار تراز و دفتر کل',
-      description: 'ممیزی خودکار ۱۰ سناریوی بحرانی سند دوبل، تراز ۲، ۴ و ۶ ستونی، مانده در گردش دفتر کل و آزمون آشوب',
+      description: 'اجرای ۱۰۰ سناریوی طلایی حسابداری اصناف، به‌همراه ممیزی سند دوبل، تراز ۲، ۴ و ۶ ستونی، گردش دفتر کل و آزمون آشوب',
       icon: Scale,
       color: 'bg-teal-50 text-teal-700',
-      badge: 'ممیزی مالی ۱۰/۱۰'
+      badge: '۱۰۰ آزمون طلایی'
     },
     {
       id: 'backup',

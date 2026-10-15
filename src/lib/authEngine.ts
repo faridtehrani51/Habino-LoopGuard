@@ -44,14 +44,18 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     allowedModules: [
       'dashboard',
       'invoices',
+      'checks',
       'transactions',
       'clients',
+      'inventory',
       'banks',
+      'hub',
+      'license',
       'settings',
       'user_management',
       'backup'
     ],
-    restrictedReasonFa: 'این قابلیت نیازمند ارتقا به پکیج حرفه‌ای یا سازمانی هابینو است.'
+    restrictedReasonFa: 'این قابلیت نیازمند ارتقا به پکیج حرفه‌ای یا سازمانی هابینو یا خرید افزونه مجزا است.'
   },
   professional: {
     plan: 'professional',
@@ -59,10 +63,11 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     badgeColor: 'bg-blue-100 text-blue-800 border-blue-300',
     maxUsers: 5,
     priceToman: 2490000,
-    description: 'مدیریت چک‌های صیادی، اقساط، انبارداری با فرم‌ساز اصناف، بارکدخوان و دستیار صوتی.',
+    description: 'مدیریت چک‌های صیادی، اقساط، پروژه‌ها، دفاتر دوبل استاندارد و تراز آزمایشی.',
     allowedModules: [
       'dashboard',
       'analytics',
+      'hub',
       'invoices',
       'checks',
       'installments',
@@ -72,13 +77,15 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
       'barcode_scanner',
       'banks',
       'projects',
+      'ledger',
+      'reports',
       'synapse',
       'settings',
       'user_management',
       'license',
       'backup'
     ],
-    restrictedReasonFa: 'ماژول دفاتر دوبل، استودیوی ۵ ایجنت و ممیزی پیشرفته منحصراً در پکیج سازمانی فعال است.'
+    restrictedReasonFa: 'ماژول‌های پیشرفته سازمانی، حقوق و دستمزد تخصصی و ممیزی عمیق منحصراً در پکیج سازمانی یا با افزونه فعال است.'
   },
   enterprise: {
     plan: 'enterprise',
