@@ -73,7 +73,7 @@ export class AccountingGoldenScenariosCentum {
 
     const trial = computeMultiColumnTrialBalance({
       entries: params.entries,
-      mode: 'six_column',
+      mode: '6_col',
       level: 'moein'
     });
 
@@ -106,7 +106,8 @@ export class AccountingGoldenScenariosCentum {
           sixColBalanced: trial.isBalanced
         },
         formulaNotes: params.formulaNotes
-      }
+      },
+      auditLogs: params.formulaNotes && params.formulaNotes.length > 0 ? params.formulaNotes : [`تایید موازنه سناریوی ${params.id}`]
     };
   }
 

@@ -253,7 +253,7 @@ export const HabinoAdminPanel: React.FC = () => {
   const handleGenerateLicense = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSuperAdmin || !selectedTenant) return;
-    const plan = genTier === 'solo' ? 'starter' : genTier === 'enterprise' ? 'enterprise' : 'professional';
+    const plan = (genTier as string) === 'solo' || (genTier as string) === 'trial' ? 'starter' : genTier === 'enterprise' ? 'enterprise' : 'professional';
     setIsProcessing(true);
     setActionFeedback(null);
     issuePlatformLicense(selectedTenant.id, plan, genDuration)

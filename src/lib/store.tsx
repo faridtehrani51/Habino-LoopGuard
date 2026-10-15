@@ -2005,6 +2005,21 @@ if (currentUser) {
       id: HabinoAccountingKernel.generateUUID(),
       tenantId: currentTenant
     }));
+
+    // 🛡️ اعمال گارد جامع توازن سند دوبل (Centralized Ledger Balance Invariant Guard)
+    // گروه‌بندی بر اساس شماره سند و تضمین موازنه قطعی بدهکار و بستانکار پیش از ثبت در دفتر کل
+    const entriesByDoc = new Map<string, AccountingEntry[]>();
+    for (const entry of newEntries) {
+      const docKey = entry.documentNumber || entry.referenceId || 'DOC-BATCH';
+      const existingList = entriesByDoc.get(docKey) || [];
+      existingList.push(entry);
+      entriesByDoc.set(docKey, existingList);
+    }
+
+    for (const [docIdentifier, docEntries] of entriesByDoc.entries()) {
+      HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(docEntries, docIdentifier);
+    }
+
     setAccountingEntries(prev => [...prev, ...newEntries]);
 
     if (getSupabaseConfig().isConfigured) {
@@ -2103,7 +2118,10 @@ if (currentUser) {
       licenseKey: serialKey.trim(),
       holderName: holderName || activeTenant.ownerName || 'کاربر هابینو',
       activatedAt: new Date().toISOString(),
-      expiresAt
+      expiresAt,
+      aiSynapseEnabled: tier === 'enterprise' || tier === 'pro',
+      offlineSyncEnabled: true,
+      features: planInfo.allowedModules
     });
     if (currentUser) {
       HabinoAuthEngine.addAuditLog({

@@ -424,7 +424,7 @@ export function generateSSODbfPackage(
  * تابع دانلود فایل باینری DBF در مرورگر
  */
 export function downloadDbfFile(data: Uint8Array, fileName: string) {
-  const blob = new Blob([data], { type: 'application/x-dbase;charset=windows-1256' });
+  const blob = new Blob([data as unknown as BlobPart], { type: 'application/x-dbase;charset=windows-1256' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

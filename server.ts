@@ -40,15 +40,30 @@ import {
 } from './src/lib/agents/openAiClient';
 import { AccountingAutomatedTestEngine } from './src/lib/accountingAutomatedTestEngine';
 
+const isAllowedOrigin = (origin?: string): boolean => {
+  if (!origin) return true;
+  if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  if (/^https:\/\/.*\.run\.app$/.test(origin) || /^https:\/\/.*\.google\.com$/.test(origin)) {
+    return true;
+  }
+  const customOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (customOrigins.includes(origin)) {
+    return true;
+  }
+  return false;
+};
+
 const app = express();
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && isAllowedOrigin(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
-  } else {
+    res.header('Access-Control-Allow-Credentials', 'true');
+  } else if (!origin) {
     res.header('Access-Control-Allow-Origin', '*');
   }
-  res.header('Access-Control-Allow-Credentials', 'true');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-user-role, x-tenant-id, x-admin-secret, x-confirm-global-purge');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') {
