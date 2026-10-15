@@ -18,6 +18,7 @@ import {
 import { HabinoAccountingKernel } from './accountingKernel';
 import { HabinoDistributedLockManager, LockAcquisitionResult } from './distributedLockEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
+import { habinoFinancialAuditLogger } from './errorLogger';
 
 export interface FinancialStateSnapshot {
   invoices: Invoice[];
@@ -416,9 +417,30 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
+      habinoFinancialAuditLogger.logEvent('DOCUMENT_REGISTERED', {
+        docIdentifier: newInvoice.invoiceNumber ? `INV-${newInvoice.invoiceNumber}` : newInvoice.id,
+        tenantId,
+        status: 'SUCCESS',
+        summaryFa: `ثبت موفقیت‌آمیز فاکتور شماره #${newInvoice.invoiceNumber} به مبلغ ${newInvoice.grandTotal} ریال`,
+        metadata: {
+          invoiceId: newInvoice.id,
+          type: newInvoice.type,
+          clientId: newInvoice.clientId,
+          grandTotal: newInvoice.grandTotal,
+          isProforma
+        }
+      });
+
       return { nextState: snapshot, invoice: newInvoice };
     } catch (error: any) {
       // Rollback قطعی: هیچ تغییری ذخیره نمی‌شود
+      habinoFinancialAuditLogger.logEvent('TRANSACTION_ROLLBACK', {
+        docIdentifier: invoiceData.invoiceNumber ? `INV-${invoiceData.invoiceNumber}` : 'UNKNOWN',
+        tenantId,
+        status: 'ROLLBACK',
+        summaryFa: `تراکنش ثبت سند با خطا متوقف و عملیات بازگشت (Rollback) اعمال گردید: ${error?.message || error}`,
+        metadata: { error: error?.message || String(error) }
+      });
       console.warn('[AtomicTransactionWrapper] Transaction aborted. Rolling back:', error?.message || error);
       const msg = error?.message?.includes('مخاطب') 
         ? 'ثبت سند بدون انتخاب مخاطب مجاز نیست.' 
@@ -580,8 +602,21 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
+      habinoFinancialAuditLogger.logEvent('DOCUMENT_VOIDED', {
+        docIdentifier: target.invoiceNumber ? `INV-${target.invoiceNumber}` : target.id,
+        status: 'SUCCESS',
+        summaryFa: `ابطال/حذف سند شماره #${target.invoiceNumber} و پاکسازی آبشاری رکوردهای وابسته دفتر کل`,
+        metadata: { invoiceId, softDelete }
+      });
+
       return snapshot;
     } catch (error: any) {
+      habinoFinancialAuditLogger.logEvent('TRANSACTION_ROLLBACK', {
+        docIdentifier: invoiceId,
+        status: 'ROLLBACK',
+        summaryFa: `عملیات حذف سند با خطا مواجه شد و برگشت (Rollback) اعمال گردید: ${error?.message || error}`,
+        metadata: { invoiceId, error: error?.message || String(error) }
+      });
       console.warn('[AtomicTransactionWrapper] Delete failed. Rolling back:', error?.message || error);
       if (error?.message === 'سند موردنظر یافت نشد.') {
         throw error;

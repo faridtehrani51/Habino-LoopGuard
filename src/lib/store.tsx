@@ -1984,14 +1984,9 @@ if (currentUser) {
   };
 
   const addAccountingEntry = async (entryData: Omit<AccountingEntry, 'id'>): Promise<AccountingEntry> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
-    const newEntry: AccountingEntry = {
-      ...entryData,
-      id: HabinoAccountingKernel.generateUUID(),
-      tenantId: currentTenant
-    };
-    setAccountingEntries(prev => [...prev, newEntry]);
-    return newEntry;
+    // 🛡️ هدایت ثبت تک‌سندی به گارد توازن دفتر کل برای جلوگیری از ثبت آرتیکل‌های ناتراز
+    const [createdEntry] = await addAccountingEntries([entryData]);
+    return createdEntry;
   };
 
   const addAccountingEntries = async (
@@ -2002,15 +1997,16 @@ if (currentUser) {
     const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
     const newEntries: AccountingEntry[] = entryData.map(entry => ({
       ...entry,
-      id: HabinoAccountingKernel.generateUUID(),
+      id: (entry as any).id || HabinoAccountingKernel.generateUUID(),
       tenantId: currentTenant
     }));
 
     // 🛡️ اعمال گارد جامع توازن سند دوبل (Centralized Ledger Balance Invariant Guard)
-    // گروه‌بندی بر اساس شماره سند و تضمین موازنه قطعی بدهکار و بستانکار پیش از ثبت در دفتر کل
+    // تفکیک قطعی بر اساس شماره سند و جلوگیری از تجمیع اشتباه اسناد نامرتبط
+    // اگر شماره سند یا شناسه مرجع وجود نداشته باشد، کلید یکتا اختصاص می‌یابد تا تجمیع اسناد جداگانه با هم رخ ندهد
     const entriesByDoc = new Map<string, AccountingEntry[]>();
     for (const entry of newEntries) {
-      const docKey = entry.documentNumber || entry.referenceId || 'DOC-BATCH';
+      const docKey = entry.documentNumber?.trim() || entry.referenceId?.trim() || `DOC-UNASSIGNED-${entry.id}`;
       const existingList = entriesByDoc.get(docKey) || [];
       existingList.push(entry);
       entriesByDoc.set(docKey, existingList);

@@ -1,6 +1,6 @@
 /**
- * Habino Accounting - Client-Side Error Logger & Console Watchdog
- * سامانه هوشمند ثبت لاگ و نظارت بر خطاهای بلادرنگ کلاینت در ماژول عیب‌یابی (DiagnosticModule)
+ * Habino Accounting - Client-Side Error Logger & Minimal Financial Audit Watchdog
+ * سامانه هوشمند ثبت لاگ، پالایش داده‌های محرمانه و رهگیری رویدادهای مالی (Financial Audit Trail)
  */
 
 export interface HabinoLogEntry {
@@ -12,6 +12,92 @@ export interface HabinoLogEntry {
   source?: string;
   stack?: string;
   details?: any;
+}
+
+export type FinancialAuditEventType =
+  | 'DOCUMENT_REGISTERED'
+  | 'DOCUMENT_VOIDED'
+  | 'DOCUMENT_UPDATED'
+  | 'TRANSACTION_ROLLBACK'
+  | 'OFFLINE_QUEUE_FAILED'
+  | 'OFFLINE_QUEUE_SYNCED'
+  | 'BALANCE_INVARIANT_PASSED'
+  | 'BALANCE_INVARIANT_VIOLATION'
+  | 'FISCAL_YEAR_CLOSED'
+  | 'PROJECT_PROFIT_CLOSED';
+
+export interface HabinoFinancialAuditEvent {
+  id: string;
+  eventType: FinancialAuditEventType;
+  timestamp: string;
+  isoTime: string;
+  tenantId?: string;
+  docIdentifier?: string;
+  status: 'SUCCESS' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
+  summaryFa: string;
+  metadata?: Record<string, any>;
+}
+
+/**
+ * کلیدهای حساس جهت پالایش خودکار از لاگ‌ها (PII & Secret Sanitization)
+ */
+const SENSITIVE_KEY_PATTERNS = [
+  /password/i,
+  /token/i,
+  /secret/i,
+  /authorization/i,
+  /bearer/i,
+  /apikey/i,
+  /api_key/i,
+  /nationalcode/i,
+  /national_code/i,
+  /cardnumber/i,
+  /card_number/i,
+  /cvv/i,
+  /privatekey/i
+];
+
+/**
+ * پالایش امن اشیاء پیش از ثبت در لاگ و حافظه کلاینت
+ */
+function sanitizeLogDetails(value: any, depth = 0): any {
+  if (depth > 2) return '[MAX_DEPTH]';
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    if (value.length > 500) {
+      return value.substring(0, 500) + '... [TRUNCATED]';
+    }
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: value.message,
+      stack: value.stack ? value.stack.substring(0, 500) : undefined
+    };
+  }
+  if (Array.isArray(value)) {
+    if (value.length > 10) {
+      return value.slice(0, 10).map(item => sanitizeLogDetails(item, depth + 1)).concat(['[MORE_ITEMS_TRUNCATED]']);
+    }
+    return value.map(item => sanitizeLogDetails(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const cleanObj: Record<string, any> = {};
+    for (const key of Object.keys(value)) {
+      const isSensitive = SENSITIVE_KEY_PATTERNS.some(regex => regex.test(key));
+      if (isSensitive) {
+        cleanObj[key] = '[REDACTED]';
+      } else {
+        cleanObj[key] = sanitizeLogDetails(value[key], depth + 1);
+      }
+    }
+    return cleanObj;
+  }
+  return String(value);
 }
 
 class HabinoErrorLogger {
@@ -100,7 +186,7 @@ class HabinoErrorLogger {
         msg = event.reason;
       } else if (event.reason && typeof event.reason === 'object') {
         try {
-          msg = JSON.stringify(event.reason);
+          msg = JSON.stringify(sanitizeLogDetails(event.reason));
         } catch (_) {}
       }
 
@@ -112,7 +198,7 @@ class HabinoErrorLogger {
       });
     });
 
-    // 3. Wrap console.error and console.warn while maintaining native logs
+    // 3. Wrap console.error and console.warn with sensitive data sanitization
     const originalConsoleError = console.error.bind(console);
     const originalConsoleWarn = console.warn.bind(console);
 
@@ -124,7 +210,7 @@ class HabinoErrorLogger {
           : primary instanceof Error 
             ? primary.message 
             : typeof primary === 'object' 
-              ? JSON.stringify(primary) 
+              ? JSON.stringify(sanitizeLogDetails(primary)) 
               : String(primary);
 
         const stack = primary instanceof Error ? primary.stack : undefined;
@@ -133,7 +219,7 @@ class HabinoErrorLogger {
           message: msg || 'خطای ثبت‌شده در کنسول',
           source: 'console.error',
           stack,
-          details: args.length > 1 ? args.slice(1) : undefined
+          details: args.length > 1 ? sanitizeLogDetails(args.slice(1)) : undefined
         });
       } catch (_) {}
       originalConsoleError(...args);
@@ -145,7 +231,7 @@ class HabinoErrorLogger {
         const msg = typeof primary === 'string' 
           ? primary 
           : typeof primary === 'object' 
-            ? JSON.stringify(primary) 
+            ? JSON.stringify(sanitizeLogDetails(primary)) 
             : String(primary);
 
         // Filter out noisy Vite HMR or websocket warnings
@@ -154,7 +240,7 @@ class HabinoErrorLogger {
             level: 'warn',
             message: msg || 'هشدار کنسول',
             source: 'console.warn',
-            details: args.length > 1 ? args.slice(1) : undefined
+            details: args.length > 1 ? sanitizeLogDetails(args.slice(1)) : undefined
           });
         }
       } catch (_) {}
@@ -175,7 +261,8 @@ class HabinoErrorLogger {
       id: `err-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: `${formattedDate} ${formattedTime}`,
       isoTime: now.toISOString(),
-      ...entry
+      ...entry,
+      details: entry.details ? sanitizeLogDetails(entry.details) : undefined
     };
 
     this.logs.unshift(newLog);
@@ -188,7 +275,7 @@ class HabinoErrorLogger {
   }
 
   public logCustom(level: 'error' | 'warn' | 'info', message: string, source?: string, details?: any): void {
-    this.logInternal({ level, message, source: source || 'application', details });
+    this.logInternal({ level, message, source: source || 'application', details: sanitizeLogDetails(details) });
   }
 
   public getLogs(): HabinoLogEntry[] {
@@ -243,4 +330,110 @@ class HabinoErrorLogger {
   }
 }
 
+/**
+ * 🏛️ سامانه رسمی ثبت رویدادهای حسابداری و ممیزی مالی (Habino Financial Audit Logger)
+ * ثبت ساختاریافته رویدادهای حیاتی: ثبت سند، ابطال، Rollback، گارد توازن و وضعیت همگام‌سازی آفلاین
+ */
+export class HabinoFinancialAuditLogger {
+  private static instance: HabinoFinancialAuditLogger;
+  private events: HabinoFinancialAuditEvent[] = [];
+  private readonly maxEvents: number = 300;
+  private listeners: Array<(events: HabinoFinancialAuditEvent[]) => void> = [];
+
+  private constructor() {
+    this.loadPersistedEvents();
+  }
+
+  public static getInstance(): HabinoFinancialAuditLogger {
+    if (!HabinoFinancialAuditLogger.instance) {
+      HabinoFinancialAuditLogger.instance = new HabinoFinancialAuditLogger();
+    }
+    return HabinoFinancialAuditLogger.instance;
+  }
+
+  private loadPersistedEvents(): void {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    try {
+      const saved = sessionStorage.getItem('habino_financial_audit_trail');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          this.events = parsed.slice(-this.maxEvents);
+        }
+      }
+    } catch (_) {}
+  }
+
+  private persistEvents(): void {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    try {
+      sessionStorage.setItem('habino_financial_audit_trail', JSON.stringify(this.events.slice(-this.maxEvents)));
+    } catch (_) {}
+  }
+
+  public logEvent(
+    eventType: FinancialAuditEventType,
+    params: {
+      docIdentifier?: string;
+      tenantId?: string;
+      status: 'SUCCESS' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
+      summaryFa: string;
+      metadata?: Record<string, any>;
+    }
+  ): HabinoFinancialAuditEvent {
+    const now = new Date();
+    const formattedDate = now.toLocaleDateString('fa-IR');
+    const formattedTime = now.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    const auditEvent: HabinoFinancialAuditEvent = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      eventType,
+      timestamp: `${formattedDate} ${formattedTime}`,
+      isoTime: now.toISOString(),
+      tenantId: params.tenantId,
+      docIdentifier: params.docIdentifier,
+      status: params.status,
+      summaryFa: params.summaryFa,
+      metadata: params.metadata ? sanitizeLogDetails(params.metadata) : undefined
+    };
+
+    this.events.unshift(auditEvent);
+    if (this.events.length > this.maxEvents) {
+      this.events = this.events.slice(0, this.maxEvents);
+    }
+
+    this.persistEvents();
+    this.notify();
+    return auditEvent;
+  }
+
+  public getEvents(limit: number = 50): HabinoFinancialAuditEvent[] {
+    return this.events.slice(0, limit);
+  }
+
+  public clear(): void {
+    this.events = [];
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      sessionStorage.removeItem('habino_financial_audit_trail');
+    }
+    this.notify();
+  }
+
+  public subscribe(listener: (events: HabinoFinancialAuditEvent[]) => void): () => void {
+    this.listeners.push(listener);
+    return () => {
+      this.listeners = this.listeners.filter(l => l !== listener);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener([...this.events]);
+      } catch (_) {}
+    }
+  }
+}
+
 export const habinoErrorLogger = HabinoErrorLogger.getInstance();
+export const habinoFinancialAuditLogger = HabinoFinancialAuditLogger.getInstance();

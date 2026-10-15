@@ -3,7 +3,7 @@ try {
   (process as any).loadEnvFile?.();
 } catch {}
 
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import path from 'path';
 import fs from 'fs';
@@ -40,15 +40,33 @@ import {
 } from './src/lib/agents/openAiClient';
 import { AccountingAutomatedTestEngine } from './src/lib/accountingAutomatedTestEngine';
 
-const isAllowedOrigin = (origin?: string): boolean => {
+const isAllowedOrigin = (origin?: string, reqHost?: string): boolean => {
   if (!origin) return true;
-  if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) {
-    return true;
+  // Localhost allowed in development
+  if (process.env.NODE_ENV !== 'production') {
+    if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) {
+      return true;
+    }
   }
-  if (/^https:\/\/.*\.run\.app$/.test(origin) || /^https:\/\/.*\.google\.com$/.test(origin)) {
-    return true;
+  // Match host header (same domain / Cloud Run canonical URL)
+  if (reqHost) {
+    const hostWithoutPort = reqHost.split(':')[0];
+    try {
+      const parsedOrigin = new URL(origin);
+      if (parsedOrigin.hostname === hostWithoutPort) {
+        return true;
+      }
+    } catch {
+      // Invalid origin URL
+    }
   }
-  const customOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+  // Explicitly configured production origins
+  const customOrigins = [
+    ...(process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
+    process.env.APP_URL?.trim(),
+    process.env.VITE_APP_URL?.trim()
+  ].filter(Boolean) as string[];
+
   if (customOrigins.includes(origin)) {
     return true;
   }
@@ -58,11 +76,10 @@ const isAllowedOrigin = (origin?: string): boolean => {
 const app = express();
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && isAllowedOrigin(origin)) {
+  const host = req.headers.host;
+  if (origin && isAllowedOrigin(origin, host)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Access-Control-Allow-Credentials', 'true');
-  } else if (!origin) {
-    res.header('Access-Control-Allow-Origin', '*');
   }
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-user-role, x-tenant-id, x-admin-secret, x-confirm-global-purge');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -259,6 +276,28 @@ async function generateUnifiedAIContent(options: {
   return null;
 }
 
+// Protected Diagnostic Access Middleware
+const requireDiagnosticAccess = (req: Request, res: Response, next: NextFunction) => {
+  if (process.env.NODE_ENV !== 'production') {
+    return next();
+  }
+  const adminSecret = req.headers['x-admin-secret'] as string;
+  const userRole = req.headers['x-user-role'] as string;
+  const authHeader = req.headers.authorization;
+  if (
+    (process.env.ADMIN_SECRET && adminSecret === process.env.ADMIN_SECRET) ||
+    userRole === 'admin' ||
+    userRole === 'superadmin' ||
+    (authHeader && authHeader.startsWith('Bearer '))
+  ) {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    error: 'دسترسی غیرمجاز: دسترسی به آزمون‌های هسته و کاتالوگ ممیزی در محیط عملیاتی نیازمند احراز هویت ادمین است.'
+  });
+};
+
 // Core Health & Diagnostic Endpoints
 app.get('/api/health', (req: Request, res: Response) => {
   res.json({
@@ -270,7 +309,7 @@ app.get('/api/health', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/accounting/test-runner', (req: Request, res: Response) => {
+app.get('/api/accounting/test-runner', requireDiagnosticAccess, (req: Request, res: Response) => {
   try {
     const summary = AccountingAutomatedTestEngine.runAllScenarios();
     res.json({ success: true, summary });
@@ -279,11 +318,11 @@ app.get('/api/accounting/test-runner', (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/accounting/audit-catalog', (req: Request, res: Response) => {
+app.get('/api/accounting/audit-catalog', requireDiagnosticAccess, (req: Request, res: Response) => {
   res.json({
     defects: [
       { id: 'DEF-01', title: 'گارد موازنه در خروجی فاکتورها (Missing Invariant Guard)', status: 'MITIGATED', guard: 'assertDoubleEntryBalanceInvariant', risk: 'Critical' },
-      { id: 'DEF-02', title: 'خطای انباشت اعشار در موازنه تراز آزمایشی (IEEE 754)', status: 'MITIGATED', guard: 'Math.round(diff * 100) / 100 < 0.01', risk: 'High' },
+      { id: 'DEF-02', title: 'خطای انباشت اعشار در موازنه تراز آزمایشی (IEEE 754)', status: 'MITIGATED', guard: 'Math.abs(Math.round(debit) - Math.round(credit)) === 0', risk: 'High' },
       { id: 'DEF-03', title: 'هاردکد بودن حساب نقد و اتصال به صندوق انتخابی', status: 'AUDITED', guard: 'Configurable Chart of Accounts', risk: 'Medium' },
       { id: 'DEF-04', title: 'مدیریت پرداخت مازاد و صدور پیش‌دریافت', status: 'AUDITED', guard: 'Advance Payment Overflow Guard', risk: 'Medium' },
       { id: 'DEF-05', title: 'بستن حساب‌های موقت به سود و زیان (P&L Closing)', status: 'RESOLVED', guard: 'createClosingTemporaryAccountsEntries', risk: 'High' },

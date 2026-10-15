@@ -7,6 +7,8 @@
 import { AccountingEntry, Client, Invoice, Check, Transaction, Project, InventoryItem, BankAccount, TafsiliType } from '../types';
 import { toBaseCurrency, BASE_FINANCIAL_CURRENCY, IRT_TO_IRR_MULTIPLIER } from './currencyUtils';
 import { resolveAccountCoding } from './chartOfAccountsData';
+import { habinoFinancialAuditLogger } from './errorLogger';
+
 
 export interface AccountingValidationResult {
   valid: boolean;
@@ -376,15 +378,38 @@ export class HabinoAccountingKernel {
   /**
    * 🛡️ گارد تغییرناپذیری تراز سند دوبل (Double-Entry Balance Invariant Guard)
    * اگر مجموع بدهکار و بستانکار حتی ۱ ریال ناتراز باشد، بلافاصله خطا صادر کرده و مانع ثبت می‌شود.
+   * بر اساس استاندارد مالی هابینو: واحد پول پایه ریال بوده و انحراف مجاز دقیقاً صفر ریال (0 IRR) است.
    */
   public static assertDoubleEntryBalanceInvariant(entries: AccountingEntry[], docIdentifier: string): void {
-    if (!entries || entries.length === 0) return;
+    if (!entries || entries.length === 0) {
+      const err = `[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} فاقد آرتیکل است! ثبت سند بدون آرتیکل مجاز نمی‌باشد.`;
+      habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_VIOLATION', {
+        docIdentifier,
+        status: 'BLOCKED',
+        summaryFa: err
+      });
+      throw new Error(err);
+    }
     const totalDebit = entries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
     const totalCredit = entries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
-    const discrepancy = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
-    if (discrepancy > 0.01) {
-      throw new Error(`[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} تراز نیست! مجموع بدهکار=${totalDebit} | مجموع بستانکار=${totalCredit} | انحراف=${discrepancy} ریال`);
+    const discrepancy = Math.abs(Math.round(totalDebit) - Math.round(totalCredit));
+    if (discrepancy !== 0) {
+      const err = `[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} تراز نیست! مجموع بدهکار=${totalDebit} | مجموع بستانکار=${totalCredit} | انحراف=${discrepancy} ریال`;
+      habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_VIOLATION', {
+        docIdentifier,
+        status: 'BLOCKED',
+        summaryFa: err,
+        metadata: { totalDebit, totalCredit, discrepancy }
+      });
+      throw new Error(err);
     }
+
+    habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_PASSED', {
+      docIdentifier,
+      status: 'SUCCESS',
+      summaryFa: `توازن سند ${docIdentifier} با موفقیت تأیید گردید (بدهکار: ${totalDebit}، بستانکار: ${totalCredit})`,
+      metadata: { totalDebit, totalCredit, entriesCount: entries.length }
+    });
   }
 
   /**

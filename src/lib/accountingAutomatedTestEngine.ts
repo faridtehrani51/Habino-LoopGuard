@@ -1058,25 +1058,61 @@ export class AccountingAutomatedTestEngine {
 
     logs.push(`آرتیکل ناتراز تزریق‌شده: بدهکار ${unbalancedDebit.toLocaleString('fa-IR')} در برابر بستانکار ${unbalancedCredit.toLocaleString('fa-IR')}`);
 
-    // اعتبارسنجی تراز بودن
-    const isInternallyBalanced: boolean = unbalancedDebit === unbalancedCredit;
-    
-    // شبیه‌سازی گیت امنیتی سیستم
+    const candidateEntries: AccountingEntry[] = [
+      {
+        id: 'entry-chaos-debit-1',
+        tenantId: 'test-tenant',
+        documentNumber: 'DOC-CHAOS-001',
+        date: new Date().toISOString().split('T')[0],
+        accountCode: '10101',
+        accountTitle: 'صندوق ریالی',
+        description: 'تزریق سند ناتراز جهت آزمون منفی هرج‌ومرج',
+        debit: unbalancedDebit,
+        credit: 0,
+        clientId: 'client-chaos-1',
+        created_at: new Date().toISOString()
+      },
+      {
+        id: 'entry-chaos-credit-1',
+        tenantId: 'test-tenant',
+        documentNumber: 'DOC-CHAOS-001',
+        date: new Date().toISOString().split('T')[0],
+        accountCode: '40101',
+        accountTitle: 'درآمد عملیاتی',
+        description: 'تزریق سند ناتراز جهت آزمون منفی هرج‌ومرج',
+        debit: 0,
+        credit: unbalancedCredit,
+        clientId: 'client-chaos-1',
+        created_at: new Date().toISOString()
+      }
+    ];
+
+    // فراخوانی مستقیم و بلادرنگ گارد تغییرناپذیری تراز هسته حسابداری
     let blockedBySecurityGate = false;
     let refusalReason = '';
 
-    if (!isInternallyBalanced) {
-      blockedBySecurityGate = true;
-      refusalReason = `مبالغ بدهکار (${unbalancedDebit.toLocaleString('fa-IR')}) و بستانکار (${unbalancedCredit.toLocaleString('fa-IR')}) سند با هم برابر نیستند و دارای اختلاف ${discrepancy.toLocaleString('fa-IR')} ریال می‌باشند. ثبت سند متوقف گردید.`;
-      logs.push(`گیت امنیتی سیستم فعال شد: ${refusalReason}`);
+    try {
+      HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(candidateEntries, 'DOC-CHAOS-001');
+      blockedBySecurityGate = false;
+      refusalReason = 'شکست امنیتی وخیم: گارد توازن سند ناتراز را مسدود نکرد!';
+      logs.push(refusalReason);
+    } catch (err: any) {
+      if (err.message && err.message.includes('[CRITICAL INVARIANT VIOLATION]')) {
+        blockedBySecurityGate = true;
+        refusalReason = err.message;
+        logs.push(`گیت امنیتی رسمی هسته حسابداری سند را با موفقیت مسدود کرد: ${refusalReason}`);
+      } else {
+        refusalReason = `خطای غیرمنتظره: ${err.message}`;
+        logs.push(refusalReason);
+      }
     }
 
     const passed = blockedBySecurityGate && discrepancy === 8000000;
     const duration = Math.round(performance.now() - startTime);
 
     notes.push(`میزان ناترازی تزریق شده: ${discrepancy.toLocaleString('fa-IR')} ریال`);
-    notes.push(`نتیجه گیت بازدارنده: ${blockedBySecurityGate ? 'سند با موفقیت مسدود شد' : 'خطای بحرانی: سند ناتراز ثبت شد!'}`);
-    notes.push(`پیام بازدارنده: ${refusalReason}`);
+    notes.push(`نتیجه گیت بازدارنده هسته: ${blockedBySecurityGate ? 'سند با موفقیت توسط گارد مسدود شد' : 'خطای بحرانی: سند ناتراز پذیرفته شد!'}`);
+    notes.push(`پیام بازدارنده رسمی: ${refusalReason}`);
 
     return {
       id: 'sc10_unbalanced_chaos_injection',

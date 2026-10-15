@@ -55,6 +55,7 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
     addCheck,
     updateCheck,
     addAccountingEntry,
+    addAccountingEntries,
     accountingEntries,
     transactions,
     invoices,
@@ -342,29 +343,30 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       });
 
       // Add balanced double-entry
-      await addAccountingEntry({
-        documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
-        date: new Date().toLocaleDateString('fa-IR'),
-        accountCode: '101-01',
-        accountTitle: 'بانک و صندوق (نقدینگی)',
-        debit: prepaymentAmount,
-        credit: 0,
-        description: `پیش‌پرداخت فاکتور AC-${testTimestamp.toString().slice(-4)} - کارفرما: ${testClientName}`,
-        clientId: testClientId,
-        projectTag: 'پروژه توسعه هابینو'
-      });
-
-      await addAccountingEntry({
-        documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
-        date: new Date().toLocaleDateString('fa-IR'),
-        accountCode: '201-01',
-        accountTitle: 'حساب‌های دریافتنی تجاری (کارفرما)',
-        debit: 0,
-        credit: prepaymentAmount,
-        description: `تسویه بخشی از فاکتور AC-${testTimestamp.toString().slice(-4)}`,
-        clientId: testClientId,
-        projectTag: 'پروژه توسعه هابینو'
-      });
+      await addAccountingEntries([
+        {
+          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
+          date: new Date().toLocaleDateString('fa-IR'),
+          accountCode: '101-01',
+          accountTitle: 'بانک و صندوق (نقدینگی)',
+          debit: prepaymentAmount,
+          credit: 0,
+          description: `پیش‌پرداخت فاکتور AC-${testTimestamp.toString().slice(-4)} - کارفرما: ${testClientName}`,
+          clientId: testClientId,
+          projectTag: 'پروژه توسعه هابینو'
+        },
+        {
+          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
+          date: new Date().toLocaleDateString('fa-IR'),
+          accountCode: '201-01',
+          accountTitle: 'حساب‌های دریافتنی تجاری (کارفرما)',
+          debit: 0,
+          credit: prepaymentAmount,
+          description: `تسویه بخشی از فاکتور AC-${testTimestamp.toString().slice(-4)}`,
+          clientId: testClientId,
+          projectTag: 'پروژه توسعه هابینو'
+        }
+      ]);
 
       const t3End = performance.now();
       updateStepStatus(2, 'passed', {
@@ -444,29 +446,30 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       });
 
       // Also register ledger entry for check clearance
-      await addAccountingEntry({
-        documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
-        date: new Date().toLocaleDateString('fa-IR'),
-        accountCode: '101-02',
-        accountTitle: 'موجودی نزد بانک ملت',
-        debit: checkAmount,
-        credit: 0,
-        description: `وصول چک صیادی ${sayadCode} فاکتور AC-${testTimestamp.toString().slice(-4)}`,
-        clientId: testClientId,
-        projectTag: 'پروژه توسعه هابینو'
-      });
-
-      await addAccountingEntry({
-        documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
-        date: new Date().toLocaleDateString('fa-IR'),
-        accountCode: '103-01',
-        accountTitle: 'اسناد دریافتنی نزد صندوق',
-        debit: 0,
-        credit: checkAmount,
-        description: `خروج چک صیادی وصول‌شده به بانک`,
-        clientId: testClientId,
-        projectTag: 'پروژه توسعه هابینو'
-      });
+      await addAccountingEntries([
+        {
+          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
+          date: new Date().toLocaleDateString('fa-IR'),
+          accountCode: '101-02',
+          accountTitle: 'موجودی نزد بانک ملت',
+          debit: checkAmount,
+          credit: 0,
+          description: `وصول چک صیادی ${sayadCode} فاکتور AC-${testTimestamp.toString().slice(-4)}`,
+          clientId: testClientId,
+          projectTag: 'پروژه توسعه هابینو'
+        },
+        {
+          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
+          date: new Date().toLocaleDateString('fa-IR'),
+          accountCode: '103-01',
+          accountTitle: 'اسناد دریافتنی نزد صندوق',
+          debit: 0,
+          credit: checkAmount,
+          description: `خروج چک صیادی وصول‌شده به بانک`,
+          clientId: testClientId,
+          projectTag: 'پروژه توسعه هابینو'
+        }
+      ]);
 
       const t5End = performance.now();
       updateStepStatus(4, 'passed', {

@@ -246,9 +246,9 @@ export function computeMultiColumnTrialBalance(params: {
   // مرتب‌سازی ردیف‌ها بر اساس کد حساب
   rows.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
 
-  const rawDifference = Math.abs(totals.closingDebit - totals.closingCredit);
-  const difference = Math.round(rawDifference * 100) / 100;
-  const isBalanced = difference < 0.01;
+  // استاندارد ریالی هابینو: انحراف تراز آزمایشی باید دقیقاً صفر ریال (0 IRR) باشد
+  const difference = Math.abs(Math.round(totals.closingDebit) - Math.round(totals.closingCredit));
+  const isBalanced = difference === 0;
 
   return {
     mode,

@@ -8,6 +8,7 @@
  */
 
 import { indexedDbEngine } from './indexedDbEngine';
+import { habinoFinancialAuditLogger } from './errorLogger';
 
 export interface OutboxItem<T = any> {
   id: string;
@@ -227,15 +228,40 @@ class OfflineOutboxQueue {
           item.status = 'synced';
           item.errorMessage = undefined;
           synced += 1;
+          habinoFinancialAuditLogger.logEvent('OFFLINE_QUEUE_SYNCED', {
+            docIdentifier: item.id,
+            tenantId: item.tenantId,
+            status: 'SUCCESS',
+            summaryFa: `همگام‌سازی موفقیت‌آمیز داده‌های ${item.type} از صف آفلاین`,
+            metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts }
+          });
         } else {
           item.status = item.attempts >= item.maxAttempts ? 'failed' : 'pending';
           failed += 1;
+          if (item.status === 'failed') {
+            habinoFinancialAuditLogger.logEvent('OFFLINE_QUEUE_FAILED', {
+              docIdentifier: item.id,
+              tenantId: item.tenantId,
+              status: 'FAILED',
+              summaryFa: `توقف همگام‌سازی آیتم ${item.type} به دلیل رسیدن به سقف مجاز تلاش‌ها`,
+              metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts }
+            });
+          }
         }
       } catch (err: any) {
         console.warn(`[OfflineOutboxQueue] Sync failed for item ${item.id}:`, err);
         item.status = item.attempts >= item.maxAttempts ? 'failed' : 'pending';
         item.errorMessage = err?.message || 'خطای برقراری ارتباط با سرور یا پایگاه داده';
         failed += 1;
+        if (item.status === 'failed') {
+          habinoFinancialAuditLogger.logEvent('OFFLINE_QUEUE_FAILED', {
+            docIdentifier: item.id,
+            tenantId: item.tenantId,
+            status: 'FAILED',
+            summaryFa: `شکست قطعی در همگام‌سازی آیتم ${item.type}: ${item.errorMessage}`,
+            metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts, error: item.errorMessage }
+          });
+        }
       }
 
       this.saveToStorage();
