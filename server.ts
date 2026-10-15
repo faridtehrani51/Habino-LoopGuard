@@ -277,24 +277,32 @@ async function generateUnifiedAIContent(options: {
 }
 
 // Protected Diagnostic Access Middleware
+// 🛡️ در محیط عملیاتی، دسترسی به آزمون‌های هسته و عیب‌یابی تشخیصی منحصراً نیازمند تطبیق دقیق با ADMIN_SECRET سرور است.
+// هرگونه هدر ساختگی کاربر نظیر x-user-role یا Bearer بدون تایید سرور مسدود می‌گردد.
 const requireDiagnosticAccess = (req: Request, res: Response, next: NextFunction) => {
   if (process.env.NODE_ENV !== 'production') {
     return next();
   }
-  const adminSecret = req.headers['x-admin-secret'] as string;
-  const userRole = req.headers['x-user-role'] as string;
-  const authHeader = req.headers.authorization;
-  if (
-    (process.env.ADMIN_SECRET && adminSecret === process.env.ADMIN_SECRET) ||
-    userRole === 'admin' ||
-    userRole === 'superadmin' ||
-    (authHeader && authHeader.startsWith('Bearer '))
-  ) {
+
+  const configuredSecret = process.env.ADMIN_SECRET?.trim();
+  if (!configuredSecret) {
+    return res.status(403).json({
+      success: false,
+      error: 'دسترسی غیرمجاز: دسترسی به اندپوینت‌های آزمون و عیب‌یابی در محیط عملیاتی به صورت پیش‌فرض غیرفعال است.'
+    });
+  }
+
+  const adminSecret = (req.headers['x-admin-secret'] as string)?.trim();
+  const authHeader = req.headers.authorization?.trim();
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : null;
+
+  if (adminSecret === configuredSecret || bearerToken === configuredSecret) {
     return next();
   }
+
   return res.status(403).json({
     success: false,
-    error: 'دسترسی غیرمجاز: دسترسی به آزمون‌های هسته و کاتالوگ ممیزی در محیط عملیاتی نیازمند احراز هویت ادمین است.'
+    error: 'دسترسی غیرمجاز: دسترسی به آزمون‌های هسته و کاتالوگ ممیزی در محیط عملیاتی نیازمند کلید معتبر ادمین سرور است.'
   });
 };
 

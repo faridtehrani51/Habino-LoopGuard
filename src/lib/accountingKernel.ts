@@ -383,10 +383,11 @@ export class HabinoAccountingKernel {
   public static assertDoubleEntryBalanceInvariant(entries: AccountingEntry[], docIdentifier: string): void {
     if (!entries || entries.length === 0) {
       const err = `[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} فاقد آرتیکل است! ثبت سند بدون آرتیکل مجاز نمی‌باشد.`;
-      habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_VIOLATION', {
+      habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
         docIdentifier,
         status: 'BLOCKED',
-        summaryFa: err
+        summaryFa: `انسداد سند: سند ${docIdentifier} فاقد هرگونه آرتیکل حسابداری است.`,
+        metadata: { entriesCount: 0 }
       });
       throw new Error(err);
     }
@@ -395,21 +396,15 @@ export class HabinoAccountingKernel {
     const discrepancy = Math.abs(Math.round(totalDebit) - Math.round(totalCredit));
     if (discrepancy !== 0) {
       const err = `[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} تراز نیست! مجموع بدهکار=${totalDebit} | مجموع بستانکار=${totalCredit} | انحراف=${discrepancy} ریال`;
-      habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_VIOLATION', {
+      // 🛡️ ثبت رویداد نقض توازن بر اساس گره ۲ بخش ۸.۳ کتابخانه دانش (بدون افشای مبالغ در لاگ)
+      habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
         docIdentifier,
         status: 'BLOCKED',
-        summaryFa: err,
-        metadata: { totalDebit, totalCredit, discrepancy }
+        summaryFa: `شناسایی ناترازی و انسداد ثبت سند به دلیل نقض گارد تغییرناپذیری توازن دفتر کل (Double-Entry Invariant Violation)`,
+        metadata: { entriesCount: entries.length }
       });
       throw new Error(err);
     }
-
-    habinoFinancialAuditLogger.logEvent('BALANCE_INVARIANT_PASSED', {
-      docIdentifier,
-      status: 'SUCCESS',
-      summaryFa: `توازن سند ${docIdentifier} با موفقیت تأیید گردید (بدهکار: ${totalDebit}، بستانکار: ${totalCredit})`,
-      metadata: { totalDebit, totalCredit, entriesCount: entries.length }
-    });
   }
 
   /**

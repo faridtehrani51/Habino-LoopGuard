@@ -239,11 +239,11 @@ class OfflineOutboxQueue {
           item.status = item.attempts >= item.maxAttempts ? 'failed' : 'pending';
           failed += 1;
           if (item.status === 'failed') {
-            habinoFinancialAuditLogger.logEvent('OFFLINE_QUEUE_FAILED', {
+            habinoFinancialAuditLogger.logEvent('OUTBOX_SYNC_FAILURE', {
               docIdentifier: item.id,
               tenantId: item.tenantId,
               status: 'FAILED',
-              summaryFa: `توقف همگام‌سازی آیتم ${item.type} به دلیل رسیدن به سقف مجاز تلاش‌ها`,
+              summaryFa: `توقف همگام‌سازی آیتم صف آفلاین (${item.type}) به دلیل رسیدن به سقف تلاش‌ها`,
               metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts }
             });
           }
@@ -254,11 +254,11 @@ class OfflineOutboxQueue {
         item.errorMessage = err?.message || 'خطای برقراری ارتباط با سرور یا پایگاه داده';
         failed += 1;
         if (item.status === 'failed') {
-          habinoFinancialAuditLogger.logEvent('OFFLINE_QUEUE_FAILED', {
+          habinoFinancialAuditLogger.logEvent('OUTBOX_SYNC_FAILURE', {
             docIdentifier: item.id,
             tenantId: item.tenantId,
             status: 'FAILED',
-            summaryFa: `شکست قطعی در همگام‌سازی آیتم ${item.type}: ${item.errorMessage}`,
+            summaryFa: `شکست قطعی در همگام‌سازی آیتم صف آفلاین (${item.type}): ${item.errorMessage}`,
             metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts, error: item.errorMessage }
           });
         }

@@ -417,24 +417,23 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
-      habinoFinancialAuditLogger.logEvent('DOCUMENT_REGISTERED', {
+      // 🛡️ ثبت رویداد حسابداری مطابق گره ۱ بخش ۸.۳ کتابخانه دانش (ممنوعیت مطلق ثبت مبالغ)
+      habinoFinancialAuditLogger.logEvent('TRANSACTION_POSTED', {
         docIdentifier: newInvoice.invoiceNumber ? `INV-${newInvoice.invoiceNumber}` : newInvoice.id,
         tenantId,
         status: 'SUCCESS',
-        summaryFa: `ثبت موفقیت‌آمیز فاکتور شماره #${newInvoice.invoiceNumber} به مبلغ ${newInvoice.grandTotal} ریال`,
+        summaryFa: `ثبت قطعی و متوازن سند فاکتور شماره #${newInvoice.invoiceNumber || newInvoice.id}`,
         metadata: {
           invoiceId: newInvoice.id,
           type: newInvoice.type,
-          clientId: newInvoice.clientId,
-          grandTotal: newInvoice.grandTotal,
           isProforma
         }
       });
 
       return { nextState: snapshot, invoice: newInvoice };
     } catch (error: any) {
-      // Rollback قطعی: هیچ تغییری ذخیره نمی‌شود
-      habinoFinancialAuditLogger.logEvent('TRANSACTION_ROLLBACK', {
+      // 🛡️ ثبت رول‌بک قطعی مطابق گره ۲ بخش ۸.۳ (INVARIANT_VIOLATION_ROLLBACK): هیچ تغییری ذخیره نمی‌شود
+      habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
         docIdentifier: invoiceData.invoiceNumber ? `INV-${invoiceData.invoiceNumber}` : 'UNKNOWN',
         tenantId,
         status: 'ROLLBACK',
@@ -602,16 +601,25 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
-      habinoFinancialAuditLogger.logEvent('DOCUMENT_VOIDED', {
+      // 🛡️ ثبت رویداد ابطال سند مطابق گره ۱ بخش ۸.۳ کتابخانه دانش
+      habinoFinancialAuditLogger.logEvent('TRANSACTION_VOIDED', {
         docIdentifier: target.invoiceNumber ? `INV-${target.invoiceNumber}` : target.id,
         status: 'SUCCESS',
-        summaryFa: `ابطال/حذف سند شماره #${target.invoiceNumber} و پاکسازی آبشاری رکوردهای وابسته دفتر کل`,
+        summaryFa: `ابطال و حذف سند شماره #${target.invoiceNumber || target.id}`,
         metadata: { invoiceId, softDelete }
+      });
+
+      // 🛡️ ثبت رخداد پاکسازی آبشاری بدون رکورد یتیم مطابق گره ۳ بخش ۸.۳
+      habinoFinancialAuditLogger.logEvent('CASCADE_MUTATION', {
+        docIdentifier: target.invoiceNumber ? `INV-${target.invoiceNumber}` : target.id,
+        status: 'SUCCESS',
+        summaryFa: `حذف آبشاری و متقارن ردیف‌های متناظر دفتر کل و اسناد شخص بدون ایجاد رکورد یتیم`,
+        metadata: { invoiceId }
       });
 
       return snapshot;
     } catch (error: any) {
-      habinoFinancialAuditLogger.logEvent('TRANSACTION_ROLLBACK', {
+      habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
         docIdentifier: invoiceId,
         status: 'ROLLBACK',
         summaryFa: `عملیات حذف سند با خطا مواجه شد و برگشت (Rollback) اعمال گردید: ${error?.message || error}`,

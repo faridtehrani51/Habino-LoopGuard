@@ -15,8 +15,15 @@ export interface HabinoLogEntry {
 }
 
 export type FinancialAuditEventType =
+  // ۵ گره بحرانی مصوب بخش ۸.۳ کتابخانه دانش هابینو:
+  | 'TRANSACTION_POSTED'
+  | 'TRANSACTION_VOIDED'
+  | 'INVARIANT_VIOLATION_ROLLBACK'
+  | 'CASCADE_MUTATION'
+  | 'OUTBOX_SYNC_FAILURE'
+  | 'BACKUP_DISCREPANCY_DETECTED'
+  // شناسه‌های سازگار ماژولار:
   | 'DOCUMENT_REGISTERED'
-  | 'DOCUMENT_VOIDED'
   | 'DOCUMENT_UPDATED'
   | 'TRANSACTION_ROLLBACK'
   | 'OFFLINE_QUEUE_FAILED'
@@ -40,6 +47,7 @@ export interface HabinoFinancialAuditEvent {
 
 /**
  * کلیدهای حساس جهت پالایش خودکار از لاگ‌ها (PII & Secret Sanitization)
+ * مصوب بخش ۸.۳ کتابخانه جامع دانش هابینو: ممنوعیت مطلق ثبت مبالغ، نام اشخاص، توکن‌ها و فایل‌ها
  */
 const SENSITIVE_KEY_PATTERNS = [
   /password/i,
@@ -54,8 +62,43 @@ const SENSITIVE_KEY_PATTERNS = [
   /cardnumber/i,
   /card_number/i,
   /cvv/i,
-  /privatekey/i
+  /privatekey/i,
+  // 🛡️ الزامات حریم خصوصی بخش ۸.۳: منع مطلق مبالغ و هویت اشخاص در لاگ
+  /amount/i,
+  /grandtotal/i,
+  /subtotal/i,
+  /price/i,
+  /total/i,
+  /debit/i,
+  /credit/i,
+  /discrepancy/i,
+  /balance/i,
+  /salary/i,
+  /wage/i,
+  /fee/i,
+  /tax/i,
+  /discount/i,
+  /cost/i,
+  /clientname/i,
+  /customername/i,
+  /personname/i,
+  /contactname/i,
+  /voice/i,
+  /audio/i,
+  /signature/i,
+  /image/i,
+  /base64/i
 ];
+
+/**
+ * پالایش خودکار عبارات متنی حاوی اعداد و ارقام مالی
+ */
+function sanitizeAuditSummary(summary: string): string {
+  if (!summary) return '';
+  return summary
+    .replace(/(?:مبلغ|مجموع|انحراف|بدهکار|بستانکار)\s*[:=]?\s*[\d,.\u06F0-\u06F9]+(\s*(?:ریال|تومان|IRR|IRT))?/gi, '[محفوظ]')
+    .replace(/[\d,.\u06F0-\u06F9]{4,}\s*(?:ریال|تومان|IRR|IRT)/gi, '[مبلغ محفوظ]');
+}
 
 /**
  * پالایش امن اشیاء پیش از ثبت در لاگ و حافظه کلاینت
@@ -352,9 +395,13 @@ export class HabinoFinancialAuditLogger {
   }
 
   private loadPersistedEvents(): void {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (typeof window === 'undefined') return;
     try {
-      const saved = sessionStorage.getItem('habino_financial_audit_trail');
+      // 🛡️ ذخیره‌سازی پایدار در LocalStorage و مهاجرت داده‌های SessionStorage قبلی
+      let saved = window.localStorage ? localStorage.getItem('habino_financial_audit_trail') : null;
+      if (!saved && window.sessionStorage) {
+        saved = sessionStorage.getItem('habino_financial_audit_trail');
+      }
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -365,9 +412,12 @@ export class HabinoFinancialAuditLogger {
   }
 
   private persistEvents(): void {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (typeof window === 'undefined') return;
     try {
-      sessionStorage.setItem('habino_financial_audit_trail', JSON.stringify(this.events.slice(-this.maxEvents)));
+      const payload = JSON.stringify(this.events.slice(-this.maxEvents));
+      if (window.localStorage) {
+        localStorage.setItem('habino_financial_audit_trail', payload);
+      }
     } catch (_) {}
   }
 
@@ -385,6 +435,10 @@ export class HabinoFinancialAuditLogger {
     const formattedDate = now.toLocaleDateString('fa-IR');
     const formattedTime = now.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+    // 🛡️ الزامات حریم خصوصی بخش ۸.۳: پالایش کامل مبالغ، اعداد پولی و نام اشخاص از متن و متادیتا
+    const cleanSummary = sanitizeAuditSummary(params.summaryFa);
+    const cleanMetadata = params.metadata ? sanitizeLogDetails(params.metadata) : undefined;
+
     const auditEvent: HabinoFinancialAuditEvent = {
       id: `aud-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       eventType,
@@ -393,8 +447,8 @@ export class HabinoFinancialAuditLogger {
       tenantId: params.tenantId,
       docIdentifier: params.docIdentifier,
       status: params.status,
-      summaryFa: params.summaryFa,
-      metadata: params.metadata ? sanitizeLogDetails(params.metadata) : undefined
+      summaryFa: cleanSummary,
+      metadata: cleanMetadata
     };
 
     this.events.unshift(auditEvent);
@@ -413,8 +467,11 @@ export class HabinoFinancialAuditLogger {
 
   public clear(): void {
     this.events = [];
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      sessionStorage.removeItem('habino_financial_audit_trail');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage?.removeItem('habino_financial_audit_trail');
+        sessionStorage?.removeItem('habino_financial_audit_trail');
+      } catch (_) {}
     }
     this.notify();
   }
