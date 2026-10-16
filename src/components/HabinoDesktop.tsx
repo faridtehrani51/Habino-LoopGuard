@@ -35,6 +35,7 @@ import { PreLaunchAcceptanceStudio } from './PreLaunchAcceptanceStudio';
 import { AccountingVerificationStudio } from './AccountingVerificationStudio';
 import { HabinoAdminPanel } from './HabinoAdminPanel';
 import { PWAInstallButton } from './PWAInstallButton';
+import { DataSourceSyncBadge } from './DataSourceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecurityGate } from './common/SecurityGates';
 
@@ -1186,6 +1187,8 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           >
             <Bot className="w-4 h-4" />
           </button>
+
+          <DataSourceSyncBadge className="bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700" />
 
           <div className="flex items-center gap-1.5 px-2 py-1 bg-slate-900 rounded-lg border border-slate-800">
             <Wifi className={`w-3.5 h-3.5 ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`} />

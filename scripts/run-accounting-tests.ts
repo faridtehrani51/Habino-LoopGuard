@@ -10,6 +10,7 @@
  */
 
 import { AccountingAutomatedTestEngine } from '../src/lib/accountingAutomatedTestEngine';
+import { HabinoAccountingKernel } from '../src/lib/accountingKernel';
 
 // رنگ‌های خروجی کنسول ANSI
 const colors = {
@@ -71,10 +72,85 @@ console.log(` • تراز آزمایشی ۶ ستونی:     ${result.allTrialBa
 console.log(` • شناسه گواهی ممیزی:        ${colors.magenta}${result.certificateHash}${colors.reset}`);
 console.log(` • زمان کل پردازش:           ${colors.cyan}${result.totalExecutionTimeMs} میلی‌ثانیه${colors.reset}\n`);
 
-if (result.failedScenarios > 0) {
-  console.log(colors.bgRed + colors.bright + ` ✖ از میان ${result.totalScenarios} سناریو، ${result.failedScenarios} سناریو با خطا مواجه شدند! لطفاً گزارش بالا را بررسی فرمایید. ` + colors.reset + '\n');
+// 🛡️ آزمون‌های منفی اعتبارسنجی مقادیر عددی (مصوب بنیانگذار مهندس فرید تهرانی)
+console.log(colors.bright + 'آزمون‌های منفی اعتبارسنجی مقادیر عددی و ممانعت از ارقام نامعتبر (Strict Numeric Invariant):' + colors.reset);
+
+let strictChecksPassed = true;
+
+// 1. آزمون رد NaN
+try {
+  HabinoAccountingKernel.assertDoubleEntryBalanceInvariant([
+    { id: '1', documentNumber: 'DOC-TEST-1', date: '1403/01/01', accountCode: '10101', accountTitle: 'صندوق', debit: NaN, credit: 0, description: 'تست NaN', clientName: 'مشتری' },
+    { id: '2', documentNumber: 'DOC-TEST-1', date: '1403/01/01', accountCode: '40101', accountTitle: 'درآمد', debit: 0, credit: NaN, description: 'تست NaN', clientName: 'مشتری' }
+  ], 'TEST-NAN');
+  console.log(`${colors.red}✖ خطای رد نشدن NaN${colors.reset}`);
+  strictChecksPassed = false;
+} catch (e: any) {
+  if (e.message.includes('غیرعددی یا نامعتبر (NaN/Infinity)')) {
+    console.log(`${colors.green}✔ رد موفق آرتیکل با مقدار NaN (عدم تبدیل خاموش به صفر)${colors.reset}`);
+  } else {
+    console.log(`${colors.red}✖ خطای غیرمنتظره در تست NaN: ${e.message}${colors.reset}`);
+    strictChecksPassed = false;
+  }
+}
+
+// 2. آزمون رد مبالغ منفی
+try {
+  HabinoAccountingKernel.assertDoubleEntryBalanceInvariant([
+    { id: '1', documentNumber: 'DOC-TEST-2', date: '1403/01/01', accountCode: '10101', accountTitle: 'صندوق', debit: -50000, credit: 0, description: 'تست منفی', clientName: 'مشتری' },
+    { id: '2', documentNumber: 'DOC-TEST-2', date: '1403/01/01', accountCode: '40101', accountTitle: 'درآمد', debit: 0, credit: -50000, description: 'تست منفی', clientName: 'مشتری' }
+  ], 'TEST-NEGATIVE');
+  console.log(`${colors.red}✖ خطای رد نشدن مبالغ منفی${colors.reset}`);
+  strictChecksPassed = false;
+} catch (e: any) {
+  if (e.message.includes('مبلغ منفی است')) {
+    console.log(`${colors.green}✔ رد موفق آرتیکل با مبالغ منفی (ممنوعیت ارقام منفی در دفاتر دوبل)${colors.reset}`);
+  } else {
+    console.log(`${colors.red}✖ خطای غیرمنتظره در تست ارقام منفی: ${e.message}${colors.reset}`);
+    strictChecksPassed = false;
+  }
+}
+
+// 3. آزمون رد فیلد Null
+try {
+  HabinoAccountingKernel.assertDoubleEntryBalanceInvariant([
+    { id: '1', documentNumber: 'DOC-TEST-3', date: '1403/01/01', accountCode: '10101', accountTitle: 'صندوق', debit: null as any, credit: 0, description: 'تست Null', clientName: 'مشتری' },
+    { id: '2', documentNumber: 'DOC-TEST-3', date: '1403/01/01', accountCode: '40101', accountTitle: 'درآمد', debit: 0, credit: 50000, description: 'تست Null', clientName: 'مشتری' }
+  ], 'TEST-NULL');
+  console.log(`${colors.red}✖ خطای رد نشدن مقدار Null${colors.reset}`);
+  strictChecksPassed = false;
+} catch (e: any) {
+  if (e.message.includes('تهی (null/undefined)')) {
+    console.log(`${colors.green}✔ رد موفق آرتیکل با فیلد Null / Undefined${colors.reset}`);
+  } else {
+    console.log(`${colors.red}✖ خطای غیرمنتظره در تست Null: ${e.message}${colors.reset}`);
+    strictChecksPassed = false;
+  }
+}
+
+// 4. آزمون رد آرتیکل با بدهکار و بستانکار هر دو صفر
+try {
+  HabinoAccountingKernel.assertDoubleEntryBalanceInvariant([
+    { id: '1', documentNumber: 'DOC-TEST-4', date: '1403/01/01', accountCode: '10101', accountTitle: 'صندوق', debit: 0, credit: 0, description: 'تست صفر', clientName: 'مشتری' },
+    { id: '2', documentNumber: 'DOC-TEST-4', date: '1403/01/01', accountCode: '40101', accountTitle: 'درآمد', debit: 0, credit: 0, description: 'تست صفر', clientName: 'مشتری' }
+  ], 'TEST-ZERO');
+  console.log(`${colors.red}✖ خطای رد نشدن آرتیکل بدون گردش${colors.reset}`);
+  strictChecksPassed = false;
+} catch (e: any) {
+  if (e.message.includes('فاقد گردش است')) {
+    console.log(`${colors.green}✔ رد موفق آرتیکل بدون گردش مالی (بدهکار و بستانکار صفر)${colors.reset}`);
+  } else {
+    console.log(`${colors.red}✖ خطای غیرمنتظره در تست صفر: ${e.message}${colors.reset}`);
+    strictChecksPassed = false;
+  }
+}
+
+console.log('----------------------------------------------------------------------------------------\n');
+
+if (result.failedScenarios > 0 || !strictChecksPassed) {
+  console.log(colors.bgRed + colors.bright + ` ✖ از میان ${result.totalScenarios} سناریو یا آزمون‌های سختگیرانه، خطا رخ داده است! لطفاً گزارش بالا را بررسی فرمایید. ` + colors.reset + '\n');
   process.exit(1);
 } else {
-  console.log(colors.bgGreen + colors.bright + ` ✔ تمامی ${result.totalScenarios} سناریوی آزمون با موفقیت ۱۰۰٪ و تراز کامل سپری شدند. ` + colors.reset + '\n');
+  console.log(colors.bgGreen + colors.bright + ` ✔ تمامی ${result.totalScenarios} سناریوی آزمون و کلیه آزمون‌های منفی اعتبارسنجی سختگیرانه با موفقیت ۱۰۰٪ و تراز کامل سپری شدند. ` + colors.reset + '\n');
   process.exit(0);
 }

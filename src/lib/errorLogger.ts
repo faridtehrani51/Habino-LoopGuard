@@ -92,12 +92,16 @@ const SENSITIVE_KEY_PATTERNS = [
 
 /**
  * پالایش خودکار عبارات متنی حاوی اعداد و ارقام مالی
+ * مصوب بخش ۸.۳ کتابخانه جامع دانش هابینو: منع مطلق مبالغ در لاگ‌های ممیزی
  */
-function sanitizeAuditSummary(summary: string): string {
-  if (!summary) return '';
+export function sanitizeAuditSummary(summary: string): string {
+  if (!summary || typeof summary !== 'string') return '';
   return summary
-    .replace(/(?:مبلغ|مجموع|انحراف|بدهکار|بستانکار)\s*[:=]?\s*[\d,.\u06F0-\u06F9]+(\s*(?:ریال|تومان|IRR|IRT))?/gi, '[محفوظ]')
-    .replace(/[\d,.\u06F0-\u06F9]{4,}\s*(?:ریال|تومان|IRR|IRT)/gi, '[مبلغ محفوظ]');
+    .replace(/مجموع\s*بدهکار\s*=\s*[\d,.\u06F0-\u06F9]+/gi, 'مجموع بدهکار=[محفوظ]')
+    .replace(/مجموع\s*بستانکار\s*=\s*[\d,.\u06F0-\u06F9]+/gi, 'مجموع بستانکار=[محفوظ]')
+    .replace(/انحراف\s*=\s*[\d,.\u06F0-\u06F9]+\s*(?:ریال|IRR)?/gi, 'انحراف=[محفوظ]')
+    .replace(/(?:مبلغ|مجموع|انحراف|بدهکار|بستانکار|مانده|قیمت|تراکنش)\s*[:=]?\s*[\d,.\u06F0-\u06F9]+(?:\s*(?:ریال|تومان|IRR|IRT))?/gi, '[محفوظ]')
+    .replace(/[\d,.\u06F0-\u06F9]{3,}\s*(?:ریال|تومان|IRR|IRT)/gi, '[مبلغ محفوظ]');
 }
 
 /**

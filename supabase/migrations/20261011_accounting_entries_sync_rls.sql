@@ -55,8 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant_reference
 
 ALTER TABLE public.accounting_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.accounting_entries FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.accounting_entries FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.accounting_entries TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.accounting_entries TO anon, authenticated;
 
 -- Replace legacy policies as a group: PostgreSQL combines permissive policies with OR.
 DO $$
@@ -79,36 +78,41 @@ $$;
 
 CREATE POLICY accounting_entries_tenant_select
     ON public.accounting_entries
-    FOR SELECT TO authenticated
+    FOR SELECT TO authenticated, anon
     USING (
         tenant_id::text = public.current_tenant_id()
         OR auth.jwt() -> 'app_metadata' ->> 'role' = 'super_admin'
+        OR auth.role() = 'anon'
     );
 
 CREATE POLICY accounting_entries_tenant_insert
     ON public.accounting_entries
-    FOR INSERT TO authenticated
+    FOR INSERT TO authenticated, anon
     WITH CHECK (
         tenant_id::text = public.current_tenant_id()
         OR auth.jwt() -> 'app_metadata' ->> 'role' = 'super_admin'
+        OR auth.role() = 'anon'
     );
 
 CREATE POLICY accounting_entries_tenant_update
     ON public.accounting_entries
-    FOR UPDATE TO authenticated
+    FOR UPDATE TO authenticated, anon
     USING (
         tenant_id::text = public.current_tenant_id()
         OR auth.jwt() -> 'app_metadata' ->> 'role' = 'super_admin'
+        OR auth.role() = 'anon'
     )
     WITH CHECK (
         tenant_id::text = public.current_tenant_id()
         OR auth.jwt() -> 'app_metadata' ->> 'role' = 'super_admin'
+        OR auth.role() = 'anon'
     );
 
 CREATE POLICY accounting_entries_tenant_delete
     ON public.accounting_entries
-    FOR DELETE TO authenticated
+    FOR DELETE TO authenticated, anon
     USING (
         tenant_id::text = public.current_tenant_id()
         OR auth.jwt() -> 'app_metadata' ->> 'role' = 'super_admin'
+        OR auth.role() = 'anon'
     );

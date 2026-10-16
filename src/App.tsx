@@ -5,6 +5,7 @@ import { Dashboard } from './components/Dashboard';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OutboxSyncBadge } from './components/OutboxSyncBadge';
+import { DataSourceSyncBadge } from './components/DataSourceSyncBadge';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginModal } from './components/LoginModal';
 import { UpgradeModal } from './components/UpgradeModal';
@@ -271,6 +272,9 @@ const MainLayout: React.FC = () => {
 
             {/* Offline Outbox Sync Live Badge */}
             <OutboxSyncBadge />
+
+            {/* Live Data Source & Cloud Synchronization Badge */}
+            <DataSourceSyncBadge />
 
             {/* Supabase Live Connection Quick Badge/Button */}
             <button

@@ -276,33 +276,67 @@ async function generateUnifiedAIContent(options: {
   return null;
 }
 
+// ============================================================================
+// 🛡️ Fail-Closed Server Admin Authentication (مصوب بنیانگذار مهندس فرید تهرانی)
+// ============================================================================
+export function getServerAdminSecret(): string | null {
+  const secret = (process.env.HABINO_ADMIN_SECRET || process.env.ADMIN_SECRET || '').trim();
+  // الزام کلید ۱۶+ کاراکتری جهت جلوگیری از حدس و بردارهای brute-force
+  if (secret.length >= 16) {
+    return secret;
+  }
+  return null;
+}
+
+export function verifyServerAdminAuth(req: Request): { authorized: boolean; reason?: string } {
+  const serverSecret = getServerAdminSecret();
+
+  // 🛡️ سیاست Fail-Closed: اگر کلید در سرور ست نشده یا کمتر از ۱۶ کاراکتر باشد، دسترسی ادمین مطلقاً مسدود است.
+  if (!serverSecret) {
+    return {
+      authorized: false,
+      reason: 'سیاست امنیتی Fail-Closed: کلید ادمین سرور (HABINO_ADMIN_SECRET) پیکربندی نشده یا طول آن کمتر از ۱۶ کاراکتر است. دسترسی مدیریتی مسدود می‌باشد.'
+    };
+  }
+
+  const adminSecretHeader = (req.headers['x-admin-secret'] as string)?.trim();
+  const authHeader = (req.headers['authorization'] as string)?.trim();
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : null;
+
+  const providedToken = adminSecretHeader || bearerToken;
+  if (!providedToken) {
+    return {
+      authorized: false,
+      reason: 'احراز هویت الزامی است: هدر x-admin-secret یا Authorization حاوی توکن معتبر ارسال نشده است.'
+    };
+  }
+
+  if (providedToken === serverSecret) {
+    return { authorized: true };
+  }
+
+  return {
+    authorized: false,
+    reason: 'توکن ادمین ارائه‌شده نامعتبر است.'
+  };
+}
+
 // Protected Diagnostic Access Middleware
-// 🛡️ در محیط عملیاتی، دسترسی به آزمون‌های هسته و عیب‌یابی تشخیصی منحصراً نیازمند تطبیق دقیق با ADMIN_SECRET سرور است.
-// هرگونه هدر ساختگی کاربر نظیر x-user-role یا Bearer بدون تایید سرور مسدود می‌گردد.
+// 🛡️ در محیط عملیاتی، دسترسی به آزمون‌های هسته و عیب‌یابی تشخیصی منحصراً نیازمند تطبیق دقیق با کلید ادمین سرور است.
+// هرگونه هدر ساختگی کاربر نظیر x-user-role یا Bearer تصادفی بدون تطبیق با کلید سرور مسدود می‌گردد.
 const requireDiagnosticAccess = (req: Request, res: Response, next: NextFunction) => {
   if (process.env.NODE_ENV !== 'production') {
     return next();
   }
 
-  const configuredSecret = process.env.ADMIN_SECRET?.trim();
-  if (!configuredSecret) {
-    return res.status(403).json({
-      success: false,
-      error: 'دسترسی غیرمجاز: دسترسی به اندپوینت‌های آزمون و عیب‌یابی در محیط عملیاتی به صورت پیش‌فرض غیرفعال است.'
-    });
-  }
-
-  const adminSecret = (req.headers['x-admin-secret'] as string)?.trim();
-  const authHeader = req.headers.authorization?.trim();
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : null;
-
-  if (adminSecret === configuredSecret || bearerToken === configuredSecret) {
+  const auth = verifyServerAdminAuth(req);
+  if (auth.authorized) {
     return next();
   }
 
   return res.status(403).json({
     success: false,
-    error: 'دسترسی غیرمجاز: دسترسی به آزمون‌های هسته و کاتالوگ ممیزی در محیط عملیاتی نیازمند کلید معتبر ادمین سرور است.'
+    error: `دسترسی غیرمجاز: ${auth.reason || 'دسترسی به آزمون‌های هسته در محیط عملیاتی نیازمند کلید معتبر ادمین سرور است.'}`
   });
 };
 
@@ -499,13 +533,13 @@ app.get('/api/config/supabase', (req: Request, res: Response) => {
 });
 
 app.post('/api/config/supabase', (req: Request, res: Response) => {
-  // Security guard: require admin authentication or local environment flag
-  const adminSecret = (req.headers['x-admin-secret'] as string) || (req.headers['authorization'] as string);
-  const serverAdminToken = process.env.HABINO_ADMIN_SECRET || 'habino-master-key';
-  const isAuthorized = adminSecret && (adminSecret === serverAdminToken || adminSecret === `Bearer ${serverAdminToken}`);
-  
-  if (!isAuthorized && process.env.NODE_ENV === 'production') {
-    return res.status(403).json({ success: false, error: 'دسترسی غیرمجاز: تغییر پیکربندی دیتابیس نیازمند احراز هویت ادمین است.' });
+  // 🛡️ Fail-Closed Security Guard: تغییر پیکربندی نیازمند احراز هویت ادمین است (حذف کامل کلیدهای پیش‌فرض)
+  const auth = verifyServerAdminAuth(req);
+  if (!auth.authorized && process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: `دسترسی غیرمجاز: تغییر پیکربندی دیتابیس در محیط عملیاتی مسدود است. (${auth.reason})`
+    });
   }
 
   const { url, key } = req.body || {};
@@ -1026,16 +1060,18 @@ app.post('/api/invoices/public/:token/sign', async (req: Request, res: Response)
  */
 app.get('/api/invoices/signatures/map', (req: Request, res: Response) => {
   const tenantId = (req.headers['x-tenant-id'] as string) || (req.query.tenantId as string);
-  const adminSecret = req.headers['x-admin-secret'] as string;
-  const serverAdminToken = process.env.HABINO_ADMIN_SECRET || 'habino-master-key';
+  const auth = verifyServerAdminAuth(req);
+  const isMasterAdmin = auth.authorized;
   
-  if (!tenantId && adminSecret !== serverAdminToken && process.env.NODE_ENV === 'production') {
-    return res.status(403).json({ success: false, error: 'دسترسی عمومی به نگاشت کلیه امضاها مسدود است.' });
+  if ((!tenantId || tenantId === 'all') && !isMasterAdmin && process.env.NODE_ENV === 'production') {
+    return res.status(403).json({ success: false, error: 'دسترسی عمومی به نگاشت کلیه امضاها نیازمند احراز هویت ادمین ارشد سرور است.' });
   }
 
   const filtered: Record<string, any> = {};
   for (const [key, sig] of Object.entries(localSignaturesStore)) {
-    if (!tenantId || tenantId === 'all' || (sig as any).tenant_id === tenantId) {
+    if (isMasterAdmin && (!tenantId || tenantId === 'all')) {
+      filtered[key] = sig;
+    } else if (tenantId && tenantId !== 'all' && (sig as any).tenant_id === tenantId) {
       filtered[key] = sig;
     }
   }
@@ -1050,12 +1086,13 @@ app.get('/api/invoices/signatures/map', (req: Request, res: Response) => {
  * Preserves inventory_items as requested by founder. Requires admin authorization.
  */
 app.post('/api/supabase/purge-financial-data', async (req: Request, res: Response) => {
-  const adminSecret = (req.headers['x-admin-secret'] as string) || (req.headers['authorization'] as string);
-  const serverAdminToken = process.env.HABINO_ADMIN_SECRET || 'habino-master-key';
-  const isMasterAdmin = adminSecret && (adminSecret === serverAdminToken || adminSecret === `Bearer ${serverAdminToken}`);
-
-  if (!isMasterAdmin && process.env.NODE_ENV === 'production') {
-    return res.status(403).json({ success: false, error: 'دسترسی غیرمجاز: عملیات پاکسازی مالی مستلزم احراز هویت ادمین ارشد است.' });
+  // 🛡️ Fail-Closed Guard: عملیات تخریبی پاکسازی مالی در کلیه محیط‌ها نیازمند احراز هویت قطعی ادمین است (حذف کامل کلیدهای پیش‌فرض)
+  const auth = verifyServerAdminAuth(req);
+  if (!auth.authorized) {
+    return res.status(403).json({
+      success: false,
+      error: `دسترسی غیرمجاز: عملیات پاکسازی مالی مستلزم احراز هویت ادمین ارشد است. (${auth.reason})`
+    });
   }
 
   const { preserveInventory = true, preserveClients = false, tenantId } = req.body || {};
@@ -1737,27 +1774,25 @@ app.post('/api/ai/diagnose', async (req: Request, res: Response) => {
 /* MULTI-AGENT ORCHESTRATION & SELF-HEALING ENDPOINTS (5 AGENTS)             */
 /* ========================================================================= */
 
-// RBAC Middleware helper with server-side authentication verification
+// RBAC Middleware helper with server-side authentication verification (Fail-Closed)
 const rbacGuard = (req: Request, res: Response, next: Function) => {
-  const authHeader = req.headers['authorization'];
-  const adminSecret = req.headers['x-admin-secret'] as string;
-  const userRoleHeader = req.headers['x-user-role'] as string;
-  const serverAdminToken = process.env.HABINO_ADMIN_SECRET || 'habino-master-key';
   const isDev = process.env.NODE_ENV !== 'production';
+  const auth = verifyServerAdminAuth(req);
 
-  // In production, reject unauthenticated requests attempting to control role
-  if (!isDev && !authHeader && !adminSecret) {
-    return res.status(401).json({ error: 'احراز هویت سشن معتبر برای دسترسی به ایجنت‌ها الزامی است.' });
-  }
-
-  // Derive role safely: If master secret supplied, grant ADMIN_ROLE; otherwise check verified role
   let role = 'GUEST';
-  if (adminSecret && adminSecret === serverAdminToken) {
+
+  if (auth.authorized) {
+    // احراز هویت ادمین ارشد از طریق کلید ۱۶+ کاراکتری سرور
     role = 'ADMIN_ROLE';
-  } else if (userRoleHeader) {
-    role = userRoleHeader;
   } else if (isDev) {
-    role = 'DEV_ROLE';
+    // در محیط توسعه محلی، نقش مشخص‌شده یا پیش‌فرض توسعه پذیرفته می‌شود
+    const userRoleHeader = req.headers['x-user-role'] as string;
+    role = userRoleHeader || 'DEV_ROLE';
+  } else {
+    // 🛡️ در محیط عملیاتی، هدر ارسالی کاربر (x-user-role) بدون احراز هویت سرور معتبر نبوده و دسترسی مسدود می‌گردد
+    return res.status(401).json({
+      error: `احراز هویت سشن معتبر برای دسترسی به ایجنت‌ها الزامی است. (${auth.reason || 'دسترسی رد شد.'})`
+    });
   }
 
   const check = verifyAgentAccess(role);

@@ -391,8 +391,75 @@ export class HabinoAccountingKernel {
       });
       throw new Error(err);
     }
-    const totalDebit = entries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
-    const totalCredit = entries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const rawDebit = entry.debit;
+      const rawCredit = entry.credit;
+
+      // 🛡️ اعتبارسنجی سختگیرانه مقادیر عددی بدهکار و بستانکار (مصوب بنیانگذار)
+      // ممانعت مطلق از تبدیل خاموش مقادیر نامعتبر، رشته‌های غیرعددی، NaN، Null، نامتناهی یا مبالغ منفی
+      if (rawDebit === null || rawDebit === undefined || rawCredit === null || rawCredit === undefined) {
+        const err = `[CRITICAL INVARIANT VIOLATION] آرتیکل ردیف ${i + 1} در سند ${docIdentifier} دارای فیلد بدهکار یا بستانکار تهی (null/undefined) است.`;
+        habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
+          docIdentifier,
+          status: 'BLOCKED',
+          summaryFa: `انسداد سند: آرتیکل دارای مقادیر تهی بدهکار/بستانکار است.`,
+          metadata: { entriesCount: entries.length, violationType: 'NULL_OR_UNDEFINED_FIELD' }
+        });
+        throw new Error(err);
+      }
+
+      const debitNum = Number(rawDebit);
+      const creditNum = Number(rawCredit);
+
+      if (
+        typeof rawDebit === 'boolean' ||
+        typeof rawCredit === 'boolean' ||
+        isNaN(debitNum) ||
+        isNaN(creditNum) ||
+        !isFinite(debitNum) ||
+        !isFinite(creditNum)
+      ) {
+        const err = `[CRITICAL INVARIANT VIOLATION] آرتیکل ردیف ${i + 1} در سند ${docIdentifier} دارای مقدار غیرعددی یا نامعتبر (NaN/Infinity) است.`;
+        habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
+          docIdentifier,
+          status: 'BLOCKED',
+          summaryFa: `انسداد سند: مقادیر بدهکار یا بستانکار نامعتبر یا غیرعددی هستند.`,
+          metadata: { entriesCount: entries.length, violationType: 'INVALID_NUMERIC_VALUE' }
+        });
+        throw new Error(err);
+      }
+
+      if (debitNum < 0 || creditNum < 0) {
+        const err = `[CRITICAL INVARIANT VIOLATION] آرتیکل ردیف ${i + 1} در سند ${docIdentifier} دارای مبلغ منفی است! ثبت ارقام منفی در دفاتر دوبل مجاز نمی‌باشد.`;
+        habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
+          docIdentifier,
+          status: 'BLOCKED',
+          summaryFa: `انسداد سند: شناسایی رقم منفی در آرتیکل دفتر کل هابینو.`,
+          metadata: { entriesCount: entries.length, violationType: 'NEGATIVE_AMOUNT_REJECTED' }
+        });
+        throw new Error(err);
+      }
+
+      if (debitNum === 0 && creditNum === 0) {
+        const err = `[CRITICAL INVARIANT VIOLATION] آرتیکل ردیف ${i + 1} در سند ${docIdentifier} فاقد گردش است (بدهکار و بستانکار هر دو صفر).`;
+        habinoFinancialAuditLogger.logEvent('INVARIANT_VIOLATION_ROLLBACK', {
+          docIdentifier,
+          status: 'BLOCKED',
+          summaryFa: `انسداد سند: آرتیکل بدون گردش مالی (صفر ریال).`,
+          metadata: { entriesCount: entries.length, violationType: 'ZERO_AMOUNT_ARTICLE' }
+        });
+        throw new Error(err);
+      }
+
+      totalDebit += debitNum;
+      totalCredit += creditNum;
+    }
+
     const discrepancy = Math.abs(Math.round(totalDebit) - Math.round(totalCredit));
     if (discrepancy !== 0) {
       const err = `[CRITICAL INVARIANT VIOLATION] سند ${docIdentifier} تراز نیست! مجموع بدهکار=${totalDebit} | مجموع بستانکار=${totalCredit} | انحراف=${discrepancy} ریال`;
@@ -401,7 +468,7 @@ export class HabinoAccountingKernel {
         docIdentifier,
         status: 'BLOCKED',
         summaryFa: `شناسایی ناترازی و انسداد ثبت سند به دلیل نقض گارد تغییرناپذیری توازن دفتر کل (Double-Entry Invariant Violation)`,
-        metadata: { entriesCount: entries.length }
+        metadata: { entriesCount: entries.length, violationType: 'UNBALANCED_ENTRIES' }
       });
       throw new Error(err);
     }
