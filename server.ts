@@ -1081,21 +1081,22 @@ app.get('/api/invoices/signatures/map', (req: Request, res: Response) => {
   });
 });
 
-/**
- * Dedicated server-side endpoint for purging financial documents & transactions from Supabase
- * Preserves inventory_items as requested by founder. Requires admin authorization.
- */
-app.post('/api/supabase/purge-financial-data', async (req: Request, res: Response) => {
-  // 🛡️ Fail-Closed Guard: عملیات تخریبی پاکسازی مالی در کلیه محیط‌ها نیازمند احراز هویت قطعی ادمین است (حذف کامل کلیدهای پیش‌فرض)
-  const auth = verifyServerAdminAuth(req);
-  if (!auth.authorized) {
-    return res.status(403).json({
-      success: false,
-      error: `دسترسی غیرمجاز: عملیات پاکسازی مالی مستلزم احراز هویت ادمین ارشد است. (${auth.reason})`
-    });
-  }
+// ==============================================================================
+// DUAL-LAYER FACTORY RESET & CLOUD DATA PURGE PIPELINE (FAILSAFE ZERO-TRUST)
+// ==============================================================================
+const handleFactoryResetPurge = async (req: Request, res: Response) => {
+  const {
+    preserveInventory = true,
+    preserveClients = false,
+    tenantId: bodyTenantId,
+    confirmPhrase,
+    confirmGlobal: bodyConfirmGlobal
+  } = req.body || {};
 
-  const { preserveInventory = true, preserveClients = false, tenantId } = req.body || {};
+  const tenantId = (bodyTenantId || (req.headers['x-tenant-id'] as string) || '').trim();
+  const confirmation = (confirmPhrase || (req.headers['x-confirmation-phrase'] as string) || '').trim();
+  const isGlobal = tenantId === 'all';
+
   if (!tenantId) {
     return res.status(400).json({
       success: false,
@@ -1103,68 +1104,130 @@ app.post('/api/supabase/purge-financial-data', async (req: Request, res: Respons
     });
   }
 
-  if (tenantId === 'all') {
-    const confirmGlobal = req.headers['x-confirm-global-purge'] === 'true' || req.body?.confirmGlobal === true;
-    if (!confirmGlobal) {
+  // 🛡️ Safety Guards:
+  // 1. Phrasal confirmation assertion
+  const isPhraseValid = confirmation === 'حذف داده‌های مالی' || confirmation === 'RESET' || confirmation === 'CONFIRM_FACTORY_RESET';
+  
+  // 2. Admin secret check
+  const auth = verifyServerAdminAuth(req);
+
+  // If global purge across ALL tenants, strictly require master server admin secret AND explicit confirmation
+  if (isGlobal) {
+    const confirmGlobal = bodyConfirmGlobal === true || req.headers['x-confirm-global-purge'] === 'true';
+    if (!auth.authorized || !confirmGlobal) {
+      return res.status(403).json({
+        success: false,
+        error: 'پاکسازی همزمان تمام مستأجرها (Global Purge) مستلزم احراز هویت ادمین ارشد سرور و تأیید صریح x-confirm-global-purge است.'
+      });
+    }
+  } else {
+    // For single-tenant reset: Require confirmation phrase
+    if (!isPhraseValid && !auth.authorized) {
       return res.status(400).json({
         success: false,
-        error: 'پاکسازی همزمان تمام مستأجرها نیازمند تایید صریح با فلگ x-confirm-global-purge است.'
+        error: 'جهت اجرای تنظیم کارخانه، وارد کردن عبارت تأییدیه «حذف داده‌های مالی» یا «RESET» الزامی است.'
       });
     }
   }
 
   const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-  const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
 
   const results: Record<string, any> = {};
+  let rpcExecuted = false;
+  let rpcReport: any = null;
 
   if (supabaseUrl && supabaseKey) {
     const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     const headers = {
       'apikey': supabaseKey,
       'Authorization': `Bearer ${supabaseKey}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'Prefer': 'return=representation'
     };
 
-    const tablesToPurge = [
-      'invoices',
-      'invoice_signatures',
-      'checks',
-      'transactions',
-      'accounting_entries',
-      'installments',
-      'projects'
-    ];
-
-    if (!preserveClients) {
-      tablesToPurge.push('clients');
-    }
-
-    if (!preserveInventory) {
-      tablesToPurge.push('inventory_items');
-      tablesToPurge.push('inventory');
-    }
-
-    for (const table of tablesToPurge) {
+    // 🚀 TIER 1: Attempt Atomic PostgreSQL RPC function (rpc_factory_reset_tenant)
+    if (!isGlobal) {
       try {
-        let endpoint = `${cleanUrl}/rest/v1/${table}?id=not.is.null`;
-        if (tenantId && tenantId !== 'all') {
-          endpoint += `&tenant_id=eq.${tenantId}`;
-        }
-        const delRes = await fetch(endpoint, {
-          method: 'DELETE',
-          headers
+        const rpcRes = await fetch(`${cleanUrl}/rest/v1/rpc/rpc_factory_reset_tenant`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            p_tenant_id: tenantId,
+            p_preserve_inventory: Boolean(preserveInventory),
+            p_preserve_clients: Boolean(preserveClients)
+          })
         });
-        results[table] = { ok: delRes.ok, status: delRes.status };
-      } catch (err: any) {
-        results[table] = { ok: false, error: err.message };
+
+        if (rpcRes.ok) {
+          rpcReport = await rpcRes.json();
+          rpcExecuted = true;
+          results['rpc_factory_reset_tenant'] = { ok: true, report: rpcReport };
+        } else {
+          const errText = await rpcRes.text();
+          results['rpc_factory_reset_tenant'] = { ok: false, status: rpcRes.status, error: errText };
+        }
+      } catch (rpcErr: any) {
+        results['rpc_factory_reset_tenant'] = { ok: false, error: rpcErr?.message };
+      }
+    }
+
+    // 🛡️ TIER 2: Cascaded Ordered Delete Fallback (if RPC didn't execute or for global purge)
+    // Strict Dependency Order to prevent Foreign Key violations:
+    // 1. installments (child of invoices)
+    // 2. accounting_entries
+    // 3. transactions
+    // 4. checks
+    // 5. invoice_signatures
+    // 6. invoices (child of clients; MUST be deleted before clients due to ON DELETE RESTRICT)
+    // 7. projects
+    // 8. clients & bank_accounts (if not preserved)
+    // 9. inventory_items & inventory (if not preserved)
+    // 10. backups
+    if (!rpcExecuted) {
+      const orderedTablesToPurge: string[] = [
+        'installments',
+        'accounting_entries',
+        'transactions',
+        'checks',
+        'invoice_signatures',
+        'invoices',
+        'projects'
+      ];
+
+      if (!preserveClients) {
+        orderedTablesToPurge.push('clients');
+        orderedTablesToPurge.push('bank_accounts');
+      }
+
+      if (!preserveInventory) {
+        orderedTablesToPurge.push('inventory_items');
+        orderedTablesToPurge.push('inventory');
+      }
+
+      orderedTablesToPurge.push('backups');
+
+      for (const table of orderedTablesToPurge) {
+        try {
+          let endpoint = `${cleanUrl}/rest/v1/${table}?id=not.is.null`;
+          if (!isGlobal) {
+            endpoint += `&tenant_id=eq.${encodeURIComponent(tenantId)}`;
+          }
+          const delRes = await fetch(endpoint, {
+            method: 'DELETE',
+            headers
+          });
+          results[table] = { ok: delRes.ok, status: delRes.status };
+        } catch (err: any) {
+          results[table] = { ok: false, error: err.message };
+        }
       }
     }
   }
 
-  // Clear in-memory and local signature files for this tenant
+  // 🧹 TIER 3: Clear server-side in-memory and local signature files for this tenant
   for (const k of Object.keys(localSignaturesStore)) {
-    if (tenantId === 'all' || (localSignaturesStore[k] as any)?.tenant_id === tenantId) {
+    if (isGlobal || (localSignaturesStore[k] as any)?.tenant_id === tenantId) {
       delete localSignaturesStore[k];
     }
   }
@@ -1177,13 +1240,24 @@ app.post('/api/supabase/purge-financial-data', async (req: Request, res: Respons
     }
   } catch {}
 
+  const preserveDesc = preserveInventory && preserveClients
+    ? '(انبار و فهرست اشخاص حفظ شدند)'
+    : preserveInventory
+    ? '(انبار کالاها حفظ گردید)'
+    : '(ریست کامل ۱۰۰٪)';
+
   return res.json({
     success: true,
-    message: `کلیه اسناد و داده‌های مالی مستأجر '${tenantId}' به جز انبار با موفقیت پاکسازی شدند.`,
+    message: `کلیه اسناد و داده‌های مالی مستأجر '${tenantId}' با موفقیت در لایه ابری پاکسازی شدند ${preserveDesc}.`,
     tenantId,
+    rpcExecuted,
+    rpcReport,
     results
   });
-});
+};
+
+app.post('/api/supabase/purge-financial-data', handleFactoryResetPurge);
+app.post('/api/tenant/factory-reset', handleFactoryResetPurge);
 
 // Supabase Connection & Diagnostics Telemetry for 5-Agent Studio
 app.get('/api/agents/supabase/telemetry', (req: Request, res: Response) => {

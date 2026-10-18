@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   RotateCcw,
   AlertTriangle,
+  Key,
   X
 } from 'lucide-react';
 import { getCashflowInsights } from '../services/geminiService';
@@ -49,18 +50,41 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
   const [resetMode, setResetMode] = useState<'preserve_inventory' | 'preserve_contacts_inventory' | 'full'>('preserve_inventory');
   const [isResetting, setIsResetting] = useState<boolean>(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [confirmPhraseInput, setConfirmPhraseInput] = useState<string>('');
+  const [acknowledgedRisk, setAcknowledgedRisk] = useState<boolean>(false);
+  const [resetProgressStep, setResetProgressStep] = useState<string>('');
 
   const handleConfirmFactoryReset = async () => {
+    const trimmedPhrase = confirmPhraseInput.trim();
+    if (trimmedPhrase !== 'حذف داده‌های مالی' && trimmedPhrase.toUpperCase() !== 'RESET') {
+      setResetNotice('خطای امنیتی: لطفاً عبارت «حذف داده‌های مالی» یا «RESET» را جهت تأیید تایپ فرمایید.');
+      return;
+    }
+
+    if (!acknowledgedRisk) {
+      setResetNotice('لطفاً گزینه پذیرش مسئولیت انهدام دائمی داده‌ها را علامت بزنید.');
+      return;
+    }
+
     setIsResetting(true);
+    setResetProgressStep('در حال ابطال صف‌های آفلاین و پاکسازی کش محلی...');
     try {
-      const res = await executeFactoryReset(resetMode);
+      setTimeout(() => {
+        setResetProgressStep('در حال اجرای پایپلاین انهدام ابری در سوپابیس (Supabase RPC)...');
+      }, 700);
+
+      const res = await executeFactoryReset(resetMode, trimmedPhrase);
       setResetNotice(res.message);
       setShowResetModal(false);
-      setTimeout(() => setResetNotice(null), 8000);
+      setConfirmPhraseInput('');
+      setAcknowledgedRisk(false);
+      setResetProgressStep('');
+      setTimeout(() => setResetNotice(null), 10000);
     } catch (e: any) {
-      setResetNotice(`خطا در بازنشانی: ${e?.message || 'خطای سیستمی'}`);
+      setResetNotice(`خطا در بازنشانی کارخانه: ${e?.message || 'خطای سیستمی'}`);
     } finally {
       setIsResetting(false);
+      setResetProgressStep('');
     }
   };
 
@@ -742,8 +766,8 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
 
       {/* Factory Reset Double-Confirmation Modal Dialog */}
       {showResetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" dir="rtl">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-fadeIn space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" dir="rtl">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-fadeIn space-y-4 my-8">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-rose-100 text-rose-600 rounded-xl">
@@ -751,29 +775,47 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    ریست و بازنشانی به تنظیمات کارخانه
+                    ریست فکتوری و تنظیم کارخانه (دوگانه: لوکال + ابری)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    پاکسازی داده‌های مالی، کش مرورگر و پایگاه داده آفلاین (IndexedDB)
+                    نابودی کامل و بازگشت به نقطه صفر در هر دو لایه IndexedDB و دیتابیس ابری سوپابیس
                   </p>
                 </div>
               </div>
               <button
-                onClick={() => setShowResetModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+                onClick={() => {
+                  if (!isResetting) {
+                    setShowResetModal(false);
+                    setConfirmPhraseInput('');
+                    setAcknowledgedRisk(false);
+                  }
+                }}
+                disabled={isResetting}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                لطفاً سطح پاکسازی مورد نظر خود را مشخص کنید. این عملیات حافظه محلی سیستم و کلیه جداول آفلاین را بازنشانی می‌کند:
+            {/* گارد امنیتی حفظ اطلاعات مستأجر */}
+            <div className="p-3 bg-emerald-50 border border-emerald-200/80 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <span className="font-bold text-emerald-950 block">حفظ هویت سازمانی و لایسنس مستأجر (Tenant Profile Guard)</span>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  رکورد مستأجر در جدول سازمان‌ها، حساب‌های کاربری، رمزهای عبور و وضعیت لایسنس شما ۱۰۰٪ مصون بوده و حذف نخواهند شد؛ صرفاً تراکنش‌ها، اسناد و صورتحساب‌های مالی صفر می‌گردند.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-700 font-medium">
+                سطح پاکسازی داده‌های مالی را مشخص فرمایید:
               </p>
 
-              {/* گزینه اول: حفظ انبار کالاها و پاکسازی کلیه اسناد و مخاطبین (دستور صریح کاربر) */}
+              {/* گزینه اول: حفظ انبار کالاها و پاکسازی کلیه اسناد و مخاطبین */}
               <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                   resetMode === 'preserve_inventory'
                     ? 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500'
                     : 'border-slate-200 hover:bg-slate-50'
@@ -782,23 +824,24 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 <input
                   type="radio"
                   name="factoryResetMode"
+                  disabled={isResetting}
                   checked={resetMode === 'preserve_inventory'}
                   onChange={() => setResetMode('preserve_inventory')}
                   className="mt-1 text-indigo-600 focus:ring-indigo-500"
                 />
                 <div className="space-y-0.5">
                   <span className="text-xs font-bold text-slate-900 block">
-                    پاکسازی کلیه اطلاعات مالی و مخاطبین (فقط حفظ انبار کالاها) - پیشنهادی جهت ارزیابی دقیق تست
+                    پاکسازی اسناد مالی، فاکتورها و مخاطبین (حفظ انبار کالاها)
                   </span>
                   <p className="text-[11px] text-slate-500 leading-normal">
-                    تمامی فاکتورها، تراکنش‌ها، چک‌های صیادی، اسناد دفتر کل، اقساط، پروژه‌ها و مخاطبین به صورت قطعی در حافظه سیستم و دیتابیس سوپابیس پاکسازی می‌شوند، اما فهرست کالاهای انبار شما ۱۰۰٪ دست‌نخورده باقی می‌ماند.
+                    تمام فاکتورها، تراکنش‌ها، چک‌ها، اسناد دوبل و صف‌های آفلاین در لوکال و سوپابیس حذف می‌شوند، اما کالاهای انبار باقی می‌مانند.
                   </p>
                 </div>
               </label>
 
               {/* گزینه دوم: حفظ مخاطبین و کالاها */}
               <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                   resetMode === 'preserve_contacts_inventory'
                     ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-500'
                     : 'border-slate-200 hover:bg-slate-50'
@@ -807,6 +850,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 <input
                   type="radio"
                   name="factoryResetMode"
+                  disabled={isResetting}
                   checked={resetMode === 'preserve_contacts_inventory'}
                   onChange={() => setResetMode('preserve_contacts_inventory')}
                   className="mt-1 text-blue-600 focus:ring-blue-500"
@@ -816,14 +860,14 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                     ریست اسناد و دفاتر مالی (حفظ انبار کالاها و مخاطبین)
                   </span>
                   <p className="text-[11px] text-slate-500 leading-normal">
-                    تمامی فاکتورها، تراکنش‌ها، چک‌ها، اسناد دفتر کل، اقساط و پروژه‌ها در سیستم و سوپابیس پاکسازی می‌شوند، اما مخاطبین و انبار کالاها حفظ می‌گردند.
+                    فاکتورها، تراکنش‌ها، چک‌ها و اسناد دفتر کل صفر می‌شوند، اما فهرست مخاطبین و انبار کالاها حفظ می‌گردند.
                   </p>
                 </div>
               </label>
 
               {/* گزینه سوم: ریست ۱۰۰٪ */}
               <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                   resetMode === 'full'
                     ? 'border-rose-500 bg-rose-50/50 ring-1 ring-rose-500'
                     : 'border-slate-200 hover:bg-slate-50'
@@ -832,56 +876,109 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 <input
                   type="radio"
                   name="factoryResetMode"
+                  disabled={isResetting}
                   checked={resetMode === 'full'}
                   onChange={() => setResetMode('full')}
                   className="mt-1 text-rose-600 focus:ring-rose-500"
                 />
                 <div className="space-y-0.5">
                   <span className="text-xs font-bold text-rose-800 block">
-                    ریست کامل کارخانه (حذف ۱۰۰٪ داده‌ها از جمله انبار و نقطه صفر مطلق)
+                    ریست کامل کارخانه (حذف ۱۰۰٪ داده‌ها شامل انبار و بازگشت به نقطه صفر)
                   </span>
                   <p className="text-[11px] text-rose-600 leading-normal">
-                    کلیه اطلاعات سامانه شامل فاکتورها، انبار، اشخاص، تراکنش‌ها و پایگاه داده محلی و سوپابیس به صورت قطعی پاکسازی شده و نرم‌افزار به حالت اولیه بازمی‌گردد.
+                    کلیه اطلاعات سامانه شامل فاکتورها، انبار، مخاطبین، تراکنش‌ها در حافظه لوکال و دیتابیس سوپابیس نابود می‌شوند.
                   </p>
                 </div>
               </label>
             </div>
 
-            {/* هشدار */}
-            <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-xl flex items-start gap-2.5 text-xs text-amber-800">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <p className="leading-normal">
-                این عملیات قطعی است. در صورتی که به اطلاعات پیشین نیاز دارید، پیشنهاد می‌شود ابتدا از بخش «پشتیبان‌گیری» یک نسخه JSON ذخیره نمایید.
-              </p>
+            {/* گارد امنیتی ۱: تایپ عبارت تأییدیه سخت‌گیرانه */}
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Key className="w-3.5 h-3.5 text-slate-500" />
+                  تأییدیه امنیتی جهت انهدام قطعی داده‌ها:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmPhraseInput('حذف داده‌های مالی')}
+                  className="text-[10px] text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                >
+                  درج عبارت «حذف داده‌های مالی»
+                </button>
+              </div>
+              <input
+                type="text"
+                value={confirmPhraseInput}
+                onChange={(e) => setConfirmPhraseInput(e.target.value)}
+                disabled={isResetting}
+                placeholder="عبارت «حذف داده‌های مالی» یا «RESET» را تایپ فرمایید"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-rose-500 bg-white"
+              />
             </div>
+
+            {/* گارد امنیتی ۲: چک‌باکس پذیرش مسئولیت انهدام دائمی */}
+            <label className="flex items-start gap-2.5 p-2 rounded-lg cursor-pointer text-xs text-slate-700 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={acknowledgedRisk}
+                onChange={(e) => setAcknowledgedRisk(e.target.checked)}
+                disabled={isResetting}
+                className="mt-0.5 rounded text-rose-600 focus:ring-rose-500"
+              />
+              <span className="text-[11px] leading-tight text-slate-600">
+                تأیید می‌کنم که این عملیات غیرقابل بازگشت است و تمام اسناد، چک‌ها و تراکنش‌های ابری (Supabase) و کش‌های آفلاین این مستأجر نابود خواهند شد.
+              </span>
+            </label>
+
+            {/* نمایش وضعیت گام‌به‌گام حین پردازش */}
+            {isResetting && resetProgressStep && (
+              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-center gap-2 animate-pulse">
+                <RotateCcw className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+                <span>{resetProgressStep}</span>
+              </div>
+            )}
 
             {/* دکمه‌های اقدام */}
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setShowResetModal(false)}
+                onClick={() => {
+                  setShowResetModal(false);
+                  setConfirmPhraseInput('');
+                  setAcknowledgedRisk(false);
+                }}
                 disabled={isResetting}
-                className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 انصراف
               </button>
               <button
                 type="button"
                 onClick={handleConfirmFactoryReset}
-                disabled={isResetting}
-                className={`px-5 py-2 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  resetMode === 'full' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'
+                disabled={
+                  isResetting ||
+                  !acknowledgedRisk ||
+                  (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
+                }
+                className={`px-5 py-2 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
+                  !acknowledgedRisk ||
+                  (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
+                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                    : resetMode === 'full'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
                 }`}
               >
                 {isResetting ? (
                   <>
                     <RotateCcw className="w-3.5 h-3.5 animate-spin" />
-                    <span>در حال پاکسازی و ریست...</span>
+                    <span>در حال اجرای ریست دوگانه...</span>
                   </>
                 ) : (
                   <>
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>تأیید و اجرای تنظیم کارخانه</span>
+                    <span>تأیید نهایی و اجرای ریست فکتوری</span>
                   </>
                 )}
               </button>

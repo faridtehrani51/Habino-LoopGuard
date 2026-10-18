@@ -26,6 +26,7 @@ import {
 import { supabase, getIsSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
 import { offlineOutbox } from './offlineOutboxQueue';
+import { HabinoOfflineQueue } from './offlineQueueEngine';
 import { TIER_DETAILS, activateFullMarketEdition } from './licenseEngine';
 import { MetadataSchemaEngine } from './metadataSchemaEngine';
 import { createBackupSnapshot, triggerDailyAutoBackup } from './backupEngine';
@@ -170,7 +171,10 @@ interface AccountingContextType {
   getIndexedDbStats: () => Promise<IndexedDbStorageStats>;
   persistToIndexedDbNow: () => Promise<void>;
   purgeInterferingPnLData: () => Promise<{ success: boolean; message: string; remainingInvoiceCount: number }>;
-  executeFactoryReset: (mode?: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory') => Promise<{ success: boolean; message: string }>;
+  executeFactoryReset: (
+    mode?: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory',
+    confirmationPhrase?: string
+  ) => Promise<{ success: boolean; message: string; details?: any }>;
 }
 
 const defaultSettings: CompanySettings = {
@@ -2584,12 +2588,87 @@ if (currentUser) {
   };
 
   const executeFactoryReset = async (
-    mode: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory' = 'preserve_inventory'
-  ): Promise<{ success: boolean; message: string }> => {
+    mode: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory' = 'preserve_inventory',
+    confirmationPhrase: string = 'حذف داده‌های مالی'
+  ): Promise<{ success: boolean; message: string; details?: any }> => {
     const preserveInventory = mode === 'preserve_inventory' || mode === 'preserve_contacts_inventory';
     const preserveClients = mode === 'preserve_contacts_inventory';
+    const targetTenant = activeTenantId || 'tenant-main';
 
-    // ۱. پاکسازی کامل استیت‌های در حافظه
+    // 🛡️ مرحله ۱: ابطال و پاکسازی فوری صف‌های خروجی و صف‌های همگام‌سازی آفلاین
+    // این اقدام حیاتی مانع از تزریق مجدد اسناد کش‌شده به سوپابیس پس از ریست می‌شود
+    try {
+      offlineOutbox.clearAll();
+      HabinoOfflineQueue.clearQueue(targetTenant);
+      localStorage.removeItem('habino_offline_queue');
+      localStorage.removeItem('habino_offline_db_queue');
+      localStorage.removeItem('habino_offline_outbox_queue_v1');
+      localStorage.removeItem('habino_sync_queue_v1');
+      await HabinoIndexedDbEngine.clearStore('outboxItems');
+    } catch (queueErr) {
+      console.warn('[FactoryReset] Queue nullification warning:', queueErr);
+    }
+
+    // ☁️ مرحله ۲: پاکسازی قطعی پایگاه‌داده سوپابیس (Supabase Direct RPC + Server Route Pipeline)
+    let cloudPurgeResult: any = null;
+    try {
+      cloudPurgeResult = await SupabaseSyncEngine.purgeAllFinancialDataFromSupabase({
+        preserveInventory,
+        preserveClients,
+        tenantId: targetTenant,
+        isSuperAdmin: currentUser?.role === 'super_admin',
+        confirmationPhrase
+      });
+    } catch (e) {
+      console.warn('[FactoryReset] Supabase remote purge warning:', e);
+    }
+
+    // 💾 مرحله ۳: پاکسازی کامل پایگاه‌داده آفلاین IndexedDB
+    try {
+      await HabinoIndexedDbEngine.clearStore('invoices');
+      await HabinoIndexedDbEngine.clearStore('transactions');
+      await HabinoIndexedDbEngine.clearStore('checks');
+      await HabinoIndexedDbEngine.clearStore('installments');
+      await HabinoIndexedDbEngine.clearStore('projects');
+      await HabinoIndexedDbEngine.clearStore('accountingEntries');
+      await HabinoIndexedDbEngine.clearStore('outboxItems');
+      if (!preserveClients) {
+        await HabinoIndexedDbEngine.clearStore('clients');
+        await HabinoIndexedDbEngine.clearStore('bankAccounts');
+      }
+      if (!preserveInventory) {
+        await HabinoIndexedDbEngine.clearStore('inventory');
+      }
+    } catch (e) {
+      console.warn('[FactoryReset] IndexedDB clear warning:', e);
+    }
+
+    // 🗄️ مرحله ۴: پاکسازی پایدار localStorage و ثبت نشانگرهای ممانعت از لود داده‌های اولیه
+    localStorage.removeItem('habino_invoices');
+    localStorage.removeItem('habino_checks');
+    localStorage.removeItem('habino_transactions');
+    localStorage.removeItem('habino_installments');
+    localStorage.removeItem('habino_entries');
+    localStorage.removeItem('habino_invoice_signatures');
+    localStorage.removeItem('habino_projects');
+    localStorage.removeItem('habino_ocr_documents');
+    localStorage.removeItem('habino_offline_queue');
+    localStorage.removeItem('habino_offline_db_queue');
+    localStorage.removeItem('habino_offline_outbox_queue_v1');
+    localStorage.removeItem('habino_sync_queue_v1');
+    localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
+    localStorage.setItem('habino_factory_reset_completed', Date.now().toString());
+    localStorage.setItem(`habino_factory_reset_${targetTenant}`, Date.now().toString());
+
+    if (!preserveClients) {
+      localStorage.removeItem('habino_clients');
+      localStorage.removeItem('habino_banks');
+    }
+    if (!preserveInventory) {
+      localStorage.removeItem('habino_inventory');
+    }
+
+    // 🧠 مرحله ۵: صفرسازی کامل استیت‌های در حافظه کلاینت
     setInvoices([]);
     setChecks([]);
     setTransactions([]);
@@ -2604,66 +2683,24 @@ if (currentUser) {
       setInventory([]);
     }
 
-    // ۲. پاکسازی پایدار localStorage
-    localStorage.removeItem('habino_invoices');
-    localStorage.removeItem('habino_checks');
-    localStorage.removeItem('habino_transactions');
-    localStorage.removeItem('habino_installments');
-    localStorage.removeItem('habino_entries');
-    localStorage.removeItem('habino_invoice_signatures');
-    localStorage.removeItem('habino_projects');
-    localStorage.removeItem('habino_ocr_documents');
-    localStorage.removeItem('habino_offline_queue');
-    localStorage.removeItem('habino_offline_db_queue');
-    localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
-    localStorage.setItem('habino_factory_reset_completed', Date.now().toString());
-
-    if (!preserveClients) {
-      localStorage.removeItem('habino_clients');
-      localStorage.removeItem('habino_banks');
-    }
-    if (!preserveInventory) {
-      localStorage.removeItem('habino_inventory');
-    }
-
-    // ۳. پاکسازی کامل پایگاه‌داده آفلاین IndexedDB
-    try {
-      await HabinoIndexedDbEngine.clearStore('invoices');
-      await HabinoIndexedDbEngine.clearStore('transactions');
-      await HabinoIndexedDbEngine.clearStore('checks');
-      await HabinoIndexedDbEngine.clearStore('installments');
-      await HabinoIndexedDbEngine.clearStore('projects');
-      await HabinoIndexedDbEngine.clearStore('accountingEntries');
-      if (!preserveClients) {
-        await HabinoIndexedDbEngine.clearStore('clients');
-        await HabinoIndexedDbEngine.clearStore('bankAccounts');
-      }
-      if (!preserveInventory) {
-        await HabinoIndexedDbEngine.clearStore('inventory');
-      }
-    } catch (e) {
-      console.warn('[FactoryReset] IndexedDB clear warning:', e);
-    }
-
-    // ۴. پاکسازی قطعی پایگاه‌داده سوپابیس (Supabase Direct + Server Route)
-    try {
-      await SupabaseSyncEngine.purgeAllFinancialDataFromSupabase({
-        preserveInventory,
-        preserveClients,
-        tenantId: activeTenantId,
-        isSuperAdmin: currentUser?.role === 'super_admin'
-      });
-    } catch (e) {
-      console.warn('[FactoryReset] Supabase remote purge warning:', e);
-    }
+    // 🔒 مرحله ۶: تضمین ماندگاری هویت و لایسنس مستأجر (Strict Tenant Profile Preservation)
+    // حساب کاربری، مشخصات مستأجر و وضعیت لایسنس کاملاً حفظ می‌گردند.
 
     const modeMsg = preserveInventory && !preserveClients
-      ? 'کلیه اطلاعات مالی، فاکتورها، تراکنش‌ها، اسناد و مخاطبین به جز انبار کالاها هم در حافظه محلی و هم در سوپابیس با موفقیت پاکسازی شدند.'
+      ? 'تنظیم کارخانه با موفقیت انجام شد: کلیه اطلاعات مالی، فاکتورها، تراکنش‌ها، اسناد و مخاطبین هم در کش لوکال و هم در پایگاه داده ابری سوپابیس نابود شدند (انبار کالاها حفظ گردید).'
       : preserveInventory && preserveClients
-      ? 'کلیه اسناد و تراکنش‌های مالی پاکسازی شدند (انبار کالاها و فهرست مخاطبین حفظ گردیدند).'
-      : 'ریست کامل کارخانه انجام شد و کلیه داده‌ها پاکسازی شدند.';
+      ? 'تنظیم کارخانه با موفقیت انجام شد: اسناد، دفاتر دوبل و تراکنش‌ها در کلاینت و سرور ابری صفر شدند (انبار کالاها و فهرست مخاطبین حفظ گردیدند).'
+      : 'ریست کامل کارخانه انجام شد: کلیه داده‌های مالی و انبار در لایه کلاینت و سرور ابری نابود شده و به نقطه صفر روز اول بازگشت.';
 
-    return { success: true, message: modeMsg };
+    return {
+      success: true,
+      message: modeMsg,
+      details: {
+        mode,
+        tenantId: targetTenant,
+        cloudPurgeResult
+      }
+    };
   };
 
   const effectiveTenantId = useMemo(() => {

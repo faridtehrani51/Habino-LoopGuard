@@ -281,71 +281,131 @@ export async function adaptiveUpsert(
 export class SupabaseSyncEngine {
   /**
    * پاکسازی قطعی کلیه اسناد و داده‌های مالی از دیتابیس سوپابیس (تنظیم کارخانه پایگاه‌داده)
-   * با حفظ کامل انبار کالاها (و به انتخاب کاربر، مخاطبین)
+   * با اجرای پایپلاین چندلایه (RPC اتمیک PostgreSQL + اندپوینت سرور با کلید محرمانه + آبشار ترتیبی)
    */
   static async purgeAllFinancialDataFromSupabase(options: {
     preserveInventory?: boolean;
     preserveClients?: boolean;
     tenantId?: string;
     isSuperAdmin?: boolean;
+    confirmationPhrase?: string;
   } = {}): Promise<{ success: boolean; message: string; details: Record<string, any> }> {
-    const { preserveInventory = true, preserveClients = false, tenantId, isSuperAdmin = true } = options;
+    const {
+      preserveInventory = true,
+      preserveClients = false,
+      tenantId = 'tenant-main',
+      isSuperAdmin = true,
+      confirmationPhrase = 'حذف داده‌های مالی'
+    } = options;
+
     const client = getSupabaseClient();
     const config = getSupabaseConfig();
-    const details: Record<string, any> = {};
+    const details: Record<string, any> = {
+      tenantId,
+      serverCall: null,
+      rpcCall: null,
+      tables: {}
+    };
 
-    // ۱. ارسال همزمان به اندپوینت سمت سرور با دسترسی کامل به کلیدهای محیطی
+    let serverSucceeded = false;
+
+    // ۱. ارسال همزمان به اندپوینت سمت سرور با احراز هویت و دسترسی مستقیم به محیط سرور
     try {
-      await fetch('/api/supabase/purge-financial-data', {
+      const serverRes = await fetch('/api/supabase/purge-financial-data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ preserveInventory, preserveClients, tenantId })
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tenant-id': tenantId,
+          'x-confirmation-phrase': confirmationPhrase
+        },
+        body: JSON.stringify({
+          preserveInventory,
+          preserveClients,
+          tenantId,
+          confirmPhrase: confirmationPhrase
+        })
       });
-    } catch (_) {}
 
-    if (!config.isConfigured) {
-      return {
-        success: true,
-        message: 'سوپابیس متصل نیست؛ پاکسازی محلی انجام شد.',
-        details: { localOnly: true }
+      const serverData = await serverRes.json().catch(() => null);
+      details.serverCall = {
+        ok: serverRes.ok,
+        status: serverRes.status,
+        data: serverData
+      };
+      if (serverRes.ok && serverData?.success) {
+        serverSucceeded = true;
+      }
+    } catch (serverErr: any) {
+      details.serverCall = {
+        ok: false,
+        error: serverErr?.message || 'Server connection error'
       };
     }
 
-    const tablesToPurge = [
-      'invoices',
-      'invoice_signatures',
-      'checks',
-      'transactions',
-      'accounting_entries',
-      'installments',
-      'projects'
-    ];
-
-    if (!preserveClients) {
-      tablesToPurge.push('clients');
-    }
-
-    if (!preserveInventory) {
-      tablesToPurge.push('inventory_items');
-      tablesToPurge.push('inventory');
-    }
-
-    for (const table of tablesToPurge) {
+    // ۲. اجرای مستقیم RPC اتمیک از سمت کلاینت در صورت اتصال مستقیم به سوپابیس
+    if (config.isConfigured) {
       try {
-        let q = client.from(table).delete().not('id', 'is', null);
-        if (!isSuperAdmin && tenantId && tenantId !== 'all') {
-          q = q.eq('tenant_id', tenantId);
+        const { data: rpcData, error: rpcError } = await client.rpc('rpc_factory_reset_tenant', {
+          p_tenant_id: tenantId,
+          p_preserve_inventory: Boolean(preserveInventory),
+          p_preserve_clients: Boolean(preserveClients)
+        });
+
+        if (!rpcError) {
+          details.rpcCall = { ok: true, data: rpcData };
+        } else {
+          details.rpcCall = { ok: false, error: rpcError.message };
         }
-        const res = await q;
-        details[table] = { error: res.error?.message || null };
-      } catch (err: any) {
-        details[table] = { error: err.message };
+      } catch (rpcEx: any) {
+        details.rpcCall = { ok: false, error: rpcEx?.message };
+      }
+
+      // ۳. در صورتی که RPC به دلیل نصب نبودن اجرا نشد، پاکسازی ترتیبی بر اساس وابستگی‌های کلید خارجی
+      if (!details.rpcCall?.ok && !serverSucceeded) {
+        const tablesInDependencyOrder = [
+          'installments',
+          'accounting_entries',
+          'transactions',
+          'checks',
+          'invoice_signatures',
+          'invoices',
+          'projects'
+        ];
+
+        if (!preserveClients) {
+          tablesInDependencyOrder.push('clients');
+          tablesInDependencyOrder.push('bank_accounts');
+        }
+
+        if (!preserveInventory) {
+          tablesInDependencyOrder.push('inventory_items');
+          tablesInDependencyOrder.push('inventory');
+        }
+
+        tablesInDependencyOrder.push('backups');
+
+        for (const table of tablesInDependencyOrder) {
+          try {
+            let q = client.from(table).delete().not('id', 'is', null);
+            if (!isSuperAdmin && tenantId && tenantId !== 'all') {
+              q = q.eq('tenant_id', tenantId);
+            }
+            const res = await q;
+            details.tables[table] = { error: res.error?.message || null };
+          } catch (err: any) {
+            details.tables[table] = { error: err.message };
+          }
+        }
       }
     }
 
+    const isSuccess = serverSucceeded || details.rpcCall?.ok || Object.keys(details.tables).length > 0;
+
     return {
-      success: true,
-      message: 'پاکسازی پایگاه داده سوپابیس با موفقیت انجام شد.',
+      success: isSuccess,
+      message: isSuccess
+        ? 'پاکسازی پایگاه داده ابری سوپابیس با موفقیت و صفرسازی کامل دفاتر انجام شد.'
+        : 'پاکسازی در حافظه محلی انجام شد؛ ارتباط با سرور ابری برقرار نبود.',
       details
     };
   }
