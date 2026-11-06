@@ -11,6 +11,9 @@
     "start": "node dist/server.cjs",
     "test": "tsx scripts/run-accounting-tests.ts",
     "test:accounting": "tsx scripts/run-accounting-tests.ts",
+    "test:core-accounting": "tsx scripts/test-core-accounting-regressions.ts",
+    "test:license-entitlements": "tsx scripts/test-license-entitlements.ts",
+    "test:omniroute": "tsx scripts/test-omniroute-config.ts",
     "test:security": "tsx scripts/run-security-and-rls-tests.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "tsc --noEmit -p tsconfig.json"
@@ -43,6 +46,16 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",
+    "vite-plugin-mkcert": "^2.1.0",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "allowScripts": {
+    "core-js@3.50.0": true,
+    "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "deepmerge": "^4.3.1",
+    "glob": "^11.0.1",
+    "minimatch": "^11.0.1"
   }
 }

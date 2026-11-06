@@ -144,7 +144,10 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN) TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN)
+    TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.accounting_entries TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.invoices TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.transactions TO anon, authenticated;

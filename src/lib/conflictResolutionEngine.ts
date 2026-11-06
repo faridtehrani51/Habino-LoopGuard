@@ -231,4 +231,11 @@ export class HabinoConflictResolutionEngine {
     }
     return [...this.auditLogs];
   }
+
+  public static clearHistory(): void {
+    this.auditLogs = [];
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('habino_conflict_audits');
+    }
+  }
 }

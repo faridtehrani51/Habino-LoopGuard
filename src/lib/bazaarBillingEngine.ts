@@ -189,6 +189,10 @@ export const BAZAAR_SKU_CATALOG: Record<BazaarProductSkuId, BazaarProductSku> = 
   }
 };
 
+export const AVAILABLE_BAZAAR_SKUS = Object.values(BAZAAR_SKU_CATALOG).filter(
+  product => product.sku !== 'habino_bazaar_synapse_ai'
+);
+
 // ==========================================
 // 3. STRATEGY PATTERN FOR LICENSE FULFILLMENT
 // ==========================================
@@ -461,6 +465,24 @@ export class BazaarBillingEngine {
     const startTime = performance.now();
     const complianceChecks: BazaarPurchaseVerificationResponse['complianceChecks'] = [];
 
+    if (receipt.sku === 'habino_bazaar_synapse_ai') {
+      return {
+        success: false,
+        message: 'افزونه هوش مصنوعی در نسخه فعلی عرضه نمی‌شود.',
+        errorCode: 'ERR_PRODUCT_UNAVAILABLE',
+        executionTimeMs: Math.round(performance.now() - startTime),
+        kpiLatencyMet: true,
+        complianceChecks: [
+          {
+            ruleId: 'RELEASE_GATE',
+            title: 'ممانعت از خرید قابلیت منتشرنشده',
+            passed: false,
+            evidence: 'افزونه سیناپس تا انتشار نسخه آینده قابل خرید یا فعال‌سازی نیست.'
+          }
+        ]
+      };
+    }
+
     // --- STEP 1: Multi-Tenancy & Tenant Isolation Guard ---
     if (!currentTenantId || !currentTenantId.trim()) {
       return {
@@ -617,9 +639,7 @@ export class BazaarBillingEngine {
         ? 'habino_bazaar_monthly'
         : receipt.sku === 'habino_bazaar_gold_yearly'
         ? 'habino_bazaar_yearly'
-        : receipt.sku === 'habino_bazaar_synapse_ai'
-        ? 'habino_synapse_ai'
-        : 'habino_bazaar_yearly') as any,
+        : 'habino_bazaar_yearly'),
       purchaseToken: receipt.purchaseToken,
       orderId: receipt.orderId,
       purchaseTime: receipt.purchaseTime,
@@ -816,7 +836,7 @@ export class BazaarBillingEngine {
 
     // TEST 3: Rule 1 - Rejection of Empty Client (طرف‌حساب اجباری)
     try {
-      const receipt = this.generateSimulatedReceipt('habino_bazaar_synapse_ai', tenantId, '');
+      const receipt = this.generateSimulatedReceipt('habino_bazaar_bronze_3m', tenantId, '');
       const emptyClient: Client = { id: '', name: '', balance: 0, type: 'individual' };
       const t0 = performance.now();
       const res = await this.verifyBazaarPurchaseRpc(receipt, emptyClient, tenantId, 0);

@@ -37,6 +37,7 @@ export const STANDARD_ACCOUNT_KOLS: AccountKol[] = [
   { code: '32', groupCode: '3', title: 'پیش‌دریافت از مشتریان و کارفرمایان', nature: 'credit', description: 'وجوه دریافتی بابت خدمات یا کالای آتی' },
   { code: '33', groupCode: '3', title: 'ذخایر و تعهدات مالیاتی و بیمه', nature: 'credit', description: 'مالیات بر ارزش افزوده و حق بیمه تأمین اجتماعی پرداختنی' },
   { code: '34', groupCode: '3', title: 'حقوق و دستمزد پرداختنی', nature: 'credit', description: 'خالص حقوق پرسنل در انتظار پرداخت' },
+  { code: '35', groupCode: '3', title: 'درآمدهای تحقق‌نیافته فروش اقساطی', nature: 'credit', description: 'بهره و کارمزد تقسیط تا زمان وصول' },
 
   // گروه ۴: بدهی‌های بلندمدت
   { code: '40', groupCode: '4', title: 'تسهیلات مالی دریافتی بلندمدت', nature: 'credit', description: 'وام‌های بانکی با سررسید بیش از یک سال' },
@@ -104,6 +105,8 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
 
   // معین‌های کل ۳۴: حقوق پرداختنی
   { code: '20401', kolCode: '34', groupCode: '3', title: 'حقوق و دستمزد پرداختنی پرسنل', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'خالص قابل پرداخت به کارمندان در پایان ماه' },
+  { code: '20501', kolCode: '35', groupCode: '3', title: 'بهره تحقق‌نیافته فروش اقساطی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بهره فروش اقساطی تا زمان وصول و تحقق درآمد' },
+  { code: '20502', kolCode: '35', groupCode: '3', title: 'کارمزد خدمات تحقق‌نیافته اقساط', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کارمزد خدمات تقسیط تا زمان وصول و تحقق درآمد' },
 
   // معین‌های کل ۵۰ و ۵۱ و ۵۳: حقوق صاحبان سهام
   { code: '30101', kolCode: '50', groupCode: '5', title: 'سرمایه شرکا و حقوق صاحبان سهام', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سرمایه ثبتی شرکت و تراز افتتاحیه' },
@@ -114,6 +117,8 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   { code: '40101', kolCode: '60', groupCode: '6', title: 'درآمد فروش کالا و تجهیزات', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'فروش قطعی کالا در فاکتورهای فروش' },
   { code: '40102', kolCode: '61', groupCode: '6', title: 'درآمد ارائه خدمات فنی و مهندسی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'صورتحساب خدمات فنی، نصب، پشتیبانی و مشاوره' },
   { code: '40103', kolCode: '62', groupCode: '6', title: 'تخفیفات نقدی اعطایی فروش', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کاهنده درآمد فروش' },
+  { code: '40104', kolCode: '62', groupCode: '6', title: 'درآمد بهره فروش اقساطی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بهره تحقق‌یافته به نسبت وصول اقساط' },
+  { code: '40105', kolCode: '61', groupCode: '6', title: 'درآمد کارمزد خدمات تقسیط', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کارمزد تحقق‌یافته به نسبت وصول اقساط' },
 
   // معین‌های کل ۷۰ و ۷۱: بهای تمام‌شده
   { code: '50101', kolCode: '70', groupCode: '7', title: 'بهای تمام‌شده کالای فروش‌رفته', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'قیمت خرید اقلام فروش‌رفته' },

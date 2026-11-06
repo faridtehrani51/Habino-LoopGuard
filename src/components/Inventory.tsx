@@ -35,11 +35,15 @@ export const Inventory: React.FC = () => {
     pushToSupabase,
     isSupabaseLive
   } = useAccounting();
+  const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
   const [showModal, setShowModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showStockInModal, setShowStockInModal] = useState(false);
   const [showCameraBarcodeModal, setShowCameraBarcodeModal] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'service' | 'good'>('all');
@@ -67,6 +71,20 @@ export const Inventory: React.FC = () => {
     }
   };
 
+  const confirmDeleteItem = async () => {
+    if (!itemToDelete) return;
+    setIsDeletingItem(true);
+    setDeleteError(null);
+    try {
+      await deleteInventoryItem(itemToDelete.id);
+      setItemToDelete(null);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsDeletingItem(false);
+    }
+  };
+
   const handlePushCloud = async () => {
     setSyncingCloud(true);
     setSyncStatusMsg(null);
@@ -88,6 +106,28 @@ export const Inventory: React.FC = () => {
     }
   };
 
+  const handleOpenCameraBarcodeScanner = async () => {
+    try {
+      if (!window.isSecureContext) {
+        throw new Error('برای استفاده از دوربین، برنامه را با HTTPS یا از طریق localhost باز کنید.');
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('این مرورگر یا محیط فعلی از دسترسی به دوربین پشتیبانی نمی‌کند.');
+      }
+
+      const permissionStream = await navigator.mediaDevices.getUserMedia({ video: true });
+      permissionStream.getTracks().forEach(track => track.stop());
+      setShowCameraBarcodeModal(true);
+    } catch (error) {
+      const cameraError = error as { name?: string; message?: string };
+      const message = cameraError.name === 'NotAllowedError' || cameraError.name === 'PermissionDeniedError'
+        ? 'مجوز دوربین رد یا مسدود شده است. از آیکون قفل کنار نشانی سایت، مجوز Camera را روی Allow بگذارید و دسترسی دوربین را در تنظیمات حریم خصوصی ویندوز نیز فعال کنید.'
+        : cameraError.message || 'درخواست دسترسی به دوربین ناموفق بود.';
+      setSyncStatusMsg({ text: message, isError: true });
+      setTimeout(() => setSyncStatusMsg(null), 7000);
+    }
+  };
+
   // Form states
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -95,7 +135,7 @@ export const Inventory: React.FC = () => {
   const [unit, setUnit] = useState('ساعت');
   const [buyPrice, setBuyPrice] = useState<number>(0);
   const [sellPrice, setSellPrice] = useState<number>(0);
-  const [stock, setStock] = useState<number>(100);
+  const [stock, setStock] = useState<number>(0);
   const [type, setType] = useState<'service' | 'good'>('service');
 
   // Filtered inventory list
@@ -135,7 +175,7 @@ export const Inventory: React.FC = () => {
     setUnit('ساعت / پروژه');
     setBuyPrice(0);
     setSellPrice(0);
-    setStock(100);
+    setStock(0);
     setType('service');
     setShowModal(true);
   };
@@ -157,31 +197,37 @@ export const Inventory: React.FC = () => {
     e.preventDefault();
     if (!name.trim()) return;
 
-    if (editingItem) {
-      await updateInventoryItem(editingItem.id, {
-        name,
-        code,
-        barcode: barcode.trim() || undefined,
-        unit,
-        buyPrice: Number(buyPrice) || 0,
-        sellPrice: Number(sellPrice) || 0,
-        stock: Number(stock) || 0,
-        type
-      });
-    } else {
-      await addInventoryItem({
-        name,
-        code: code || `SKU-${Date.now().toString().slice(-4)}`,
-        barcode: barcode.trim() || undefined,
-        unit,
-        buyPrice: Number(buyPrice) || 0,
-        sellPrice: Number(sellPrice) || 0,
-        stock: Number(stock) || 0,
-        type
+    try {
+      if (editingItem) {
+        await updateInventoryItem(editingItem.id, {
+          name,
+          code,
+          barcode: barcode.trim() || undefined,
+          unit,
+          buyPrice: Number(buyPrice) || 0,
+          sellPrice: Number(sellPrice) || 0,
+          ...(isOpeningPeriod ? { stock: Number(stock) || 0 } : {}),
+          type
+        });
+      } else {
+        await addInventoryItem({
+          name,
+          code: code || `SKU-${Date.now().toString().slice(-4)}`,
+          barcode: barcode.trim() || undefined,
+          unit,
+          buyPrice: Number(buyPrice) || 0,
+          sellPrice: Number(sellPrice) || 0,
+          stock: isOpeningPeriod ? Number(stock) || 0 : 0,
+          type
+        });
+      }
+      setShowModal(false);
+    } catch (error) {
+      setSyncStatusMsg({
+        text: error instanceof Error ? error.message : String(error),
+        isError: true
       });
     }
-
-    setShowModal(false);
   };
 
   return (
@@ -230,14 +276,20 @@ export const Inventory: React.FC = () => {
             <Cloud className="w-3.5 h-3.5 text-slate-500" />
             <span>ارسال به سوپابیس</span>
           </button>
-          <button
-            id="open-stock-in-barcode-btn"
-            onClick={() => setShowStockInModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white rounded-xl text-xs font-bold shadow-xs shadow-emerald-600/20 transition-all cursor-pointer"
-          >
-            <PackagePlus className="w-4 h-4 text-emerald-200" />
-            <span>ورود کالا با بارکدخوان (رسید انبار)</span>
-          </button>
+          {isOpeningPeriod ? (
+            <button
+              id="open-stock-in-barcode-btn"
+              onClick={() => setShowStockInModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white rounded-xl text-xs font-bold shadow-xs shadow-emerald-600/20 transition-all cursor-pointer"
+            >
+              <PackagePlus className="w-4 h-4 text-emerald-200" />
+              <span>ثبت موجودی اول دوره با بارکدخوان</span>
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500 px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl">
+              ورود کالا پس از دوره اول فقط با فاکتور خرید
+            </span>
+          )}
           <button
             id="open-barcode-scanner-inventory-btn"
             onClick={() => setShowScannerModal(true)}
@@ -331,7 +383,7 @@ export const Inventory: React.FC = () => {
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200">
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <button
             onClick={() => setTypeFilter('all')}
             className={`px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer ${
@@ -369,24 +421,35 @@ export const Inventory: React.FC = () => {
           <input
             type="text"
             placeholder="جستجوی سریع عنوان کالا یا خدمت، کد SKU، یا واحد..."
+            aria-label="جستجو در کالاها و خدمات"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="w-full pl-3 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
           />
           <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute left-2.5 top-2 p-0.5 text-slate-400 hover:text-slate-600"
+              aria-label="پاک‌کردن جستجو"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <table className="w-full text-right border-collapse text-sm">
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+        <table className="w-full min-w-[980px] text-right border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-600 text-xs font-semibold border-b border-slate-200">
               <th className="p-4">نوع</th>
               <th className="p-4">کد کالا (SKU)</th>
               <th className="p-4">عنوان خدمت / کالا</th>
               <th className="p-4">واحد سنجش</th>
-              <th className="p-4">قیمت خرید / بهای تمام‌شده</th>
+              <th className="p-4">قیمت خرید کالا / هزینه پایه خدمت</th>
               <th className="p-4">قیمت فروش / تعرفه</th>
               <th className="p-4">موجودی / ظرفیت</th>
               <th className="p-4 text-center">عملیات</th>
@@ -397,6 +460,18 @@ export const Inventory: React.FC = () => {
               <tr>
                 <td colSpan={8} className="p-8 text-center text-slate-400 text-xs">
                   موردی با شرایط فیلتر و جستجوی کنونی یافت نشد.
+                  {(searchQuery || typeFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setTypeFilter('all');
+                      }}
+                      className="block mx-auto mt-3 px-3 py-1.5 rounded-lg border border-slate-200 text-emerald-700 hover:bg-emerald-50 font-semibold"
+                    >
+                      پاک‌کردن جستجو و فیلترها
+                    </button>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -421,7 +496,11 @@ export const Inventory: React.FC = () => {
                     )}
                   </td>
                   <td className="p-4 text-slate-500 text-xs">{item.unit}</td>
-                  <td className="p-4 text-slate-600 font-mono">{formatCurrency(item.buyPrice, settings.currency)}</td>
+                  <td className="p-4 text-slate-600 font-mono">
+                    {item.type === 'service' && !item.buyPrice
+                      ? '—'
+                      : formatCurrency(item.buyPrice, settings.currency)}
+                  </td>
                   <td className="p-4 font-bold text-slate-900 font-mono">{formatCurrency(item.sellPrice, settings.currency)}</td>
                   <td className="p-4 font-mono text-slate-700">
                     {item.type === 'good' ? (
@@ -434,7 +513,7 @@ export const Inventory: React.FC = () => {
                   </td>
                   <td className="p-4 text-center">
                     <div className="flex items-center justify-center gap-1">
-                      {item.type === 'good' && (
+                      {isOpeningPeriod && item.type === 'good' && (
                         <button
                           onClick={() => {
                             setShowStockInModal(true);
@@ -453,9 +532,16 @@ export const Inventory: React.FC = () => {
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => deleteInventoryItem(item.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                        title="حذف کالا / خدمت"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setItemToDelete(item);
+                        }}
+                        disabled={!isOpeningPeriod && item.type === 'good' && item.stock > 0}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-30"
+                        title={!isOpeningPeriod && item.type === 'good' && item.stock > 0
+                          ? 'کالای دارای موجودی پس از پایان اول دوره قابل حذف نیست'
+                          : 'حذف کالا / خدمت'}
+                        aria-label={`حذف ${item.type === 'good' ? 'کالا' : 'خدمت'} ${item.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -471,7 +557,7 @@ export const Inventory: React.FC = () => {
       {/* Modal for Add / Edit Item */}
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-100">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Package className="w-4 h-4 text-emerald-600" />
@@ -540,7 +626,7 @@ export const Inventory: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setShowCameraBarcodeModal(true)}
+                        onClick={handleOpenCameraBarcodeScanner}
                         className="text-[10px] text-blue-600 hover:text-blue-700 font-medium flex items-center gap-0.5 cursor-pointer"
                         title="اسکن مستقیم بارکد کالا با دوربین"
                       >
@@ -585,14 +671,26 @@ export const Inventory: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">قیمت خرید / بهای تمام‌شده</label>
+                  <label className="font-semibold text-slate-600 block mb-1">
+                    {type === 'service' ? 'هزینه پایه خدمت (اختیاری)' : 'قیمت خرید / بهای تمام‌شده کالا'}
+                  </label>
                   <input
                     type="number"
+                    min="0"
                     value={buyPrice || ''}
                     onChange={e => setBuyPrice(Number(e.target.value))}
-                    placeholder="0"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    disabled={!isOpeningPeriod && editingItem?.type === 'good' && editingItem.stock > 0}
+                    placeholder={type === 'service' ? 'در صورت برون‌سپاری وارد کنید' : '0'}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono disabled:opacity-60"
                   />
+                  {type === 'service' && (
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      برای خدمت داخلی خالی بگذارید؛ برای خدمت برون‌سپاری‌شده فقط هزینه پایه برآوردی را وارد کنید. هزینه قطعی باید با فاکتور خرید ثبت شود.
+                    </p>
+                  )}
+                  {!isOpeningPeriod && editingItem?.type === 'good' && editingItem.stock > 0 && (
+                    <p className="mt-1 text-[10px] text-amber-700">بهای موجودی با سند خرید تغییر می‌کند.</p>
+                  )}
                 </div>
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">قیمت فروش / تعرفه مصوب</label>
@@ -606,16 +704,23 @@ export const Inventory: React.FC = () => {
                 </div>
               </div>
 
-              {type === 'good' && (
+              {type === 'good' && isOpeningPeriod && (
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">موجودی اولیه در انبار</label>
+                  <label className="font-semibold text-slate-600 block mb-1">موجودی اول دوره در انبار</label>
                   <input
                     type="number"
+                    min="0"
                     value={stock}
                     onChange={e => setStock(Number(e.target.value))}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                   />
                 </div>
+              )}
+              {type === 'good' && !isOpeningPeriod && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                  موجودی فعلی تغییر نمی‌کند؛ افزایش موجودی فقط با ثبت فاکتور خرید امکان‌پذیر است.
+                  {editingItem ? ` موجودی فعلی: ${toPersianDigits(editingItem.stock)} ${editingItem.unit}` : ''}
+                </p>
               )}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -634,6 +739,39 @@ export const Inventory: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {itemToDelete && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">حذف از فهرست انبار</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              آیا از حذف «{itemToDelete.name}» ({itemToDelete.code}) اطمینان دارید؟
+            </p>
+            {deleteError && (
+              <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                حذف آیتم انجام نشد: {deleteError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={() => setItemToDelete(null)}
+                className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-xs font-semibold disabled:opacity-50"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={confirmDeleteItem}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
+              >
+                {isDeletingItem ? 'در حال حذف...' : 'حذف آیتم'}
+              </button>
+            </div>
           </div>
         </div>
       )}

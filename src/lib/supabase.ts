@@ -40,8 +40,8 @@ export const getSupabaseConfig = (): SupabaseConfigState => {
   const serverUrl = runtimeServerConfig ? normalizeSupabaseUrl(runtimeServerConfig.url) : '';
   const serverKey = runtimeServerConfig ? runtimeServerConfig.key.trim() : '';
 
-  const activeUrl = localUrl || envUrl || serverUrl;
-  const activeKey = localKey || envKey || serverKey;
+  const activeUrl = serverUrl || localUrl || envUrl;
+  const activeKey = serverKey || localKey || envKey;
 
   const isConfigured = Boolean(
     activeUrl &&
@@ -171,6 +171,8 @@ export const setSupabaseCredentials = (
     }
   }
 
+  runtimeServerConfig = null;
+
   // Also broadcast to server backend if running in fullstack container
   if (typeof fetch !== 'undefined') {
     fetch('/api/config/supabase', {
@@ -203,10 +205,6 @@ export const setSupabaseCredentials = (
  */
 export const syncSupabaseConfigWithServer = async (): Promise<SupabaseConfigState> => {
   const current = getSupabaseConfig();
-  if (current.isConfigured) {
-    return current;
-  }
-
   try {
     const res = await fetch('/api/config/supabase');
     if (res.ok) {

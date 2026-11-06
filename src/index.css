@@ -212,11 +212,142 @@
 }
 
 #habino-invoice-print-portal {
-  position: relative;
-  z-index: 50;
+  display: none;
+}
+
+#habino-client-statement-print-portal {
+  display: none;
 }
 
 @media print {
+  body.habino-financial-report-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-financial-report-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-financial-report-print #reports-module,
+  body.habino-financial-report-print #reports-module * {
+    visibility: visible !important;
+  }
+
+  body.habino-financial-report-print #root {
+    height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.habino-financial-report-print #reports-module {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.habino-financial-report-print #reports-module .overflow-hidden {
+    overflow: visible !important;
+  }
+
+  body.habino-ledger-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-ledger-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content,
+  body.habino-ledger-print #ledger-print-content * {
+    visibility: visible !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content button,
+  body.habino-ledger-print #ledger-print-content input,
+  body.habino-ledger-print #ledger-print-content select {
+    display: none !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    break-inside: auto !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content tr {
+    break-inside: avoid !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content th,
+  body.habino-ledger-print #ledger-print-content td {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.habino-client-statement-print #root {
+    display: none !important;
+  }
+
+  body.habino-client-statement-print #habino-client-statement-print-portal {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  #habino-client-statement-print-portal #client-statement-printable {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header {
+    color: #0f172a !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header h3,
+  #habino-client-statement-print-portal .client-statement-print-header p,
+  #habino-client-statement-print-portal .client-statement-print-header span {
+    color: #0f172a !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header span {
+    background: #f1f5f9 !important;
+    border-color: #94a3b8 !important;
+  }
+
+  #habino-client-statement-print-portal .overflow-y-auto {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
   /* Complete isolation: When printing an invoice, hide the entire #root application */
   body.habino-invoice-modal-open #root,
   body.habino-print-active #root,

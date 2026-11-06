@@ -33,6 +33,25 @@ export interface PlanEntitlementInfo {
   restrictedReasonFa: string;
 }
 
+export const PLATFORM_ONLY_MODULES = new Set([
+  'accounting_verification',
+  'admin_panel',
+  'diagnostics',
+  'open_commerce',
+  'pre_launch_qa',
+  'roadmap',
+  'stress_test',
+  'supabase_tester',
+  'tenant_isolation'
+]);
+
+export const FUTURE_RELEASE_MODULES = new Set([
+  'agents_studio',
+  'basket_optimization',
+  'smb_sales_agent',
+  'synapse'
+]);
+
 export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
   starter: {
     plan: 'starter',
@@ -77,15 +96,15 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
       'barcode_scanner',
       'banks',
       'projects',
+      'payroll',
       'ledger',
       'reports',
-      'synapse',
       'settings',
       'user_management',
       'license',
       'backup'
     ],
-    restrictedReasonFa: 'ماژول‌های پیشرفته سازمانی، حقوق و دستمزد تخصصی و ممیزی عمیق منحصراً در پکیج سازمانی یا با افزونه فعال است.'
+    restrictedReasonFa: 'ماژول‌های پیشرفته هوش صوتی سیناپس، پروتکل هویت دیجیتال DID و ممیزی عمیق سازمانی منحصراً در پکیج سازمانی یا با افزونه فعال است.'
   },
   enterprise: {
     plan: 'enterprise',
@@ -93,7 +112,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     badgeColor: 'bg-purple-100 text-purple-800 border-purple-300',
     maxUsers: 999,
     priceToman: 5900000,
-    description: 'دسترسی کامل به دفاتر کل دوبل، ترازنامه، استودیو ۵ ایجنت، عیب‌یاب هوشمند و کاربران نامحدود.',
+    description: 'دسترسی کامل به امکانات منتشرشده حسابداری و کسب‌وکار، حقوق و دستمزد و کاربران نامحدود.',
     allowedModules: [
       'dashboard',
       'analytics',
@@ -108,17 +127,12 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
       'banks',
       'projects',
       'did_protocol',
-      'open_commerce',
       'payroll',
       'ledger',
       'reports',
-      'synapse',
-      'diagnostics',
-      'agents_studio',
       'user_management',
       'license',
       'backup',
-      'roadmap',
       'settings'
     ],
     restrictedReasonFa: ''
@@ -132,14 +146,14 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
 export const HABINO_ADDONS: AddonItem[] = [
   {
     id: 'addon_synapse',
-    title: 'هوش صوتی سیناپس (Gemini Live AI CFO)',
-    category: 'operational',
+    title: 'دستیار هوشمند صوتی سیناپس (نسخه آینده)',
+    category: 'future_strategic',
     priceToman: 990000,
     billingType: 'yearly',
-    badge: 'هوش صوتی بلادرنگ',
-    description: 'فعال‌سازی دستیار صوتی هوشمند CFO، تحلیل نقدینگی و پاسخگویی کلامی با پروتکل صدای فرید تهرانی برای سطوح ۱ و ۲.',
+    badge: 'به‌زودی در نسخه‌های آینده',
+    description: 'قابلیت هوش مصنوعی صوتی در نسخه‌های آینده منتشر می‌شود و در حال حاضر قابل خرید یا فعال‌سازی نیست.',
     unlocksModules: ['synapse'],
-    status: 'available',
+    status: 'coming_soon',
     roadmapPhase: 'فاز ۵',
     problemFa: 'نیاز مدیران به آگاهی سریع از وضعیت جریان وجوه نقد بدون نیاز به باز کردن گزارش‌های پیچیده.',
     solutionFa: 'موتور صوتی دوطرفه و مشاور هوشمند بر بستر مدل Gemini Live متصل به دیتابیس هابینو.',
@@ -199,7 +213,7 @@ export const HABINO_ADDONS: AddonItem[] = [
     billingType: 'monthly',
     badge: 'به‌زودی در فاز ۵',
     description: 'اتصال بدون کدنویسی به اینستاگرام، واتساپ و وب‌سایت؛ آموزش‌دیده روی کاتالوگ هابینو جهت پاسخگویی، نوبت‌دهی و ثبت فاکتور خودکار.',
-    unlocksModules: ['open_commerce'],
+    unlocksModules: ['smb_sales_agent'],
     status: 'coming_soon',
     roadmapPhase: 'فاز ۵ (هوش تحلیلی و ارتباطات)',
     problemFa: 'کسب‌وکارهای کوچک و متوسط توان استخدام تیم پشتیبانی ۲۴ ساعته را ندارند و لیدهای شبکه‌های اجتماعی را از دست می‌دهند.',
@@ -229,7 +243,7 @@ export const HABINO_ADDONS: AddonItem[] = [
     billingType: 'monthly',
     badge: 'به‌زودی در فاز ۷',
     description: 'موتور تحلیل سبدهای خرید چندتأمینی جهت حداقل‌سازی هزینه ارسال خریدار و هزینه تأمین فروشنده.',
-    unlocksModules: ['open_commerce'],
+    unlocksModules: ['basket_optimization'],
     status: 'coming_soon',
     roadmapPhase: 'فاز ۷ (لوجستیک و ارکستراسیون)',
     problemFa: 'چالش پیچیدگی محاسبه هزینه‌های ارسال و چندپارگی سبد خرید در فروشگاه‌های چندتأمین‌کننده‌ای.',
@@ -387,6 +401,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'accounting:access_ledger',
     'accounting:manage_invoices',
     'accounting:manage_checks',
+    'accounting:manage_installments',
     'accounting:manage_payroll',
     'accounting:view_reports',
     'accounting:view_profit',
@@ -403,6 +418,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'accounting:access_ledger',
     'accounting:manage_invoices',
     'accounting:manage_checks',
+    'accounting:manage_installments',
     'accounting:manage_payroll',
     'accounting:view_reports',
     'accounting:view_profit',
@@ -415,6 +431,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'accounting:access_ledger',
     'accounting:manage_invoices',
     'accounting:manage_checks',
+    'accounting:manage_installments',
     'accounting:manage_payroll',
     'accounting:view_reports',
     'accounting:view_profit',
@@ -662,7 +679,12 @@ export class HabinoAuthEngine {
   public static hasPermission(user: AppUser | null, permission: UserPermission): boolean {
     if (!user) return false;
     if (user.role === 'super_admin') return true;
-    return user.permissions.includes(permission);
+    if (user.permissions?.includes(permission)) return true;
+
+    // Older persisted user profiles predate this feature permission; honor the
+    // existing role defaults until the profile is explicitly migrated.
+    return permission === 'accounting:manage_installments' &&
+      ROLE_DEFAULT_PERMISSIONS[user.role]?.includes(permission) === true;
   }
 
   /**
@@ -672,6 +694,19 @@ export class HabinoAuthEngine {
     plan: SubscriptionPlanType | undefined,
     moduleId: string
   ): { allowed: boolean; reasonFa?: string; requiredPlan?: SubscriptionPlanType } {
+    if (PLATFORM_ONLY_MODULES.has(moduleId)) {
+      return {
+        allowed: false,
+        reasonFa: 'این ابزار فقط برای مدیریت داخلی سازمان هابینو در دسترس است.'
+      };
+    }
+    if (FUTURE_RELEASE_MODULES.has(moduleId)) {
+      return {
+        allowed: false,
+        reasonFa: 'این قابلیت در نسخه‌های آینده منتشر خواهد شد و فعلاً در دسترس نیست.'
+      };
+    }
+
     const effectivePlan: SubscriptionPlanType = plan || 'starter';
     const planInfo = PLAN_LIMITS[effectivePlan];
 
@@ -698,7 +733,7 @@ export class HabinoAuthEngine {
     user: AppUser | null,
     moduleId: string,
     tenant?: Tenant
-  ): { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role'; requiredPlan?: SubscriptionPlanType } {
+  ): { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType } {
     if (!user) {
       return { allowed: false, reasonFa: 'جهت دسترسی به این بخش ابتدا وارد حساب کاربری خود شوید.', gateType: 'role' };
     }
@@ -725,6 +760,30 @@ export class HabinoAuthEngine {
       return {
         allowed: false,
         reasonFa: 'کنسول مدیریت و ابزارهای پشتیبانی منحصراً در اختیار مدیران ارشد و کارشناسان پشتیبانی هابینو قرار دارد.',
+        gateType: 'role'
+      };
+    }
+
+    if (PLATFORM_ONLY_MODULES.has(moduleId)) {
+      return {
+        allowed: false,
+        reasonFa: 'این ابزار فقط برای مدیریت داخلی سازمان هابینو در دسترس است.',
+        gateType: 'platform'
+      };
+    }
+
+    if (FUTURE_RELEASE_MODULES.has(moduleId)) {
+      return {
+        allowed: false,
+        reasonFa: 'این قابلیت در نسخه‌های آینده منتشر خواهد شد و فعلاً در دسترس نیست.',
+        gateType: 'release'
+      };
+    }
+
+    if (tenant?.status === 'suspended' && !['dashboard', 'license', 'settings', 'hub'].includes(moduleId)) {
+      return {
+        allowed: false,
+        reasonFa: 'فضای کاری این مستأجر موقتاً تعلیق شده است؛ برای پیگیری با پشتیبانی هابینو تماس بگیرید.',
         gateType: 'role'
       };
     }

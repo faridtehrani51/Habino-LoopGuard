@@ -145,8 +145,11 @@ BEGIN
 END;
 $$;
 
--- 2. Grant execution permissions on RPC function
-GRANT EXECUTE ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN) TO anon, authenticated, service_role;
+-- Only the trusted server may invoke this destructive SECURITY DEFINER function.
+REVOKE ALL ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_factory_reset_tenant(TEXT, BOOLEAN, BOOLEAN)
+    TO service_role;
 
 -- 3. Ensure full table permissions for tenant-scoped operations
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.accounting_entries TO anon, authenticated;

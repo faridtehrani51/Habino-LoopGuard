@@ -22,9 +22,28 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error in component tree:', error, errorInfo);
+
+    // Auto-heal dynamic chunk / module fetch failures caused by deployment updates or server restarts
+    if (
+      typeof window !== 'undefined' &&
+      (error?.message?.includes('Failed to fetch dynamically imported module') ||
+        error?.message?.includes('Importing a module script failed'))
+    ) {
+      const reloadKey = 'habino_chunk_err_reload';
+      const count = Number(sessionStorage.getItem(reloadKey) || 0);
+      if (count < 2) {
+        sessionStorage.setItem(reloadKey, String(count + 1));
+        setTimeout(() => {
+          window.location.reload();
+        }, 300);
+      }
+    }
   }
 
   private handleReset = () => {
+    try {
+      sessionStorage.removeItem('habino_chunk_err_reload');
+    } catch (_) {}
     this.setState({ hasError: false, error: null });
     window.location.reload();
   };

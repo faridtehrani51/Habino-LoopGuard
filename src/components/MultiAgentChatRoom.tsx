@@ -310,7 +310,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
   onMilestonesUpdated,
   initialPrompt
 }) => {
-  const { invoices, checks, transactions, clients, settings, license } = useAccounting();
+  const { invoices, checks, transactions, clients, settings, license, activeTenantId } = useAccounting();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [inputText, setInputText] = useState(initialPrompt || '');
   const [selectedAgentTarget, setSelectedAgentTarget] = useState<string>('all');
@@ -393,7 +393,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
           transcript_summary: transcriptSummary,
           saved_at: new Date().toISOString()
         }
-      });
+      }, activeTenantId);
       setJournalSaveFeedback(
         'صورت‌جلسه با موفقیت در ژورنال ابری سوپابیس (جدول agent_event_logs) ثبت گردید.'
       );
@@ -462,7 +462,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
       const liquidityRatio = totalExpense > 0 ? Number((totalIncome / totalExpense).toFixed(2)) : 1.45;
 
       const context = {
-        tenantId: 'tenant-main',
+        tenantId: activeTenantId,
         totalRoadmapMilestones: getStoredRoadmapMilestones().length,
         selectedTarget: selectedAgentTarget,
         platform: 'Habino Financial OS',

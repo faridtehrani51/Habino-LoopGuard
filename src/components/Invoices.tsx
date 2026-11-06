@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { Invoice, InvoiceItem, InvoiceTemplate, InvoiceType, InvoiceDesignConfig, Client } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
-import { calculateTotal, calculateSubtotal, calculateTotalTax, calculateTotalDiscount } from '../lib/calculations';
+import { applyInvoiceWideDiscount, calculateItemTotal, calculateSubtotal, calculateTotalTax, calculateTotalDiscount } from '../lib/calculations';
 import { playScanBeep, playErrorBeep } from '../lib/barcodeEngine';
 import {
   Plus,
@@ -63,6 +63,18 @@ import { PhysicalSignatureCanvas } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { uploadAndRecordSignature } from '../lib/signatureService';
 import { habinoErrorLogger } from '../lib/errorLogger';
+import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
+import { getClientAccountBalance, getClientBalanceBeforeInvoice } from '../lib/clientLedger';
+import { formatDocumentTime } from '../lib/documentTime';
+import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
+import { getCurrentJalaliDate } from '../lib/dateUtils';
+import {
+  buildReturnInvoiceItems,
+  getReturnInvoiceType,
+  getReturnTotals,
+  getReturnableItems,
+  ReturnSettlementMethod
+} from '../lib/invoiceReturns';
 
 /**
  * گیت امنیتی و اعتبارسنجی جامع حضور، هویت و سلامت فیلد client_id
@@ -278,6 +290,7 @@ export const INVOICE_TYPE_METADATA: Record<InvoiceType, {
 export const Invoices: React.FC = () => {
   const {
     invoices,
+    projects,
     clients,
     inventory,
     bankAccounts,
@@ -361,6 +374,8 @@ export const Invoices: React.FC = () => {
   const [returnWizardInvoice, setReturnWizardInvoice] = useState<Invoice | null>(null);
   const [returnReason, setReturnReason] = useState<string>('انصراف مشتری و مرجوعی کامل کالا/خدمات');
   const [customReturnNote, setCustomReturnNote] = useState<string>('');
+  const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
+  const [returnSettlementMethod, setReturnSettlementMethod] = useState<ReturnSettlementMethod>('account');
   const [isProcessingReturn, setIsProcessingReturn] = useState<boolean>(false);
 
   // Filters
@@ -369,6 +384,8 @@ export const Invoices: React.FC = () => {
 
   // Form State
   const [invoiceType, setInvoiceType] = useState<InvoiceType>('sale');
+  const [projectId, setProjectId] = useState<string>('');
+  const [isInvoiceModalMaximized, setIsInvoiceModalMaximized] = useState<boolean>(false);
   const isProformaType = 
     invoiceType === 'proforma_sale' || 
     invoiceType === 'proforma_purchase' || 
@@ -376,12 +393,13 @@ export const Invoices: React.FC = () => {
     (editingInvoice ? (editingInvoice.type === 'proforma_sale' || editingInvoice.type === 'proforma_purchase' || editingInvoice.type === 'proforma') : false);
   const [clientId, setClientId] = useState<string>('');
   const [invoiceNumber, setInvoiceNumber] = useState<string>(() => `${1000 + invoices.length + 1}`);
-  const [date, setDate] = useState<string>(() => new Date().toLocaleDateString('fa-IR'));
+  const [date, setDate] = useState<string>(getCurrentJalaliDate);
   const [dueDate, setDueDate] = useState<string>('');
   const [template, setTemplate] = useState<InvoiceTemplate>(settings.defaultInvoiceTemplate || 'professional');
   const [items, setItems] = useState<InvoiceItem[]>([
     { id: '1', description: '', quantity: 1, unitPrice: 0, discount: 0, taxRate: settings.defaultTaxRate || 10, total: 0 }
   ]);
+  const [invoiceWideDiscount, setInvoiceWideDiscount] = useState<number>(0);
   const [applyTax, setApplyTax] = useState<boolean>(
     settings.defaultInvoiceDesign?.showTaxColumn ?? (settings.defaultTaxRate > 0)
   );
@@ -431,6 +449,7 @@ export const Invoices: React.FC = () => {
     dueDate: string;
     template: InvoiceTemplate;
     items: InvoiceItem[];
+    invoiceWideDiscount: number;
     applyTax: boolean;
     notes: string;
     terms: string;
@@ -478,6 +497,7 @@ export const Invoices: React.FC = () => {
     const hasMeaningfulContent =
       Boolean(clientId) ||
       (items.length > 0 && items.some(it => (it.description && it.description.trim() !== '') || (Number(it.unitPrice) || 0) > 0)) ||
+      invoiceWideDiscount > 0 ||
       (notes && notes !== (settings.invoiceNote || '')) ||
       (terms && terms !== (settings.invoiceTerms || '')) ||
       amountPaid > 0;
@@ -489,11 +509,13 @@ export const Invoices: React.FC = () => {
         const payload = {
           invoiceType,
           clientId,
+          projectId,
           invoiceNumber,
           date,
           dueDate,
           template,
           items,
+          invoiceWideDiscount,
           applyTax,
           notes,
           terms,
@@ -518,11 +540,13 @@ export const Invoices: React.FC = () => {
     editingInvoice,
     invoiceType,
     clientId,
+    projectId,
     invoiceNumber,
     date,
     dueDate,
     template,
     items,
+    invoiceWideDiscount,
     applyTax,
     notes,
     terms,
@@ -539,18 +563,21 @@ export const Invoices: React.FC = () => {
       if (showModal && editingInvoice === null) {
         const hasMeaningfulContent =
           Boolean(clientId) ||
-          (items.length > 0 && items.some(it => (it.description && it.description.trim() !== '') || (Number(it.unitPrice) || 0) > 0));
+          (items.length > 0 && items.some(it => (it.description && it.description.trim() !== '') || (Number(it.unitPrice) || 0) > 0)) ||
+          invoiceWideDiscount > 0;
 
         if (hasMeaningfulContent) {
           try {
             const payload = {
               invoiceType,
               clientId,
+              projectId,
               invoiceNumber,
               date,
               dueDate,
               template,
               items,
+              invoiceWideDiscount,
               applyTax,
               notes,
               terms,
@@ -573,11 +600,13 @@ export const Invoices: React.FC = () => {
     editingInvoice,
     invoiceType,
     clientId,
+    projectId,
     invoiceNumber,
     date,
     dueDate,
     template,
     items,
+    invoiceWideDiscount,
     applyTax,
     notes,
     terms,
@@ -603,10 +632,12 @@ export const Invoices: React.FC = () => {
 
     setEditingInvoice(null);
     setInvoiceType(target.invoiceType || 'sale');
+    setInvoiceWideDiscount(Number(target.invoiceWideDiscount) || 0);
     setClientId(target.clientId || '');
+    setProjectId(target.projectId || '');
     setCustomPreviousBalance(target.customPreviousBalance ?? null);
     if (target.invoiceNumber) setInvoiceNumber(target.invoiceNumber);
-    if (target.date) setDate(target.date);
+    setDate(target.date || getCurrentJalaliDate());
     setDueDate(target.dueDate || '');
     setTemplate(target.template || settings.defaultInvoiceTemplate || 'professional');
     if (Array.isArray(target.items) && target.items.length > 0) {
@@ -617,6 +648,7 @@ export const Invoices: React.FC = () => {
     setTerms(target.terms ?? (settings.invoiceTerms || ''));
     setAmountPaid(target.amountPaid || 0);
 
+    setIsInvoiceModalMaximized(true);
     setShowModal(true);
     setActionFeedback({
       text: 'پیش‌نویس فاکتور نیمه‌کاره با موفقیت بازیابی شد.',
@@ -693,6 +725,16 @@ export const Invoices: React.FC = () => {
   const [showInvoiceCameraScanner, setShowInvoiceCameraScanner] = useState<boolean>(false);
   const [invoiceBarcodeFeedback, setInvoiceBarcodeFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const returnableItems = useMemo(
+    () => returnWizardInvoice ? getReturnableItems(returnWizardInvoice, invoices) : [],
+    [returnWizardInvoice, invoices]
+  );
+  const returnDraftItems = useMemo(
+    () => returnWizardInvoice ? buildReturnInvoiceItems(returnWizardInvoice, returnQuantities) : [],
+    [returnWizardInvoice, returnQuantities]
+  );
+  const returnDraftTotals = useMemo(() => getReturnTotals(returnDraftItems), [returnDraftItems]);
+
   // Filtered invoices
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
@@ -746,15 +788,18 @@ export const Invoices: React.FC = () => {
     setExpandedRowIndex(null);
     setInvoiceType('sale');
     setClientId('');
+    setProjectId('');
     setCustomPreviousBalance(null);
     setInvoiceNumber(`${1000 + invoices.length + 1}`);
-    setDate(new Date().toLocaleDateString('fa-IR'));
+    setDate(getCurrentJalaliDate());
     setDueDate('');
     setTemplate(settings.defaultInvoiceTemplate || 'professional');
     setItems([{ id: `${Date.now()}`, description: '', quantity: 1, unitPrice: 0, discount: 0, taxRate: initialTaxRate, total: 0 }]);
+    setInvoiceWideDiscount(0);
     setNotes(settings.invoiceNote || '');
     setTerms(settings.invoiceTerms || '');
     setAmountPaid(0);
+    setIsInvoiceModalMaximized(true);
     setShowModal(true);
   };
 
@@ -766,6 +811,7 @@ export const Invoices: React.FC = () => {
     setIsLockAcquired(false);
     setLockedByOtherUser(null);
     setShowModal(false);
+    setIsInvoiceModalMaximized(false);
     setEditingInvoice(null);
   };
 
@@ -803,7 +849,14 @@ export const Invoices: React.FC = () => {
     setExpandedRowIndex(null);
     setInvoiceType(inv.type);
     setClientId(inv.clientId);
-    setCustomPreviousBalance(inv.previousBalance !== undefined ? inv.previousBalance : null);
+    setProjectId(inv.projectId || '');
+    const invoiceClient = clients.find(client => client.id === inv.clientId);
+    setCustomPreviousBalance(getClientBalanceBeforeInvoice(
+      accountingEntries,
+      inv,
+      inv.previousBalance ?? invoiceClient?.balance ?? 0,
+      invoiceClient?.name || inv.clientName
+    ));
     setInvoiceNumber(inv.invoiceNumber);
     setDate(inv.date);
     setDueDate(inv.dueDate || '');
@@ -825,6 +878,8 @@ export const Invoices: React.FC = () => {
     setNotes(inv.notes || settings.invoiceNote || '');
     setTerms(inv.terms || settings.invoiceTerms || '');
     setAmountPaid(inv.amountPaid || 0);
+    setInvoiceWideDiscount(0);
+    setIsInvoiceModalMaximized(true);
     setShowModal(true);
   };
 
@@ -832,7 +887,12 @@ export const Invoices: React.FC = () => {
     setClientId(newClientId);
     const found = clients.find(c => c.id === newClientId);
     if (found) {
-      setCustomPreviousBalance(found.balance || 0);
+      setCustomPreviousBalance(getClientAccountBalance(
+        accountingEntries,
+        found.id,
+        found.balance || 0,
+        found.name
+      ));
     } else {
       setCustomPreviousBalance(null);
     }
@@ -885,7 +945,7 @@ export const Invoices: React.FC = () => {
     const currentTaxRate = applyTax ? (settings.defaultTaxRate || 10) : 0;
     setItems([
       ...items,
-      { id: `${Date.now()}`, description: '', quantity: 1, unitPrice: 0, discount: 0, taxRate: currentTaxRate, total: 0 }
+      { id: `${Date.now()}-${items.length}`, description: '', quantity: 1, unitPrice: 0, discount: 0, taxRate: currentTaxRate, total: 0 }
     ]);
   };
 
@@ -915,6 +975,22 @@ export const Invoices: React.FC = () => {
     newItems[index].taxRate = tax;
     const base = Math.max(0, (qty * price) - disc);
     newItems[index].total = base + (base * (tax / 100));
+
+    if (
+      (field === 'description' || field === 'itemId') &&
+      newItems[index].description.trim() &&
+      index === newItems.length - 1
+    ) {
+      newItems.push({
+        id: `${Date.now()}-${newItems.length}`,
+        description: '',
+        quantity: 1,
+        unitPrice: 0,
+        discount: 0,
+        taxRate: applyTax ? (settings.defaultTaxRate || 10) : 0,
+        total: 0
+      });
+    }
 
     setItems(newItems);
   };
@@ -1074,6 +1150,38 @@ export const Invoices: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const hasUnlabeledItem = items.some(item =>
+      !item.description.trim() &&
+      (
+        (Number(item.unitPrice) || 0) > 0 ||
+        (Number(item.discount) || 0) > 0 ||
+        Boolean(item.itemId) ||
+        Boolean(item.metadata && Object.keys(item.metadata).length > 0)
+      )
+    );
+    if (hasUnlabeledItem) {
+      alert('برای هر قلم واردشده، شرح کالا یا خدمات را تکمیل کنید.');
+      return;
+    }
+
+    const completedItems = items.filter(item => item.description.trim());
+    if (completedItems.length === 0) {
+      alert('فاکتور باید حداقل یک قلم کالا یا خدمات داشته باشد.');
+      return;
+    }
+    const remainingDiscountCapacity = completedItems.reduce(
+      (total, item) => total + Math.max(0, item.quantity * item.unitPrice - (item.discount || 0)),
+      0
+    );
+    if (
+      !Number.isFinite(invoiceWideDiscount) ||
+      invoiceWideDiscount < 0 ||
+      invoiceWideDiscount > remainingDiscountCapacity
+    ) {
+      alert('تخفیف کل فاکتور باید عددی نامنفی و حداکثر برابر با مبلغ باقی‌مانده اقلام باشد.');
+      return;
+    }
+
     let cleanClientId = '';
     let selectedClient: Client | undefined = undefined;
 
@@ -1116,12 +1224,49 @@ export const Invoices: React.FC = () => {
       selectedClient = clientValidation.client;
     }
 
-    const subtotal = calculateSubtotal(items);
-    const totalDiscount = calculateTotalDiscount(items);
-    const totalTax = applyTax ? calculateTotalTax(items) : 0;
+    const currentDesignConfig: InvoiceDesignConfig = {
+      ...(editingInvoice?.designConfig || settings.defaultInvoiceDesign),
+      showTaxColumn: applyTax,
+      showDiscountColumn: true,
+      showPreviousBalance: editingInvoice?.designConfig?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true
+    };
+
+    // محاسبه تراز قبلی و جمع کل بدهی جهت ثبت شفاف در فاکتور
+    const currentClientBalance = selectedClient
+      ? getClientAccountBalance(accountingEntries, selectedClient.id, selectedClient.balance || 0, selectedClient.name)
+      : 0;
+    const prevBalance = customPreviousBalance !== null
+      ? customPreviousBalance
+      : (editingInvoice
+          ? (editingInvoice.previousBalance ?? (currentClientBalance - getInvoiceBalanceDelta(editingInvoice.type, editingInvoice.remainingAmount)))
+          : currentClientBalance);
+
+    // اعتبارسنجی و پالایش اقلام بر اساس اسکیمای JSONB
+    const itemsValidation = HabinoJsonbSchemaValidator.validateInvoiceItems(
+      applyInvoiceWideDiscount(completedItems, invoiceWideDiscount)
+    );
+    if (!itemsValidation.isValid) {
+      alert(`خطای اسکیمای اقلام فاکتور:\n${itemsValidation.errors.join('\n')}`);
+      return;
+    }
+    const validItems = itemsValidation.sanitizedItems.map(item => {
+      const normalizedItem = {
+        ...item,
+        taxRate: applyTax ? item.taxRate : 0
+      };
+      return {
+        ...normalizedItem,
+        total: calculateItemTotal(normalizedItem, applyTax)
+      };
+    });
+    const subtotal = calculateSubtotal(validItems);
+    const totalDiscount = calculateTotalDiscount(validItems);
+    const totalTax = applyTax ? calculateTotalTax(validItems) : 0;
     const grandTotal = (subtotal - totalDiscount) + totalTax;
     const paid = isProformaType ? 0 : (Number(amountPaid) || 0);
     const remainingAmount = isProformaType ? grandTotal : Math.max(0, grandTotal - paid);
+    const balanceDelta = getInvoiceBalanceDelta(invoiceType, remainingAmount);
+    const computedTotalDebt = prevBalance + balanceDelta;
 
     // بررسی سقف اعتبار طرف‌حساب در فاکتورهای فروش و خدمات (پیش‌فاکتور شامل این بررسی نمی‌شود)
     if (!isProformaType && selectedClient && (invoiceType === 'sale' || invoiceType === 'service') && remainingAmount > 0) {
@@ -1134,41 +1279,6 @@ export const Invoices: React.FC = () => {
         if (!proceed) return;
       }
     }
-
-    const currentDesignConfig: InvoiceDesignConfig = {
-      ...(editingInvoice?.designConfig || settings.defaultInvoiceDesign),
-      showTaxColumn: applyTax,
-      showDiscountColumn: true,
-      showPreviousBalance: editingInvoice?.designConfig?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true
-    };
-
-    // محاسبه تراز قبلی و جمع کل بدهی جهت ثبت شفاف در فاکتور
-    const currentClientBalance = selectedClient?.balance || 0;
-    const prevBalance = customPreviousBalance !== null
-      ? customPreviousBalance
-      : (editingInvoice
-          ? (editingInvoice.previousBalance ?? (currentClientBalance - (editingInvoice.remainingAmount || 0)))
-          : currentClientBalance);
-
-    let balanceDelta = 0;
-    if (invoiceType === 'sale' || invoiceType === 'service') {
-      balanceDelta = remainingAmount;
-    } else if (invoiceType === 'purchase') {
-      balanceDelta = -remainingAmount;
-    } else if (invoiceType === 'sale_return') {
-      balanceDelta = -remainingAmount;
-    } else if (invoiceType === 'purchase_return') {
-      balanceDelta = remainingAmount;
-    }
-    const computedTotalDebt = prevBalance + balanceDelta;
-
-    // اعتبارسنجی و پالایش اقلام بر اساس اسکیمای JSONB
-    const itemsValidation = HabinoJsonbSchemaValidator.validateInvoiceItems(items);
-    if (!itemsValidation.isValid) {
-      alert(`خطای اسکیمای اقلام فاکتور:\n${itemsValidation.errors.join('\n')}`);
-      return;
-    }
-    const validItems = itemsValidation.sanitizedItems;
 
     try {
       if (editingInvoice) {
@@ -1194,6 +1304,7 @@ export const Invoices: React.FC = () => {
           totalDebt: computedTotalDebt,
           notes,
           terms,
+          projectId: projectId || undefined,
           designConfig: currentDesignConfig
         });
         setActionFeedback({
@@ -1225,6 +1336,7 @@ export const Invoices: React.FC = () => {
           totalDebt: computedTotalDebt,
           notes,
           terms,
+          projectId: projectId || undefined,
           designConfig: currentDesignConfig
         });
 
@@ -1272,6 +1384,7 @@ export const Invoices: React.FC = () => {
       setInvoiceToDelete(null);
       if (editingInvoice && editingInvoice.id === invoiceToDelete.id) {
         setShowModal(false);
+        setIsInvoiceModalMaximized(false);
         setEditingInvoice(null);
       }
       if (previewInvoice && previewInvoice.id === invoiceToDelete.id) {
@@ -1387,26 +1500,70 @@ export const Invoices: React.FC = () => {
       }
       return;
     }
+    try {
+      const availableItems = getReturnableItems(inv, invoices);
+      if (!availableItems.some(row => row.availableQuantity > 0)) {
+        alert('تمام مقدار این فاکتور قبلاً برگشت شده است.');
+        return;
+      }
+      setReturnQuantities(Object.fromEntries(
+        availableItems.map(row => [row.item.id, row.availableQuantity])
+      ));
+    } catch (error: any) {
+      alert(error?.message || 'محاسبه مقدار قابل برگشت فاکتور ناموفق بود.');
+      return;
+    }
     setReturnWizardInvoice(inv);
-    setReturnReason('انصراف مشتری و مرجوعی کامل کالا/خدمات');
+    setReturnSettlementMethod('account');
+    setReturnReason('انصراف مشتری و مرجوعی اقلام انتخاب‌شده');
     setCustomReturnNote('');
   };
 
   const handleConfirmReturnInvoice = async () => {
     if (!returnWizardInvoice) return;
     setIsProcessingReturn(true);
+    let returnSourceLockAcquired = false;
     try {
       const src = returnWizardInvoice;
-      const targetType: InvoiceType = (src.type === 'purchase') ? 'purchase_return' : 'sale_return';
-      const targetTypeName = (targetType === 'purchase_return') ? 'فاکتور برگشت از خرید' : 'فاکتور برگشت از فروش';
-      const returnInvNumber = `RET-${src.invoiceNumber}`;
-      const reasonText = customReturnNote.trim() ? `${returnReason} - ${customReturnNote.trim()}` : returnReason;
+      const lockResult = await HabinoDistributedLockManager.acquireLock({
+        tenantId: src.tenantId || activeTenant?.id || 'tenant-main',
+        resourceType: 'invoice',
+        resourceId: src.id,
+        userId: activeTenant?.id || 'current-user',
+        userName: settings.name || 'مدیر مالی'
+      });
+      if (!lockResult.acquired) {
+        throw new Error(lockResult.messageFa || 'فاکتور مرجع هم‌زمان در حال پردازش است.');
+      }
+      returnSourceLockAcquired = true;
 
-      // کلون کردن اقلام فاکتور با شناسه‌های جدید
-      const clonedItems: InvoiceItem[] = (src.items || []).map(it => ({
-        ...it,
-        id: `${Date.now()}-${Math.random().toString(36).substring(2, 6)}`
-      }));
+      const targetType = getReturnInvoiceType(src.type);
+      const targetTypeName = (targetType === 'purchase_return') ? 'فاکتور برگشت از خرید' : 'فاکتور برگشت از فروش';
+      const currentAvailability = getReturnableItems(src, invoices);
+      for (const row of currentAvailability) {
+        const requested = Number(returnQuantities[row.item.id]) || 0;
+        if (requested < 0 || requested > row.availableQuantity) {
+          throw new Error(`مقدار قابل برگشت «${row.item.description}» حداکثر ${row.availableQuantity} است.`);
+        }
+      }
+      const returnItems = buildReturnInvoiceItems(src, returnQuantities);
+      if (returnItems.length === 0) {
+        throw new Error('برای صدور فاکتور برگشت، مقدار حداقل یک قلم را وارد کنید.');
+      }
+      const totals = getReturnTotals(returnItems);
+      const returnSequence = invoices.filter(invoice =>
+        (invoice.type === 'sale_return' || invoice.type === 'purchase_return') &&
+        (
+          invoice.metadata?.originalInvoiceId === src.id ||
+          invoice.invoiceNumber === `RET-${src.invoiceNumber}` ||
+          invoice.invoiceNumber.startsWith(`RET-${src.invoiceNumber}-`)
+        )
+      ).length + 1;
+      const returnInvNumber = returnSequence === 1
+        ? `RET-${src.invoiceNumber}`
+        : `RET-${src.invoiceNumber}-${returnSequence}`;
+      const reasonText = customReturnNote.trim() ? `${returnReason} - ${customReturnNote.trim()}` : returnReason;
+      const isCashSettlement = returnSettlementMethod === 'cash';
 
       const newReturnDoc = await addInvoice({
         invoiceNumber: returnInvNumber,
@@ -1418,21 +1575,21 @@ export const Invoices: React.FC = () => {
         template: src.template,
         date: new Date().toLocaleDateString('fa-IR'),
         dueDate: src.dueDate || '',
-        items: clonedItems,
-        subtotal: src.subtotal,
-        totalDiscount: src.totalDiscount,
-        totalTax: src.totalTax,
-        grandTotal: src.grandTotal,
-        amountPaid: src.grandTotal,
+        items: returnItems,
+        subtotal: totals.subtotal,
+        totalDiscount: totals.totalDiscount,
+        totalTax: totals.totalTax,
+        grandTotal: totals.grandTotal,
+        amountPaid: isCashSettlement ? totals.grandTotal : 0,
         remainingAmount: 0,
-        notes: `[سند برگشت خودکار از فاکتور قطعی شماره #${src.invoiceNumber} | علت قانونی: ${reasonText}]`,
+        notes: `[سند برگشت از فاکتور قطعی شماره #${src.invoiceNumber} | علت: ${reasonText}]`,
         terms: src.terms || '',
         projectId: src.projectId,
         metadata: {
-          ...src.metadata,
           isReturnDocument: true,
           originalInvoiceId: src.id,
           originalInvoiceNumber: src.invoiceNumber,
+          returnSettlementMethod,
           reversalReason: reasonText,
           reversalTimestamp: new Date().toISOString()
         }
@@ -1441,24 +1598,19 @@ export const Invoices: React.FC = () => {
       // ثبت لاگ حسابرسی رسمی (Audit Trail)
       habinoErrorLogger.logCustom(
         'info',
-        `صدور رسمی ${targetTypeName} شماره #${returnInvNumber} در عطف به سند #${src.invoiceNumber} (مخاطب: ${src.clientName} - مبلغ: ${formatCurrency(src.grandTotal, settings.currency)})`,
+        `صدور رسمی ${targetTypeName} شماره #${returnInvNumber} در عطف به سند #${src.invoiceNumber}`,
         'AuditTrail:InvoiceReversal',
         {
           originalInvoiceId: src.id,
           returnInvoiceId: newReturnDoc?.id,
-          reason: reasonText,
           timestamp: new Date().toISOString()
         }
       );
 
-      // علامت‌گذاری فاکتور اصلی به عنوان عطف برگشت‌خورده
-      await updateInvoice(src.id, {
-        notes: `${src.notes ? src.notes + ' ' : ''}[مرجوع‌شده توسط سند شماره #${returnInvNumber}]`
-      });
-
       setReturnWizardInvoice(null);
+      setReturnQuantities({});
       setActionFeedback({
-        text: `${targetTypeName} شماره #${toPersianDigits(returnInvNumber)} با موفقیت صادر و کلیه آثار آن در دفتر کل، تراز مالی طرف‌حساب و انبار کالا اعمال گردید.`,
+        text: `${targetTypeName} شماره #${toPersianDigits(returnInvNumber)} به مبلغ ${formatCurrency(totals.grandTotal, settings.currency)} با موفقیت صادر شد.`,
         isError: false
       });
       setTimeout(() => setActionFeedback(null), 6000);
@@ -1466,9 +1618,25 @@ export const Invoices: React.FC = () => {
       console.error('Error generating return invoice:', err);
       alert(`خطا در صدور سند برگشت: ${err?.message || 'عملیات با شکست مواجه شد.'}`);
     } finally {
+      if (returnSourceLockAcquired && returnWizardInvoice) {
+        await HabinoDistributedLockManager.releaseLock(
+          returnWizardInvoice.tenantId || activeTenant?.id || 'tenant-main',
+          'invoice',
+          returnWizardInvoice.id
+        );
+      }
       setIsProcessingReturn(false);
     }
   };
+
+  const invoiceWideDiscountCapacity = items.reduce(
+    (total, item) => total + Math.max(0, item.quantity * item.unitPrice - (item.discount || 0)),
+    0
+  );
+  const invoiceItemsForTotals = applyInvoiceWideDiscount(
+    items,
+    invoiceWideDiscount <= invoiceWideDiscountCapacity ? invoiceWideDiscount : 0
+  );
 
   return (
     <div className="space-y-6" id="invoices-module">
@@ -1796,11 +1964,22 @@ export const Invoices: React.FC = () => {
                 filteredInvoices.map(inv => {
                   const typeMeta = INVOICE_TYPE_METADATA[inv.type] || INVOICE_TYPE_METADATA.sale;
                   const isProformaItem = inv.type === 'proforma_sale' || inv.type === 'proforma_purchase' || inv.type === 'proforma';
+                  const hasLinkedReturn = invoices.some(invoice =>
+                    invoice.metadata?.originalInvoiceId === inv.id &&
+                    (invoice.type === 'sale_return' || invoice.type === 'purchase_return') &&
+                    invoice.status !== 'cancelled' &&
+                    !invoice.is_deleted
+                  );
 
                   return (
                     <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-4 font-mono font-bold text-slate-900">
                         #{inv.invoiceNumber}
+                        {hasLinkedReturn && (
+                          <span className="block mt-1 text-[10px] font-sans font-semibold text-amber-700">
+                            دارای سند برگشت مرتبط
+                          </span>
+                        )}
                       </td>
                       <td className="p-4">
                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${typeMeta.badgeBg} ${typeMeta.textColor} ${typeMeta.borderColor}`}>
@@ -1816,7 +1995,10 @@ export const Invoices: React.FC = () => {
                           {inv.template || 'professional'}
                         </span>
                       </td>
-                      <td className="p-4 text-slate-500 text-xs">{toPersianDigits(inv.date)}</td>
+                      <td className="p-4 text-slate-500 text-xs">
+                        <div>{toPersianDigits(inv.date)}</div>
+                        <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(inv.created_at)}</div>
+                      </td>
                       <td className="p-4 font-bold text-slate-900">
                         {formatCurrency(inv.grandTotal, settings.currency)}
                       </td>
@@ -1973,7 +2155,7 @@ export const Invoices: React.FC = () => {
                               type="button"
                               onClick={() => handleOpenReturnWizard(inv)}
                               className="p-1.5 text-amber-600 hover:text-amber-800 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                              title="صدور آنی فاکتور برگشت (ابطال قانونی طبق استاندارد)"
+                              title="صدور فاکتور برگشت جزئی یا کامل"
                             >
                               <RotateCcw className="w-4 h-4 text-amber-600" />
                             </button>
@@ -2020,37 +2202,40 @@ export const Invoices: React.FC = () => {
 
       {/* Create / Edit Invoice Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-6 shadow-2xl border border-slate-100 relative">
-            <div className="sticky top-0 bg-white/95 backdrop-blur-md z-30 pb-4 border-b flex items-center justify-between -mx-4 sm:-mx-6 px-4 sm:px-6 -mt-4 sm:-mt-6 pt-4 sm:pt-6">
+        <div className={`fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center ${isInvoiceModalMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
+          <div className={`bg-white w-full flex flex-col overflow-hidden shadow-2xl border border-slate-100 relative ${
+            isInvoiceModalMaximized
+              ? 'h-[100dvh] max-h-none max-w-none rounded-none p-2 sm:p-3'
+              : 'max-w-5xl max-h-[94vh] rounded-3xl p-4 sm:p-6'
+          }`}>
+            <div className="shrink-0 bg-white/95 backdrop-blur-md z-30 pb-2 border-b flex items-center justify-between -mx-2 sm:-mx-3 px-3 sm:px-4 -mt-2 sm:-mt-3 pt-2">
               <div>
-                <h3 className="text-lg font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900">
                   {editingInvoice ? `ویرایش فاکتور شماره #${editingInvoice.invoiceNumber}` : 'صدور سند و فاکتور مالی'}
                 </h3>
-                <div className="flex items-center gap-2 mt-1 flex-wrap">
-                  <p className="text-xs text-slate-500">
-                    {editingInvoice ? 'اصلاح مقادیر، اقلام، قالب یا مبالغ پرداختی' : 'انتخاب نوع فاکتور، طرف‌حساب، قالب چاپی و درج اقلام رسمی'}
-                  </p>
-                  <span className="text-[11px] bg-blue-50 text-blue-800 border border-blue-200/80 px-2 py-0.5 rounded-full font-bold flex items-center gap-1">
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="text-[10px] bg-blue-50 text-blue-800 border border-blue-200/80 px-1.5 py-0.5 rounded-full font-bold flex items-center gap-1">
                     <Layers className="w-3 h-3 text-blue-600" />
                     الگوی صنف: {guildStrategy.guildTitle}
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={closeInvoiceModal}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer shrink-0"
-                title="بستن فرم و انصراف (Esc)"
-              >
-                <X className="w-4 h-4" />
-                <span>بستن فرم</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={closeInvoiceModal}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer shrink-0"
+                  title="بستن فرم و انصراف (Esc)"
+                >
+                  <X className="w-4 h-4" />
+                  <span>بستن فرم</span>
+                </button>
+              </div>
             </div>
 
             {/* Distributed Lock Banner */}
             {editingInvoice && (
-              <div className={`p-3 rounded-2xl text-xs flex items-center justify-between gap-3 border ${
+              <div className={`p-1.5 rounded-xl text-[10px] flex items-center justify-between gap-2 border ${
                 lockedByOtherUser
                   ? 'bg-amber-50 border-amber-200 text-amber-900'
                   : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
@@ -2073,13 +2258,11 @@ export const Invoices: React.FC = () => {
 
             {/* Auto-Save & Draft Bar for New Invoices */}
             {!editingInvoice && (
-              <div className="p-3 bg-slate-50 border border-slate-200/90 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="shrink-0 px-2 py-1 bg-slate-50 border border-slate-200/90 rounded-xl flex items-center justify-between gap-2 text-[10px]">
                 <div className="flex items-center gap-2 text-slate-700">
-                  <div className="p-1.5 bg-blue-100 text-blue-700 rounded-lg">
-                    <Cloud className="w-3.5 h-3.5" />
-                  </div>
+                  <Cloud className="w-3 h-3 text-blue-700" />
                   <div>
-                    <span className="font-semibold text-slate-800">ذخیره خودکار پیش‌نویس در حافظه مرورگر فعال است</span>
+                    <span className="font-semibold text-slate-800">ذخیره خودکار پیش‌نویس فعال</span>
                     {lastAutoSaveTime && (
                       <span className="text-[10px] text-emerald-600 font-mono mr-2">
                         (آخرین ذخیره: {lastAutoSaveTime})
@@ -2114,61 +2297,52 @@ export const Invoices: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Type Selector (6 choices) */}
+            <form onSubmit={handleSubmit} className={`flex-1 min-h-0 overflow-y-auto ${isInvoiceModalMaximized ? 'space-y-2' : 'space-y-5'} pb-1`}>
+              {/* Return invoices must be issued through the linked return workflow. */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-2">نوع سند / فاکتور *</label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {[
-                    { type: 'sale' as InvoiceType, title: 'فاکتور فروش', desc: 'فروش خدمات و کالا', color: 'border-emerald-500 bg-emerald-50/50 text-emerald-800' },
-                    { type: 'purchase' as InvoiceType, title: 'فاکتور خرید', desc: 'خرید از تأمین‌کننده', color: 'border-blue-500 bg-blue-50/50 text-blue-800' },
-                    { type: 'proforma_sale' as InvoiceType, title: 'پیش‌فاکتور فروش', desc: 'برآورد و استعلام مشتری', color: 'border-indigo-500 bg-indigo-50/50 text-indigo-800' },
-                    { type: 'proforma_purchase' as InvoiceType, title: 'پیش‌فاکتور خرید', desc: 'استعلام از فروشنده', color: 'border-purple-500 bg-purple-50/50 text-purple-800' },
-                    { type: 'sale_return' as InvoiceType, title: 'برگشت از فروش', desc: 'مرجوعی توسط مشتری', color: 'border-rose-500 bg-rose-50/50 text-rose-800' },
-                    { type: 'purchase_return' as InvoiceType, title: 'برگشت از خرید', desc: 'استرداد به فروشنده', color: 'border-amber-500 bg-amber-50/50 text-amber-800' },
-                  ].map(item => (
-                    <button
-                      key={item.type}
-                      type="button"
-                      onClick={() => setInvoiceType(item.type)}
-                      className={`p-3 text-right rounded-xl border-2 transition-all cursor-pointer ${
-                        invoiceType === item.type
-                          ? `${item.color} font-bold shadow-xs`
-                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="text-xs font-bold">{item.title}</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{item.desc}</div>
-                    </button>
-                  ))}
-                </div>
+                <label htmlFor="invoice-type" className="block text-[10px] font-bold text-slate-700 mb-1">نوع سند / فاکتور *</label>
+                <select
+                  id="invoice-type"
+                  value={invoiceType}
+                  onChange={event => setInvoiceType(event.target.value as InvoiceType)}
+                  disabled={editingInvoice?.type === 'sale_return' || editingInvoice?.type === 'purchase_return'}
+                  className="w-full sm:max-w-md p-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100 disabled:text-slate-500"
+                >
+                  <option value="sale">فاکتور فروش</option>
+                  <option value="purchase">فاکتور خرید</option>
+                  <option value="proforma_sale">پیش‌فاکتور فروش</option>
+                  <option value="proforma_purchase">پیش‌فاکتور خرید</option>
+                  {editingInvoice?.type === 'sale_return' && <option value="sale_return">برگشت از فروش</option>}
+                  {editingInvoice?.type === 'purchase_return' && <option value="purchase_return">برگشت از خرید</option>}
+                </select>
+                <p className="hidden lg:block mt-0.5 text-[9px] text-slate-500">{INVOICE_TYPE_METADATA[invoiceType].description}</p>
+                {editingInvoice?.type === 'sale_return' || editingInvoice?.type === 'purchase_return' ? (
+                  <p className="mt-2 text-[11px] text-amber-700">
+                    اسناد برگشت از طریق ویزارد برگشت و با ارجاع به فاکتور اصلی صادر می‌شوند؛ نوع این سند قابل تغییر نیست.
+                  </p>
+                ) : null}
               </div>
 
               {/* Guild Strategy & Dynamic Composite Form Selector */}
-              <div className="p-3 bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-slate-50 border border-blue-100 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <Layers className="w-4 h-4" />
-                  </div>
+              <div className="px-2 py-1.5 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-slate-800">الگوی Strategy صنف:</span>
-                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold border border-blue-200">
+                      <span className="text-[10px] font-black text-slate-800">الگوی صنف:</span>
+                      <span className="text-[9px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold border border-blue-200">
                         {guildStrategy.badge}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {guildStrategy.description}
-                    </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <label className="text-xs font-bold text-slate-700 whitespace-nowrap">صنف ردیف‌ها:</label>
+                  <label className="text-[10px] font-bold text-slate-700 whitespace-nowrap">صنف:</label>
                   <select
                     value={guildStrategyKey}
                     onChange={e => setGuildStrategyKey(e.target.value)}
-                    className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500 shadow-2xs"
+                    className="max-w-[220px] p-1 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500 shadow-2xs"
                   >
                     <option value="auto">تشخیص خودکار (بر اساس مستأجر فعال)</option>
                     <option value="installation_construction">نصاب‌ها و ابنیه (متراژ، ضریب سختی و پرت)</option>
@@ -2182,7 +2356,7 @@ export const Invoices: React.FC = () => {
               </div>
 
               {/* Main Metadata */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
                 <div>
                   <div className="flex items-end gap-1.5">
                     <div className="flex-1">
@@ -2199,7 +2373,7 @@ export const Invoices: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleTriggerQuickAdd()}
-                      className="p-2.5 mb-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                      className="p-1.5 mb-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
                       title="تعریف طرف‌حساب جدید با ثبت سند افتتاحیه در دفتر کل"
                     >
                       <UserPlus className="w-4 h-4" />
@@ -2214,7 +2388,7 @@ export const Invoices: React.FC = () => {
                     type="text"
                     value={invoiceNumber}
                     onChange={e => setInvoiceNumber(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white font-mono"
+                    className="w-full p-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white font-mono"
                   />
                 </div>
 
@@ -2237,42 +2411,59 @@ export const Invoices: React.FC = () => {
                   <select
                     value={template}
                     onChange={e => setTemplate(e.target.value as InvoiceTemplate)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white font-medium"
+                    className="w-full p-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white font-medium"
                   >
                     <option value="professional">حرفه‌ای رسمی (Professional)</option>
                     <option value="modern">مدرن نوین (Modern Clean)</option>
                     <option value="minimal">مینیمال ساده (Minimal Simple)</option>
                     <option value="classic">کلاسیک سنتی بازار (Classic)</option>
+                    <option value="executive">امپریال مدیریتی (Executive)</option>
+                    <option value="atelier">آتلیه گرم (Atelier)</option>
+                    <option value="nordic">نوردیک آرام (Nordic)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">برچسب پروژه (اختیاری)</label>
+                  <select
+                    value={projectId}
+                    onChange={event => setProjectId(event.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-xs focus:bg-white"
+                  >
+                    <option value="">بدون تخصیص به پروژه</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>{project.title}</option>
+                    ))}
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">تاریخ صدور</label>
-                  <input
-                    type="text"
+                  <CalendarJalaliDateInput
                     value={date}
-                    onChange={e => setDate(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono"
+                    onChange={setDate}
+                    inputClassName="p-1.5 rounded-lg"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">تاریخ سررسید تسویه</label>
-                  <input
-                    type="text"
+                  <CalendarJalaliDateInput
                     value={dueDate}
-                    onChange={e => setDueDate(e.target.value)}
+                    onChange={setDueDate}
                     placeholder="مثال: ۱۴۰۳/۰۶/۳۰"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono"
+                    inputClassName="p-1.5 rounded-lg"
                   />
                 </div>
               </div>
 
               {/* Items Section */}
-              <div className="space-y-3 pt-2 border-t border-slate-100">
+              <div className="space-y-1.5 pt-1 border-t border-slate-100">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-700">ردیف‌های کالا و خدمات فاکتور</span>
+                  <div>
+                    <span className="text-xs font-bold text-slate-700">ردیف‌های کالا و خدمات فاکتور</span>
+                    <span className="mr-2 text-[10px] text-slate-500">با واردکردن شرح هر قلم، ردیف بعدی خودکار آماده می‌شود.</span>
+                  </div>
                   <div className="flex items-center gap-3">
                     <label className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/70 rounded-lg text-xs font-medium text-slate-700 cursor-pointer transition-colors">
                       <input
@@ -2304,7 +2495,7 @@ export const Invoices: React.FC = () => {
                 </div>
 
                 {items.map((item, idx) => (
-                  <div key={item.id || idx} className="bg-slate-50 p-3 rounded-xl border border-slate-200/70 space-y-2">
+                  <div key={item.id || idx} className="bg-slate-50 p-2 rounded-lg border border-slate-200/70 space-y-1">
                     <div className="grid grid-cols-12 gap-2 items-center">
                       {/* Description + Inventory selector: 4 cols */}
                       <div className="col-span-12 md:col-span-4 space-y-1">
@@ -2314,8 +2505,7 @@ export const Invoices: React.FC = () => {
                             placeholder="شرح کالا یا خدمات..."
                             value={item.description}
                             onChange={e => handleItemChange(idx, 'description', e.target.value)}
-                            required
-                            className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs"
+                            className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-[11px]"
                           />
                           {inventory.length > 0 && (
                             <select
@@ -2399,7 +2589,7 @@ export const Invoices: React.FC = () => {
                       {/* Row Total & Delete: 2 cols */}
                       <div className="col-span-8 md:col-span-2 flex items-center justify-between gap-1">
                         <div className="font-bold text-xs text-slate-800 text-left truncate font-mono">
-                          {formatCurrency(item.total, settings.currency)}
+                          {formatCurrency(calculateItemTotal(item, applyTax), settings.currency)}
                         </div>
                         <button
                           type="button"
@@ -2463,7 +2653,7 @@ export const Invoices: React.FC = () => {
               </div>
 
               {/* Payments & Financial Notes Section */}
-              <div className="space-y-3 pt-2">
+              <div className="space-y-2 pt-1">
                 {!(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma') && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -2475,120 +2665,143 @@ export const Invoices: React.FC = () => {
                         value={amountPaid || ''}
                         onChange={e => setAmountPaid(Number(e.target.value))}
                         placeholder="۰"
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        className="w-full p-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />
-                      <span className="absolute left-3 top-2.5 text-xs text-slate-400">
+                      <span className="absolute left-2 top-2 text-[10px] text-slate-400">
                         {settings.currency === 'IRR' ? 'ریال' : 'تومان'}
                       </span>
                     </div>
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                  {/* توضیحات اختصاصی همین فاکتور / پیش‌فاکتور */}
-                  {(() => {
-                    const isProforma = invoiceType === 'proforma' || invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase';
-                    return (
-                      <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                            <FileText className="w-3.5 h-3.5 text-blue-600" />
-                            {isProforma ? 'توضیحات اختصاصی این پیش‌فاکتور' : 'توضیحات اختصاصی این فاکتور'}
-                          </label>
-                          <span className="text-[10px] text-slate-400 bg-white px-2 py-0.5 rounded-full border border-slate-200">
-                            مختص همین سند
-                          </span>
+                <details className="rounded-xl border border-slate-200 bg-white">
+                  <summary className="px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    توضیحات و شرایط پرداخت (اختیاری)
+                  </summary>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 p-2 pt-0">
+                    {/* توضیحات اختصاصی همین فاکتور / پیش‌فاکتور */}
+                    {(() => {
+                      const isProforma = invoiceType === 'proforma' || invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase';
+                      return (
+                        <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-blue-600" />
+                              {isProforma ? 'توضیحات اختصاصی این پیش‌فاکتور' : 'توضیحات اختصاصی این فاکتور'}
+                            </label>
+                            <span className="text-[10px] text-slate-400 bg-white px-2 py-0.5 rounded-full border border-slate-200">
+                              مختص همین سند
+                            </span>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={notes}
+                            onChange={e => setNotes(e.target.value)}
+                            placeholder={isProforma ? 'توضیحات فنی، مشخصات و نکات ویژه این پیش‌فاکتور...' : 'نکات فنی، خدمات اضافه، مشخصات تحویل یا توضیحات این فاکتور...'}
+                            className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs leading-relaxed resize-y focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-hidden"
+                          />
+                          <div className="flex justify-between items-center text-[10px] text-slate-500 pt-0.5">
+                            <span>در پیش‌نمایش چاپی در کادر توضیحات نمایش داده می‌شود.</span>
+                            {settings.invoiceNote && settings.invoiceNote.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => setNotes(prev => prev ? `${prev}\n${settings.invoiceNote}` : settings.invoiceNote || '')}
+                                className="text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                              >
+                                افزودن پیام عمومی کسب‌وکار
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <textarea
-                          rows={2}
-                          value={notes}
-                          onChange={e => setNotes(e.target.value)}
-                          placeholder={isProforma ? 'توضیحات فنی، مشخصات و نکات ویژه این پیش‌فاکتور...' : 'نکات فنی، خدمات اضافه، مشخصات تحویل یا توضیحات این فاکتور...'}
-                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs leading-relaxed resize-y focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-hidden"
-                        />
-                        <div className="flex justify-between items-center text-[10px] text-slate-500 pt-0.5">
-                          <span>در پیش‌نمایش چاپی در کادر توضیحات نمایش داده می‌شود.</span>
-                          {settings.invoiceNote && settings.invoiceNote.trim() && (
-                            <button
-                              type="button"
-                              onClick={() => setNotes(prev => prev ? `${prev}\n${settings.invoiceNote}` : settings.invoiceNote || '')}
-                              className="text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
-                            >
-                              افزودن پیام عمومی کسب‌وکار
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
+                      );
+                    })()}
 
-                  {/* شرایط تسویه حساب و قوانین عمومی */}
-                  <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <CreditCard className="w-3.5 h-3.5 text-amber-600" />
-                        شرایط تسویه حساب، مهلت و قوانین پرداخت
-                      </label>
-                      <span className="text-[10px] text-slate-400 bg-white px-2 py-0.5 rounded-full border border-slate-200">
-                        قوانین و تسویه
-                      </span>
-                    </div>
-                    <textarea
-                      rows={2}
-                      value={terms}
-                      onChange={e => setTerms(e.target.value)}
-                      placeholder={settings.invoiceTerms || 'مهلت تسویه، نحوه پرداخت، شماره شبا یا قوانین مربوطه...'}
-                      className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs leading-relaxed resize-y focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 focus:outline-hidden"
-                    />
-                    <div className="flex justify-between items-center text-[10px] text-slate-500 pt-0.5">
-                      <span>برگرفته از تنظیمات هابینو (قابل تغییر برای این سند).</span>
-                      {settings.invoiceTerms && terms !== settings.invoiceTerms && (
-                        <button
-                          type="button"
-                          onClick={() => setTerms(settings.invoiceTerms || '')}
-                          className="text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
-                        >
-                          بازیابی متن پیش‌فرض تنظیمات
-                        </button>
-                      )}
+                    {/* شرایط تسویه حساب و قوانین عمومی */}
+                    <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                          شرایط تسویه حساب، مهلت و قوانین پرداخت
+                        </label>
+                        <span className="text-[10px] text-slate-400 bg-white px-2 py-0.5 rounded-full border border-slate-200">
+                          قوانین و تسویه
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={terms}
+                        onChange={e => setTerms(e.target.value)}
+                        placeholder={settings.invoiceTerms || 'مهلت تسویه، نحوه پرداخت، شماره شبا یا قوانین مربوطه...'}
+                        className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs leading-relaxed resize-y focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 focus:outline-hidden"
+                      />
+                      <div className="flex justify-between items-center text-[10px] text-slate-500 pt-0.5">
+                        <span>برگرفته از تنظیمات هابینو (قابل تغییر برای این سند).</span>
+                        {settings.invoiceTerms && terms !== settings.invoiceTerms && (
+                          <button
+                            type="button"
+                            onClick={() => setTerms(settings.invoiceTerms || '')}
+                            className="text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
+                          >
+                            بازیابی متن پیش‌فرض تنظیمات
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                </details>
               </div>
 
               {/* Live Invoice Financial Summary Card */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                  <div className="bg-white p-2.5 rounded-xl border border-slate-100">
-                    <span className="text-slate-500 block mb-1 text-[11px]">جمع کل ناخالص</span>
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 space-y-2">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                  <div className="bg-white p-2 rounded-lg border border-slate-100">
+                    <span className="text-slate-500 block mb-0.5 text-[10px]">جمع کل ناخالص</span>
                     <span className="font-bold text-slate-800 font-mono">
-                      {formatCurrency(calculateSubtotal(items), settings.currency)}
+                      {formatCurrency(calculateSubtotal(invoiceItemsForTotals), settings.currency)}
                     </span>
                   </div>
 
-                  <div className="bg-white p-2.5 rounded-xl border border-slate-100">
-                    <span className="text-rose-600 block mb-1 text-[11px] font-semibold">تخفیف کل فاکتور</span>
-                    <span className="font-bold text-rose-700 font-mono">
-                      {calculateTotalDiscount(items) > 0 ? `- ${formatCurrency(calculateTotalDiscount(items), settings.currency)}` : '۰'}
+                  <div className="bg-rose-50 p-2 rounded-lg border border-rose-200">
+                    <label htmlFor="invoice-wide-discount" className="text-rose-700 block mb-0.5 text-[10px] font-semibold">
+                      تخفیف کل فاکتور ({settings.currency === 'IRR' ? 'ریال' : settings.currency === 'USD' ? '$' : 'تومان'})
+                    </label>
+                    <input
+                      id="invoice-wide-discount"
+                      type="number"
+                      min="0"
+                      max={invoiceWideDiscountCapacity}
+                      step="any"
+                      value={invoiceWideDiscount || ''}
+                      onChange={event => setInvoiceWideDiscount(Number(event.target.value) || 0)}
+                      placeholder="۰"
+                      className="w-full bg-white border border-rose-200 rounded-md px-2 py-1 text-xs font-mono text-rose-700 focus:border-rose-400 focus:ring-1 focus:ring-rose-200"
+                    />
+                    <span className="mt-1 block text-[9px] text-rose-700">
+                      جمع تخفیف ردیف‌ها و این مبلغ: {formatCurrency(calculateTotalDiscount(invoiceItemsForTotals), settings.currency)}
                     </span>
+                    {invoiceWideDiscount > invoiceWideDiscountCapacity && (
+                      <span className="mt-1 block text-[9px] font-semibold text-rose-800">
+                        مبلغ تخفیف از مانده اقلام بیشتر است.
+                      </span>
+                    )}
                   </div>
 
-                  <div className="bg-white p-2.5 rounded-xl border border-slate-100">
-                    <span className="text-blue-600 block mb-1 text-[11px] font-semibold">مالیات بر ارزش افزوده</span>
+                  <div className="bg-white p-2 rounded-lg border border-slate-100">
+                    <span className="text-blue-600 block mb-0.5 text-[10px] font-semibold">مالیات بر ارزش افزوده</span>
                     <span className="font-bold text-blue-700 font-mono">
-                      {applyTax ? formatCurrency(calculateTotalTax(items), settings.currency) : 'غیرفعال (۰)'}
+                      {applyTax ? formatCurrency(calculateTotalTax(invoiceItemsForTotals), settings.currency) : 'غیرفعال (۰)'}
                     </span>
                   </div>
 
-                <div className="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200/80">
-                    <span className="text-blue-900 block mb-1 text-[11px] font-bold">
+                <div className="bg-blue-50/70 p-2 rounded-lg border border-blue-200/80">
+                    <span className="text-blue-900 block mb-0.5 text-[10px] font-bold">
                       {(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma')
                         ? 'جمع کل برآورد پیش‌فاکتور'
                         : 'مبلغ نهایی قابل پرداخت'}
                     </span>
                     <span className="font-extrabold text-blue-900 font-mono text-sm">
                       {formatCurrency(
-                        (calculateSubtotal(items) - calculateTotalDiscount(items)) + (applyTax ? calculateTotalTax(items) : 0),
+                        (calculateSubtotal(invoiceItemsForTotals) - calculateTotalDiscount(invoiceItemsForTotals)) + (applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0),
                         settings.currency
                       )}
                     </span>
@@ -2602,7 +2815,7 @@ export const Invoices: React.FC = () => {
                       {formatCurrency(
                         Math.max(
                           0,
-                          ((calculateSubtotal(items) - calculateTotalDiscount(items)) + (applyTax ? calculateTotalTax(items) : 0)) - amountPaid
+                          ((calculateSubtotal(invoiceItemsForTotals) - calculateTotalDiscount(invoiceItemsForTotals)) + (applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0)) - amountPaid
                         ),
                         settings.currency
                       )}
@@ -2614,11 +2827,20 @@ export const Invoices: React.FC = () => {
                 {!(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma') && (() => {
                   const selectedClient = clients.find(c => c.id === clientId);
                   if (!selectedClient) return null;
-                  const curBalance = selectedClient.balance || 0;
-                  const activePrevBal = customPreviousBalance !== null ? customPreviousBalance : curBalance;
+                  const curBalance = getClientAccountBalance(
+                    accountingEntries,
+                    selectedClient.id,
+                    selectedClient.balance || 0,
+                    selectedClient.name
+                  );
+                  const activePrevBal = customPreviousBalance !== null
+                    ? customPreviousBalance
+                    : (editingInvoice
+                        ? (editingInvoice.previousBalance ?? (curBalance - getInvoiceBalanceDelta(editingInvoice.type, editingInvoice.remainingAmount)))
+                        : curBalance);
                   const currentRemaining = Math.max(
                     0,
-                    ((calculateSubtotal(items) - calculateTotalDiscount(items)) + (applyTax ? calculateTotalTax(items) : 0)) - amountPaid
+                    ((calculateSubtotal(invoiceItemsForTotals) - calculateTotalDiscount(invoiceItemsForTotals)) + (applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0)) - amountPaid
                   );
                   let balanceDelta = 0;
                   if (invoiceType === 'sale' || invoiceType === 'service') {
@@ -2633,7 +2855,11 @@ export const Invoices: React.FC = () => {
                   const projDebt = activePrevBal + balanceDelta;
 
                   return (
-                    <div className="pt-2.5 border-t border-slate-200/80 space-y-2 text-xs">
+                    <details className="pt-1 border-t border-slate-200/80 text-xs">
+                      <summary className="py-1 text-[10px] font-semibold text-slate-600 cursor-pointer">
+                        نمایش مانده حساب و اثر این فاکتور
+                      </summary>
+                      <div className="space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 px-3 py-2 bg-slate-100/90 rounded-xl border border-slate-200 text-slate-700">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-slate-600">مانده حساب از قبل (تراز پیشین {selectedClient.name}):</span>
@@ -2664,12 +2890,13 @@ export const Invoices: React.FC = () => {
                           </span>
                         </span>
                       </div>
-                    </div>
+                      </div>
+                    </details>
                   );
                 })()}
               </div>
 
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-100">
+              <div className="sticky bottom-0 z-20 -mx-2 sm:-mx-3 px-2 sm:px-3 py-1.5 bg-white/95 backdrop-blur-md border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2">
                 {editingInvoice ? (
                   <button
                     type="button"
@@ -2704,14 +2931,6 @@ export const Invoices: React.FC = () => {
                       <span>پیش‌فاکتور سندی خنثی است (انتخاب طرف‌حساب اختیاری)</span>
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={closeInvoiceModal}
-                    className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <X className="w-4 h-4 text-slate-500" />
-                    <span>انصراف و بستن فرم</span>
-                  </button>
                   <button
                     type="submit"
                     disabled={!isProformaType && (!clientId || String(clientId).trim() === '')}
@@ -3188,7 +3407,7 @@ export const Invoices: React.FC = () => {
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>صدور آنی فاکتور برگشت (ابطال قانونی)</span>
+                <span>صدور فاکتور برگشت</span>
               </button>
               <button
                 type="button"
@@ -3205,19 +3424,19 @@ export const Invoices: React.FC = () => {
         </div>
       )}
 
-      {/* Return Invoice Wizard Modal (ویزارد ۱-کلیکه صدور فاکتور برگشت برای تمام انواع فاکتور) */}
+      {/* Return Invoice Wizard Modal */}
       {returnWizardInvoice && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 overflow-hidden">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-100 overflow-y-auto max-h-[92vh]">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold border border-amber-200">
                   <RotateCcw className="w-5 h-5 text-amber-600" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 text-base">ویزارد صدور سند برگشت (ابطال قانونی)</h3>
+                  <h3 className="font-bold text-slate-800 text-base">صدور فاکتور برگشت از سند</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    ابطال خودکار و معکوس‌سازی دفاتر برای سند شماره #{toPersianDigits(returnWizardInvoice.invoiceNumber)}
+                    انتخاب اقلام و مقدار برگشتی از فاکتور شماره #{toPersianDigits(returnWizardInvoice.invoiceNumber)}
                   </p>
                 </div>
               </div>
@@ -3257,6 +3476,99 @@ export const Invoices: React.FC = () => {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="font-bold text-xs text-slate-800">اقلام و مقدار قابل برگشت</span>
+                  <button
+                    type="button"
+                    onClick={() => setReturnQuantities(Object.fromEntries(
+                      returnableItems.map(row => [row.item.id, row.availableQuantity])
+                    ))}
+                    className="text-[11px] text-blue-700 hover:underline font-semibold"
+                  >
+                    انتخاب همهٔ مقادیر باقی‌مانده
+                  </button>
+                </div>
+                <div className="max-h-64 overflow-auto">
+                  <table className="w-full text-xs text-right">
+                    <thead className="sticky top-0 bg-white text-slate-500">
+                      <tr>
+                        <th className="p-2.5">شرح قلم</th>
+                        <th className="p-2.5 text-center">مقدار اصلی</th>
+                        <th className="p-2.5 text-center">برگشت قبلی</th>
+                        <th className="p-2.5 text-center">باقی‌مانده</th>
+                        <th className="p-2.5 text-center">مقدار این برگشت</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {returnableItems.map(({ item, returnedQuantity, availableQuantity }) => (
+                        <tr key={item.id}>
+                          <td className="p-2.5 font-medium text-slate-800">{item.description}</td>
+                          <td className="p-2.5 text-center font-mono">{toPersianDigits(item.quantity)}</td>
+                          <td className="p-2.5 text-center font-mono">{toPersianDigits(returnedQuantity)}</td>
+                          <td className="p-2.5 text-center font-mono">{toPersianDigits(availableQuantity)}</td>
+                          <td className="p-2.5 text-center">
+                            <input
+                              aria-label={`مقدار برگشتی ${item.description}`}
+                              type="number"
+                              min="0"
+                              max={availableQuantity}
+                              step="any"
+                              disabled={availableQuantity <= 0}
+                              value={returnQuantities[item.id] ?? 0}
+                              onChange={event => {
+                                const parsed = Number(event.target.value);
+                                const quantity = Number.isFinite(parsed)
+                                  ? Math.min(availableQuantity, Math.max(0, parsed))
+                                  : 0;
+                                setReturnQuantities(previous => ({ ...previous, [item.id]: quantity }));
+                              }}
+                              className="w-24 p-1.5 text-center font-mono border border-slate-300 rounded-lg disabled:bg-slate-100"
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2 p-3 bg-slate-50 border-t border-slate-200 text-xs">
+                  <span className="text-slate-600">مبلغ سند برگشت:</span>
+                  <strong className="text-amber-800 font-mono">
+                    {formatCurrency(returnDraftTotals.grandTotal, settings.currency)}
+                  </strong>
+                </div>
+              </div>
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-bold text-slate-700">روش تسویه مبلغ برگشت:</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className={`p-3 rounded-xl border cursor-pointer ${returnSettlementMethod === 'account' ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}>
+                    <input
+                      type="radio"
+                      name="return-settlement"
+                      value="account"
+                      checked={returnSettlementMethod === 'account'}
+                      onChange={() => setReturnSettlementMethod('account')}
+                      className="ml-2"
+                    />
+                    <span className="text-xs font-semibold">تعدیل مانده طرف‌حساب</span>
+                    <span className="block text-[10px] text-slate-500 mt-1 mr-5">بدون دریافت یا پرداخت نقدی</span>
+                  </label>
+                  <label className={`p-3 rounded-xl border cursor-pointer ${returnSettlementMethod === 'cash' ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}>
+                    <input
+                      type="radio"
+                      name="return-settlement"
+                      value="cash"
+                      checked={returnSettlementMethod === 'cash'}
+                      onChange={() => setReturnSettlementMethod('cash')}
+                      className="ml-2"
+                    />
+                    <span className="text-xs font-semibold">تسویه نقدی کامل</span>
+                    <span className="block text-[10px] text-slate-500 mt-1 mr-5">ثبت بازپرداخت/دریافت نقدی در صندوق</span>
+                  </label>
+                </div>
+              </fieldset>
+
               {/* Reason Selector */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">
@@ -3264,7 +3576,7 @@ export const Invoices: React.FC = () => {
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    'انصراف مشتری و مرجوعی کامل اقلام',
+                    'انصراف مشتری و مرجوعی اقلام انتخاب‌شده',
                     'اشتباه در قیمت‌گذاری یا تعداد اقلام فاکتور',
                     'عدم تطابق مشخصات فنی یا نقص کیفی',
                     'توافق دوجانبه در ابطال سند مالی'
@@ -3306,9 +3618,9 @@ export const Invoices: React.FC = () => {
                   <span>آثار خودکار مالی پس از صدور:</span>
                 </div>
                 <ul className="list-disc list-inside space-y-0.5 text-amber-800 pr-1">
-                  <li>صدور خودکار سند رسمی شماره <span className="font-mono font-bold">RET-{returnWizardInvoice.invoiceNumber}</span></li>
-                  <li>تعدیل مانده حساب «{returnWizardInvoice.clientName}» در دفاتر مالی</li>
-                  <li>ثبت خودکار گردش کالایی و بازگردانی اقلام به انبار</li>
+                  <li>صدور سند مستقل در ارتباط با فاکتور اصلی</li>
+                  <li>{returnSettlementMethod === 'cash' ? 'ثبت وجه برگشت در صندوق و دفترکل' : `تعدیل مانده حساب «${returnWizardInvoice.clientName}»`}</li>
+                  <li>ثبت مقدار اقلام برگشتی در گردش انبار (برای کالاها)</li>
                   <li>ثبت لاگ حسابرسی (Audit Trail) در دفتر کل و کنسول نظارتی سیستم</li>
                 </ul>
               </div>
@@ -3325,7 +3637,7 @@ export const Invoices: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={isProcessingReturn}
+                  disabled={isProcessingReturn || returnDraftItems.length === 0}
                   onClick={handleConfirmReturnInvoice}
                   className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
@@ -3337,7 +3649,7 @@ export const Invoices: React.FC = () => {
                   ) : (
                     <>
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>تایید و صدور آنی سند برگشت</span>
+                      <span>تایید و صدور سند برگشت</span>
                     </>
                   )}
                 </button>

@@ -2,9 +2,10 @@ import React, { useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
-import { Invoice, InvoiceDesignConfig } from '../types';
+import { Invoice, InvoiceDesignConfig, InvoiceTemplate } from '../types';
 import { useAccounting } from '../lib/store';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { calculateItemTotal } from '../lib/calculations';
 import { InvoiceSettingsModal } from './InvoiceSettingsModal';
 import { 
   Printer, 
@@ -21,7 +22,12 @@ import {
   FileSpreadsheet,
   PenTool,
   Share2,
-  ShieldCheck
+  ShieldCheck,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
 import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
@@ -29,8 +35,20 @@ import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { uploadAndRecordSignature } from '../lib/signatureService';
 import { getSupabaseConfig } from '../lib/supabase';
 import { createClient } from '@supabase/supabase-js';
+import { getClientBalanceBeforeInvoice } from '../lib/clientLedger';
+import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
+import { formatDocumentTime } from '../lib/documentTime';
 
 export type PaperFormat = 'a4' | 'a5_portrait' | 'a5_landscape';
+
+const isInvoiceTemplate = (value: string): value is InvoiceTemplate =>
+  value === 'professional' ||
+  value === 'modern' ||
+  value === 'minimal' ||
+  value === 'classic' ||
+  value === 'executive' ||
+  value === 'atelier' ||
+  value === 'nordic';
 
 interface InvoicePreviewProps {
   invoice: Invoice;
@@ -49,12 +67,25 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 }) => {
   const { settings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser } = useAccounting();
   const printRef = useRef<HTMLDivElement>(null);
+  const previewViewportRef = useRef<HTMLDivElement>(null);
+  const previewSheetRef = useRef<HTMLDivElement>(null);
+  const previewDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const [previewScale, setPreviewScale] = useState<number>(1);
+  const [previewSheetSize, setPreviewSheetSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [previewOffset, setPreviewOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPreviewDragging, setIsPreviewDragging] = useState<boolean>(false);
 
   const [invoice, setInvoice] = useState<Invoice>(initialInvoice);
   const [showCustomizer, setShowCustomizer] = useState<boolean>(false);
   const [showSignatureCanvas, setShowSignatureCanvas] = useState<boolean>(false);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [isSavingSignature, setIsSavingSignature] = useState<boolean>(false);
+  const [isPrintPortalReady, setIsPrintPortalReady] = useState<boolean>(() =>
+    !isInline &&
+    typeof document !== 'undefined' &&
+    (document.body.classList.contains('habino-print-active') ||
+      document.body.classList.contains('is-printing-invoice'))
+  );
 
   useEffect(() => {
     setInvoice(initialInvoice);
@@ -128,6 +159,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   };
 
   const [paperSize, setPaperSize] = useState<PaperFormat>('a4');
+  const [isPreviewMaximized, setIsPreviewMaximized] = useState<boolean>(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
   const [isDownloadingImage, setIsDownloadingImage] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -161,6 +194,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     };
   }, [isInline]);
 
+  useEffect(() => {
+    if (!isPrintPortalReady) return;
+    const resetPrintPortal = () => setIsPrintPortalReady(false);
+    window.addEventListener('afterprint', resetPrintPortal, { once: true });
+    return () => window.removeEventListener('afterprint', resetPrintPortal);
+  }, [isPrintPortalReady]);
+
   const client = clients.find(c => c.id === invoice.clientId);
 
   const design: InvoiceDesignConfig = {
@@ -181,15 +221,23 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const resolvedNotes = (invoice.notes && invoice.notes.trim()) || (settings.invoiceNote && settings.invoiceNote.trim()) || '';
   const resolvedTerms = (invoice.terms && invoice.terms.trim()) || (settings.invoiceTerms && settings.invoiceTerms.trim()) || '';
 
-  const resolvedPreviousBalance: number = invoice.previousBalance !== undefined
-    ? invoice.previousBalance
-    : (client
-        ? ((client.balance || 0) - (invoice.type === 'sale' || invoice.type === 'service' ? invoice.remainingAmount : (invoice.type === 'purchase' ? -invoice.remainingAmount : 0)))
-        : 0);
+  const resolvedGrandTotal = design.showTaxColumn
+    ? invoice.grandTotal
+    : invoice.subtotal - invoice.totalDiscount;
+  const resolvedRemainingAmount = design.showTaxColumn
+    ? invoice.remainingAmount
+    : Math.max(0, resolvedGrandTotal - invoice.amountPaid);
+  const invoiceBalanceDelta = getInvoiceBalanceDelta(invoice.type, resolvedRemainingAmount);
+  const resolvedPreviousBalance = client
+    ? getClientBalanceBeforeInvoice(
+        accountingEntries,
+        invoice,
+        invoice.previousBalance ?? client.balance ?? 0,
+        client.name
+      )
+    : invoice.previousBalance ?? 0;
 
-  const resolvedTotalDebt: number = invoice.totalDebt !== undefined
-    ? invoice.totalDebt
-    : (resolvedPreviousBalance + (invoice.type === 'sale' || invoice.type === 'service' ? invoice.remainingAmount : (invoice.type === 'purchase' ? -invoice.remainingAmount : 0)));
+  const resolvedTotalDebt = resolvedPreviousBalance + invoiceBalanceDelta;
 
   const getBalanceStatusText = (val: number) => {
     if (val > 0) return '(بدهکار)';
@@ -197,14 +245,83 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     return '(تسویه)';
   };
 
-  const activeTemplate = invoice.template || settings.defaultInvoiceTemplate || 'professional';
+  const requestedTemplate = invoice.template || settings.defaultInvoiceTemplate || 'professional';
+  const activeTemplate = isInvoiceTemplate(requestedTemplate) ? requestedTemplate : 'professional';
+  const templatePresentation: Record<InvoiceTemplate, {
+    label: string;
+    frame: string;
+    ribbon: string;
+    tableHeader: string;
+    partyCard: string;
+    totalsCard: string;
+  }> = {
+    professional: {
+      label: 'قالب حرفه‌ای',
+      frame: 'border border-slate-200 rounded-2xl',
+      ribbon: 'bg-blue-50 text-blue-800 border-blue-100',
+      tableHeader: 'bg-slate-100 text-slate-700 border-slate-200',
+      partyCard: 'bg-slate-50 border-slate-100',
+      totalsCard: 'bg-slate-50 border-slate-200'
+    },
+    modern: {
+      label: 'طراحی مدرن',
+      frame: 'border border-indigo-100 rounded-[2rem] shadow-sm',
+      ribbon: 'bg-indigo-50 text-indigo-800 border-indigo-100',
+      tableHeader: 'bg-indigo-50 text-indigo-900 border-indigo-100',
+      partyCard: 'bg-indigo-50/50 border-indigo-100 rounded-2xl',
+      totalsCard: 'bg-indigo-50/50 border-indigo-100 rounded-2xl'
+    },
+    minimal: {
+      label: 'طراحی مینیمال',
+      frame: 'border-y border-slate-300 rounded-none shadow-none',
+      ribbon: 'bg-slate-50 text-slate-700 border-slate-200 rounded-none',
+      tableHeader: 'bg-white text-slate-700 border-slate-300 border-y-2',
+      partyCard: 'bg-white border-slate-200 rounded-none',
+      totalsCard: 'bg-white border-slate-300 rounded-none'
+    },
+    classic: {
+      label: 'قالب کلاسیک بازار',
+      frame: 'border-[3px] border-double border-amber-700 rounded-none',
+      ribbon: 'bg-amber-50 text-amber-900 border-amber-200 rounded-none',
+      tableHeader: 'bg-amber-50 text-amber-950 border-amber-300 border-y-2',
+      partyCard: 'bg-amber-50/50 border-amber-200 rounded-none',
+      totalsCard: 'bg-amber-50/50 border-amber-300 rounded-none'
+    },
+    executive: {
+      label: 'امپریال مدیریتی',
+      frame: 'border border-slate-300 border-t-8 rounded-lg shadow-lg',
+      ribbon: 'bg-slate-900 text-amber-200 border-slate-800 rounded-md',
+      tableHeader: 'bg-slate-900 text-white border-slate-800',
+      partyCard: 'bg-slate-50 border-slate-200 rounded-lg',
+      totalsCard: 'bg-slate-50 border-slate-300 rounded-lg'
+    },
+    atelier: {
+      label: 'آتلیه گرم',
+      frame: 'border border-rose-200 rounded-[2rem] bg-[#fffdf8]',
+      ribbon: 'bg-rose-50 text-rose-900 border-rose-100 rounded-xl',
+      tableHeader: 'bg-rose-50 text-rose-900 border-rose-200',
+      partyCard: 'bg-[#fff9f5] border-rose-100 rounded-2xl',
+      totalsCard: 'bg-[#fff9f5] border-rose-200 rounded-2xl'
+    },
+    nordic: {
+      label: 'نوردیک آرام',
+      frame: 'border border-teal-100 rounded-[1.75rem] shadow-sm',
+      ribbon: 'bg-teal-50 text-teal-900 border-teal-100 rounded-xl',
+      tableHeader: 'bg-teal-50 text-teal-900 border-teal-100',
+      partyCard: 'bg-teal-50/40 border-teal-100 rounded-2xl',
+      totalsCard: 'bg-teal-50/40 border-teal-100 rounded-2xl'
+    }
+  };
+  const presentation = templatePresentation[activeTemplate];
 
   const handlePrint = () => {
     document.body.classList.add('habino-print-active');
     document.body.classList.add('is-printing-invoice');
+    setIsPrintPortalReady(true);
     setTimeout(() => {
       window.print();
       setTimeout(() => {
+        setIsPrintPortalReady(false);
         document.body.classList.remove('is-printing-invoice');
         document.body.classList.remove('habino-print-active');
       }, 1200);
@@ -531,6 +648,88 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const isCompact = isA5Portrait || isA5Landscape;
   const containerMaxWidth = isA5Portrait ? 'max-w-xl' : 'max-w-4xl';
 
+  const handlePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isInline || previewZoom <= 1 || event.button !== 0 || !previewViewportRef.current) return;
+    event.preventDefault();
+    previewDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: previewOffset.x,
+      originY: previewOffset.y
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsPreviewDragging(true);
+  };
+
+  const handlePreviewPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = previewDragRef.current;
+    const viewport = previewViewportRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !viewport) return;
+
+    const maxX = Math.max(0, (previewSheetSize.width * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (previewSheetSize.height * previewScale * previewZoom - viewport.clientHeight) / 2);
+    const nextX = drag.originX + event.clientX - drag.startX;
+    const nextY = drag.originY + event.clientY - drag.startY;
+    setPreviewOffset({
+      x: Math.max(-maxX, Math.min(maxX, nextX)),
+      y: Math.max(-maxY, Math.min(maxY, nextY))
+    });
+  };
+
+  const handlePreviewPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (previewDragRef.current?.pointerId !== event.pointerId) return;
+    previewDragRef.current = null;
+    setIsPreviewDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  useEffect(() => {
+    if (isInline) return;
+
+    const viewport = previewViewportRef.current;
+    const sheet = previewSheetRef.current;
+    if (!viewport || !sheet) return;
+
+    const updatePreviewScale = () => {
+      const sheetWidth = sheet.offsetWidth;
+      const sheetHeight = sheet.offsetHeight;
+      const availableWidth = Math.max(0, viewport.clientWidth - 24);
+      const availableHeight = Math.max(0, viewport.clientHeight - 24);
+      if (!sheetWidth || !sheetHeight || !availableWidth || !availableHeight) return;
+
+      setPreviewSheetSize({ width: sheetWidth, height: sheetHeight });
+      setPreviewScale(Math.min(1, availableWidth / sheetWidth, availableHeight / sheetHeight));
+    };
+
+    const observer = new ResizeObserver(updatePreviewScale);
+    observer.observe(viewport);
+    observer.observe(sheet);
+    updatePreviewScale();
+
+    return () => observer.disconnect();
+  }, [isInline, invoice, paperSize, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
+
+  useEffect(() => {
+    if (previewZoom <= 1) {
+      previewDragRef.current = null;
+      setIsPreviewDragging(false);
+      setPreviewOffset({ x: 0, y: 0 });
+      return;
+    }
+
+    const viewport = previewViewportRef.current;
+    if (!viewport) return;
+    const maxX = Math.max(0, (previewSheetSize.width * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (previewSheetSize.height * previewScale * previewZoom - viewport.clientHeight) / 2);
+    setPreviewOffset(current => ({
+      x: Math.max(-maxX, Math.min(maxX, current.x)),
+      y: Math.max(-maxY, Math.min(maxY, current.y))
+    }));
+  }, [isInline, previewZoom, previewScale, previewSheetSize]);
+
   const paperContent = (
     <div
       ref={printRef}
@@ -552,8 +751,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         </div>
       )}
 
-      {activeTemplate === 'professional' && (
-        <div className="space-y-6 border border-slate-200 p-6 md:p-8 rounded-2xl bg-white shadow-2xs">
+      <div className={`space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}>
+          <div className={`flex items-center justify-between border px-4 py-2.5 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
+            <span>نرم افزار حسابداری ابری هابینو</span>
+            <span>{isProforma ? 'پیش‌فاکتور' : invoice.status === 'paid' ? 'تسویه‌شده' : 'سند مالی'}</span>
+          </div>
           <div className="flex justify-between items-start border-b pb-6" style={{ borderColor: primaryHex }}>
             <div className="flex items-start gap-4">
               {design.showLogo && (
@@ -582,6 +784,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <div className="text-xs text-slate-600 mt-2 space-y-1">
                 <p>شماره سند: <span className="font-mono font-bold text-slate-900">#{invoice.invoiceNumber}</span></p>
                 <p>تاریخ صدور: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span></p>
+                <p>ساعت ثبت: <span className="font-semibold text-slate-800">{formatDocumentTime(invoice.created_at)}</span></p>
                 {invoice.dueDate && (
                   <p>تاریخ سررسید: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.dueDate)}</span></p>
                 )}
@@ -589,7 +792,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl text-xs border border-slate-100">
+          <div className={`grid grid-cols-2 gap-4 p-4 text-xs border ${presentation.partyCard}`}>
             {isPurchaseType ? (
               <>
                 <div className="border-l border-slate-200 pl-4">
@@ -631,7 +834,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
           <table className="w-full text-right text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold">
+              <tr className={`${presentation.tableHeader} border-b font-bold`}>
                 <th className="p-3 w-12 text-center">ردیف</th>
                 <th className="p-3">شرح کالا یا خدمات</th>
                 <th className="p-3 text-center w-16">تعداد</th>
@@ -659,7 +862,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                     </td>
                   )}
                   <td className="p-3 text-left font-mono font-bold text-slate-900">
-                    {formatCurrency(it.total, settings.currency)}
+                    {formatCurrency(calculateItemTotal(it, design.showTaxColumn), settings.currency)}
                   </td>
                 </tr>
               ))}
@@ -676,7 +879,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               )}
             </div>
 
-            <div className="w-80 space-y-2 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+            <div className={`w-80 space-y-2 text-xs p-4 border ${presentation.totalsCard}`}>
               <div className="flex justify-between text-slate-600">
                 <span>جمع کل اقلام:</span>
                 <span className="font-mono font-medium">{formatCurrency(invoice.subtotal, settings.currency)}</span>
@@ -687,7 +890,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   <span className="font-mono font-medium">{formatCurrency(invoice.totalDiscount, settings.currency)}</span>
                 </div>
               )}
-              {invoice.totalTax > 0 && (
+              {design.showTaxColumn && invoice.totalTax > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>مالیات بر ارزش افزوده:</span>
                   <span className="font-mono font-medium">{formatCurrency(invoice.totalTax, settings.currency)}</span>
@@ -695,53 +898,76 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               )}
               <div className="flex justify-between text-base font-bold border-t pt-2 border-slate-200" style={{ color: primaryHex }}>
                 <span>{isProforma ? 'جمع مبلغ پیش‌فاکتور:' : 'مبلغ نهایی فاکتور:'}</span>
-                <span className="font-mono">{formatCurrency(invoice.grandTotal, settings.currency)}</span>
+                <span className="font-mono">{formatCurrency(resolvedGrandTotal, settings.currency)}</span>
               </div>
-            </div>
-          </div>
-
-          {/* Signature & Stamp Section */}
-          <div className="flex justify-between items-center pt-8 border-t border-slate-200 mt-6">
-            <div className="text-center">
-              <p className="text-xs font-bold text-slate-700 mb-2">{design.signatureSignerTitle}</p>
-              {design.showSignature && invoice.signatureUrl ? (
-                <div className="relative inline-block">
-                  <img 
-                    src={invoice.signatureUrl} 
-                    alt="Signature" 
-                    className="max-h-20 object-contain mx-auto"
-                  />
-                  <div className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center justify-center gap-1">
-                    <Check className="w-3 h-3" />
-                    <span>تایید شده و امضا گردید</span>
+              {design.showPreviousBalance && !isProforma && (
+                <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                  <div className="flex justify-between text-slate-600">
+                    <span>مانده حساب از قبل:</span>
+                    <span className="font-mono font-medium">
+                      {formatCurrency(Math.abs(resolvedPreviousBalance), settings.currency)} {getBalanceStatusText(resolvedPreviousBalance)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold text-slate-800">
+                    <span>جمع کل بدهی طرف‌حساب:</span>
+                    <span className="font-mono">
+                      {formatCurrency(Math.abs(resolvedTotalDebt), settings.currency)} {getBalanceStatusText(resolvedTotalDebt)}
+                    </span>
                   </div>
                 </div>
-              ) : (
-                <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
-                  (فاقد امضا)
-                </div>
-              )}
-            </div>
-
-            <div className="text-center">
-              <p className="text-xs font-bold text-slate-700 mb-2">مهر شرکت / واحد مالی</p>
-              {design.showStamp && settings.stampUrl ? (
-                <img src={settings.stampUrl} alt="Stamp" className="max-h-20 object-contain mx-auto opacity-90" />
-              ) : (
-                <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
-                  (محل مهر)
-                </div>
               )}
             </div>
           </div>
-        </div>
-      )}
+
+          {(design.showSignature || design.showStamp) && (
+            <div className="flex justify-between items-center pt-8 border-t border-slate-200 mt-6">
+              {design.showSignature && (
+                <div className="text-center">
+                  <p className="text-xs font-bold text-slate-700 mb-2">{design.signatureSignerTitle}</p>
+                  {invoice.signatureUrl ? (
+                    <div className="relative inline-block">
+                      <img
+                        src={invoice.signatureUrl}
+                        alt="Signature"
+                        className="max-h-20 object-contain mx-auto"
+                      />
+                      <div className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center justify-center gap-1">
+                        <Check className="w-3 h-3" />
+                        <span>تایید شده و امضا گردید</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
+                      (فاقد امضا)
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {design.showStamp && (
+                <div className="text-center">
+                  <p className="text-xs font-bold text-slate-700 mb-2">مهر شرکت / واحد مالی</p>
+                  {settings.stampUrl ? (
+                    <img src={settings.stampUrl} alt="Stamp" className="max-h-20 object-contain mx-auto opacity-90" />
+                  ) : (
+                    <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
+                      (محل مهر)
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+      </div>
     </div>
   );
 
   return (
-    <div className={isInline ? "w-full" : "fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"}>
-      <div className={`bg-white rounded-3xl shadow-2xl border border-slate-200 w-full ${containerMaxWidth} overflow-hidden flex flex-col max-h-[96vh]`} dir="rtl">
+    <>
+    <div className={isInline ? "w-full" : `fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center overflow-hidden ${isPreviewMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
+      <div className={`bg-white shadow-2xl border border-slate-200 w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
+        isInline ? 'h-auto max-h-none' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[96dvh] max-h-[96dvh]'
+      }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
           <div className="bg-slate-900 text-white p-4 flex items-center justify-between no-print">
@@ -756,6 +982,26 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsPreviewMaximized(true)}
+                disabled={isPreviewMaximized}
+                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                title="نمایش پیش‌نمایش در تمام صفحه"
+                aria-label="نمایش پیش‌نمایش در تمام صفحه"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPreviewMaximized(false)}
+                disabled={!isPreviewMaximized}
+                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                title="کوچک‌کردن پیش‌نمایش"
+                aria-label="کوچک‌کردن پیش‌نمایش"
+              >
+                <Minimize2 className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setShowSignatureCanvas(true)}
@@ -804,6 +1050,58 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           </div>
         )}
 
+        {!isInline && (
+          <div className="shrink-0 px-3 py-2 bg-slate-800 border-t border-slate-700 flex items-center justify-center gap-3 text-white no-print">
+            <button
+              type="button"
+              onClick={() => setPreviewZoom(value => Math.max(0.5, Math.round((value - 0.1) * 100) / 100))}
+              disabled={previewZoom <= 0.5}
+              className="p-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              title="کوچک‌نمایی"
+              aria-label="کوچک‌نمایی"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <input
+              type="range"
+              min="0.5"
+              max="2"
+              step="0.05"
+              value={previewZoom}
+              onChange={event => setPreviewZoom(Number(event.target.value))}
+              className="w-36 sm:w-56 accent-blue-400 cursor-pointer"
+              dir="ltr"
+              aria-label="بزرگنمایی پیش‌نمایش فاکتور"
+              aria-valuetext={`${Math.round(previewZoom * 100)} درصد`}
+            />
+            <span className="w-12 text-center text-xs font-mono" aria-live="polite">
+              {toPersianDigits(`${Math.round(previewZoom * 100)}٪`)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPreviewZoom(value => Math.min(2, Math.round((value + 0.1) * 100) / 100))}
+              disabled={previewZoom >= 2}
+              className="p-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              title="بزرگ‌نمایی"
+              aria-label="بزرگ‌نمایی"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewZoom(1);
+                setPreviewOffset({ x: 0, y: 0 });
+              }}
+              className="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
+              title="بازگشت به نمای کامل"
+            >
+              نمای کامل
+              <RotateCcw className="w-3 h-3 inline-block mr-1" />
+            </button>
+          </div>
+        )}
+
         {/* Feedback Alert */}
         {feedbackMsg && (
           <div className={`p-3 text-xs font-bold flex items-center gap-2 no-print ${feedbackMsg.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-b border-emerald-200' : 'bg-rose-50 text-rose-800 border-b border-rose-200'}`}>
@@ -813,12 +1111,52 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         )}
 
         {/* Paper Container */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100 printable-invoice-container">
-          <div className="max-w-3xl mx-auto shadow-lg rounded-2xl overflow-hidden bg-white">
-            {paperContent}
+        <div
+          ref={isInline ? undefined : previewViewportRef}
+          className={`flex-1 min-h-0 bg-slate-100 printable-invoice-container ${
+            isInline ? 'overflow-visible p-4 sm:p-6' : 'overflow-hidden p-2 sm:p-3 flex items-center justify-center'
+          } ${!isInline && previewZoom > 1 ? (isPreviewDragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+          onPointerDown={handlePreviewPointerDown}
+          onPointerMove={handlePreviewPointerMove}
+          onPointerUp={handlePreviewPointerUp}
+          onPointerCancel={handlePreviewPointerUp}
+          style={!isInline && previewZoom > 1 ? { touchAction: 'none' } : undefined}
+        >
+          <div
+            className="relative mx-auto shrink-0"
+            style={!isInline && previewSheetSize.width ? {
+              width: previewSheetSize.width * previewScale * previewZoom,
+              height: previewSheetSize.height * previewScale * previewZoom,
+              transform: `translate(${previewOffset.x}px, ${previewOffset.y}px)`
+            } : undefined}
+          >
+            <div
+              ref={isInline ? undefined : previewSheetRef}
+              className="max-w-3xl mx-auto shadow-lg rounded-2xl overflow-hidden bg-white"
+              style={!isInline && previewSheetSize.width ? {
+                position: 'absolute',
+                top: 0,
+                left: '50%',
+                width: previewSheetSize.width,
+                transform: `translateX(-50%) scale(${previewScale * previewZoom})`,
+                transformOrigin: 'top center'
+              } : undefined}
+            >
+              {!isPrintPortalReady && paperContent}
+            </div>
           </div>
         </div>
       </div>
+
+    </div>
+    {!isInline && isPrintPortalReady && createPortal(
+      <div id="habino-invoice-print-portal" dir="rtl">
+        <div className="printable-invoice-container">
+          {paperContent}
+        </div>
+      </div>,
+      document.body
+    )}
 
       {/* Signature Pad Modal */}
       {showSignatureCanvas && (
@@ -839,6 +1177,6 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           onClose={() => setShowShareModal(false)}
         />
       )}
-    </div>
+    </>
   );
 };

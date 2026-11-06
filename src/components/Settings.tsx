@@ -543,20 +543,23 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
               <Sparkles className="w-4 h-4 text-blue-600" />
               <span>انتخاب قالب پیش‌فرض فاکتور:</span>
             </h4>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+              {([
                 { id: 'professional', name: 'قالب حرفه‌ای (Professional)', desc: 'سربرگ آبی تیره رسمی با جدول استاندارد و کادر حسابداری' },
                 { id: 'modern', name: 'قالب مدرن (Modern)', desc: 'طراحی شیک نئومورفیک با سایه‌های نرم و رنگ‌بندی منعطف' },
                 { id: 'minimal', name: 'قالب مینیمال (Minimal)', desc: 'بسیار کم‌جوهر، خطوط ساده و بهینه برای پرینت‌های سریع' },
-                { id: 'classic', name: 'قالب کلاسیک (Classic)', desc: 'فاکتور سنتی شرکتی با دو خط مشکی و تفکیک سنتی بدهکار/بستانکار' }
-              ].map(tmpl => {
+                { id: 'classic', name: 'قالب کلاسیک (Classic)', desc: 'فاکتور سنتی شرکتی با دو خط مشکی و تفکیک سنتی بدهکار/بستانکار' },
+                { id: 'executive', name: 'قالب مدیریتی (Executive)', desc: 'سرمه‌ای و طلایی برای ارائه رسمی و ممتاز' },
+                { id: 'atelier', name: 'قالب آتلیه (Atelier)', desc: 'زمینه گرم و قاب ظریف برای برندهای خلاق' },
+                { id: 'nordic', name: 'قالب نوردیک (Nordic)', desc: 'چیدمان روشن و خلوت با نشانه‌های سبزآبی' }
+              ] as const).map(tmpl => {
                 const isSelected = (settings.defaultInvoiceTemplate || 'professional') === tmpl.id;
                 return (
                   <button
                     key={tmpl.id}
                     type="button"
                     onClick={async () => {
-                      await updateSettings({ defaultInvoiceTemplate: tmpl.id as any });
+                      await updateSettings({ defaultInvoiceTemplate: tmpl.id });
                       setInvoiceSaveSuccess(true);
                       setTimeout(() => setInvoiceSaveSuccess(false), 3000);
                     }}

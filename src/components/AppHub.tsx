@@ -34,13 +34,15 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { DEMO_VS_MARKET_COMPARISON } from '../lib/licenseEngine';
+import { FUTURE_RELEASE_MODULES, PLATFORM_ONLY_MODULES } from '../lib/authEngine';
 
 interface AppHubProps {
   onSelectModule: (moduleId: string) => void;
 }
 
 export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
-  const { license } = useAccounting();
+  const { license, currentUser } = useAccounting();
+  const isPlatformAdmin = currentUser?.role === 'super_admin';
   const [showComparisonModal, setShowComparisonModal] = useState(false);
 
   // ۱۱ ماژول و افزونه کلیدی نسخه رودمپ یکماهه
@@ -117,8 +119,8 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
     },
     {
       id: 'roadmap-projects',
-      title: 'افزونه مدیریت پروژه و پیمانکاری',
-      description: 'حسابداری پروژه‌ای، ثبت برچسب قراردادها، بهای تمام‌شده و سود/زیان هر پروژه به تفکیک',
+      title: 'گزارش مالی پروژه‌ها',
+      description: 'تجمیع فاکتورها و هزینه‌های ثبت‌شده با برچسب پروژه؛ بدون حساب دفتر کل مستقل',
       icon: FolderKanban,
       color: 'bg-cyan-50 text-cyan-600',
       badge: 'فعال - ماه ۱',
@@ -255,7 +257,7 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
     {
       id: 'banks',
       title: 'بانک‌ها و صندوق',
-      description: 'مدیریت کارت‌ها، شماره شبا و مانده موجودی نقد و تسویه بانکی',
+      description: 'ثبت و مدیریت صندوق‌های نقدی، کارت‌ها، شماره شبا و مانده حساب‌های بانکی',
       icon: Landmark,
       color: 'bg-amber-50 text-amber-600'
     },
@@ -403,7 +405,7 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
               مقایسه و تطابق ۱۰۰٪ امکانات نسخه دمو با نسخه بازار
             </h2>
             <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              تمامی قابلیت‌های مدلسازی شده در نسخه دمو (فاکتور ۴ قالبه، پیش‌نمایش زنده، چک صیادی، اقساط، دوبل، ترازنامه، P&L و هوش مصنوعی) در نسخه بازار کاملاً فعال و عملیاتی است.
+              قابلیت‌های منتشرشده نسخه بازار شامل فاکتور، چک صیادی، اقساط، حسابداری دوبل، ترازنامه و گزارش‌های مالی است.
             </p>
           </div>
 
@@ -420,7 +422,7 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
 
       </div>
 
-      {/* ۱۱ ماژول و افزونه کلیدی نسخه رودمپ یکماهه هابینو */}
+      {isPlatformAdmin && (
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-200/80">
           <div className="flex items-center gap-2.5">
@@ -477,19 +479,20 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
           })}
         </div>
       </div>
+      )}
 
       <div className="flex items-center justify-between pt-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-800">کلیه افزونه‌ها و ابزارهای سیستم</h2>
-          <p className="text-sm text-slate-500">پورتفولیوی جامع ابزارهای حسابداری، فروش، انبار و هوش مصنوعی</p>
+          <h2 className="text-xl font-bold text-slate-800">ماژول‌ها و ابزارهای کسب‌وکار</h2>
+          <p className="text-sm text-slate-500">قابلیت‌های حسابداری، فروش، انبار و مدیریت سازمانی</p>
         </div>
         <span className="text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
-          ۱۶ ماژول فعال
+          {modules.filter(mod => isPlatformAdmin || (!PLATFORM_ONLY_MODULES.has(mod.id) && !FUTURE_RELEASE_MODULES.has(mod.id))).length} ماژول
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {modules.map(mod => {
+        {modules.filter(mod => isPlatformAdmin || (!PLATFORM_ONLY_MODULES.has(mod.id) && !FUTURE_RELEASE_MODULES.has(mod.id))).map(mod => {
           const Icon = mod.icon;
           return (
             <div

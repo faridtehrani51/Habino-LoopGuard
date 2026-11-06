@@ -17,19 +17,24 @@ import {
   X
 } from 'lucide-react';
 import { SearchableClientSelect } from './SearchableClientSelect';
+import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { SayadCheckScannerModal } from './SayadCheckScannerModal';
 import { SayadCheckQrData } from '../lib/sayadBarcodeParser';
 import { validateInvoiceClientId } from './Invoices';
+import { formatDocumentTime } from '../lib/documentTime';
 
 interface ChecksProps {
   initialSayadData?: SayadCheckQrData | null;
 }
 
 export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
-  const { checks, addCheck, updateCheck, deleteCheck, clients, settings, activeTenant } = useAccounting();
+  const { checks, addCheck, updateCheck, deleteCheck, clients, bankAccounts, settings, activeTenant } = useAccounting();
   const [showModal, setShowModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [checkToDelete, setCheckToDelete] = useState<Check | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingCheck, setIsDeletingCheck] = useState(false);
   const [activeTypeFilter, setActiveTypeFilter] = useState<'all' | 'receivable' | 'payable'>('all');
   const [activeStatusFilter, setActiveStatusFilter] = useState<'all' | 'pending' | 'cleared' | 'bounced'>('all');
 
@@ -38,10 +43,17 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
   const [checkNumber, setCheckNumber] = useState('');
   const [sayadNumber, setSayadNumber] = useState('');
   const [bankName, setBankName] = useState('');
+  const [bankAccountId, setBankAccountId] = useState('');
   const [amount, setAmount] = useState<number>(0);
   const [dueDate, setDueDate] = useState('');
   const [clientId, setClientId] = useState('');
   const [notes, setNotes] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const payableBankAccounts = bankAccounts.filter(account =>
+    account.accountType !== 'cash' &&
+    Boolean(account.accountCode) &&
+    (!account.tenantId || account.tenantId === activeTenant?.id)
+  );
 
   const handleSayadDetected = (data: SayadCheckQrData) => {
     setSayadNumber(data.formattedSayadId);
@@ -112,8 +124,18 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
     return { receivablePending, payablePending, bouncedTotal };
   }, [checks]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
+    const selectedBankAccount = type === 'payable'
+      ? payableBankAccounts.find(account => account.id === bankAccountId)
+      : undefined;
+    if (type === 'payable' && !selectedBankAccount) {
+      setSubmitError(payableBankAccounts.length
+        ? 'برای صدور چک پرداختی، حساب بانکی معتبر انتخاب کنید.'
+        : 'برای صدور چک پرداختی ابتدا یک حساب بانکی متصل به حساب دفتر کل تعریف کنید.');
+      return;
+    }
     const clientValidation = validateInvoiceClientId(clientId, clients, {
       tenantId: activeTenant?.id
     });
@@ -124,29 +146,35 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
 
     const client = clientValidation.client || clients.find(c => c.id === clientId);
 
-    addCheck({
-      checkNumber,
-      sayadNumber,
-      bankName,
-      amount,
-      issueDate: new Date().toLocaleDateString('fa-IR'),
-      dueDate,
-      type,
-      status: 'pending',
-      clientId: clientValidation.clientId || clientId,
-      clientName: client?.name || 'مشتری نامشخص',
-      notes,
-      description: notes
-    });
+    try {
+      await addCheck({
+        checkNumber,
+        sayadNumber,
+        bankName: selectedBankAccount?.bankName || bankName,
+        bankAccountId: selectedBankAccount?.id,
+        amount,
+        issueDate: new Date().toLocaleDateString('fa-IR'),
+        dueDate,
+        type,
+        status: 'pending',
+        clientId: clientValidation.clientId || clientId,
+        clientName: client?.name || 'مشتری نامشخص',
+        notes,
+        description: notes
+      });
 
-    setShowModal(false);
-    resetForm();
+      setShowModal(false);
+      resetForm();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const resetForm = () => {
     setCheckNumber('');
     setSayadNumber('');
     setBankName('');
+    setBankAccountId('');
     setAmount(0);
     setDueDate('');
     setClientId('');
@@ -155,6 +183,20 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
 
   const handleStatusChange = (id: string, newStatus: CheckStatus) => {
     updateCheck(id, { status: newStatus });
+  };
+
+  const confirmDeleteCheck = async () => {
+    if (!checkToDelete) return;
+    setIsDeletingCheck(true);
+    setDeleteError(null);
+    try {
+      await deleteCheck(checkToDelete.id);
+      setCheckToDelete(null);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsDeletingCheck(false);
+    }
   };
 
   return (
@@ -321,17 +363,28 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
           <input
             type="text"
             placeholder="جستجوی سریع طرف‌حساب، شناسه صیاد، شماره چک یا بانک..."
+            aria-label="جستجو در چک‌ها"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="w-full pl-3 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-purple-500"
           />
           <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute left-2.5 top-2 p-0.5 text-slate-400 hover:text-slate-600"
+              aria-label="پاک‌کردن جستجو"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Checks Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <table className="w-full text-right border-collapse text-sm">
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+        <table className="w-full min-w-[980px] text-right border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-600 text-xs font-semibold border-b border-slate-200">
               <th className="p-4">نوع</th>
@@ -349,6 +402,19 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               <tr>
                 <td colSpan={8} className="p-8 text-center text-slate-400 text-xs">
                   موردی مطابق با فیلترها و عبارت جستجوی مورد نظر یافت نشد.
+                  {(searchQuery || activeTypeFilter !== 'all' || activeStatusFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setActiveTypeFilter('all');
+                        setActiveStatusFilter('all');
+                      }}
+                      className="block mx-auto mt-3 px-3 py-1.5 rounded-lg border border-slate-200 text-purple-700 hover:bg-purple-50 font-semibold"
+                    >
+                      پاک‌کردن جستجو و فیلترها
+                    </button>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -371,7 +437,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   </td>
                   <td className="p-4 text-slate-700 font-medium">{chk.bankName}</td>
                   <td className="p-4 font-bold text-slate-900">{chk.clientName}</td>
-                  <td className="p-4 text-xs font-mono font-semibold text-slate-700">{chk.dueDate}</td>
+                  <td className="p-4 text-xs font-mono font-semibold text-slate-700">
+                    <div>{chk.dueDate}</div>
+                    <div className="mt-1 text-[10px] text-slate-500">ثبت: {formatDocumentTime(chk.created_at)}</div>
+                  </td>
                   <td className="p-4 font-bold text-slate-900">{formatCurrency(chk.amount, settings.currency)}</td>
                   <td className="p-4">
                     <select
@@ -391,9 +460,13 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   </td>
                   <td className="p-4 text-center">
                     <button
-                      onClick={() => deleteCheck(chk.id)}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setCheckToDelete(chk);
+                      }}
                       className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
                       title="حذف چک"
+                      aria-label={`حذف چک ${chk.checkNumber}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -408,7 +481,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
       {/* New Check Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-100">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-purple-600" />
@@ -431,7 +504,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   <label className="font-semibold text-slate-600 block mb-1">نوع سند چک *</label>
                   <select
                     value={type}
-                    onChange={e => setType(e.target.value as CheckType)}
+                    onChange={e => {
+                      setType(e.target.value as CheckType);
+                      setSubmitError(null);
+                    }}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
                   >
                     <option value="receivable">دریافتی از مشتری</option>
@@ -439,17 +515,44 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   </select>
                 </div>
 
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">بانک عامل صادرکننده *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="مثال: بانک ملت، ملی، پاسارگاد"
-                    value={bankName}
-                    onChange={e => setBankName(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  />
-                </div>
+                {type === 'payable' ? (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">حساب بانکی صادرکننده چک *</label>
+                    <select
+                      required
+                      value={bankAccountId}
+                      onChange={e => setBankAccountId(e.target.value)}
+                      disabled={payableBankAccounts.length === 0}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs disabled:opacity-60"
+                    >
+                      <option value="">
+                        {payableBankAccounts.length ? 'انتخاب حساب بانکی...' : 'ابتدا حساب بانکی تعریف کنید'}
+                      </option>
+                      {payableBankAccounts.map(account => (
+                        <option key={account.id} value={account.id}>
+                          {account.bankName} - {account.accountNumber || 'بدون شماره'} ({account.accountCode})
+                        </option>
+                      ))}
+                    </select>
+                    {payableBankAccounts.length === 0 && (
+                      <p className="text-[10px] text-amber-700 mt-1">
+                        صدور چک تا زمان تعریف حساب بانکی و اتصال آن به دفتر کل غیرفعال است.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">بانک صادرکننده چک دریافتی *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="مثال: بانک ملت، ملی، پاسارگاد"
+                      value={bankName}
+                      onChange={e => setBankName(e.target.value)}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Searchable Client Select */}
@@ -515,13 +618,11 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
 
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">تاریخ سررسید چک *</label>
-                  <input
-                    type="text"
+                  <CalendarJalaliDateInput
                     required
                     placeholder="مثال: ۱۴۰۳/۰۸/۱۵"
                     value={dueDate}
-                    onChange={e => setDueDate(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    onChange={setDueDate}
                   />
                 </div>
               </div>
@@ -552,7 +653,46 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   ثبت قطعی چک
                 </button>
               </div>
+              {submitError && (
+                <p role="alert" className="text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+                  {submitError}
+                </p>
+              )}
             </form>
+          </div>
+        </div>
+      )}
+      {checkToDelete && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">حذف چک</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              آیا از حذف چک شماره «{checkToDelete.checkNumber}» به مبلغ{' '}
+              {formatCurrency(checkToDelete.amount, settings.currency)} اطمینان دارید؟
+            </p>
+            {deleteError && (
+              <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                حذف چک انجام نشد: {deleteError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={isDeletingCheck}
+                onClick={() => setCheckToDelete(null)}
+                className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-xs font-semibold disabled:opacity-50"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingCheck}
+                onClick={confirmDeleteCheck}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
+              >
+                {isDeletingCheck ? 'در حال حذف...' : 'حذف چک'}
+              </button>
+            </div>
           </div>
         </div>
       )}

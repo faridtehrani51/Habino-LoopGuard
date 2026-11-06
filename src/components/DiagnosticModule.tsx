@@ -27,6 +27,7 @@ import { SupabaseDiagnosticService, ComprehensiveAuditReport } from '../lib/supa
 import { SupabaseHealthMonitor } from './SupabaseHealthMonitor';
 import { habinoErrorLogger, HabinoLogEntry } from '../lib/errorLogger';
 import { Bug, Terminal, Copy, Trash, Download } from 'lucide-react';
+import { DocumentDiagnosticLogPanel } from './DocumentDiagnosticLogPanel';
 
 interface HealthCheckItem {
   id: string;
@@ -43,7 +44,7 @@ export const DiagnosticModule: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [autoFixRunning, setAutoFixRunning] = useState(false);
   const [autoFixResult, setAutoFixResult] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger'>('database_test_suite');
+  const [activeSubTab, setActiveSubTab] = useState<'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('database_test_suite');
   const [supabaseAuditReport, setSupabaseAuditReport] = useState<ComprehensiveAuditReport | null>(null);
   const [rpcTesting, setRpcTesting] = useState(false);
   const [rpcTestResult, setRpcTestResult] = useState<any>(null);
@@ -548,10 +549,25 @@ export const DiagnosticModule: React.FC = () => {
             {errorCounts.errors} خطا
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('document_trace')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'document_trace'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/60'
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          <span>رهگیری فاکتورها و همگام‌سازی</span>
+        </button>
       </div>
 
       {activeSubTab === 'database_test_suite' ? (
         <DatabaseTestModule />
+      ) : activeSubTab === 'document_trace' ? (
+        <DocumentDiagnosticLogPanel />
       ) : activeSubTab === 'error_logger' ? (
         <div className="space-y-6">
           {/* Header Card */}
@@ -1067,4 +1083,3 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;`}
     </div>
   );
 };
-

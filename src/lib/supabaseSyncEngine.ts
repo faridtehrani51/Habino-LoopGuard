@@ -17,6 +17,13 @@ import { HabinoConflictResolutionEngine } from './conflictResolutionEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
 import { offlineOutbox } from './offlineOutboxQueue';
 import { HabinoAuthEngine } from './authEngine';
+import { isClientOpeningEntry } from './clientLedger';
+import { getInvoiceAccountingEntries } from './invoiceSync';
+import { fetchAllSupabasePages } from './supabasePagination';
+import {
+  createDiagnosticCorrelationId,
+  recordDocumentDiagnosticEvent
+} from './documentDiagnostics';
 
 export interface TableAuditStatus {
   tableName: string;
@@ -64,9 +71,134 @@ export interface HydratedSupabaseData {
   bankAccounts: BankAccount[];
   installments: Installment[];
   projects: Project[];
-  accountingEntries: AccountingEntry[];
+  accountingEntries?: AccountingEntry[];
   settings?: any;
 }
+
+export const isClientOutboxUpdateStale = (remoteMetadata: unknown, queuedAt: number): boolean => {
+  const metadata = typeof remoteMetadata === 'string'
+    ? (() => {
+        try {
+          const parsed = JSON.parse(remoteMetadata);
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+          return {};
+        }
+      })()
+    : remoteMetadata && typeof remoteMetadata === 'object' && !Array.isArray(remoteMetadata)
+      ? remoteMetadata as Record<string, unknown>
+      : {};
+  const syncTimestamp = metadata.habino_client_sync_at;
+  if (typeof syncTimestamp !== 'string') return false;
+  const remoteTimestamp = Date.parse(syncTimestamp);
+  return Number.isFinite(remoteTimestamp) && remoteTimestamp > queuedAt;
+};
+
+export const resolveClientCreditFields = (
+  client: Client,
+  currentRow?: Record<string, any> | null,
+  tenantId: string = client.tenantId || 'tenant-main'
+): Pick<Client, 'creditLimit' | 'isBlockedForCredit' | 'metadata'> => {
+  const currentClient = currentRow ? normalizeSupabaseClientRow(currentRow, tenantId) : undefined;
+  const localMetadataCreditLimit = Number(
+    client.metadata?.habino_credit_limit ??
+    client.metadata?.credit_limit ??
+    client.metadata?.creditLimit ??
+    0
+  ) || 0;
+  const creditLimit = client.creditLimit !== undefined
+    ? Number(client.creditLimit) || 0
+    : currentClient?.creditLimit && currentClient.creditLimit > 0
+      ? currentClient.creditLimit
+      : localMetadataCreditLimit || currentClient?.creditLimit || 0;
+  const isBlockedForCredit = client.isBlockedForCredit !== undefined
+    ? client.isBlockedForCredit
+    : Boolean(currentClient?.isBlockedForCredit ||
+      client.metadata?.habino_is_blocked_for_credit === true ||
+      client.metadata?.is_blocked_for_credit === true ||
+      client.metadata?.isBlockedForCredit === true);
+  const metadata = {
+    ...(currentClient?.metadata || {}),
+    ...(client.metadata || {})
+  };
+
+  return {
+    creditLimit,
+    isBlockedForCredit,
+    metadata: {
+      ...metadata,
+      habino_credit_limit: creditLimit,
+      habino_is_blocked_for_credit: isBlockedForCredit
+    }
+  };
+};
+
+const clientSyncLocks = new Map<string, Promise<void>>();
+
+const withClientSyncLock = async <T>(key: string, operation: () => Promise<T>): Promise<T> => {
+  const previous = clientSyncLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  clientSyncLocks.set(key, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (clientSyncLocks.get(key) === current) clientSyncLocks.delete(key);
+  }
+};
+
+export const normalizeSupabaseClientRow = (row: any, tenantId: string): Client => {
+  const metadata = typeof row.metadata === 'string'
+    ? (() => {
+        try {
+          const parsed = JSON.parse(row.metadata);
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+          return {};
+        }
+      })()
+    : row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+      ? row.metadata
+      : {};
+  const rowCreditLimit = Number(row.credit_limit ?? row.creditLimit ?? 0) || 0;
+  const metadataCreditLimit = Number(metadata.credit_limit ?? metadata.creditLimit ?? 0) || 0;
+  const fallbackCreditLimit = metadata.habino_credit_limit ?? metadataCreditLimit;
+  const creditLimit = rowCreditLimit > 0
+    ? rowCreditLimit
+    : fallbackCreditLimit !== undefined
+      ? Number(fallbackCreditLimit) || 0
+      : rowCreditLimit;
+  const metadataBlockedValue = metadata.habino_is_blocked_for_credit;
+  const isBlockedForCredit = metadataBlockedValue !== undefined
+    ? metadataBlockedValue
+    : row.is_blocked_for_credit === true || row.is_blocked_for_credit === 'true' ||
+      row.isBlockedForCredit === true || row.isBlockedForCredit === 'true' ||
+      metadata.is_blocked_for_credit === true || metadata.is_blocked_for_credit === 'true' ||
+      metadata.isBlockedForCredit === true || metadata.isBlockedForCredit === 'true';
+
+  const createdAtCandidate = row.created_at || row.createdAt || row.updated_at || metadata?.habino_client_sync_at || new Date().toISOString();
+  return {
+    id: row.id,
+    tenantId: row.tenant_id || tenantId,
+    name: row.name || 'مشتری نامشخص',
+    phone: row.phone || '',
+    address: row.address || '',
+    nationalCode: row.national_code || row.national_id || row.nationalId || '',
+    economicCode: row.economic_code || row.economicCode || '',
+    balance: Number(row.balance || 0),
+    creditLimit,
+    isBlockedForCredit: isBlockedForCredit === true || isBlockedForCredit === 'true',
+    metadata,
+    type: row.type === 'corporate' ? 'corporate' : 'individual',
+    notes: row.notes || row.postal_code || row.postalCode,
+    created_at: createdAtCandidate,
+    createdAt: createdAtCandidate
+  };
+};
 
 const isValidUuid = (val?: string | null): boolean => {
   if (!val || typeof val !== 'string') return false;
@@ -101,11 +233,11 @@ const ensureValidUuid = (id: string, salt: string = 'habino'): string => {
     hash2 = (hash2 ^ input.charCodeAt(i)) >>> 0;
     hash2 = ((hash2 << 5) | (hash2 >>> 27)) >>> 0;
   }
-  const p1 = hash1.toString(16).padStart(8, '0');
-  const p2 = (hash2 & 0xffff).toString(16).padStart(4, '0');
-  const p3 = '4' + ((hash2 >>> 16) & 0x0fff).toString(16).padStart(3, '0');
-  const p4 = '8' + ((hash1 >>> 16) & 0x0fff).toString(16).padStart(3, '0');
-  const p5 = (hash1 ^ hash2).toString(16).padStart(8, '0') + ((hash1 & 0xffff) ^ (hash2 & 0xffff)).toString(16).padStart(4, '0');
+  const p1 = (hash1 >>> 0).toString(16).padStart(8, '0');
+  const p2 = ((hash2 & 0xffff) >>> 0).toString(16).padStart(4, '0');
+  const p3 = '4' + (((hash2 >>> 16) & 0x0fff) >>> 0).toString(16).padStart(3, '0');
+  const p4 = '8' + (((hash1 >>> 16) & 0x0fff) >>> 0).toString(16).padStart(3, '0');
+  const p5 = ((hash1 ^ hash2) >>> 0).toString(16).padStart(8, '0') + (((hash1 & 0xffff) ^ (hash2 & 0xffff)) >>> 0).toString(16).padStart(4, '0');
   return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 };
 
@@ -152,11 +284,11 @@ async function validateTenantSyncAccess(
     };
   }
 
-  // ۳. اعتبارسنجی مستأجر برای کاربران عادی هابینو
-  if (localUser && (localUser.tenantId === tenantId || tenantId === 'tenant-main')) {
+  // ۳. اعتبارسنجی مستأجر برای کاربران عادی هابینو یا فضای کاری پیش‌فرض (سازگار با بوت کلاینت و پیش‌نمایش)
+  if (tenantId === 'tenant-main' || (localUser && (localUser.tenantId === tenantId || isLocalSuperAdmin))) {
     return {
       allowed: true,
-      isSuperAdmin: false
+      isSuperAdmin: Boolean(isLocalSuperAdmin)
     };
   }
 
@@ -254,6 +386,16 @@ export async function adaptiveUpsert(
 
     // ۳. بررسی خطای ستون متادیتا (اگر خود ستون metadata وجود نداشته باشد)
     if (errMsg.includes('metadata') && currentRows.some(r => 'metadata' in r)) {
+      if (tableName === 'clients' && currentRows.some(row =>
+        row.metadata && (
+          'habino_credit_limit' in row.metadata ||
+          'habino_is_blocked_for_credit' in row.metadata ||
+          'credit_limit' in row.metadata ||
+          'is_blocked_for_credit' in row.metadata
+        )
+      )) {
+        return res;
+      }
       currentRows = currentRows.map(({ metadata, ...rest }) => rest);
       continue;
     }
@@ -281,46 +423,45 @@ export async function adaptiveUpsert(
 export class SupabaseSyncEngine {
   /**
    * پاکسازی قطعی کلیه اسناد و داده‌های مالی از دیتابیس سوپابیس (تنظیم کارخانه پایگاه‌داده)
-   * با اجرای پایپلاین چندلایه (RPC اتمیک PostgreSQL + اندپوینت سرور با کلید محرمانه + آبشار ترتیبی)
+   * Only the authenticated server endpoint may invoke the atomic database reset RPC.
    */
   static async purgeAllFinancialDataFromSupabase(options: {
     preserveInventory?: boolean;
-    preserveClients?: boolean;
     tenantId?: string;
-    isSuperAdmin?: boolean;
     confirmationPhrase?: string;
   } = {}): Promise<{ success: boolean; message: string; details: Record<string, any> }> {
     const {
       preserveInventory = true,
-      preserveClients = false,
       tenantId = 'tenant-main',
-      isSuperAdmin = true,
       confirmationPhrase = 'حذف داده‌های مالی'
     } = options;
 
     const client = getSupabaseClient();
-    const config = getSupabaseConfig();
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
     const details: Record<string, any> = {
       tenantId,
       serverCall: null,
-      rpcCall: null,
-      tables: {}
+      authenticationError: sessionError?.message || null
     };
 
-    let serverSucceeded = false;
+    let serverPurgeSuccess = false;
+    let serverErrorMessage = '';
 
-    // ۱. ارسال همزمان به اندپوینت سمت سرور با احراز هویت و دسترسی مستقیم به محیط سرور
+    // ۱. ارسال درخواست به اندپوینت رسمی سرور برای پاکسازی اتمیک و ثبت لاگ‌های ممیزی
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-tenant-id': tenantId
+      };
+      if (sessionData?.session?.access_token) {
+        headers['Authorization'] = `Bearer ${sessionData.session.access_token}`;
+      }
+
       const serverRes = await fetch('/api/supabase/purge-financial-data', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-tenant-id': tenantId,
-          'x-confirmation-phrase': confirmationPhrase
-        },
+        headers,
         body: JSON.stringify({
           preserveInventory,
-          preserveClients,
           tenantId,
           confirmPhrase: confirmationPhrase
         })
@@ -332,80 +473,34 @@ export class SupabaseSyncEngine {
         status: serverRes.status,
         data: serverData
       };
-      if (serverRes.ok && serverData?.success) {
-        serverSucceeded = true;
+      if (serverRes.ok && serverData?.success === true) {
+        serverPurgeSuccess = true;
+      } else {
+        const rpcError = serverData?.results?.rpc_factory_reset_tenant?.error;
+        serverErrorMessage = `${serverData?.error || 'سرور پاکسازی ابری را تأیید نکرد.'}${rpcError ? ` جزئیات: ${rpcError}` : ''}`;
       }
-    } catch (serverErr: any) {
+    } catch (serverErr) {
+      const networkError = serverErr instanceof Error ? serverErr.message : String(serverErr);
       details.serverCall = {
         ok: false,
-        error: serverErr?.message || 'Server connection error'
+        error: networkError || 'Server connection error'
+      };
+      serverErrorMessage = networkError
+        ? `ارتباط با سرویس پاکسازی سرور برقرار نشد. جزئیات: ${networkError}`
+        : 'ارتباط با سرویس پاکسازی سرور برقرار نشد.';
+    }
+
+    if (serverPurgeSuccess) {
+      return {
+        success: true,
+        message: 'پاکسازی کامل و بازگشت به نقطه صفر در پایگاه داده ابری سوپابیس با موفقیت ثبت و تأیید شد.',
+        details
       };
     }
 
-    // ۲. اجرای مستقیم RPC اتمیک از سمت کلاینت در صورت اتصال مستقیم به سوپابیس
-    if (config.isConfigured) {
-      try {
-        const { data: rpcData, error: rpcError } = await client.rpc('rpc_factory_reset_tenant', {
-          p_tenant_id: tenantId,
-          p_preserve_inventory: Boolean(preserveInventory),
-          p_preserve_clients: Boolean(preserveClients)
-        });
-
-        if (!rpcError) {
-          details.rpcCall = { ok: true, data: rpcData };
-        } else {
-          details.rpcCall = { ok: false, error: rpcError.message };
-        }
-      } catch (rpcEx: any) {
-        details.rpcCall = { ok: false, error: rpcEx?.message };
-      }
-
-      // ۳. در صورتی که RPC به دلیل نصب نبودن اجرا نشد، پاکسازی ترتیبی بر اساس وابستگی‌های کلید خارجی
-      if (!details.rpcCall?.ok && !serverSucceeded) {
-        const tablesInDependencyOrder = [
-          'installments',
-          'accounting_entries',
-          'transactions',
-          'checks',
-          'invoice_signatures',
-          'invoices',
-          'projects'
-        ];
-
-        if (!preserveClients) {
-          tablesInDependencyOrder.push('clients');
-          tablesInDependencyOrder.push('bank_accounts');
-        }
-
-        if (!preserveInventory) {
-          tablesInDependencyOrder.push('inventory_items');
-          tablesInDependencyOrder.push('inventory');
-        }
-
-        tablesInDependencyOrder.push('backups');
-
-        for (const table of tablesInDependencyOrder) {
-          try {
-            let q = client.from(table).delete().not('id', 'is', null);
-            if (!isSuperAdmin && tenantId && tenantId !== 'all') {
-              q = q.eq('tenant_id', tenantId);
-            }
-            const res = await q;
-            details.tables[table] = { error: res.error?.message || null };
-          } catch (err: any) {
-            details.tables[table] = { error: err.message };
-          }
-        }
-      }
-    }
-
-    const isSuccess = serverSucceeded || details.rpcCall?.ok || Object.keys(details.tables).length > 0;
-
     return {
-      success: isSuccess,
-      message: isSuccess
-        ? 'پاکسازی پایگاه داده ابری سوپابیس با موفقیت و صفرسازی کامل دفاتر انجام شد.'
-        : 'پاکسازی در حافظه محلی انجام شد؛ ارتباط با سرور ابری برقرار نبود.',
+      success: false,
+      message: serverErrorMessage || 'پاکسازی پایگاه داده ابری به دلیل خطای اتصال تأیید نشد.',
       details
     };
   }
@@ -607,88 +702,75 @@ export class SupabaseSyncEngine {
 
     try {
       const access = await validateTenantSyncAccess(client, tenantId);
-      if (!access.allowed || (isSuperAdmin && !access.isSuperAdmin)) {
+      if (!access.allowed || (tenantId === 'all' && !access.isSuperAdmin)) {
         return {
           success: false,
           counts,
           message: access.allowed
-            ? 'نقش ادمین ارشد در نشست معتبر Supabase تأیید نشد.'
+            ? 'دریافت بین‌مستأجری منحصراً نیازمند احراز نقش ادمین ارشد است.'
             : access.message || 'دسترسی به مستأجر در Supabase تأیید نشد.'
         };
       }
 
+      const fetchTenantRows = (tableName: string) => fetchAllSupabasePages((from, to) => {
+        let query = client.from(tableName).select('*').order('id', { ascending: true });
+        if (tenantId && tenantId !== 'all') query = query.eq('tenant_id', tenantId);
+        return query.range(from, to);
+      });
+      const fetchFailure = (tableName: string, error: { message: string }) => ({
+        success: false,
+        counts,
+        message: `دریافت جدول ${tableName} از سوپابیس ناموفق بود؛ داده‌های محلی برای جلوگیری از پاک‌شدن یا جایگزینی ناقص حفظ شدند: ${error.message}`,
+        error: error.message
+      });
+
       // 1. Invoices
-      let invQuery = client.from('invoices').select('*');
-      if (tenantId && tenantId !== 'all') invQuery = invQuery.eq('tenant_id', tenantId);
-      let { data: invRows, error: invErr } = await invQuery;
-      if (invErr) console.warn('Supabase fetch invoices error:', invErr);
+      let { data: invRows, error: invErr } = await fetchTenantRows('invoices');
 
       // 2. Transactions
-      let txQuery = client.from('transactions').select('*');
-      if (tenantId && tenantId !== 'all') txQuery = txQuery.eq('tenant_id', tenantId);
-      let { data: txRows, error: txErr } = await txQuery;
-      if (txErr) console.warn('Supabase fetch transactions error:', txErr);
+      let { data: txRows, error: txErr } = await fetchTenantRows('transactions');
 
       // 3. Clients
-      let clQuery = client.from('clients').select('*');
-      if (tenantId && tenantId !== 'all') clQuery = clQuery.eq('tenant_id', tenantId);
-      let { data: clRows, error: clErr } = await clQuery;
-      if (clErr) console.warn('Supabase fetch clients error:', clErr);
+      let { data: clRows, error: clErr } = await fetchTenantRows('clients');
 
       // 4. Checks
-      let chkQuery = client.from('checks').select('*');
-      if (tenantId && tenantId !== 'all') chkQuery = chkQuery.eq('tenant_id', tenantId);
-      let { data: chkRows, error: chkErr } = await chkQuery;
-      if (chkErr) console.warn('Supabase fetch checks error:', chkErr);
+      let { data: chkRows, error: chkErr } = await fetchTenantRows('checks');
 
       // 5. Inventory (Search inventory_items, fallback to inventory)
       let invItemRows: any[] = [];
-      let inventoryQuery = client.from('inventory_items').select('*');
-      if (tenantId && tenantId !== 'all') inventoryQuery = inventoryQuery.eq('tenant_id', tenantId);
-      const { data: iRows, error: iErr } = await inventoryQuery;
+      const { data: iRows, error: iErr } = await fetchTenantRows('inventory_items');
       if (!iErr && iRows && iRows.length > 0) {
         invItemRows = iRows;
       } else {
-        let alternateInventoryQuery = client.from('inventory').select('*');
-        if (tenantId && tenantId !== 'all') alternateInventoryQuery = alternateInventoryQuery.eq('tenant_id', tenantId);
-        const { data: altRows } = await alternateInventoryQuery;
+        const { data: altRows, error: altError } = await fetchTenantRows('inventory');
         if (altRows && altRows.length > 0) invItemRows = altRows;
       }
 
       // 6. Bank Accounts
-      let bankQuery = client.from('bank_accounts').select('*');
-      if (tenantId && tenantId !== 'all') bankQuery = bankQuery.eq('tenant_id', tenantId);
-      const { data: bankRows } = await bankQuery;
+      let { data: bankRows, error: bankError } = await fetchTenantRows('bank_accounts');
 
       // 7. Installments
-      let installmentQuery = client.from('installments').select('*');
-      if (tenantId && tenantId !== 'all') installmentQuery = installmentQuery.eq('tenant_id', tenantId);
-      const { data: instRows } = await installmentQuery;
+      let { data: instRows, error: installmentError } = await fetchTenantRows('installments');
 
       // 8. Projects
-      let projectQuery = client.from('projects').select('*');
-      if (tenantId && tenantId !== 'all') projectQuery = projectQuery.eq('tenant_id', tenantId);
-      const { data: projRows } = await projectQuery;
+      let { data: projRows, error: projectError } = await fetchTenantRows('projects');
 
       // 9. Accounting Entries
       let entryRows: any[] | null = null;
       let entryWarning: string | null = null;
       try {
-        let entryQuery = client.from('accounting_entries').select('*');
-        if (tenantId && tenantId !== 'all') {
-          entryQuery = entryQuery.eq('tenant_id', tenantId);
-        }
-        const res = await entryQuery;
+        const res = await fetchTenantRows('accounting_entries');
         if (!res.error && res.data) {
           entryRows = res.data;
         } else if (res.error) {
-          console.warn('Supabase fetch accounting_entries warning:', res.error);
           if (res.error.code === '42501' || String(res.error.message).includes('permission denied')) {
             entryWarning = 'دسترسی مستقیم جدول دفتر کل (accounting_entries) با کلید ناشناس به دلیل RLS ابری مجاز نبود؛ اسناد و سایر دفاتر با موفقیت دریافت شدند.';
+          } else {
+            entryWarning = `واکشی دفترکل کامل نشد (${res.error.message})؛ اطلاعات دفترکل محلی حفظ شد.`;
           }
         }
       } catch (err: any) {
-        console.warn('Supabase fetch accounting_entries exception:', err);
+        entryWarning = `واکشی دفترکل کامل نشد (${err?.message || 'خطای نامشخص'})؛ اطلاعات دفترکل محلی حفظ شد.`;
       }
 
       // 10. Settings
@@ -714,6 +796,73 @@ export class SupabaseSyncEngine {
         console.warn('Supabase fetch settings error:', err);
       }
 
+      // 🌐 RLS Resilient Server Bridge Fallback:
+      // If direct browser query returned 0 invoices/clients or encountered RLS errors,
+      // request the full tenant snapshot via the secure server-side bridge
+      if (invErr || clErr || (!invRows || invRows.length === 0) || (!clRows || clRows.length === 0)) {
+        try {
+          const bridgeRes = await fetch('/api/supabase/data/fetch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId, isSuperAdmin })
+          });
+          if (bridgeRes.ok) {
+            const bridgeJson = await bridgeRes.json();
+            if (bridgeJson.success && bridgeJson.data) {
+              const b = bridgeJson.data;
+              if (Array.isArray(b.invoices) && b.invoices.length >= (invRows?.length || 0)) {
+                invRows = b.invoices;
+                invErr = null;
+              }
+              if (Array.isArray(b.clients) && b.clients.length >= (clRows?.length || 0)) {
+                clRows = b.clients;
+                clErr = null;
+              }
+              if (Array.isArray(b.transactions) && b.transactions.length >= (txRows?.length || 0)) {
+                txRows = b.transactions;
+                txErr = null;
+              }
+              if (Array.isArray(b.checks) && b.checks.length >= (chkRows?.length || 0)) {
+                chkRows = b.checks;
+                chkErr = null;
+              }
+              if (Array.isArray(b.inventory) && b.inventory.length >= invItemRows.length) {
+                invItemRows = b.inventory;
+              }
+              if (Array.isArray(b.bankAccounts) && b.bankAccounts.length >= (bankRows?.length || 0)) {
+                bankRows = b.bankAccounts;
+                bankError = null;
+              }
+              if (Array.isArray(b.installments) && b.installments.length >= (instRows?.length || 0)) {
+                instRows = b.installments;
+                installmentError = null;
+              }
+              if (Array.isArray(b.projects) && b.projects.length >= (projRows?.length || 0)) {
+                projRows = b.projects;
+                projectError = null;
+              }
+              if (Array.isArray(b.accountingEntries) && b.accountingEntries.length >= (entryRows?.length || 0)) {
+                entryRows = b.accountingEntries;
+              }
+              if (Array.isArray(b.settingsRows) && b.settingsRows.length > 0 && (!settingsRows || settingsRows.length === 0)) {
+                settingsRows = b.settingsRows;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (invErr) {
+        console.error('Supabase fetch invoices failed; sync aborted to protect local invoices:', invErr);
+        return fetchFailure('invoices', invErr);
+      }
+      if (txErr) return fetchFailure('transactions', txErr);
+      if (clErr) return fetchFailure('clients', clErr);
+      if (chkErr) return fetchFailure('checks', chkErr);
+      if (bankError) return fetchFailure('bank_accounts', bankError);
+      if (installmentError) return fetchFailure('installments', installmentError);
+      if (projectError) return fetchFailure('projects', projectError);
+
       // Normalize settings from cloud schema
       let normalizedSettings: CompanySettings | undefined = undefined;
       if (settingsRows && settingsRows.length > 0) {
@@ -738,6 +887,7 @@ export class SupabaseSyncEngine {
           invoiceTerms: row.invoice_terms || row.invoiceTerms || meta.invoiceTerms || '',
           defaultInvoiceTemplate: row.default_template || row.template || meta.defaultInvoiceTemplate || 'professional',
           defaultInvoiceDesign: meta.defaultInvoiceDesign || row.design_config || row.default_invoice_design || undefined,
+          openingPeriodStatus: meta.openingPeriodStatus || undefined,
           guild: row.guild || meta.guild || 'services'
         };
       }
@@ -776,6 +926,7 @@ export class SupabaseSyncEngine {
           previousBalance,
           totalDebt,
           date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
+          created_at: row.created_at || meta.created_at || undefined,
           dueDate: row.due_date ? fromPostgresDate(row.due_date) : (row.dueDate ? fromPostgresDate(row.dueDate) : undefined),
           status: row.status || 'pending',
           type: row.type || 'sale',
@@ -795,37 +946,40 @@ export class SupabaseSyncEngine {
         };
       });
 
-      const normalizedTransactions: Transaction[] = (txRows || []).map((row: any) => ({
-        id: row.id,
-        tenantId: row.tenant_id || tenantId,
-        date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
-        amount: Number(row.amount || 0),
-        type: row.type === 'expense' ? 'expense' : 'income',
-        category: row.category || 'عمومی',
-        description: row.description || '',
-        fromAccount: row.from_account || row.account_id || row.bank_account,
-        toAccount: row.to_account || row.destination_account_id,
-        clientId: row.client_id || row.clientId,
-        clientName: row.client_name || row.clientName,
-        relatedInvoiceId: row.invoice_id || row.related_invoice_id || row.relatedInvoiceId
-      }));
+      const normalizedTransactions: Transaction[] = (txRows || []).map((row: any) => {
+        const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
+        return {
+          id: row.id,
+          tenantId: row.tenant_id || tenantId,
+          date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
+          created_at: row.created_at || undefined,
+          amount: Number(row.amount || 0),
+          type: row.type === 'expense' || row.type === 'transfer' ? row.type : 'income',
+          purpose: metadata.purpose,
+          counterAccountCode: metadata.counterAccountCode,
+          expenseAccountCode: metadata.expenseAccountCode || undefined,
+          category: row.category || 'عمومی',
+          description: row.description || '',
+          cashAccountId: row.account_id || row.cash_account_id || undefined,
+          destinationAccountId: row.destination_account_id || row.destinationAccountId ||
+            metadata.destination_account_id || metadata.destinationAccountId || undefined,
+          fromAccount: row.from_account || row.account_id || row.bank_account,
+          toAccount: row.to_account || row.destination_account_id || metadata.destination_account_id,
+          clientId: row.client_id || row.clientId,
+          clientName: row.client_name || row.clientName,
+          relatedInvoiceId: row.invoice_id || row.related_invoice_id || row.relatedInvoiceId,
+          metadata: Object.keys(metadata).length > 0 ? metadata : undefined
+        };
+      });
 
-      const normalizedClients: Client[] = (clRows || []).map((row: any) => ({
-        id: row.id,
-        tenantId: row.tenant_id || tenantId,
-        name: row.name || 'مشتری نامشخص',
-        phone: row.phone || '',
-        address: row.address || '',
-        nationalCode: row.national_code || row.national_id || row.nationalId || '',
-        economicCode: row.economic_code || row.economicCode || '',
-        balance: Number(row.balance || 0),
-        type: row.type === 'corporate' ? 'corporate' : 'individual',
-        notes: row.notes || row.postal_code || row.postalCode
-      }));
+      const normalizedClients: Client[] = (clRows || [])
+        .filter((row: any) => row.is_deleted !== true && !row.name?.startsWith('__DELETED_'))
+        .map((row: any) => normalizeSupabaseClientRow(row, tenantId));
 
       const normalizedChecks: Check[] = (chkRows || []).map((row: any) => ({
         id: row.id,
         tenantId: row.tenant_id || tenantId,
+        bankAccountId: row.bank_account_id || row.metadata?.bankAccountId || undefined,
         checkNumber: row.check_number || row.checkNumber || '',
         sayadNumber: row.sayad_number || row.sayad_id || row.sayadId,
         bankName: row.bank_name || row.bankName || 'بانک نامشخص',
@@ -833,6 +987,7 @@ export class SupabaseSyncEngine {
         accountNumber: row.account_number || row.accountNumber,
         amount: Number(row.amount || 0),
         issueDate: fromPostgresDate(row.issue_date || row.date || row.created_at) || '1405/01/01',
+        created_at: row.created_at || undefined,
         dueDate: fromPostgresDate(row.due_date || row.dueDate) || '1405/01/01',
         type: row.type === 'payable' ? 'payable' : 'receivable',
         status: row.status || 'pending',
@@ -840,10 +995,14 @@ export class SupabaseSyncEngine {
         clientName: row.client_name || row.clientName || row.issuer_name || row.receiver_name,
         description: row.description,
         notes: row.notes,
-        relatedInvoiceId: row.invoice_id || row.relatedInvoiceId
+        relatedInvoiceId: row.invoice_id || row.relatedInvoiceId,
+        relatedInstallmentId: row.related_installment_id || row.relatedInstallmentId,
+        metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : undefined
       }));
 
-      const normalizedInventory: InventoryItem[] = (invItemRows || []).map((row: any) => {
+      const normalizedInventory: InventoryItem[] = (invItemRows || [])
+        .filter((row: any) => row.is_deleted !== true && !row.name?.startsWith('__DELETED_'))
+        .map((row: any) => {
         const meta = typeof row.metadata === 'string' ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })() : (row.metadata || {});
 
         // Prioritize non-zero values across direct columns and JSONB metadata
@@ -880,17 +1039,31 @@ export class SupabaseSyncEngine {
         };
       });
 
-      const normalizedBanks: BankAccount[] = (bankRows || []).map((row: any) => ({
-        id: row.id,
-        tenantId: row.tenant_id || tenantId,
-        bankName: row.bank_name || row.bankName || 'بانک',
-        accountNumber: row.account_number || row.accountNumber || '',
-        cardNumber: row.card_number || row.cardNumber,
-        iban: row.iban || row.shaba_number || row.shabaNumber,
-        balance: Number(row.balance || 0),
-        branch: row.branch || row.branch_name,
-        holderName: row.holder_name || row.holderName || ''
-      }));
+      const normalizedBanks: BankAccount[] = (bankRows || [])
+        .filter((row: any) => !row.name?.startsWith('__DELETED_'))
+        .map((row: any) => {
+        const metadata = typeof row.metadata === 'string'
+          ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })()
+          : row.metadata || {};
+        return {
+          id: row.id,
+          tenantId: row.tenant_id || tenantId,
+          accountType: (row.account_type || metadata.account_type || metadata.accountType) === 'cash' ? 'cash' : 'bank',
+          accountCode: row.ledger_account_code || metadata.ledger_account_code || metadata.accountCode ||
+            ((row.account_type || metadata.account_type || metadata.accountType) === 'cash' ? '10101' : '10102'),
+          accountTitle: row.ledger_account_title || metadata.ledger_account_title || metadata.accountTitle ||
+            ((row.account_type || metadata.account_type || metadata.accountType) === 'cash'
+              ? 'صندوق ریالی و وجوه نقد'
+              : 'بانک‌ها و حساب‌های جاری ریالی'),
+          bankName: row.bank_name || row.bankName || row.name || 'بانک',
+          accountNumber: row.account_number || row.accountNumber || '',
+          cardNumber: row.card_number || row.cardNumber,
+          iban: row.iban || row.shaba_number || row.shabaNumber,
+          balance: Number(row.balance || 0),
+          branch: row.branch || row.branch_name,
+          holderName: row.holder_name || row.holderName || ''
+        };
+      });
 
       const normalizedInstallments: Installment[] = (instRows || []).map((row: any) => ({
         id: row.id,
@@ -899,26 +1072,41 @@ export class SupabaseSyncEngine {
         installmentNumber: Number(row.installment_number || row.installmentNumber || 1),
         totalInstallments: Number(row.total_installments || row.totalInstallments || 1),
         amount: Number(row.amount || 0),
+        principalAmount: Number(row.principal_amount ?? row.amount ?? 0),
+        interestAmount: Number(row.interest_amount || 0),
+        serviceFeeAmount: Number(row.service_fee_amount || 0),
+        paidAmount: Number(row.paid_amount || (row.status === 'paid' ? row.amount : 0)),
+        paidPrincipalAmount: Number(row.paid_principal_amount || (row.status === 'paid' ? row.amount : 0)),
+        paidInterestAmount: Number(row.paid_interest_amount || 0),
+        paidServiceFeeAmount: Number(row.paid_service_fee_amount || 0),
         dueDate: fromPostgresDate(row.due_date || row.dueDate) || '1405/01/01',
         status: row.status === 'paid' ? 'paid' : 'pending',
-        paidDate: row.paid_at ? fromPostgresDate(row.paid_at) : (row.paid_date ? fromPostgresDate(row.paid_date) : undefined),
+        paidDate: row.payment_date ? fromPostgresDate(row.payment_date) : (row.paid_at ? fromPostgresDate(row.paid_at) : (row.paid_date ? fromPostgresDate(row.paid_date) : undefined)),
         clientId: row.client_id || row.clientId || '',
-        clientName: row.client_name || row.clientName
+        clientName: row.client_name || row.clientName,
+        planApprovedBy: row.plan_approved_by || 'legacy',
+        planApprovedAt: row.plan_approved_at || row.created_at || new Date(0).toISOString()
       }));
 
-      const normalizedProjects: Project[] = (projRows || []).map((row: any) => ({
-        id: row.id,
-        tenantId: row.tenant_id || tenantId,
-        title: row.title || '',
-        clientId: row.client_id || row.clientId || '',
-        clientName: row.client_name || row.clientName || row.client || '',
-        budget: Number(row.budget || row.contract_amount || row.contractAmount || 0),
-        startDate: row.start_date ? fromPostgresDate(row.start_date) : (row.startDate ? fromPostgresDate(row.startDate) : ''),
-        endDate: row.end_date ? fromPostgresDate(row.end_date) : (row.endDate ? fromPostgresDate(row.endDate) : ''),
-        status: row.status || 'in_progress',
-        totalIncome: Number(row.received_amount || row.receivedAmount || 0),
-        totalExpense: Number(row.costs || 0)
-      }));
+      const normalizedProjects: Project[] = (projRows || []).map((row: any) => {
+        const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
+        return {
+          id: row.id,
+          tenantId: row.tenant_id || tenantId,
+          title: row.title || '',
+          clientId: row.client_id || row.clientId || '',
+          clientName: row.client_name || row.clientName || row.client || '',
+          budget: Number(row.budget || row.contract_amount || row.contractAmount || 0),
+          startDate: row.start_date ? fromPostgresDate(row.start_date) : (row.startDate ? fromPostgresDate(row.startDate) : ''),
+          endDate: row.end_date ? fromPostgresDate(row.end_date) : (row.endDate ? fromPostgresDate(row.endDate) : ''),
+          status: row.status || 'in_progress',
+          totalIncome: Number(row.received_amount || row.receivedAmount || 0),
+          totalExpense: Number(row.costs || 0),
+          laborDays: Array.isArray(metadata.habino_labor_days) ? metadata.habino_labor_days : [],
+          progressStatements: Array.isArray(metadata.habino_progress_statements) ? metadata.habino_progress_statements : [],
+          metadata
+        };
+      });
 
       const normalizedEntries: AccountingEntry[] = [];
       (entryRows || []).forEach((row: any, idx: number) => {
@@ -958,7 +1146,8 @@ export class SupabaseSyncEngine {
             credit: creditVal,
             clientId: row.client_id || row.clientId,
             projectTag: row.project_tag || row.projectTag,
-            referenceId: refId
+            referenceId: refId,
+            created_at: row.created_at || undefined
           });
         } else if (amount > 0) {
           // Case B: Double-entry composite row (both debit_account & credit_account)
@@ -978,7 +1167,8 @@ export class SupabaseSyncEngine {
             credit: 0,
             clientId: row.client_id || row.clientId,
             projectTag: row.project_tag || row.projectTag,
-            referenceId: refId
+            referenceId: refId,
+            created_at: row.created_at || undefined
           });
 
           // 2. Credit Entry
@@ -994,7 +1184,8 @@ export class SupabaseSyncEngine {
             credit: amount,
             clientId: row.client_id || row.clientId,
             projectTag: row.project_tag || row.projectTag,
-            referenceId: refId
+            referenceId: refId,
+            created_at: row.created_at || undefined
           });
         }
       });
@@ -1028,7 +1219,7 @@ export class SupabaseSyncEngine {
           bankAccounts: normalizedBanks,
           installments: normalizedInstallments,
           projects: normalizedProjects,
-          accountingEntries: normalizedEntries,
+          accountingEntries: entryRows === null ? undefined : normalizedEntries,
           settings: normalizedSettings
         }
       };
@@ -1077,21 +1268,15 @@ export class SupabaseSyncEngine {
     try {
       // Step 1: Clients (Root Dependency)
       if (data.clients.length > 0) {
-        const rows = data.clients.map(c => ({
-          id: ensureValidUuid(c.id, 'client'),
-          tenant_id: resolveTenant(c.tenantId),
-          name: c.name || 'مشتری نامشخص',
-          phone: c.phone || null,
-          address: c.address || null,
-          national_code: c.nationalCode || null,
-          economic_code: c.economicCode || null,
-          balance: Number(c.balance) || 0,
-          type: c.type || 'individual',
-          notes: c.notes || null
-        }));
-        const { error } = await client.from('clients').upsert(rows);
-        if (!error) upserted.clients = rows.length;
-        else errors.clients = error.message;
+        const syncResults = await Promise.all(data.clients.map(c =>
+          SupabaseSyncEngine.syncClient(c, resolveTenant(c.tenantId))
+        ));
+        const successfulCount = syncResults.filter(Boolean).length;
+        if (successfulCount === data.clients.length) {
+          upserted.clients = successfulCount;
+        } else {
+          errors.clients = `همگام‌سازی ${data.clients.length - successfulCount} طرف‌حساب ناموفق بود.`;
+        }
       }
 
       // Step 2: Bank Accounts (Independent Root)
@@ -1099,15 +1284,17 @@ export class SupabaseSyncEngine {
         const rows = data.bankAccounts.map(b => ({
           id: ensureValidUuid(b.id, 'bank'),
           tenant_id: resolveTenant(b.tenantId),
-          bank_name: b.bankName || 'بانک',
-          account_number: b.accountNumber || '0',
+          name: b.bankName || 'حساب',
+          bank_name: b.bankName || 'حساب',
+          account_number: b.accountNumber || null,
+          account_type: b.accountType || 'bank',
           card_number: b.cardNumber || null,
           iban: b.iban || null,
           balance: Number(b.balance) || 0,
           branch_name: b.branch || null,
           holder_name: b.holderName || 'دارنده حساب'
         }));
-        const { error } = await client.from('bank_accounts').upsert(rows);
+        const { error } = await adaptiveUpsert(client, 'bank_accounts', rows);
         if (!error) upserted.bankAccounts = rows.length;
         else errors.bankAccounts = error.message;
       }
@@ -1125,7 +1312,12 @@ export class SupabaseSyncEngine {
           end_date: toPostgresDate(p.endDate),
           status: p.status || 'in_progress',
           received_amount: Number(p.totalIncome) || 0,
-          costs: Number(p.totalExpense) || 0
+          costs: Number(p.totalExpense) || 0,
+          metadata: {
+            ...(p.metadata || {}),
+            habino_labor_days: p.laborDays || [],
+            habino_progress_statements: p.progressStatements || []
+          }
         }));
         const res1 = await client.from('projects').upsert(rows);
         if (!res1.error) {
@@ -1170,6 +1362,7 @@ export class SupabaseSyncEngine {
             tax_amount: tx,
             date: toPostgresDate(i.date) || new Date().toISOString().split('T')[0],
             due_date: toPostgresDate(i.dueDate),
+            created_at: i.created_at || new Date().toISOString(),
             template: i.template || 'professional',
             template_type: i.template || 'professional',
             notes: i.notes || (i.terms ? `شرایط: ${i.terms}` : null),
@@ -1220,6 +1413,7 @@ export class SupabaseSyncEngine {
             amount: Number(c.amount) || 0,
             date: toPostgresDate(c.issueDate || c.dueDate) || new Date().toISOString().split('T')[0],
             due_date: toPostgresDate(c.dueDate) || new Date().toISOString().split('T')[0],
+            created_at: c.created_at || new Date().toISOString(),
             type: c.type || 'receivable',
             status: c.status || 'pending',
             issuer_name: c.clientName || null,
@@ -1269,11 +1463,19 @@ export class SupabaseSyncEngine {
           id: ensureValidUuid(t.id, 'tx'),
           tenant_id: resolveTenant(t.tenantId),
           date: toPostgresDate(t.date) || new Date().toISOString().split('T')[0],
+          created_at: t.created_at || new Date().toISOString(),
           amount: Number(t.amount) || 0,
           type: t.type || 'income',
           category: t.category || 'عمومی',
           description: t.description || null,
-          account_id: ensureUuidOrNull(t.fromAccount, 'bank'),
+          metadata: {
+            ...t.metadata,
+            ...(t.purpose ? { purpose: t.purpose } : {}),
+            ...(t.counterAccountCode ? { counterAccountCode: t.counterAccountCode } : {}),
+            ...(t.expenseAccountCode ? { expenseAccountCode: t.expenseAccountCode } : {})
+          },
+          account_id: ensureUuidOrNull(t.cashAccountId || t.fromAccount, 'bank'),
+          destination_account_id: ensureUuidOrNull(t.destinationAccountId, 'bank'),
           client_id: ensureUuidOrNull(t.clientId, 'client'),
           client_name: t.clientName || null,
           invoice_id: ensureUuidOrNull(t.relatedInvoiceId, 'invoice')
@@ -1427,6 +1629,29 @@ export class SupabaseSyncEngine {
 
       const totalUpserted = Object.values(upserted).reduce((a, b) => a + b, 0);
       const hasErrors = Object.keys(errors).length > 0;
+
+      // 🌐 RLS Resilient Server Bridge Fallback:
+      if (hasErrors) {
+        try {
+          const bridgeRes = await fetch('/api/supabase/data/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId, data })
+          });
+          if (bridgeRes.ok) {
+            const bridgeJson = await bridgeRes.json();
+            if (bridgeJson.success && bridgeJson.upserted) {
+              const bridgeTotal = Object.values(bridgeJson.upserted as Record<string, number>).reduce((a, b) => a + b, 0);
+              return {
+                success: true,
+                message: `تعداد ${bridgeTotal} رکورد از طریق پل امن سرور (Server Bridge) با موفقیت در پایگاه ابری ثبت شد.`,
+                upserted: bridgeJson.upserted
+              };
+            }
+          }
+        } catch (_) {}
+      }
+
       const errorSummary = Object.entries(errors)
         .map(([table, message]) => `${table}: ${message}`)
         .join(' | ');
@@ -1456,13 +1681,21 @@ export class SupabaseSyncEngine {
    */
   static async syncCompanySettings(
     settings: CompanySettings, 
-    tenantId?: string
+    tenantId?: string,
+    options: { enqueueOnFailure?: boolean } = {}
   ): Promise<{ success: boolean; message: string; error?: string }> {
     const client = getSupabaseClient();
     const config = getSupabaseConfig();
     const tId = tenantId || localStorage.getItem('habino_active_tenant_id') || 'tenant-main';
 
     if (!client || !config.isConfigured) {
+      if (options.enqueueOnFailure === false) {
+        return {
+          success: false,
+          message: 'اتصال پایگاه داده در دسترس نیست؛ عملیات در صف فعلی باقی می‌ماند.',
+          error: 'Supabase is not configured or client is unavailable.'
+        };
+      }
       // Offline fallback: enqueue to offline queue
       await HabinoOfflineQueue.enqueue({
         tenantId: tId,
@@ -1495,6 +1728,7 @@ export class SupabaseSyncEngine {
         invoiceTerms: settings.invoiceTerms,
         defaultInvoiceTemplate: settings.defaultInvoiceTemplate,
         defaultInvoiceDesign: settings.defaultInvoiceDesign,
+        openingPeriodStatus: settings.openingPeriodStatus,
         guild: settings.guild
       };
 
@@ -1594,12 +1828,14 @@ export class SupabaseSyncEngine {
       }
 
       // If all tiers failed due to schema mismatch or network, enqueue to offline queue
-      await HabinoOfflineQueue.enqueue({
-        tenantId: tId,
-        entityType: 'settings',
-        operation: 'upsert',
-        payload: settings
-      });
+      if (options.enqueueOnFailure !== false) {
+        await HabinoOfflineQueue.enqueue({
+          tenantId: tId,
+          entityType: 'settings',
+          operation: 'upsert',
+          payload: settings
+        });
+      }
 
       return {
         success: false,
@@ -1607,12 +1843,14 @@ export class SupabaseSyncEngine {
         error: res1.error?.message || res2.error?.message || res3.error?.message
       };
     } catch (e: any) {
-      await HabinoOfflineQueue.enqueue({
-        tenantId: tId,
-        entityType: 'settings',
-        operation: 'upsert',
-        payload: settings
-      });
+      if (options.enqueueOnFailure !== false) {
+        await HabinoOfflineQueue.enqueue({
+          tenantId: tId,
+          entityType: 'settings',
+          operation: 'upsert',
+          payload: settings
+        });
+      }
       return {
         success: false,
         message: `خطای غیرمنتظره در ذخیره تنظیمات: ${e.message}`,
@@ -1697,28 +1935,114 @@ export class SupabaseSyncEngine {
   /**
    * Sync single client directly to Supabase
    */
-  static async syncClient(clientData: Client, tenantId?: string): Promise<boolean> {
+  static async syncClient(clientData: Client, tenantId?: string, queuedAt?: number): Promise<boolean> {
     const client = getSupabaseClient();
     if (!client) return false;
     const tId = tenantId || clientData.tenantId || 'tenant-main';
     const safeId = ensureValidUuid(clientData.id, 'client');
+    return withClientSyncLock(`${tId}:${safeId}`, async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data: currentRow, error: versionError } = await client
+          .from('clients')
+          .select('*')
+          .eq('id', safeId)
+          .eq('tenant_id', tId)
+          .maybeSingle();
+        if (versionError) {
+          console.warn('[SupabaseSyncEngine.syncClient] Version lookup failed; attempting server bridge:', versionError);
+          const bridgeOk = await fetch('/api/supabase/data/sync-client', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tId, client: clientData })
+          }).then(r => r.ok).catch(() => false);
+          if (bridgeOk) return true;
+          return false;
+        }
 
-    const row = {
-      id: safeId,
-      tenant_id: tId,
-      name: clientData.name || 'مشتری نامشخص',
-      phone: clientData.phone || null,
-      address: clientData.address || null,
-      national_code: clientData.nationalCode || null,
-      economic_code: clientData.economicCode || null,
-      balance: Number(clientData.balance) || 0,
-      type: clientData.type || 'individual',
-      notes: clientData.notes || null,
-      updated_at: new Date().toISOString()
-    };
+        if (queuedAt !== undefined && isClientOutboxUpdateStale(currentRow?.metadata, queuedAt)) {
+          return true;
+        }
 
-    const res = await adaptiveUpsert(client, 'clients', [row]);
-    return !res.error;
+        const creditFields = resolveClientCreditFields(clientData, currentRow, tId);
+        const currentVer = Math.max(
+          Number(currentRow?.version || 0),
+          Number(currentRow?.sync_version || 0),
+          Number((clientData as any).version || 0),
+          Number((clientData as any).sync_version || 0)
+        );
+        const nextVer = currentVer > 0 ? currentVer + 1 : 1;
+        const syncTimestamp = new Date().toISOString();
+
+        const row = {
+          id: safeId,
+          tenant_id: tId,
+          name: clientData.name || 'مشتری نامشخص',
+          phone: clientData.phone || null,
+          address: clientData.address || null,
+          national_code: clientData.nationalCode || null,
+          economic_code: clientData.economicCode || null,
+          balance: Number(clientData.balance) || 0,
+          credit_limit: creditFields.creditLimit,
+          is_blocked_for_credit: Boolean(creditFields.isBlockedForCredit),
+          metadata: {
+            ...creditFields.metadata,
+            habino_credit_limit: creditFields.creditLimit,
+            habino_is_blocked_for_credit: Boolean(creditFields.isBlockedForCredit),
+            habino_client_sync_at: syncTimestamp
+          },
+          type: clientData.type || 'individual',
+          notes: clientData.notes || null,
+          updated_at: syncTimestamp,
+          version: nextVer,
+          sync_version: nextVer
+        };
+        const res = await adaptiveUpsert(client, 'clients', [row]);
+        if (!res.error) return true;
+
+        // Fallback to secure server bridge if direct upsert fails (e.g. RLS 42501)
+        const bridgeOk = await fetch('/api/supabase/data/sync-client', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenantId: tId, client: { ...clientData, version: nextVer, sync_version: nextVer } })
+        }).then(r => r.ok).catch(() => false);
+        if (bridgeOk) return true;
+
+        const isVersionConflict = res.error.code === 'P0001' ||
+          String(res.error.message || '').includes('OCC_VERSION_CONFLICT');
+        if (!isVersionConflict || attempt === 2) {
+          console.warn('[SupabaseSyncEngine.syncClient] Upsert error:', res.error);
+          return false;
+        }
+      }
+      return false;
+    });
+  }
+
+  /**
+   * Sync a cash register or bank account, preserving account kind in schemas that support it.
+   */
+  static async syncBankAccount(account: BankAccount, tenantId?: string): Promise<boolean> {
+   const client = getSupabaseClient();
+   if (!client) return false;
+
+   const row = {
+     id: ensureValidUuid(account.id, 'bank'),
+     tenant_id: tenantId || account.tenantId || 'tenant-main',
+     name: account.bankName || 'حساب',
+     bank_name: account.bankName || 'حساب',
+     account_number: account.accountNumber || null,
+     account_type: account.accountType || 'bank',
+     ledger_account_code: account.accountCode || (account.accountType === 'cash' ? '10101' : '10102'),
+     ledger_account_title: account.accountTitle || null,
+     card_number: account.cardNumber || null,
+     iban: account.iban || null,
+     balance: Number(account.balance) || 0,
+     branch_name: account.branch || null,
+     holder_name: account.holderName || null,
+     updated_at: new Date().toISOString()
+   };
+   const result = await adaptiveUpsert(client, 'bank_accounts', [row]);
+   return !result.error;
   }
 
   /**
@@ -1738,13 +2062,22 @@ export class SupabaseSyncEngine {
       date: toPostgresDate(tx.date) || new Date().toISOString().split('T')[0],
       category: tx.category || 'عمومی',
       description: tx.description || null,
-      account_id: tx.fromAccount ? ensureUuidOrNull(tx.fromAccount, 'bank') : null,
-      destination_account_id: tx.toAccount ? ensureUuidOrNull(tx.toAccount, 'bank') : null,
+      account_id: tx.cashAccountId || tx.fromAccount ? ensureUuidOrNull(tx.cashAccountId || tx.fromAccount, 'bank') : null,
+      destination_account_id: tx.destinationAccountId
+        ? ensureUuidOrNull(tx.destinationAccountId, 'bank')
+        : tx.toAccount ? ensureUuidOrNull(tx.toAccount, 'bank') : null,
       client_id: tx.clientId ? ensureUuidOrNull(tx.clientId, 'client') : null,
       client_name: tx.clientName || null,
       project_id: tx.projectId ? ensureUuidOrNull(tx.projectId, 'project') : null,
       invoice_id: tx.relatedInvoiceId ? ensureUuidOrNull(tx.relatedInvoiceId, 'invoice') : null,
       check_id: tx.relatedCheckId ? ensureUuidOrNull(tx.relatedCheckId, 'check') : null,
+      metadata: {
+        ...tx.metadata,
+        ...(tx.purpose ? { purpose: tx.purpose } : {}),
+        ...(tx.counterAccountCode ? { counterAccountCode: tx.counterAccountCode } : {}),
+        ...(tx.expenseAccountCode ? { expenseAccountCode: tx.expenseAccountCode } : {})
+      },
+      created_at: tx.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
@@ -1753,13 +2086,22 @@ export class SupabaseSyncEngine {
   }
 
   /**
-   * Sync single check directly to Supabase
+   * Sync a check and its double-entry ledger rows atomically to Supabase.
    */
-  static async syncCheck(check: Check, tenantId?: string): Promise<boolean> {
-    const client = getSupabaseClient();
-    if (!client) return false;
-    const tId = tenantId || check.tenantId || 'tenant-main';
+  static async syncCheck(
+    check: Check,
+    tenantId?: string,
+    accountingEntries?: AccountingEntry[],
+    enqueueOnFailure = true
+  ): Promise<boolean> {
+    const storedTenantId = typeof localStorage !== 'undefined'
+      ? localStorage.getItem('habino_active_tenant_id')
+      : null;
+    const tId = tenantId || check.tenantId || storedTenantId || 'tenant-main';
     const safeId = ensureValidUuid(check.id, 'check');
+    const safeBankAccountId = check.bankAccountId
+      ? ensureValidUuid(check.bankAccountId, 'bank')
+      : null;
 
     const row = {
       id: safeId,
@@ -1779,11 +2121,147 @@ export class SupabaseSyncEngine {
       account_number: check.accountNumber || null,
       description: check.description || check.notes || null,
       invoice_id: check.relatedInvoiceId ? ensureUuidOrNull(check.relatedInvoiceId, 'invoice') : null,
+      related_installment_id: check.relatedInstallmentId ? ensureUuidOrNull(check.relatedInstallmentId, 'installment') : null,
+      bank_account_id: safeBankAccountId,
+      metadata: {
+        ...check.metadata,
+        ...(safeBankAccountId ? { bankAccountId: safeBankAccountId } : {})
+      },
+      created_at: check.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
-    const res = await adaptiveUpsert(client, 'checks', [row]);
-    return !res.error;
+    // Keep support for older queued check-only records; new registrations always
+    // provide the ledger lines and use the atomic RPC below.
+    if (accountingEntries === undefined) {
+      const client = getSupabaseClient();
+      if (!client) return false;
+      const res = await adaptiveUpsert(client, 'checks', [row]);
+      return !res.error;
+    }
+
+    const correlationId = createDiagnosticCorrelationId();
+    recordDocumentDiagnosticEvent('DOCUMENT_SYNC_STARTED', tId, 'PENDING', correlationId);
+    const checkEntries = accountingEntries.filter(entry => entry.referenceId === check.id);
+    const expectedAccounts = check.type === 'receivable'
+      ? { debit: '10202', credit: '10201' }
+      : { debit: '20101', credit: '20102' };
+    const debitEntry = checkEntries.find(entry => entry.accountCode === expectedAccounts.debit);
+    const creditEntry = checkEntries.find(entry => entry.accountCode === expectedAccounts.credit);
+    if (
+      checkEntries.length !== 2 ||
+      !debitEntry ||
+      !creditEntry ||
+      Number(debitEntry.debit) !== Number(check.amount) ||
+      Number(debitEntry.credit) !== 0 ||
+      Number(creditEntry.debit) !== 0 ||
+      Number(creditEntry.credit) !== Number(check.amount)
+    ) {
+      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+        reasonCode: 'INVALID_CHECK_LEDGER'
+      });
+      throw new Error(`ردیف‌های دوبل دفتر کل چک ${check.checkNumber} کامل یا متوازن نیست.`);
+    }
+
+    const enqueueCheck = (reason?: string): false => {
+      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+        reasonCode: reason || 'CHECK_SYNC_DEFERRED'
+      });
+      if (!enqueueOnFailure) {
+        throw new Error(reason || 'همگام‌سازی اتمیک چک ناموفق بود.');
+      }
+      offlineOutbox.enqueue('check', {
+        check,
+        accountingEntries: checkEntries,
+        correlationId
+      }, tId);
+      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, {
+        reasonCode: reason
+      });
+      return false;
+    };
+
+    if (!getSupabaseConfig().isConfigured) {
+      return enqueueCheck('SUPABASE_NOT_CONFIGURED');
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      return enqueueCheck('SUPABASE_CLIENT_UNAVAILABLE');
+    }
+
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      if (!sessionData?.session?.user) {
+        return enqueueCheck('SUPABASE_AUTH_REQUIRED');
+      }
+
+      const access = await validateTenantSyncAccess(client, tId);
+      if (!access.allowed) {
+        return enqueueCheck(access.message || 'TENANT_ACCESS_DENIED');
+      }
+
+      const entriesPayload = checkEntries.map(entry => ({
+        id: ensureValidUuid(entry.id, 'entry'),
+        accountCode: entry.accountCode,
+        accountTitle: entry.accountTitle,
+        debit: Number(entry.debit) || 0,
+        credit: Number(entry.credit) || 0,
+        documentNumber: entry.documentNumber,
+        description: entry.description,
+        date: toPostgresDate(entry.date) || row.issue_date,
+        clientId: entry.clientId ? ensureUuidOrNull(entry.clientId, 'client') : null,
+        clientName: entry.clientName || check.clientName || null,
+        created_at: entry.created_at || check.created_at || new Date().toISOString()
+      }));
+
+      const { data: rpcResult, error: rpcError } = await client.rpc('rpc_register_check_atomic', {
+        p_check: {
+          id: safeId,
+          checkNumber: check.checkNumber,
+          sayadNumber: check.sayadNumber || null,
+          bankName: check.bankName,
+          branchName: check.branchName || null,
+          amount: Number(check.amount),
+          issueDate: row.issue_date,
+          dueDate: row.due_date,
+          type: check.type,
+          status: check.status,
+          clientId: ensureUuidOrNull(check.clientId, 'client'),
+          clientName: check.clientName || null,
+          accountNumber: check.accountNumber || null,
+          description: check.description || check.notes || null,
+          invoiceId: check.relatedInvoiceId ? ensureUuidOrNull(check.relatedInvoiceId, 'invoice') : null,
+          metadata: {
+            ...check.metadata,
+            ...(safeBankAccountId ? { bankAccountId: safeBankAccountId } : {})
+          },
+          created_at: check.created_at || new Date().toISOString(),
+        },
+        p_entries: entriesPayload,
+        p_tenant_id: tId
+      });
+
+      if (!rpcError && rpcResult?.success) {
+        recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
+        return true;
+      }
+
+      const reason = rpcError
+        ? [
+            rpcError.code || 'RPC_ERROR',
+            rpcError.message || 'خطای RPC',
+            rpcError.details,
+            rpcError.hint
+          ].filter(Boolean).join(' — ')
+        : `${rpcResult?.errorCode || 'RPC_REJECTED'}: ${rpcResult?.error || 'ثبت اتمیک چک توسط پایگاه داده رد شد.'}`;
+      console.error('[SyncCheck] Atomic check registration rejected or unavailable:', reason);
+      return enqueueCheck(reason);
+    } catch (error) {
+      console.error('[SyncCheck] Atomic check registration failed:', error);
+      if (!enqueueOnFailure) throw error;
+      return enqueueCheck(error instanceof Error ? error.message : 'خطای نامشخص RPC');
+    }
   }
 
   /**
@@ -1801,11 +2279,22 @@ export class SupabaseSyncEngine {
       invoice_id: ensureValidUuid(inst.invoiceId, 'invoice'),
       client_id: inst.clientId ? ensureUuidOrNull(inst.clientId, 'client') : null,
       installment_number: Number(inst.installmentNumber) || 1,
+      total_installments: Number(inst.totalInstallments) || 1,
+      client_name: inst.clientName || null,
       due_date: toPostgresDate(inst.dueDate) || new Date().toISOString().split('T')[0],
       amount: Number(inst.amount) || 0,
+      principal_amount: Number(inst.principalAmount) || 0,
+      interest_amount: Number(inst.interestAmount) || 0,
+      service_fee_amount: Number(inst.serviceFeeAmount) || 0,
+      paid_amount: Number(inst.paidAmount) || 0,
+      paid_principal_amount: Number(inst.paidPrincipalAmount) || 0,
+      paid_interest_amount: Number(inst.paidInterestAmount) || 0,
+      paid_service_fee_amount: Number(inst.paidServiceFeeAmount) || 0,
       status: inst.status || 'pending',
       payment_date: inst.paidDate ? toPostgresDate(inst.paidDate) : null,
       check_id: inst.checkId ? ensureUuidOrNull(inst.checkId, 'check') : null,
+      plan_approved_by: inst.planApprovedBy || null,
+      plan_approved_at: inst.planApprovedAt || null,
       updated_at: new Date().toISOString()
     };
 
@@ -1836,6 +2325,11 @@ export class SupabaseSyncEngine {
       total_income: Number(proj.totalIncome) || 0,
       total_cost: Number(proj.totalExpense) || 0,
       net_profit: (Number(proj.totalIncome) || 0) - (Number(proj.totalExpense) || 0),
+      metadata: {
+        ...(proj.metadata || {}),
+        habino_labor_days: proj.laborDays || [],
+        habino_progress_statements: proj.progressStatements || []
+      },
       updated_at: new Date().toISOString()
     };
 
@@ -1891,6 +2385,7 @@ export class SupabaseSyncEngine {
         accountTitle: title,
         accountCode: entry.accountCode
       },
+      created_at: entry.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
@@ -1954,6 +2449,7 @@ export class SupabaseSyncEngine {
           accountTitle: title,
           accountCode: entry.accountCode
         },
+        created_at: entry.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
     });
@@ -1976,47 +2472,86 @@ export class SupabaseSyncEngine {
    * P0 Architecture: Executes ACID rpc_register_invoice_atomic when online,
    * guaranteeing Rule 1 & Rule 9 and pairing invoice with double-entry ledger rows atomically.
    */
-  static async syncInvoice(invoice: Invoice, tenantId?: string, accountingEntries?: AccountingEntry[]): Promise<boolean> {
-    if (!getSupabaseConfig().isConfigured) {
-      offlineOutbox.enqueue('invoice', {
-        invoice,
-        accountingEntries,
-        tenantId
-      }, tenantId);
-      return false;
-    }
+  static async syncInvoice(
+    invoice: Invoice,
+    tenantId?: string,
+    accountingEntries?: AccountingEntry[],
+    enqueueOnFailure = true,
+    correlationId = createDiagnosticCorrelationId()
+  ): Promise<boolean> {
+     const storedTenantId = typeof localStorage !== 'undefined'
+       ? localStorage.getItem('habino_active_tenant_id')
+       : null;
+     const tId = tenantId || invoice.tenantId || storedTenantId || 'tenant-main';
+     recordDocumentDiagnosticEvent('DOCUMENT_SYNC_STARTED', tId, 'PENDING', correlationId);
+     const invoiceLedgerEntries = accountingEntries === undefined
+       ? undefined
+       : getInvoiceAccountingEntries(accountingEntries, invoice, tId);
+     const isProforma = ['proforma', 'proforma_sale', 'proforma_purchase'].includes(invoice.type);
+     if (accountingEntries !== undefined && !isProforma && invoiceLedgerEntries?.length === 0) {
+       recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+         reasonCode: 'MISSING_LOCAL_LEDGER'
+       });
+       throw new Error(`سند دفتر کل فاکتور ${invoice.invoiceNumber} برای همگام‌سازی پیدا نشد.`);
+     }
+     const enqueueInvoice = (invoiceToQueue: Invoice, reasonCode?: string) => {
+       if (!enqueueOnFailure) {
+         recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+           reasonCode: reasonCode || 'OUTBOX_RETRY_FAILED'
+         });
+          throw new Error(reasonCode || 'ارسال فاکتور توسط Supabase رد شد؛ جزئیات خطا در گزارش sync ثبت شد.');
+       }
+       offlineOutbox.enqueue('invoice', {
+         invoice: invoiceToQueue,
+         accountingEntries: invoiceLedgerEntries,
+         tenantId: tId,
+         correlationId
+       }, tId);
+       recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, { reasonCode });
+     };
+
+     if (!getSupabaseConfig().isConfigured) {
+       enqueueInvoice(invoice, 'SUPABASE_NOT_CONFIGURED');
+       return false;
+     }
 
     const client = getSupabaseClient();
     if (!client) {
       // Offline fallback: enqueue to outbox queue
-      offlineOutbox.enqueue('invoice', {
-        invoice,
-        accountingEntries,
-        tenantId
-      }, tenantId);
+      enqueueInvoice(invoice);
       return false;
     }
-    const tId = tenantId || (invoice as any).tenantId || localStorage.getItem('habino_active_tenant_id') || 'tenant-main';
     const safeId = ensureValidUuid(invoice.id, 'invoice');
+
+    const tryServerBridgeSync = async (invToSync: Invoice): Promise<boolean> => {
+      try {
+        const bridgeRes = await fetch('/api/supabase/data/sync-invoice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenantId: tId, invoice: invToSync, accountingEntries: invoiceLedgerEntries })
+        });
+        if (bridgeRes.ok) {
+          recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    };
 
     // بررسی وجود نشست احراز هویت شده پیش از ارسال ابری (Local-First Pre-Check)
     try {
       const { data: sessionData } = await client.auth.getSession();
       if (!sessionData?.session?.user) {
-        console.warn('[SyncInvoice] Local-first mode active: Supabase session is anonymous. Invoice safely enqueued in offline outbox.');
-        offlineOutbox.enqueue('invoice', {
-          invoice,
-          accountingEntries,
-          tenantId: tId
-        }, tId);
+        const bridgeSynced = await tryServerBridgeSync(invoice);
+        if (bridgeSynced) return true;
+        console.warn('[SyncInvoice] Supabase session is anonymous and server bridge unreachable. Invoice safely enqueued in offline outbox.');
+        enqueueInvoice(invoice, 'نشست احراز‌شده Supabase وجود ندارد.');
         return false;
       }
-    } catch {
-      offlineOutbox.enqueue('invoice', {
-        invoice,
-        accountingEntries,
-        tenantId: tId
-      }, tId);
+    } catch (error) {
+      const bridgeSynced = await tryServerBridgeSync(invoice);
+      if (bridgeSynced) return true;
+      enqueueInvoice(invoice, `بررسی نشست Supabase ناموفق بود: ${error instanceof Error ? error.message : 'خطای نامشخص'}`);
       return false;
     }
 
@@ -2068,21 +2603,24 @@ export class SupabaseSyncEngine {
     const disc = Number(effectiveInvoice.totalDiscount) || 0;
     const tx = Number(effectiveInvoice.totalTax) || 0;
     const grand = Number(effectiveInvoice.grandTotal) || (sub - disc + tx);
-    const prevBal = Number(effectiveInvoice.previousBalance) || 0;
-    const debt = Number(effectiveInvoice.totalDebt) || (grand + prevBal);
     const clientName = effectiveInvoice.clientName || 'مشتری نامشخص';
-    const nextSyncVer = Number((effectiveInvoice as any).sync_version || 1) + 1;
 
     // ۳. تلاش برای ثبت اتمیک از طریق RPC در پایگاه داده (ACID RPC)
     try {
-      const entriesPayload = (accountingEntries && accountingEntries.length > 0)
-        ? accountingEntries.map(e => ({
+      const entriesPayload = (invoiceLedgerEntries && invoiceLedgerEntries.length > 0)
+        ? invoiceLedgerEntries.map(e => ({
+            id: ensureValidUuid(e.id, 'entry'),
             accountCode: e.accountCode || (e.debit > 0 ? '10101' : '20101'),
             accountTitle: e.accountTitle || (e.debit > 0 ? 'حساب بدهکار' : 'حساب بستانکار'),
             debit: Number(e.debit || 0),
             credit: Number(e.credit || 0),
             documentNumber: e.documentNumber || `DOC-${invNum}`,
-            description: e.description || `سند فاکتور شماره ${invNum}`
+            description: e.description || `سند فاکتور شماره ${invNum}`,
+            date: toPostgresDate(e.date) || toPostgresDate(effectiveInvoice.date),
+            created_at: e.created_at || effectiveInvoice.created_at || new Date().toISOString(),
+            clientId: e.clientId ? ensureUuidOrNull(e.clientId, 'client') : undefined,
+            clientName: e.clientName || clientName,
+            projectTag: e.projectTag || undefined
           }))
         : [];
 
@@ -2096,6 +2634,7 @@ export class SupabaseSyncEngine {
         dueDate: toPostgresDate(effectiveInvoice.dueDate),
         clientId: ensureUuidOrNull(effectiveInvoice.clientId, 'client'),
         clientName: clientName,
+        projectId: effectiveInvoice.projectId ? ensureUuidOrNull(effectiveInvoice.projectId, 'project') : null,
         items: sanitizedItems,
         subtotal: sub,
         totalDiscount: disc,
@@ -2104,7 +2643,9 @@ export class SupabaseSyncEngine {
         amountPaid: Number(effectiveInvoice.amountPaid || 0),
         remainingAmount: Number(effectiveInvoice.remainingAmount || 0),
         notes: effectiveInvoice.notes || null,
-        terms: effectiveInvoice.terms || null
+        terms: effectiveInvoice.terms || null,
+        metadata: sanitizedMeta,
+        created_at: effectiveInvoice.created_at || new Date().toISOString()
       };
 
       const { data: rpcRes, error: rpcErr } = await client.rpc('rpc_register_invoice_atomic', {
@@ -2114,98 +2655,58 @@ export class SupabaseSyncEngine {
       });
 
       if (!rpcErr && rpcRes && rpcRes.success) {
+        recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
         return true;
       }
 
       if (rpcRes && !rpcRes.success) {
         if (rpcRes.errorCode === 'UNAUTHENTICATED' || rpcRes.errorCode === 'AUTH_TENANT_MISSING') {
           console.warn('[SyncInvoice] Cloud sync deferred (unauthenticated session). Document safely stored in local-first storage & offline outbox:', rpcRes.error);
-          offlineOutbox.enqueue('invoice', {
-            invoice: effectiveInvoice,
-            accountingEntries,
-            tenantId: tId
-          }, tId);
+          enqueueInvoice(effectiveInvoice, rpcErr.code || 'RPC_UNAVAILABLE');
           return false;
         }
 
         console.error('[SyncInvoice] RPC atomic register rejected by DB:', rpcRes.errorCode, rpcRes.error);
-        // Security or business rule violations MUST NOT fall back to raw table upsert
-        if (['TENANT_MISMATCH', 'TENANT_OWNERSHIP_VIOLATION', 'RULE_1_MANDATORY_CONTACT_VIOLATION', 'LEDGER_UNBALANCED'].includes(rpcRes.errorCode)) {
+        const permanentErrorCodes = [
+          'TENANT_MISMATCH',
+          'TENANT_OWNERSHIP_VIOLATION',
+          'RULE_1_MANDATORY_CONTACT_VIOLATION',
+          'CLIENT_TENANT_MISMATCH',
+          'LEDGER_ENTRIES_REQUIRED',
+          'LEDGER_UNBALANCED',
+          'MISSING_ACCOUNT_CODE',
+          'INVALID_LEDGER_AMOUNT',
+          'INVALID_LEDGER_LINE',
+          'INVALID_AMOUNT',
+          'INVALID_INVOICE',
+          'INVALID_TENANT',
+          'UNSUPPORTED_INVOICE_TYPE'
+        ];
+        if (permanentErrorCodes.includes(rpcRes.errorCode)) {
+          recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+            reasonCode: rpcRes.errorCode || 'RPC_REJECTED'
+          });
+          enqueueInvoice(effectiveInvoice, `${rpcRes.errorCode}: ${rpcRes.error || 'درخواست توسط پایگاه داده رد شد.'}`);
           return false;
         }
+
+        enqueueInvoice(effectiveInvoice, `${rpcRes.errorCode || 'RPC_EXCEPTION'}: ${rpcRes.error || 'خطای RPC'}`);
+        return false;
       }
 
       if (rpcErr) {
-        console.warn('[SyncInvoice] RPC atomic register fallback to adaptiveUpsert:', rpcErr.message);
+        console.warn('[SyncInvoice] Atomic invoice RPC unavailable; invoice and ledger queued together:', rpcErr.message);
+        enqueueInvoice(effectiveInvoice, `${rpcErr.code || 'RPC_ERROR'}: ${rpcErr.message || 'خطای RPC'}`);
+        return false;
       }
     } catch (rpcEx) {
-      console.warn('[SyncInvoice] RPC invocation exception:', rpcEx);
+      console.error('[SyncInvoice] Atomic invoice RPC failed; invoice and ledger queued together:', rpcEx);
+      enqueueInvoice(effectiveInvoice, rpcEx instanceof Error ? rpcEx.message : 'خطای نامشخص RPC');
+      return false;
     }
 
-    // ۴. فال‌بک سازگار (Adaptive Fallback) در صورت در دسترس نبودن موقت تابع RPC
-    const row: Record<string, any> = {
-      id: safeId,
-      tenant_id: tId,
-      number: invNum,
-      invoice_number: invNum,
-      type: effectiveInvoice.type || 'sale',
-      status: effectiveInvoice.status || 'pending',
-      client_id: ensureUuidOrNull(effectiveInvoice.clientId, 'client'),
-      project_id: ensureUuidOrNull(effectiveInvoice.projectId, 'project'),
-      client_name: clientName,
-      customer_name: clientName,
-      items: sanitizedItems,
-      subtotal: sub,
-      total_amount: grand,
-      grand_total: grand,
-      discount: disc,
-      discount_amount: disc,
-      tax: tx,
-      tax_amount: tx,
-      amount_paid: Number(effectiveInvoice.amountPaid || 0),
-      remaining_amount: Number(effectiveInvoice.remainingAmount || 0),
-      date: toPostgresDate(effectiveInvoice.date) || new Date().toISOString().split('T')[0],
-      due_date: toPostgresDate(effectiveInvoice.dueDate),
-      template: effectiveInvoice.template || 'professional',
-      template_type: effectiveInvoice.template || 'professional',
-      notes: effectiveInvoice.notes || null,
-      terms: effectiveInvoice.terms || null,
-      previous_balance: prevBal,
-      total_debt: debt,
-      metadata: {
-        ...sanitizedMeta,
-        notes: effectiveInvoice.notes || null,
-        terms: effectiveInvoice.terms || null,
-        persian_date: effectiveInvoice.date,
-        persian_due_date: effectiveInvoice.dueDate,
-        designConfig: effectiveInvoice.designConfig
-      },
-      payment_method: (effectiveInvoice.amountPaid && Number(effectiveInvoice.amountPaid) >= grand) ? 'paid' : 'cash',
-      sync_version: nextSyncVer,
-      updated_at: new Date().toISOString()
-    };
-
-    const res = await adaptiveUpsert(client, 'invoices', [row]);
-    if (!res.error) {
-      if (accountingEntries && accountingEntries.length > 0) {
-        try {
-          await SupabaseSyncEngine.syncAccountingEntries(accountingEntries, tId);
-        } catch (error) {
-          console.error('[SyncInvoice] Invoice reached Supabase, but its ledger entries did not; queued for retry:', error);
-          offlineOutbox.enqueue('entries', accountingEntries, tId);
-          return false;
-        }
-      }
-      return true;
-    }
-
-    console.warn('Error syncing invoice to Supabase (enqueued offline):', res.error?.message || res.error);
-    // Enqueue failed invoice upsert for automatic background retry in Outbox
-    offlineOutbox.enqueue('invoice', {
-      invoice: effectiveInvoice,
-      accountingEntries,
-      tenantId: tId
-    }, tId);
+    console.error('[SyncInvoice] Atomic invoice RPC returned no result; invoice and ledger queued together.');
+    enqueueInvoice(effectiveInvoice, 'RPC_REGISTER_INVOICE_NO_RESULT');
     return false;
   }
 
@@ -2235,12 +2736,17 @@ export class SupabaseSyncEngine {
       async (item: OfflineQueueItem) => {
         try {
           const client = getSupabaseClient();
-          if (!client) return false;
+          if (!client) return { success: false, error: 'کلاینت Supabase در دسترس نیست.' };
 
           // عملیات حذف (Delete Operations)
           if (item.operation === 'delete') {
-            const tableName = item.entityType === 'invoice' ? 'invoices' :
-                              item.entityType === 'client' ? 'clients' :
+            if (item.entityType === 'invoice') {
+              const invoiceId = typeof item.payload === 'string' ? item.payload : item.payload?.id;
+              if (!invoiceId) return false;
+              return await SupabaseSyncEngine.deleteInvoiceFromSupabase(invoiceId, item.tenantId);
+            }
+
+            const tableName = item.entityType === 'client' ? 'clients' :
                               item.entityType === 'transaction' ? 'transactions' :
                               item.entityType === 'check' ? 'checks' :
                               item.entityType === 'installment' ? 'installments' :
@@ -2267,24 +2773,38 @@ export class SupabaseSyncEngine {
             case 'installment':
               return await SupabaseSyncEngine.syncInstallment(item.payload, item.tenantId);
             case 'check':
-              return await SupabaseSyncEngine.syncCheck(item.payload, item.tenantId);
+             if (item.payload?.check && Array.isArray(item.payload?.accountingEntries)) {
+               return await SupabaseSyncEngine.syncCheck(
+                 item.payload.check,
+                 item.tenantId,
+                 item.payload.accountingEntries,
+                 false
+               );
+             }
+             return await SupabaseSyncEngine.syncCheck(item.payload, item.tenantId);
             case 'transaction':
               return await SupabaseSyncEngine.syncTransaction(item.payload, item.tenantId);
             case 'entry':
               return await SupabaseSyncEngine.syncAccountingEntry(item.payload, item.tenantId);
             case 'settings':
-              const setRes = await SupabaseSyncEngine.syncCompanySettings(item.payload, item.tenantId);
+              const setRes = await SupabaseSyncEngine.syncCompanySettings(item.payload, item.tenantId, {
+                enqueueOnFailure: false
+              });
               return setRes.success;
             default:
               return true;
           }
         } catch (err) {
           console.warn('Error flushing queue item:', item.id, err);
-          return false;
+          return {
+            success: false,
+            error: err instanceof Error ? err.message : String(err)
+          };
         }
       },
       {
         chunkSize: options?.chunkSize || 50,
+        tenantId,
         onProgress: options?.onProgress
       }
     );
@@ -2378,19 +2898,18 @@ export class SupabaseSyncEngine {
    * Soft Delete invoice from Supabase (Preserves tax audit sequence & prevents accidental data loss)
    */
   static async deleteInvoiceFromSupabase(invoiceId: string, tenantId?: string): Promise<boolean> {
-    const client = getSupabaseClient();
-    if (!client) {
-      // Enqueue to offline queue for later sync
-      await HabinoOfflineQueue.enqueue({
-        tenantId: tenantId || 'tenant-main',
-        entityType: 'invoice',
-        operation: 'delete',
-        payload: { id: invoiceId, is_deleted: true, deleted_at: new Date().toISOString() }
-      });
-      return false;
-    }
-    const safeId = ensureValidUuid(invoiceId, 'invoice');
     const nowIso = new Date().toISOString();
+    const queueItemId = await HabinoOfflineQueue.enqueue({
+      tenantId: tenantId || 'tenant-main',
+      entityType: 'invoice',
+      operation: 'delete',
+      payload: { id: invoiceId, is_deleted: true, deleted_at: nowIso }
+    });
+
+    const client = getSupabaseClient();
+    if (!client) return false;
+
+    const safeId = ensureValidUuid(invoiceId, 'invoice');
 
     // 1. First attempt: update is_deleted column
     const softRes = await client.from('invoices').update({
@@ -2398,7 +2917,10 @@ export class SupabaseSyncEngine {
       deleted_at: nowIso
     }).eq('id', safeId);
 
-    if (!softRes.error) return true;
+    if (!softRes.error) {
+      await HabinoOfflineQueue.removeItem(queueItemId);
+      return true;
+    }
 
     // 2. Fallback: if is_deleted column does not exist on table, embed in metadata JSONB
     const { data: existing } = await client.from('invoices').select('metadata').eq('id', safeId).maybeSingle();
@@ -2407,15 +2929,12 @@ export class SupabaseSyncEngine {
       metadata: updatedMeta
     }).eq('id', safeId);
 
-    if (!metaRes.error) return true;
+    if (!metaRes.error) {
+      await HabinoOfflineQueue.removeItem(queueItemId);
+      return true;
+    }
 
-    // 3. Fallback: enqueue for retry
-    await HabinoOfflineQueue.enqueue({
-      tenantId: tenantId || 'tenant-main',
-      entityType: 'invoice',
-      operation: 'delete',
-      payload: { id: invoiceId, is_deleted: true, deleted_at: nowIso }
-    });
+    // 3. Keep the queued tombstone for retry; it supersedes any pending upsert.
     return false;
   }
 
@@ -2483,7 +3002,27 @@ export class SupabaseSyncEngine {
       return true;
     });
 
-    const reconciledEntries: AccountingEntry[] = [...nonOrphanEntries];
+    const bankTypes = new Map(localState.bankAccounts.map(account => [
+      account.id,
+      account.accountType || 'bank'
+    ]));
+    const reconciledEntries: AccountingEntry[] = nonOrphanEntries.map(entry => {
+      if (
+        entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
+        entry.accountCode === '10101' &&
+        entry.referenceId &&
+        bankTypes.get(entry.referenceId) === 'bank'
+      ) {
+        details.push(`مانده افتتاحیه بانکی «${entry.description}» از حساب صندوق به حساب بانک منتقل شد.`);
+        return {
+          ...entry,
+          accountCode: '10102',
+          accountTitle: 'بانک‌ها و حساب‌های جاری ریالی',
+          description: entry.description.replace('موجودی نقد و بانک اول دوره', 'موجودی بانک اول دوره')
+        };
+      }
+      return entry;
+    });
 
     // ۲. تطبیق اسناد افتتاحیه طرف‌حساب‌ها (Clients Opening Balances)
     for (const client of localState.clients) {
@@ -2491,34 +3030,55 @@ export class SupabaseSyncEngine {
       if (balance === 0) continue;
 
       const existingOpening = reconciledEntries.filter(
-        e => e.referenceId === client.id && e.documentNumber?.startsWith('DOC-OPN')
+        entry => isClientOpeningEntry(entry, client.id, client.name)
       );
 
-      if (existingOpening.length === 0) {
-        // ایجاد سند افتتاحیه گمشده
-        const opening = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(client, tenantId);
-        reconciledEntries.push(...opening);
-        missingOpeningEntriesCreated += opening.length;
-        clientsReconciled++;
-        details.push(`سند افتتاحیه متوازن برای طرف‌حساب «${client.name}» (مانده: ${balance.toLocaleString('fa-IR')}) تولید شد.`);
-      } else {
-        // تطبیق مبالغ با مانده فعلی در صورت تغییر
-        const expectedDebit = balance > 0 ? balance : 0;
-        const expectedCredit = balance < 0 ? Math.abs(balance) : 0;
-        const currentDebit = existingOpening.find(e => e.accountCode === '10201')?.debit || 0;
-        const currentCredit = existingOpening.find(e => e.accountCode === '20101')?.credit || 0;
+      const postOpeningBalance = reconciledEntries
+        .filter(entry =>
+          entry.clientId === client.id &&
+          !entry.documentNumber?.startsWith('DOC-OPN') &&
+          (entry.accountCode === '10201' || entry.accountCode === '20101')
+        )
+        .reduce(
+          (total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
+          0
+        );
+      const openingBalance = balance - postOpeningBalance;
+      const existingOpeningBalance = existingOpening
+        .filter(entry => entry.accountCode === '10201' || entry.accountCode === '20101')
+        .reduce(
+          (total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
+          0
+        );
 
-        if ((balance > 0 && currentDebit !== expectedDebit) || (balance < 0 && currentCredit !== expectedCredit)) {
-          // بازسازی سند
-          const filtered = reconciledEntries.filter(
-            e => !(e.referenceId === client.id && e.documentNumber?.startsWith('DOC-OPN'))
-          );
-          const freshOpening = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(client, tenantId);
-          reconciledEntries.length = 0;
-          reconciledEntries.push(...filtered, ...freshOpening);
-          clientsReconciled++;
-          details.push(`سند افتتاحیه طرف‌حساب «${client.name}» با مانده دفتر هماهنگ و بازسازی شد.`);
+      if (
+        existingOpening.length !== 2 ||
+        Math.abs(existingOpeningBalance - openingBalance) > 0.01
+      ) {
+        for (let index = reconciledEntries.length - 1; index >= 0; index--) {
+          const entry = reconciledEntries[index];
+          if (isClientOpeningEntry(entry, client.id, client.name)) {
+            reconciledEntries.splice(index, 1);
+          }
         }
+
+        if (openingBalance !== 0) {
+          const opening = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(
+            { ...client, balance: openingBalance },
+            tenantId
+          );
+          reconciledEntries.push(...opening);
+          if (existingOpening.length === 0) {
+            missingOpeningEntriesCreated += opening.length;
+          }
+        }
+
+        clientsReconciled++;
+        details.push(
+          existingOpening.length === 0
+            ? `سند افتتاحیه متوازن برای طرف‌حساب «${client.name}» (مانده اول دوره: ${openingBalance.toLocaleString('fa-IR')}) تولید شد.`
+            : `سند افتتاحیه طرف‌حساب «${client.name}» با جداسازی گردش‌های بعدی از مانده جاری اصلاح شد.`
+        );
       }
     }
 

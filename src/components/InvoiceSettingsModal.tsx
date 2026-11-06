@@ -65,6 +65,33 @@ export const TEMPLATE_METADATA: Record<InvoiceTemplate, {
     accent: '#b45309',
     recommendedFor: 'بازرگانی، عمده‌فروشی، توزیع و فروشگاه‌های فیزیکی',
     previewSnippet: 'خطوط مشبک سنتی تجاری + سربرگ تشریفاتی + فرمت استاندارد فاکتور فروشگاهی'
+  },
+  executive: {
+    name: 'امپریال مدیریتی (Executive)',
+    enName: 'Executive',
+    tagline: 'سربرگ سرمه‌ای و جزئیات طلایی برای ارائه‌ای رسمی و ممتاز',
+    previewBg: 'bg-slate-100 border-slate-300',
+    accent: '#b08d57',
+    recommendedFor: 'شرکت‌های مدیریتی، مشاوره‌ای و قراردادهای سطح بالا',
+    previewSnippet: 'نوار سرمه‌ای، نشان طلایی و کادر مبلغ نهایی برجسته'
+  },
+  atelier: {
+    name: 'آتلیه گرم (Atelier)',
+    enName: 'Atelier',
+    tagline: 'زمینه عاجی و ترکیب رنگ گرم برای برندهای خلاق و خدمات ممتاز',
+    previewBg: 'bg-rose-50 border-rose-200',
+    accent: '#9f3a52',
+    recommendedFor: 'استودیوهای طراحی، مزون‌ها و کسب‌وکارهای خلاق',
+    previewSnippet: 'پس‌زمینه گرم، قاب ظریف و جزئیات رنگی کنترل‌شده'
+  },
+  nordic: {
+    name: 'نوردیک آرام (Nordic)',
+    enName: 'Nordic',
+    tagline: 'چیدمان روشن و خلوت با نشانه‌های سبزآبی و خطوط نرم',
+    previewBg: 'bg-teal-50 border-teal-200',
+    accent: '#0f766e',
+    recommendedFor: 'فناوری، سلامت و ارائه‌دهندگان خدمات مدرن',
+    previewSnippet: 'سربرگ سبک، جدول خلوت و کارت‌های روشن و خوانا'
   }
 };
 
@@ -347,7 +374,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <FileCheck2 className="w-4 h-4 text-blue-600" />
-                    انتخاب یکی از ۴ قالب استاندارد هابینو:
+                    انتخاب یکی از ۷ قالب استاندارد هابینو:
                   </label>
                   <button
                     type="button"

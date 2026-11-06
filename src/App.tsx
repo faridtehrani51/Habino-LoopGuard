@@ -12,41 +12,42 @@ import { UpgradeModal } from './components/UpgradeModal';
 import { HabinoLandingPage } from './components/HabinoLandingPage';
 import { BazaarOnboardingModal } from './components/BazaarOnboardingModal';
 import { SecurityGate } from './components/common/SecurityGates';
-import { ROLE_DETAILS_FA } from './lib/authEngine';
+import { FUTURE_RELEASE_MODULES, PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from './lib/authEngine';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-// Lazy-loaded core tabs & heavy studios for optimized bundle splitting & faster first load
-const Invoices = lazy(() => import('./components/Invoices').then(m => ({ default: m.Invoices })));
-const Checks = lazy(() => import('./components/Checks').then(m => ({ default: m.Checks })));
-const Transactions = lazy(() => import('./components/Transactions').then(m => ({ default: m.Transactions })));
-const Clients = lazy(() => import('./components/Clients').then(m => ({ default: m.Clients })));
-const Inventory = lazy(() => import('./components/Inventory').then(m => ({ default: m.Inventory })));
-const Installments = lazy(() => import('./components/Installments').then(m => ({ default: m.Installments })));
-const Banks = lazy(() => import('./components/Banks').then(m => ({ default: m.Banks })));
-const Projects = lazy(() => import('./components/Projects').then(m => ({ default: m.Projects })));
-const Ledger = lazy(() => import('./components/Ledger').then(m => ({ default: m.Ledger })));
-const Settings = lazy(() => import('./components/Settings').then(m => ({ default: m.Settings })));
-const SynapseVoiceChat = lazy(() => import('./components/SynapseVoiceChat').then(m => ({ default: m.SynapseVoiceChat })));
-const AppHub = lazy(() => import('./components/AppHub').then(m => ({ default: m.AppHub })));
-const LicenseManager = lazy(() => import('./components/LicenseManager').then(m => ({ default: m.LicenseManager })));
-const UserManagementView = lazy(() => import('./components/UserManagementView').then(m => ({ default: m.UserManagementView })));
+// Lazy-loaded core tabs & heavy studios with resilient auto-retry
+const Invoices = lazyWithRetry(() => import('./components/Invoices').then(m => ({ default: m.Invoices })));
+const Checks = lazyWithRetry(() => import('./components/Checks').then(m => ({ default: m.Checks })));
+const Transactions = lazyWithRetry(() => import('./components/Transactions').then(m => ({ default: m.Transactions })));
+const Clients = lazyWithRetry(() => import('./components/Clients').then(m => ({ default: m.Clients })));
+const Inventory = lazyWithRetry(() => import('./components/Inventory').then(m => ({ default: m.Inventory })));
+const Installments = lazyWithRetry(() => import('./components/Installments').then(m => ({ default: m.Installments })));
+const Banks = lazyWithRetry(() => import('./components/Banks').then(m => ({ default: m.Banks })));
+const FinancialProjects = lazyWithRetry(() => import('./components/FinancialProjects').then(m => ({ default: m.FinancialProjects })));
+const Ledger = lazyWithRetry(() => import('./components/Ledger').then(m => ({ default: m.Ledger })));
+const Settings = lazyWithRetry(() => import('./components/Settings').then(m => ({ default: m.Settings })));
+const SynapseVoiceChat = lazyWithRetry(() => import('./components/SynapseVoiceChat').then(m => ({ default: m.SynapseVoiceChat })));
+const AppHub = lazyWithRetry(() => import('./components/AppHub').then(m => ({ default: m.AppHub })));
+const LicenseManager = lazyWithRetry(() => import('./components/LicenseManager').then(m => ({ default: m.LicenseManager })));
+const UserManagementView = lazyWithRetry(() => import('./components/UserManagementView').then(m => ({ default: m.UserManagementView })));
 
-const DiagnosticModule = lazy(() => import('./components/DiagnosticModule').then(m => ({ default: m.DiagnosticModule })));
-const RoadmapStudio = lazy(() => import('./components/RoadmapStudio').then(m => ({ default: m.RoadmapStudio })));
-const HabinoDesktop = lazy(() => import('./components/HabinoDesktop').then(m => ({ default: m.HabinoDesktop })));
-const BackupManager = lazy(() => import('./components/BackupManager').then(m => ({ default: m.BackupManager })));
-const Reports = lazy(() => import('./components/Reports').then(m => ({ default: m.Reports })));
-const DecentralizedIdStudio = lazy(() => import('./components/DecentralizedIdStudio').then(m => ({ default: m.DecentralizedIdStudio })));
-const OpenCommerceStudio = lazy(() => import('./components/OpenCommerceStudio').then(m => ({ default: m.OpenCommerceStudio })));
-const PayrollStudio = lazy(() => import('./components/PayrollStudio').then(m => ({ default: m.PayrollStudio })));
-const BarcodeScannerStudio = lazy(() => import('./components/BarcodeScannerStudio').then(m => ({ default: m.BarcodeScannerStudio })));
-const FinancialAnalyticsDashboard = lazy(() => import('./components/FinancialAnalyticsDashboard').then(m => ({ default: m.FinancialAnalyticsDashboard })));
-const LiveAgentDiagnosticStudio = lazy(() => import('./components/LiveAgentDiagnosticStudio').then(m => ({ default: m.LiveAgentDiagnosticStudio })));
-const PreLaunchAcceptanceStudio = lazy(() => import('./components/PreLaunchAcceptanceStudio').then(m => ({ default: m.PreLaunchAcceptanceStudio })));
-const AccountingVerificationStudio = lazy(() => import('./components/AccountingVerificationStudio').then(m => ({ default: m.AccountingVerificationStudio })));
-const StressTestEngineStudio = lazy(() => import('./components/StressTestEngineStudio').then(m => ({ default: m.StressTestEngineStudio })));
-const TenantIsolationVerificationStudio = lazy(() => import('./components/TenantIsolationVerificationStudio').then(m => ({ default: m.TenantIsolationVerificationStudio })));
-const HabinoAdminPanel = lazy(() => import('./components/HabinoAdminPanel').then(m => ({ default: m.HabinoAdminPanel })));
-const PublicInvoiceView = lazy(() => import('./components/PublicInvoiceView').then(m => ({ default: m.PublicInvoiceView })));
+const DiagnosticModule = lazyWithRetry(() => import('./components/DiagnosticModule').then(m => ({ default: m.DiagnosticModule })));
+const RoadmapStudio = lazyWithRetry(() => import('./components/RoadmapStudio').then(m => ({ default: m.RoadmapStudio })));
+const HabinoDesktop = lazyWithRetry(() => import('./components/HabinoDesktop').then(m => ({ default: (m as any).default || (m as any).HabinoDesktop })));
+const BackupManager = lazyWithRetry(() => import('./components/BackupManager').then(m => ({ default: m.BackupManager })));
+const Reports = lazyWithRetry(() => import('./components/Reports').then(m => ({ default: m.Reports })));
+const DecentralizedIdStudio = lazyWithRetry(() => import('./components/DecentralizedIdStudio').then(m => ({ default: m.DecentralizedIdStudio })));
+const OpenCommerceStudio = lazyWithRetry(() => import('./components/OpenCommerceStudio').then(m => ({ default: m.OpenCommerceStudio })));
+const PayrollStudio = lazyWithRetry(() => import('./components/PayrollStudio').then(m => ({ default: m.PayrollStudio })));
+const BarcodeScannerStudio = lazyWithRetry(() => import('./components/BarcodeScannerStudio').then(m => ({ default: m.BarcodeScannerStudio })));
+const FinancialAnalyticsDashboard = lazyWithRetry(() => import('./components/FinancialAnalyticsDashboard').then(m => ({ default: m.FinancialAnalyticsDashboard })));
+const LiveAgentDiagnosticStudio = lazyWithRetry(() => import('./components/LiveAgentDiagnosticStudio').then(m => ({ default: m.LiveAgentDiagnosticStudio })));
+const PreLaunchAcceptanceStudio = lazyWithRetry(() => import('./components/PreLaunchAcceptanceStudio').then(m => ({ default: m.PreLaunchAcceptanceStudio })));
+const AccountingVerificationStudio = lazyWithRetry(() => import('./components/AccountingVerificationStudio').then(m => ({ default: m.AccountingVerificationStudio })));
+const StressTestEngineStudio = lazyWithRetry(() => import('./components/StressTestEngineStudio').then(m => ({ default: m.StressTestEngineStudio })));
+const TenantIsolationVerificationStudio = lazyWithRetry(() => import('./components/TenantIsolationVerificationStudio').then(m => ({ default: m.TenantIsolationVerificationStudio })));
+const HabinoAdminPanel = lazyWithRetry(() => import('./components/HabinoAdminPanel').then(m => ({ default: m.HabinoAdminPanel })));
+const PublicInvoiceView = lazyWithRetry(() => import('./components/PublicInvoiceView').then(m => ({ default: m.PublicInvoiceView })));
 
 import {
   LayoutDashboard,
@@ -93,7 +94,15 @@ const MainLayout: React.FC = () => {
   const [publicInvoiceToken, setPublicInvoiceToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
-    const token = params.get('invoice_token') || params.get('token') || params.get('share_token');
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const isAuthCallback =
+      ['invite', 'recovery'].includes(params.get('auth') || '') ||
+      ['invite', 'recovery'].includes(params.get('type') || '') ||
+      ['invite', 'recovery'].includes(hashParams.get('type') || '') ||
+      params.has('code') ||
+      hashParams.has('access_token');
+    const token = params.get('invoice_token') || params.get('share_token') ||
+      (!isAuthCallback ? params.get('token') : null);
     if (token) return token;
     const match = window.location.pathname.match(/\/invoice\/view\/([^/?#]+)/);
     return match ? match[1] : null;
@@ -107,11 +116,21 @@ const MainLayout: React.FC = () => {
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
   const [bazaarOnboardingOpen, setBazaarOnboardingOpen] = useState<boolean>(false);
+  const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
+    return localStorage.getItem('habino_show_advanced_studios') === 'true';
+  });
   const { settings, isOnline, currentUser, activeTenant, license } = useAccounting();
+  const isPlatformAdmin = currentUser?.role === 'super_admin';
+  const canOpenAdminPanel = isPlatformAdmin || currentUser?.role === 'hubino_support';
 
   const isTrial = activeTenant?.subscription?.status === 'trial' || license.tier === 'trial';
   const trialDaysRemaining = activeTenant?.subscription?.trialDaysRemaining ?? 30;
   const isSuspended = activeTenant?.subscription?.isSuspended || (isTrial && trialDaysRemaining <= 0);
+  const currentOrigin = typeof window !== 'undefined' ? new URL(window.location.href) : null;
+  const isLanIpOrigin = !!currentOrigin && /^(10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})$/.test(currentOrigin.hostname);
+  const stableLocalOrigin = isLanIpOrigin && currentOrigin
+    ? `${currentOrigin.protocol}//localhost${currentOrigin.port ? `:${currentOrigin.port}` : ''}/`
+    : '';
 
   const handleToggleViewMode = (mode: 'landing' | 'desktop' | 'classic') => {
     setViewMode(mode);
@@ -159,19 +178,18 @@ const MainLayout: React.FC = () => {
 
   if (viewMode === 'desktop') {
     return (
-      <Suspense fallback={<div className="h-screen bg-slate-900 flex items-center justify-center text-white text-sm">در حال بارگذاری میزکار دسکتاپ...</div>}>
-        <HabinoDesktop
-          onSwitchToClassicView={() => handleToggleViewMode('classic')}
-          onSwitchToLandingView={() => handleToggleViewMode('landing')}
-        />
-        <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />
-      </Suspense>
+      <>
+        {stableLocalOrigin && <StableLocalPwaNotice stableLocalOrigin={stableLocalOrigin} />}
+        <Suspense fallback={<div className="h-screen bg-slate-900 flex items-center justify-center text-white text-sm">در حال بارگذاری میزکار دسکتاپ...</div>}>
+          <HabinoDesktop
+            onSwitchToClassicView={() => handleToggleViewMode('classic')}
+            onSwitchToLandingView={() => handleToggleViewMode('landing')}
+          />
+          <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />
+        </Suspense>
+      </>
     );
   }
-
-  const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
-    return localStorage.getItem('habino_show_advanced_studios') === 'true';
-  });
 
   const toggleAdvancedStudios = () => {
     setShowAdvancedStudios(prev => {
@@ -189,6 +207,7 @@ const MainLayout: React.FC = () => {
     { id: 'installments', label: 'اقساط', icon: Layers },
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight },
     { id: 'clients', label: 'طرف‌های حساب', icon: Users },
+    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator },
     { id: 'inventory', label: 'خدمات و کالا', icon: Wrench },
     { id: 'banks', label: 'بانک‌ها و صندوق', icon: Landmark },
     { id: 'projects', label: 'پروژه‌ها و مناقصات', icon: FolderKanban },
@@ -212,7 +231,6 @@ const MainLayout: React.FC = () => {
   // ۴. افزونه‌ها و استودیوهای پیشرفته تخصصی (Advanced Studios & Add-ons)
   const advancedStudioItems = [
     { id: 'barcode_scanner', label: 'استودیو بارکدخوان و POS', icon: ScanLine, tag: 'افزونه' },
-    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator, tag: 'افزونه' },
     { id: 'synapse', label: 'هوش صوتی سیناپس', icon: Bot, tag: 'افزونه' },
     { id: 'analytics', label: 'داشبورد تحلیلی نقدینگی', icon: BarChart3, tag: 'تحلیلی' },
     { id: 'did_protocol', label: 'پروتکل هویت دیجیتال DID', icon: Fingerprint, tag: 'W3C' },
@@ -226,6 +244,12 @@ const MainLayout: React.FC = () => {
     { id: 'agents_studio', label: 'استودیو ۵ ایجنت هابینو', icon: Cpu, tag: 'ایجنت' },
     { id: 'roadmap', label: 'رودمپ و تصمیمات مهندسی', icon: Sparkles, tag: 'سند' },
   ];
+  const visibleAdvancedStudioItems = advancedStudioItems.filter(item => {
+    if (PLATFORM_ONLY_MODULES.has(item.id) || FUTURE_RELEASE_MODULES.has(item.id)) {
+      return isPlatformAdmin;
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
@@ -277,7 +301,7 @@ const MainLayout: React.FC = () => {
             <DataSourceSyncBadge />
 
             {/* Supabase Live Connection Quick Badge/Button */}
-            <button
+            {isPlatformAdmin && <button
               onClick={() => setActiveTab('diagnostics')}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
               title="تست زنده اتصال سوپابیس و دریافت داده‌های کلود"
@@ -285,10 +309,10 @@ const MainLayout: React.FC = () => {
               <Database className="w-3.5 h-3.5 text-emerald-600" />
               <span className="hidden md:inline">تست زنده سوپابیس</span>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            </button>
+            </button>}
 
             {/* Admin & Support Master Console Quick Access Button */}
-            <button
+            {canOpenAdminPanel && <button
               onClick={() => setActiveTab('admin_panel')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer ${
                 activeTab === 'admin_panel'
@@ -300,7 +324,7 @@ const MainLayout: React.FC = () => {
               <Headphones className="w-3.5 h-3.5 text-indigo-600" />
               <span className="hidden lg:inline">پنل پشتیبانی و ادمین</span>
               <span className="lg:hidden">ادمین</span>
-            </button>
+            </button>}
 
             {/* Auth & RBAC Profile Button */}
             <button
@@ -358,20 +382,24 @@ const MainLayout: React.FC = () => {
               <span>میزکار دسکتاپ</span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('synapse')}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
-              title="احضار دستیار صوتی سایرافلو با آواتار اختصاصی"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-              <span>دستیار صوتی سایرافلو</span>
-            </button>
+            {isPlatformAdmin && (
+              <button
+                onClick={() => setActiveTab('synapse')}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
+                title="ابزار داخلی آزمایشی سایرافلو"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                <span>سایرافلو (داخلی)</span>
+              </button>
+            )}
             <div className="hidden sm:flex items-center gap-2 text-xs bg-slate-100 px-3 py-1.5 rounded-xl text-slate-700">
               <span className="font-semibold">{settings.name}</span>
             </div>
           </div>
         </div>
       </header>
+
+      {stableLocalOrigin && <StableLocalPwaNotice stableLocalOrigin={stableLocalOrigin} />}
 
       {/* Account Suspension Banner (Post-Trial Expiration) */}
       {isSuspended && (
@@ -523,18 +551,18 @@ const MainLayout: React.FC = () => {
               >
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>استودیوها و افزونه‌ها ({advancedStudioItems.length})</span>
+                  <span>استودیوها و افزونه‌ها ({visibleAdvancedStudioItems.length})</span>
                 </div>
-                {showAdvancedStudios || advancedStudioItems.some(i => i.id === activeTab) ? (
+                {showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab) ? (
                   <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                 ) : (
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 )}
               </button>
 
-              {(showAdvancedStudios || advancedStudioItems.some(i => i.id === activeTab)) && (
+              {(showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab)) && (
                 <div className="space-y-0.5 pr-1 animate-fadeIn">
-                  {advancedStudioItems.map(item => {
+                  {visibleAdvancedStudioItems.map(item => {
                     const Icon = item.icon;
                     const isActive = activeTab === item.id;
                     return (
@@ -591,7 +619,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'checks' && <Checks />}
               {activeTab === 'installments' && <Installments />}
               {activeTab === 'transactions' && <Transactions />}
-              {activeTab === 'clients' && <Clients />}
+              {activeTab === 'clients' && <Clients onNavigateToPayroll={() => setActiveTab('payroll')} />}
               {activeTab === 'inventory' && <Inventory />}
               {activeTab === 'barcode_scanner' && (
                 <BarcodeScannerStudio
@@ -606,7 +634,7 @@ const MainLayout: React.FC = () => {
                 />
               )}
               {activeTab === 'banks' && <Banks />}
-              {activeTab === 'projects' && <Projects />}
+              {activeTab === 'projects' && <FinancialProjects />}
               {activeTab === 'did_protocol' && <DecentralizedIdStudio />}
               {activeTab === 'open_commerce' && <OpenCommerceStudio />}
               {activeTab === 'payroll' && <PayrollStudio />}
@@ -618,7 +646,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'accounting_verification' && <AccountingVerificationStudio standalone={true} />}
               {activeTab === 'stress_test' && <StressTestEngineStudio standalone={true} />}
               {activeTab === 'agents_studio' && <LiveAgentDiagnosticStudio />}
-              {activeTab === 'admin_panel' && <HabinoAdminPanel />}
+              {activeTab === 'admin_panel' && <HabinoAdminPanel onOpenLicenseManagement={() => setActiveTab('license')} />}
               {activeTab === 'user_management' && <UserManagementView />}
               {activeTab === 'tenant_isolation' && <TenantIsolationVerificationStudio />}
               {activeTab === 'license' && <LicenseManager />}
@@ -631,7 +659,7 @@ const MainLayout: React.FC = () => {
       </div>
 
       {/* Floating SiraFlow Voice Assistant Trigger (Visible when not on synapse tab) */}
-      {activeTab !== 'synapse' && (
+      {isPlatformAdmin && activeTab !== 'synapse' && (
         <button
           onClick={() => setActiveTab('synapse')}
           className="fixed bottom-6 left-6 z-40 p-3 bg-gradient-to-tr from-slate-900 via-indigo-950 to-blue-900 hover:from-blue-600 hover:to-indigo-600 text-white rounded-full shadow-2xl border border-blue-400/40 hover:scale-110 active:scale-95 transition-all duration-200 group flex items-center gap-2.5 pr-4 pl-3"
@@ -666,6 +694,31 @@ const MainLayout: React.FC = () => {
       <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />
       <OfflineIndicator />
     </div>
+  );
+};
+
+const StableLocalPwaNotice: React.FC<{ stableLocalOrigin: string }> = ({ stableLocalOrigin }) => {
+  const stableUrl = new URL(stableLocalOrigin);
+  const displayUrl = `${stableUrl.protocol}//${stableUrl.hostname}${stableUrl.port ? `:${stableUrl.port}` : ''}`;
+
+  return (
+    <>
+      <style>{'#btn-install-pwa-compact, #btn-install-pwa-banner, #pwa-install-banner { display: none !important; }'}</style>
+      <aside className="relative z-50 flex flex-col gap-2 border-b border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+        <p>
+          <strong>آدرس IP شبکه ممکن است تغییر کند.</strong>
+          {' '}برای نصب روی همین کامپیوتر میزبان، از localhost استفاده کنید؛ برای موبایل یا دستگاه دیگر، در مودم برای کامپیوتر میزبان IP ثابت (DHCP Reservation) تنظیم کنید.
+        </p>
+        <a
+          href={stableLocalOrigin}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-2 text-center font-bold text-blue-700 hover:bg-amber-100"
+        >
+          بازکردن آدرس پایدار {displayUrl}
+        </a>
+      </aside>
+    </>
   );
 };
 

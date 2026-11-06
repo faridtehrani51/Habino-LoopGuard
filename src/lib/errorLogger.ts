@@ -24,7 +24,19 @@ export type FinancialAuditEventType =
   | 'BACKUP_DISCREPANCY_DETECTED'
   // شناسه‌های سازگار ماژولار:
   | 'DOCUMENT_REGISTERED'
+  | 'DOCUMENT_REGISTER_FAILED'
   | 'DOCUMENT_UPDATED'
+  | 'DOCUMENT_UPDATE_FAILED'
+  | 'DOCUMENT_RESTORED'
+  | 'DOCUMENT_DELETED'
+  | 'DOCUMENT_DELETE_BLOCKED'
+  | 'DOCUMENT_SYNC_STARTED'
+  | 'DOCUMENT_SYNCED'
+  | 'DOCUMENT_SYNC_QUEUED'
+  | 'DOCUMENT_SYNC_FAILED'
+  | 'DOCUMENT_CLOUD_FETCHED'
+  | 'DOCUMENT_CLOUD_FETCH_FAILED'
+  | 'DOCUMENT_DIAGNOSTIC_UPLOAD_FAILED'
   | 'TRANSACTION_ROLLBACK'
   | 'OFFLINE_QUEUE_FAILED'
   | 'OFFLINE_QUEUE_SYNCED'
@@ -40,9 +52,10 @@ export interface HabinoFinancialAuditEvent {
   isoTime: string;
   tenantId?: string;
   docIdentifier?: string;
-  status: 'SUCCESS' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
+  status: 'SUCCESS' | 'PENDING' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
   summaryFa: string;
   metadata?: Record<string, any>;
+  correlationId?: string;
 }
 
 /**
@@ -153,6 +166,7 @@ class HabinoErrorLogger {
   private readonly maxLogs: number = 200;
   private listeners: Array<(logs: HabinoLogEntry[]) => void> = [];
   private initialized: boolean = false;
+  private lastRemoteRuntimeErrorAt = 0;
 
   private constructor() {
     this.loadPersistedLogs();
@@ -319,6 +333,29 @@ class HabinoErrorLogger {
 
     this.persistLogs();
     this.notify();
+    if (entry.level === 'error') this.reportRuntimeError(entry.source);
+  }
+
+  private reportRuntimeError(source?: string): void {
+    const now = Date.now();
+    if (now - this.lastRemoteRuntimeErrorAt < 60_000) return;
+    this.lastRemoteRuntimeErrorAt = now;
+    void import('./systemAuditService')
+      .then(({ recordSystemAuditEvent }) => recordSystemAuditEvent({
+        action: 'CLIENT_RUNTIME_ERROR',
+        resourceType: source === 'window.onerror'
+          ? 'window_error'
+          : source === 'unhandledrejection'
+            ? 'unhandled_rejection'
+            : source === 'console.error'
+              ? 'console_error'
+              : 'application',
+        outcome: 'failed',
+        reasonCode: 'CLIENT_RUNTIME_ERROR'
+      }))
+      .catch(() => {
+        console.warn('[SystemAudit] Could not initialize remote runtime-error reporting.');
+      });
   }
 
   public logCustom(level: 'error' | 'warn' | 'info', message: string, source?: string, details?: any): void {
@@ -430,9 +467,10 @@ export class HabinoFinancialAuditLogger {
     params: {
       docIdentifier?: string;
       tenantId?: string;
-      status: 'SUCCESS' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
+      status: 'SUCCESS' | 'PENDING' | 'BLOCKED' | 'ROLLBACK' | 'FAILED';
       summaryFa: string;
       metadata?: Record<string, any>;
+      correlationId?: string;
     }
   ): HabinoFinancialAuditEvent {
     const now = new Date();
@@ -452,7 +490,8 @@ export class HabinoFinancialAuditLogger {
       docIdentifier: params.docIdentifier,
       status: params.status,
       summaryFa: cleanSummary,
-      metadata: cleanMetadata
+      metadata: cleanMetadata,
+      correlationId: params.correlationId
     };
 
     this.events.unshift(auditEvent);

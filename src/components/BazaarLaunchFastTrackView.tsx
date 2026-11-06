@@ -47,7 +47,7 @@ import {
 } from '../lib/twaEngine';
 import {
   BazaarBillingEngine,
-  BAZAAR_SKU_CATALOG,
+  AVAILABLE_BAZAAR_SKUS,
   BazaarProductSkuId,
   BazaarPurchaseVerificationResponse,
   BazaarIapBenchmarkResult
@@ -115,7 +115,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
   const [expandedAuditCheckId, setExpandedAuditCheckId] = useState<string | null>(null);
 
   // 0.1 Bazaar Webhook & Double-Entry Ledger State (Milestone m-custom-1788965058006)
-  const [webhookPlan, setWebhookPlan] = useState<'habino_bazaar_yearly' | 'habino_gold_pro' | 'habino_synapse_ai'>('habino_bazaar_yearly');
+  const [webhookPlan, setWebhookPlan] = useState<'habino_bazaar_yearly' | 'habino_gold_pro'>('habino_bazaar_yearly');
   const [webhookAmount, setWebhookAmount] = useState('3900000');
   const [webhookClientId, setWebhookClientId] = useState<string>('c1');
   const [webhookProjectTag, setWebhookProjectTag] = useState('');
@@ -1148,7 +1148,8 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                         <div className="text-[9px] text-slate-400">موجودی دفتر کل (تراز دوبل)</div>
                         <div className="text-xs font-black text-emerald-400 font-mono">
                           {(transactions && transactions.length > 0
-                            ? transactions.reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0)
+                            ? transactions.reduce((sum, t) => sum +
+                              (t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0), 0)
                             : 45000000
                           ).toLocaleString('fa-IR')}{' '}
                           ریال
@@ -1236,12 +1237,6 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                         name: 'نسخه تجاری طلایی هابینو',
                         price: '7500000',
                         desc: 'سامانه مودیان + ترازنامه تفصیلی + حسابداری پروژه'
-                      },
-                      {
-                        id: 'habino_synapse_ai' as const,
-                        name: 'افزونه هوش مالی سیناپس (AI CFO)',
-                        price: '1800000',
-                        desc: 'دستیار صوتی دوطرفه + پیش‌بینی نقدینگی و چک‌ها'
                       }
                     ].map(p => (
                       <button
@@ -1703,7 +1698,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-slate-700 block">بسته‌های رسمی عرضه شده در کافه‌بازار:</label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {Object.values(BAZAAR_SKU_CATALOG).map(sku => (
+                    {AVAILABLE_BAZAAR_SKUS.map(sku => (
                       <div
                         key={sku.sku}
                         onClick={() => setSelectedBazaarSku(sku.sku)}
@@ -2367,7 +2362,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                       onChange={e => setEdgeSkuInput(e.target.value as BazaarProductSkuId)}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
                     >
-                      {Object.values(BAZAAR_SKU_CATALOG).map(sku => (
+                      {AVAILABLE_BAZAAR_SKUS.map(sku => (
                         <option key={sku.sku} value={sku.sku}>
                           {sku.title} ({sku.priceToman.toLocaleString('fa-IR')} تومان)
                         </option>

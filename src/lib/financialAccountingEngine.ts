@@ -89,6 +89,39 @@ export interface CalculateAccountingCycleParams {
   clients?: Client[];
 }
 
+export function calculateInvoiceNetSalesAmount(invoice: Invoice): number {
+  if (invoice.items?.length) {
+    return invoice.items.reduce((sum, item) => {
+      const gross = (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0);
+      return sum + Math.max(0, gross - (Number(item.discount) || 0));
+    }, 0);
+  }
+
+  const subtotal = Number(invoice.subtotal);
+  if (Number.isFinite(subtotal) && (subtotal !== 0 || !Number.isFinite(Number(invoice.grandTotal)))) {
+    return Math.max(0, subtotal - (Number(invoice.totalDiscount) || 0));
+  }
+
+  const grandTotal = Number(invoice.grandTotal);
+  const totalTax = Number(invoice.totalTax) || 0;
+  return Number.isFinite(grandTotal) ? Math.max(0, grandTotal - totalTax) : 0;
+}
+
+export function calculateSalesOutputVat(invoices: Invoice[]): number {
+  return invoices
+    .filter(inv =>
+      !inv.is_deleted &&
+      inv.status !== 'cancelled' &&
+      inv.status !== 'draft' &&
+      (inv.type === 'sale' || inv.type === 'service' || inv.type === 'sale_return')
+    )
+    .reduce(
+      (total, invoice) =>
+        total + (invoice.type === 'sale_return' ? -1 : 1) * (Number(invoice.totalTax) || 0),
+      0
+    );
+}
+
 /**
  * تابع جامع محاسبه چرخه کامل حسابداری بر اساس استانداردهای دوبل و GAAP
  */
@@ -103,11 +136,13 @@ export function calculateAccountingCycle({
 }: CalculateAccountingCycleParams): AccountingCycleResult {
 
   // ۱. فیلتر کردن فاکتورهای معتبر و فعال (نادیده گرفتن فاکتورهای حذف شده یا باطل شده)
-  const activeInvoices = invoices.filter(inv => !inv.is_deleted && inv.status !== 'cancelled');
+  const activeInvoices = invoices.filter(
+    inv => !inv.is_deleted && inv.status !== 'cancelled' && inv.status !== 'draft'
+  );
 
   // ۲. فاکتورهای فروش و برگشت از فروش
   const salesInvoices = activeInvoices.filter(inv => 
-    inv.type === 'sale' || inv.type === 'service' || inv.type === 'proforma_sale'
+    inv.type === 'sale' || inv.type === 'service'
   );
   const returnInvoices = activeInvoices.filter(inv => inv.type === 'sale_return');
 
@@ -131,8 +166,8 @@ export function calculateAccountingCycle({
     grossSales += invoiceItemsGross;
   });
 
-  const salesReturns = returnInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || Number(inv.subtotal) || 0), 0);
-  const netSales = Math.max(0, grossSales - salesDiscounts - salesReturns);
+  const salesReturns = returnInvoices.reduce((sum, inv) => sum + calculateInvoiceNetSalesAmount(inv), 0);
+  const netSales = grossSales - salesDiscounts - salesReturns;
 
   // ۲.۲. محاسبه بهای تمام‌شده کالای فروش‌رفته (Cost of Goods Sold - COGS)
   // برای هر قلم فاکتور فروش، بهای خرید واقعی کالا از کاردکس انبار یا متادیتای خرید استخراج می‌شود
@@ -198,7 +233,7 @@ export function calculateAccountingCycle({
   let operatingExpenses = 0;
   let otherExpenses = 0;
 
-  transactions.filter(t => t.type === 'expense').forEach(t => {
+  transactions.filter(t => t.type === 'expense' && !t.relatedInvoiceId).forEach(t => {
     const desc = (t.description || '').toLowerCase();
     const cat = (t.category || '').toLowerCase();
     const isAssetPurchase = nonOperatingExpenseKeywords.some(kw => desc.includes(kw) || cat.includes(kw));
@@ -269,9 +304,9 @@ export function calculateAccountingCycle({
   const netEquity = currentAssets - currentLiabilities;
 
   // ۸. نسبت‌های استاندارد سلامت مالی
-  const currentRatio = currentLiabilities > 0 ? currentAssets / currentLiabilities : (currentAssets > 0 ? 99 : 1);
+  const currentRatio = currentLiabilities > 0 ? currentAssets / currentLiabilities : (currentAssets > 0 ? Infinity : 1);
   const quickAssets = Math.max(0, currentAssets - inventoryValuation);
-  const quickRatio = currentLiabilities > 0 ? quickAssets / currentLiabilities : (quickAssets > 0 ? 99 : 1);
+  const quickRatio = currentLiabilities > 0 ? quickAssets / currentLiabilities : (quickAssets > 0 ? Infinity : 1);
   const debtRatio = currentAssets > 0 ? (currentLiabilities / currentAssets) * 100 : 0;
 
   let liquidityStatus: 'stable' | 'watch' | 'warning' | 'critical' = 'stable';
@@ -323,8 +358,8 @@ export function calculateAccountingCycle({
       netEquity
     },
     ratios: {
-      currentRatio: Number(currentRatio.toFixed(2)),
-      quickRatio: Number(quickRatio.toFixed(2)),
+      currentRatio: Number.isFinite(currentRatio) ? Number(currentRatio.toFixed(2)) : currentRatio,
+      quickRatio: Number.isFinite(quickRatio) ? Number(quickRatio.toFixed(2)) : quickRatio,
       debtRatio: Number(debtRatio.toFixed(1)),
       liquidityStatus,
       liquidityMessageFa

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import {
@@ -23,12 +23,16 @@ import {
   RotateCcw,
   AlertTriangle,
   Key,
-  X
+  X,
+  BookOpen
 } from 'lucide-react';
 import { getCashflowInsights } from '../services/geminiService';
 import { PWAInstallButton } from './PWAInstallButton';
-import { calculateAccountingCycle } from '../lib/financialAccountingEngine';
+import { calculateAccountingCycle, calculateInvoiceNetSalesAmount } from '../lib/financialAccountingEngine';
+import { TenantWorkflowWelcomeModal } from './TenantWorkflowWelcomeModal';
 import { fromPostgresDate } from '../lib/dateUtils';
+import { isModuleRelevantToGuild } from '../lib/moduleVisibility';
+import { getTransactionPurpose } from '../lib/transactionAccounting';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -42,46 +46,176 @@ import {
 } from 'recharts';
 
 export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onNavigate }) => {
-  const { invoices, checks, transactions, clients, inventory, projects, bankAccounts, settings, executeFactoryReset } = useAccounting();
+  const {
+    invoices,
+    checks,
+    transactions,
+    clients,
+    inventory,
+    projects,
+    bankAccounts,
+    accountingEntries,
+    settings,
+    activeTenant,
+    currentUser,
+    canAccessModule,
+    hasPermission,
+    updateSettings,
+    reconcileLedgerAndOpeningBalances,
+    executeFactoryReset
+  } = useAccounting();
+  const canShowModule = (moduleId: string): boolean =>
+    canAccessModule(moduleId).allowed &&
+    isModuleRelevantToGuild(moduleId, activeTenant?.guildType);
+  const canManageWorkspace = currentUser?.role === 'super_admin' ||
+    hasPermission('tenant:manage_settings');
   const [insights, setInsights] = useState<string>('');
   const [loadingInsights, setLoadingInsights] = useState<boolean>(false);
   const [showPnlDetails, setShowPnlDetails] = useState<boolean>(false);
   const [showResetModal, setShowResetModal] = useState<boolean>(false);
-  const [resetMode, setResetMode] = useState<'preserve_inventory' | 'preserve_contacts_inventory' | 'full'>('preserve_inventory');
+  const [resetMode, setResetMode] = useState<'preserve_inventory' | 'full'>('preserve_inventory');
   const [isResetting, setIsResetting] = useState<boolean>(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetNoticeKind, setResetNoticeKind] = useState<'success' | 'error' | 'warning'>('success');
   const [confirmPhraseInput, setConfirmPhraseInput] = useState<string>('');
   const [acknowledgedRisk, setAcknowledgedRisk] = useState<boolean>(false);
   const [resetProgressStep, setResetProgressStep] = useState<string>('');
+  const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(false);
+  const [isPostResetGuide, setIsPostResetGuide] = useState<boolean>(false);
+  const openingStartInitiatedRef = useRef(false);
+
+  const showResetNotice = (message: string, kind: 'success' | 'error' | 'warning') => {
+    setResetNotice(message);
+    setResetNoticeKind(kind);
+  };
+
+  const hasExistingBusinessData = [
+    invoices,
+    checks,
+    transactions,
+    clients,
+    inventory,
+    projects,
+    bankAccounts,
+    accountingEntries
+  ].some(records => records.length > 0);
+
+  useEffect(() => {
+    if (settings.openingPeriodStatus === 'completed') {
+      setShowWelcomeGuide(false);
+      return;
+    }
+    if (settings.openingPeriodStatus === 'in_progress') {
+      if (!openingStartInitiatedRef.current) {
+        setShowWelcomeGuide(true);
+      }
+      return;
+    }
+    if (hasExistingBusinessData) {
+      setShowWelcomeGuide(false);
+      updateSettings({ openingPeriodStatus: 'completed' }).catch(error => {
+        showResetNotice(`خطا در ذخیره وضعیت دوره مالی: ${error instanceof Error ? error.message : String(error)}`, 'error');
+      });
+      return;
+    }
+    setShowWelcomeGuide(true);
+  }, [settings.openingPeriodStatus, hasExistingBusinessData, updateSettings]);
+
+  const handleStartOpeningPeriod = async () => {
+    if (settings.openingPeriodStatus === 'completed') return;
+    openingStartInitiatedRef.current = true;
+    try {
+      const result = await updateSettings({ openingPeriodStatus: 'in_progress' });
+      if (!result.success) {
+        throw new Error(result.message || 'شروع عملیات اول دوره ذخیره نشد.');
+      }
+    } catch (error) {
+      openingStartInitiatedRef.current = false;
+      throw error;
+    }
+  };
+
+  const handleFinishOpeningPeriod = async () => {
+    const invalidInventory = inventory.filter(item => {
+      const stock = Number(item.stock);
+      const buyPrice = Number(item.buyPrice);
+      return item.type !== 'service' &&
+        (!Number.isFinite(stock) || stock < 0 || (stock > 0 && (!Number.isFinite(buyPrice) || buyPrice <= 0)));
+    });
+    if (invalidInventory.length > 0) {
+      const names = invalidInventory.slice(0, 3).map(item => item.name).join('، ');
+      throw new Error(`برای کالاهای دارای موجودی، تعداد معتبر و بهای خرید مثبت ثبت کنید: ${names}`);
+    }
+
+    const invalidBankAccounts = bankAccounts.filter(account => {
+      const balance = Number(account.balance ?? 0);
+      return !Number.isFinite(balance) || balance < 0;
+    });
+    if (invalidBankAccounts.length > 0) {
+      const names = invalidBankAccounts.slice(0, 3).map(account => account.bankName).join('، ');
+      throw new Error(`مانده نقد و بانک باید عدد معتبر و نامنفی باشد: ${names}`);
+    }
+
+    const report = reconcileLedgerAndOpeningBalances();
+    if (!report.isBalanced) {
+      throw new Error('تراز افتتاحیه متوازن نیست. اطلاعات و مانده‌های ثبت‌شده را بررسی و دوباره تلاش کنید.');
+    }
+    const result = await updateSettings({ openingPeriodStatus: 'completed' });
+    if (!result.success) {
+      throw new Error(result.message || 'پایان عملیات اول دوره ذخیره نشد.');
+    }
+    setIsPostResetGuide(false);
+    setShowWelcomeGuide(false);
+  };
 
   const handleConfirmFactoryReset = async () => {
     const trimmedPhrase = confirmPhraseInput.trim();
     if (trimmedPhrase !== 'حذف داده‌های مالی' && trimmedPhrase.toUpperCase() !== 'RESET') {
-      setResetNotice('خطای امنیتی: لطفاً عبارت «حذف داده‌های مالی» یا «RESET» را جهت تأیید تایپ فرمایید.');
+      showResetNotice('خطای امنیتی: لطفاً عبارت «حذف داده‌های مالی» یا «RESET» را جهت تأیید تایپ فرمایید.', 'warning');
       return;
     }
 
     if (!acknowledgedRisk) {
-      setResetNotice('لطفاً گزینه پذیرش مسئولیت انهدام دائمی داده‌ها را علامت بزنید.');
+      showResetNotice('لطفاً گزینه پذیرش مسئولیت انهدام دائمی داده‌ها را علامت بزنید.', 'warning');
       return;
     }
 
     setIsResetting(true);
     setResetProgressStep('در حال ابطال صف‌های آفلاین و پاکسازی کش محلی...');
+    let completedResetMessage = '';
     try {
       setTimeout(() => {
         setResetProgressStep('در حال اجرای پایپلاین انهدام ابری در سوپابیس (Supabase RPC)...');
       }, 700);
 
       const res = await executeFactoryReset(resetMode, trimmedPhrase);
-      setResetNotice(res.message);
+      if (!res.success) {
+        showResetNotice(`ریست انجام نشد و داده‌های این دستگاه پاک نشده‌اند. ${res.message}`, 'error');
+        return;
+      }
+      completedResetMessage = res.message;
+      showResetNotice(res.message, 'success');
       setShowResetModal(false);
       setConfirmPhraseInput('');
       setAcknowledgedRisk(false);
-      setResetProgressStep('');
+      openingStartInitiatedRef.current = false;
       setTimeout(() => setResetNotice(null), 10000);
+
+      const openingStatus = await updateSettings({ openingPeriodStatus: 'in_progress' });
+      if (!openingStatus.success) {
+        showResetNotice(`${res.message} توجه: وضعیت شروع دوره مالی ذخیره نشد. ${openingStatus.message || ''}`, 'warning');
+        return;
+      }
+      setResetProgressStep('');
+      setIsPostResetGuide(true);
+      setShowWelcomeGuide(true);
     } catch (e: any) {
-      setResetNotice(`خطا در بازنشانی کارخانه: ${e?.message || 'خطای سیستمی'}`);
+      showResetNotice(
+        completedResetMessage
+          ? `ریست فکتوری با موفقیت انجام شد. ${completedResetMessage} توجه: مرحله بعدی کامل نشد. ${e?.message || 'خطای سیستمی'}`
+          : `خطا در بازنشانی کارخانه: ${e?.message || 'خطای سیستمی'}`,
+        completedResetMessage ? 'warning' : 'error'
+      );
     } finally {
       setIsResetting(false);
       setResetProgressStep('');
@@ -119,7 +253,12 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
     }));
 
     invoices.forEach(inv => {
-      if (inv.is_deleted || inv.status === 'cancelled') return;
+      if (inv.is_deleted || inv.status === 'cancelled' || inv.status === 'draft') return;
+      if (
+        inv.type !== 'sale' &&
+        inv.type !== 'service' &&
+        inv.type !== 'sale_return'
+      ) return;
       let mIdx = -1;
       const normalizedDate = fromPostgresDate(inv.date);
       if (normalizedDate) {
@@ -129,23 +268,19 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         }
       }
       if (mIdx >= 0 && mIdx < 12) {
-        if (inv.type === 'purchase') {
-          data[mIdx].cogs += (Number(inv.grandTotal) || Number(inv.subtotal) || 0);
-        } else {
-          data[mIdx].income += (Number(inv.grandTotal) || Number(inv.subtotal) || 0);
+        const isSalesReturn = inv.type === 'sale_return';
+        data[mIdx].income += calculateInvoiceNetSalesAmount(inv) * (isSalesReturn ? -1 : 1);
 
-          // محاسبه بهای تمام‌شده ماهانه اقلام فاکتور
-          if (inv.items && inv.items.length > 0) {
-            inv.items.forEach(it => {
-              const qty = Number(it.quantity) || 0;
-              const matchedInv = inventory.find(item => 
-                (it.itemId && item.id === it.itemId) ||
-                (item.name && it.description && item.name.trim().toLowerCase() === it.description.trim().toLowerCase())
-              );
-              const unitBuy = Number(it.metadata?.buyPrice) || Number(matchedInv?.buyPrice) || 0;
-              data[mIdx].cogs += (qty * unitBuy);
-            });
-          }
+        if (inv.items && inv.items.length > 0) {
+          inv.items.forEach(it => {
+            const qty = Number(it.quantity) || 0;
+            const matchedInv = inventory.find(item =>
+              (it.itemId && item.id === it.itemId) ||
+              (item.name && it.description && item.name.trim().toLowerCase() === it.description.trim().toLowerCase())
+            );
+            const unitBuy = Number(it.metadata?.buyPrice) || Number(matchedInv?.buyPrice) || 0;
+            data[mIdx].cogs += qty * unitBuy * (isSalesReturn ? -1 : 1);
+          });
         }
       }
     });
@@ -160,9 +295,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         }
       }
       if (mIdx >= 0 && mIdx < 12) {
-        if (tx.type === 'expense') {
+        const purpose = getTransactionPurpose(tx);
+        if (purpose === 'expense' && !tx.relatedInvoiceId) {
           data[mIdx].expense += (Number(tx.amount) || 0);
-        } else if (tx.type === 'income' && !tx.relatedInvoiceId) {
+        } else if (purpose === 'revenue' && !tx.relatedInvoiceId) {
           data[mIdx].income += (Number(tx.amount) || 0);
         }
       }
@@ -208,23 +344,35 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           <p className="text-sm text-slate-500 mt-1">مدیریت جامع اسناد مالی، چک‌های صیادی و پیش‌بینی نقدینگی</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
+          {canShowModule('analytics') && <button
             onClick={() => onNavigate('analytics')}
             className="px-3.5 py-2 bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
             id="quick-analytics-btn"
           >
             <BarChart3 className="w-4 h-4" />
             <span>داشبورد تحلیلی ماهانه</span>
-          </button>
-          <button
+          </button>}
+          {canShowModule('reports') && <button
             onClick={() => onNavigate('reports')}
             className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
             id="quick-reports-btn"
           >
             <BarChart3 className="w-4 h-4" />
             <span>صورت مالی و سود و زیان</span>
-          </button>
-          <button
+          </button>}
+          {canManageWorkspace && <button
+            onClick={() => {
+              setIsPostResetGuide(false);
+              setShowWelcomeGuide(true);
+            }}
+            className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+            id="workflow-guide-btn"
+            title="راهنمای گردش عملیات مالی و قوانین ۹‌گانه هابینو"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+            <span>راهنمای گردش کار</span>
+          </button>}
+          {canManageWorkspace && <button
             onClick={() => setShowResetModal(true)}
             className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
             id="factory-reset-btn"
@@ -232,21 +380,21 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           >
             <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
             <span>ریست و تنظیم کارخانه</span>
-          </button>
-          <button
+          </button>}
+          {canShowModule('invoices') && <button
             onClick={() => onNavigate('invoices')}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium transition-colors shadow-sm cursor-pointer"
             id="quick-new-invoice-btn"
           >
             + صدور فاکتور جدید
-          </button>
-          <button
+          </button>}
+          {canShowModule('checks') && <button
             onClick={() => onNavigate('checks')}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-medium transition-colors cursor-pointer"
             id="quick-new-check-btn"
           >
             ثبت چک صیادی
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -255,12 +403,32 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
 
       {/* اعلان نتیجه بازنشانی کارخانه */}
       {resetNotice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-xs flex items-center justify-between gap-2 animate-fadeIn shadow-xs">
+        <div
+          role={resetNoticeKind === 'error' ? 'alert' : 'status'}
+          className={`px-4 py-3 rounded-xl text-xs flex items-center justify-between gap-2 animate-fadeIn shadow-xs ${
+            resetNoticeKind === 'success'
+              ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+              : resetNoticeKind === 'warning'
+                ? 'bg-amber-50 border border-amber-200 text-amber-900'
+                : 'bg-rose-50 border border-rose-200 text-rose-900'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {resetNoticeKind === 'success'
+              ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              : resetNoticeKind === 'warning'
+                ? <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                : <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
             <span>{resetNotice}</span>
           </div>
-          <button onClick={() => setResetNotice(null)} className="text-emerald-700 hover:text-emerald-900">
+          <button
+            onClick={() => setResetNotice(null)}
+            className={resetNoticeKind === 'success'
+              ? 'text-emerald-700 hover:text-emerald-900'
+              : resetNoticeKind === 'warning'
+                ? 'text-amber-700 hover:text-amber-900'
+                : 'text-rose-700 hover:text-rose-900'}
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -294,7 +462,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       )}
 
       {/* Metric Cards Grid - بر اساس استانداردهای دوبل و GAAP */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" id="dashboard-metrics-grid">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4" id="dashboard-metrics-grid">
         {/* ۱. فروش و درآمدهای عملیاتی */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 relative overflow-hidden">
           <div className="flex items-center justify-between text-slate-500 text-sm">
@@ -360,20 +528,20 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100">
             <span>سود ناخالص: {formatCurrency(pnl.grossProfit, settings.currency)}</span>
-            <button
+            {canShowModule('reports') && <button
               type="button"
               onClick={() => setShowPnlDetails(!showPnlDetails)}
               className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer underline flex items-center gap-0.5"
             >
               <span>{showPnlDetails ? 'بستن فرمول' : 'مشاهده فرمول'}</span>
-            </button>
+            </button>}
           </div>
         </div>
 
         {/* ۴. موجودی نقد و بانک‌ها */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 relative overflow-hidden">
           <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span className="font-medium text-slate-700">موجودی نقد و بانک‌ها</span>
+            <span className="font-medium text-slate-700">موجودی صندوق و بانک‌ها</span>
             <div className="p-2 bg-purple-50 text-purple-600 rounded-lg">
               <CreditCard className="w-4 h-4" />
             </div>
@@ -393,7 +561,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       </div>
 
       {/* P&L Step-by-Step Chain Indicator (شفاف‌سازی زنجیره سود مطابق استاندارد) */}
-      {showPnlDetails && (
+      {showPnlDetails && canShowModule('reports') && (
         <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 shadow-md space-y-3 animate-in fade-in duration-200">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
@@ -448,7 +616,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       )}
 
       {/* CFO Financial Health Ratios Toolbar (نوار پایش سلامت مالی و نقدینگی) */}
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3" id="cfo-financial-health-bar">
+      {canShowModule('reports') && <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3" id="cfo-financial-health-bar">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
@@ -483,7 +651,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
               <span className="text-[10px] text-slate-400">حداقل ۱.۲</span>
             </div>
             <p className={`text-lg font-black ${ratios.currentRatio >= 1.2 ? 'text-emerald-600' : 'text-amber-600'}`}>
-              {ratios.currentRatio >= 99 ? '∞ (بدون بدهی)' : ratios.currentRatio}
+              {!Number.isFinite(ratios.currentRatio) ? '∞ (بدون بدهی)' : ratios.currentRatio}
             </p>
             <p className="text-[10px] text-slate-400">دارایی جاری ÷ بدهی جاری</p>
           </div>
@@ -495,7 +663,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
               <span className="text-[10px] text-slate-400">حداقل ۱.۰</span>
             </div>
             <p className={`text-lg font-black ${ratios.quickRatio >= 1.0 ? 'text-blue-600' : 'text-amber-600'}`}>
-              {ratios.quickRatio >= 99 ? '∞ (تعهدات صفر)' : ratios.quickRatio}
+              {!Number.isFinite(ratios.quickRatio) ? '∞ (تعهدات صفر)' : ratios.quickRatio}
             </p>
             <p className="text-[10px] text-slate-400">نقدشونده بدون انبار ÷ بدهی</p>
           </div>
@@ -524,11 +692,11 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             <p className="text-[10px] text-slate-400">سرمایه ذخیره‌شده در کالا</p>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* AI Synapse Advisor & Diagnostic Quick Widget */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 bg-gradient-to-r from-indigo-900 to-slate-900 text-white p-6 rounded-2xl shadow-sm relative overflow-hidden" id="synapse-ai-card">
+      {(canShowModule('synapse') || canShowModule('diagnostics')) && <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-gradient-to-r from-indigo-900 to-slate-900 text-white p-6 rounded-2xl shadow-sm relative overflow-hidden`} id="synapse-ai-card">
           <div className="flex items-start gap-4">
             <div className="p-3 bg-indigo-500/20 text-indigo-300 rounded-xl border border-indigo-500/30 shrink-0">
               <Sparkles className="w-6 h-6 animate-pulse" />
@@ -549,10 +717,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
               )}
             </div>
           </div>
-        </div>
+        </div>}
 
         {/* Diagnostics Quick Status Card */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-3">
+        {canShowModule('diagnostics') && <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
@@ -576,20 +744,20 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             >
               پنل عیب‌یابی
             </button>
-            <button
+            {canShowModule('agents_studio') && <button
               type="button"
               onClick={() => onNavigate('agents_studio')}
               className="py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer text-center flex items-center justify-center gap-1"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>استودیو ۵ ایجنت</span>
-            </button>
+            </button>}
           </div>
-        </div>
-      </div>
+        </div>}
+      </div>}
 
       {/* Monthly Financial Performance Analytics Card (Recharts) */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4" id="monthly-analytics-preview-widget">
+      {canShowModule('analytics') && <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4" id="monthly-analytics-preview-widget">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-violet-50 text-violet-600 rounded-xl">
@@ -697,12 +865,12 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             </ComposedChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </div>}
 
       {/* Recent Invoices & Checks Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Invoices */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
+        {canShowModule('invoices') && <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-slate-800 flex items-center gap-2">
               <FileText className="w-4 h-4 text-blue-600" />
@@ -730,10 +898,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
               </div>
             ))}
           </div>
-        </div>
+        </div>}
 
         {/* Checks */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
+        {canShowModule('checks') && <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-slate-800 flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-purple-600" />
@@ -761,8 +929,8 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
               </div>
             ))}
           </div>
-        </div>
-      </div>
+        </div>}
+      </div>}
 
       {/* Factory Reset Double-Confirmation Modal Dialog */}
       {showResetModal && (
@@ -831,41 +999,15 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 />
                 <div className="space-y-0.5">
                   <span className="text-xs font-bold text-slate-900 block">
-                    پاکسازی اسناد مالی، فاکتورها و مخاطبین (حفظ انبار کالاها)
+                    پاکسازی اسناد مالی، فاکتورها، مخاطبین و بانک/صندوق (حفظ انبار کالاها)
                   </span>
                   <p className="text-[11px] text-slate-500 leading-normal">
-                    تمام فاکتورها، تراکنش‌ها، چک‌ها، اسناد دوبل و صف‌های آفلاین در لوکال و سوپابیس حذف می‌شوند، اما کالاهای انبار باقی می‌مانند.
+                    تمام فاکتورها، تراکنش‌ها، چک‌ها، اسناد دوبل، مخاطبین و حساب‌های بانکی/صندوق در لوکال و سوپابیس حذف می‌شوند، اما کالاهای انبار باقی می‌مانند.
                   </p>
                 </div>
               </label>
 
-              {/* گزینه دوم: حفظ مخاطبین و کالاها */}
-              <label
-                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
-                  resetMode === 'preserve_contacts_inventory'
-                    ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-500'
-                    : 'border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="factoryResetMode"
-                  disabled={isResetting}
-                  checked={resetMode === 'preserve_contacts_inventory'}
-                  onChange={() => setResetMode('preserve_contacts_inventory')}
-                  className="mt-1 text-blue-600 focus:ring-blue-500"
-                />
-                <div className="space-y-0.5">
-                  <span className="text-xs font-bold text-slate-800 block">
-                    ریست اسناد و دفاتر مالی (حفظ انبار کالاها و مخاطبین)
-                  </span>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    فاکتورها، تراکنش‌ها، چک‌ها و اسناد دفتر کل صفر می‌شوند، اما فهرست مخاطبین و انبار کالاها حفظ می‌گردند.
-                  </p>
-                </div>
-              </label>
-
-              {/* گزینه سوم: ریست ۱۰۰٪ */}
+              {/* گزینه دوم: ریست ۱۰۰٪ نقطه صفر */}
               <label
                 className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                   resetMode === 'full'
@@ -883,10 +1025,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 />
                 <div className="space-y-0.5">
                   <span className="text-xs font-bold text-rose-800 block">
-                    ریست کامل کارخانه (حذف ۱۰۰٪ داده‌ها شامل انبار و بازگشت به نقطه صفر)
+                    ریست کامل کارخانه نقطه صفر (حذف ۱۰۰٪ داده‌ها شامل مخاطبین، بانک، صندوق و انبار)
                   </span>
                   <p className="text-[11px] text-rose-600 leading-normal">
-                    کلیه اطلاعات سامانه شامل فاکتورها، انبار، مخاطبین، تراکنش‌ها در حافظه لوکال و دیتابیس سوپابیس نابود می‌شوند.
+                    تمام داده‌های مالی، فاکتورها، مخاطبین، حساب‌های بانکی و صندوق، انبار کالاها و تنظیمات در حافظه محلی و دیتابیس ابری سوپابیس نابود شده و به صفر کارخانه بازمی‌گردند. فقط حساب کاربری و لایسنس حفظ می‌شوند.
                   </p>
                 </div>
               </label>
@@ -986,6 +1128,21 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           </div>
         </div>
       )}
+
+      {/* مودال راهنما و خوش‌آمدگویی گردش کار اولیه هابینو */}
+      {canManageWorkspace && <TenantWorkflowWelcomeModal
+        isOpen={showWelcomeGuide}
+        onClose={() => setShowWelcomeGuide(false)}
+        openingPeriodStatus={settings.openingPeriodStatus}
+        onStartOpeningPeriod={handleStartOpeningPeriod}
+        onFinishOpeningPeriod={handleFinishOpeningPeriod}
+        onNavigateToClients={() => onNavigate('clients')}
+        onNavigateToInventory={() => onNavigate('inventory')}
+        onNavigateToBanks={() => onNavigate('banks')}
+        onNavigateToInvoices={() => onNavigate('invoices')}
+        tenantName={settings.name}
+        isPostReset={isPostResetGuide}
+      />}
     </div>
   );
 };

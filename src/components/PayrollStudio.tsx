@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Users,
   Calculator,
@@ -64,26 +64,29 @@ import {
   saveStoredPayrollSlips,
   getStoredSSOConfig,
   saveStoredSSOConfig,
+  PAYROLL_EDIT_EMPLOYEE_KEY,
   INITIAL_EMPLOYEES
 } from '../lib/payrollEngine';
 import { PayrollSummaryCards } from './PayrollSummaryCards';
+import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
+import { getCurrentJalaliDate } from '../lib/dateUtils';
 
 export const PayrollStudio: React.FC = () => {
-  const { addAccountingEntries, settings } = useAccounting();
+  const { addAccountingEntries, settings, activeTenantId } = useAccounting();
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<'slips' | 'employees' | 'digital_payslip' | 'sso_diskette' | 'accounting_voucher' | 'sira_audit'>('slips');
 
   // Persistence State
-  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
-  const [periods, setPeriods] = useState<PayrollPeriod[]>(() => getStoredPayrollPeriods());
-  const [slips, setSlips] = useState<PayrollSlip[]>(() => getStoredPayrollSlips());
-  const [ssoConfig, setSsoConfig] = useState<SSODisketteConfig>(() => getStoredSSOConfig());
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees(activeTenantId));
+  const [periods, setPeriods] = useState<PayrollPeriod[]>(() => getStoredPayrollPeriods(activeTenantId));
+  const [slips, setSlips] = useState<PayrollSlip[]>(() => getStoredPayrollSlips(undefined, activeTenantId));
+  const [ssoConfig, setSsoConfig] = useState<SSODisketteConfig>(() => getStoredSSOConfig(activeTenantId));
 
   // Active Period selection
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(() => {
-    const saved = getStoredPayrollPeriods();
-    return saved.length > 0 ? saved[0].id : 'period-1403-12';
+    const saved = getStoredPayrollPeriods(activeTenantId);
+    return saved[0]?.id || '';
   });
 
   // Active Payslip for digital view
@@ -111,6 +114,12 @@ export const PayrollStudio: React.FC = () => {
     department: string;
     employmentType: EmploymentType;
     hireDate: string;
+    contractDate: string;
+    contractEndDate: string;
+    monthlyWorkHours: number;
+    workplace: string;
+    workSchedule: string;
+    terminationConditions: string;
     bankName: string;
     bankAccountNumber: string;
     shabaNumber: string;
@@ -132,7 +141,13 @@ export const PayrollStudio: React.FC = () => {
     jobTitle: '',
     department: 'فنی',
     employmentType: 'full_time',
-    hireDate: '1403/01/01',
+    hireDate: getCurrentJalaliDate(),
+    contractDate: getCurrentJalaliDate(),
+    contractEndDate: '',
+    monthlyWorkHours: 220,
+    workplace: '',
+    workSchedule: '',
+    terminationConditions: '',
     bankName: 'بانک ملت',
     bankAccountNumber: '',
     shabaNumber: 'IR',
@@ -147,6 +162,29 @@ export const PayrollStudio: React.FC = () => {
   const currentPeriod = useMemo(() => {
     return periods.find(p => p.id === selectedPeriodId) || periods[0];
   }, [periods, selectedPeriodId]);
+
+  useEffect(() => {
+    setEmployees(getStoredEmployees(activeTenantId));
+    const tenantPeriods = getStoredPayrollPeriods(activeTenantId);
+    setPeriods(tenantPeriods);
+    setSelectedPeriodId(tenantPeriods[0]?.id || '');
+    setSlips(getStoredPayrollSlips(undefined, activeTenantId));
+    setSsoConfig(getStoredSSOConfig(activeTenantId));
+  }, [activeTenantId]);
+
+  useEffect(() => {
+    const handleFactoryReset = (event: Event) => {
+      const resetTenantId = (event as CustomEvent<{ tenantId?: string }>).detail?.tenantId;
+      if (resetTenantId && resetTenantId !== activeTenantId) return;
+      setEmployees(getStoredEmployees(activeTenantId));
+      setPeriods(getStoredPayrollPeriods(activeTenantId));
+      setSlips(getStoredPayrollSlips(undefined, activeTenantId));
+      setSelectedPeriodId('');
+    };
+
+    window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
+    return () => window.removeEventListener('habino_factory_reset_occurred', handleFactoryReset);
+  }, [activeTenantId]);
 
   // Current slips for the active period
   const currentPeriodSlips = useMemo(() => {
@@ -216,7 +254,7 @@ export const PayrollStudio: React.FC = () => {
     const otherSlips = slips.filter(s => s.periodId !== currentPeriod.id);
     const newAllSlips = [...otherSlips, ...updatedSlips];
     setSlips(newAllSlips);
-    saveStoredPayrollSlips(newAllSlips);
+    saveStoredPayrollSlips(newAllSlips, activeTenantId);
 
     // Update period totals
     const totals = calculatePeriodTotals(updatedSlips);
@@ -229,7 +267,7 @@ export const PayrollStudio: React.FC = () => {
 
     const updatedPeriods = periods.map(p => p.id === currentPeriod.id ? updatedPeriod : p);
     setPeriods(updatedPeriods);
-    saveStoredPayrollPeriods(updatedPeriods);
+    saveStoredPayrollPeriods(updatedPeriods, activeTenantId);
 
     showToast('محاسبه حقوق و مزایای دوره با درصدهای جدید بیمه به‌روزرسانی شد.', 'success');
   };
@@ -263,7 +301,7 @@ export const PayrollStudio: React.FC = () => {
 
     const updatedAllSlips = slips.map(s => s.id === slipId ? recalculated : s);
     setSlips(updatedAllSlips);
-    saveStoredPayrollSlips(updatedAllSlips);
+    saveStoredPayrollSlips(updatedAllSlips, activeTenantId);
 
     // Update period totals in memory
     const updatedCurrentSlips = updatedAllSlips.filter(s => s.periodId === currentPeriod.id);
@@ -274,7 +312,7 @@ export const PayrollStudio: React.FC = () => {
     };
     const newPeriods = periods.map(p => p.id === currentPeriod.id ? updatedPeriod : p);
     setPeriods(newPeriods);
-    saveStoredPayrollPeriods(newPeriods);
+    saveStoredPayrollPeriods(newPeriods, activeTenantId);
   };
 
   // Add or Edit Employee Save
@@ -297,12 +335,12 @@ export const PayrollStudio: React.FC = () => {
         return emp;
       });
       setEmployees(updatedList);
-      saveStoredEmployees(updatedList);
+      saveStoredEmployees(updatedList, activeTenantId);
       showToast('پرونده کارمند با موفقیت ویرایش گردید.', 'success');
     } else {
       const newEmp: Employee = {
         id: `emp-${Date.now().toString(36)}`,
-        tenantId: 'tenant-demo',
+        tenantId: activeTenantId,
         ...empForm,
         monthlyBaseSalary: empForm.baseDailyWage * 30,
         workshopCode: ssoConfig.workshopCode,
@@ -312,7 +350,7 @@ export const PayrollStudio: React.FC = () => {
       };
       const updatedList = [...employees, newEmp];
       setEmployees(updatedList);
-      saveStoredEmployees(updatedList);
+      saveStoredEmployees(updatedList, activeTenantId);
 
       // Also create a slip for active period if exists
       if (currentPeriod) {
@@ -321,7 +359,7 @@ export const PayrollStudio: React.FC = () => {
         });
         const newSlips = [...slips, newSlip];
         setSlips(newSlips);
-        saveStoredPayrollSlips(newSlips);
+        saveStoredPayrollSlips(newSlips, activeTenantId);
       }
 
       showToast('کارمند جدید با موفقیت به فهرست پرسنل اضافه شد.', 'success');
@@ -348,6 +386,12 @@ export const PayrollStudio: React.FC = () => {
       department: emp.department || 'عمومی',
       employmentType: emp.employmentType,
       hireDate: emp.hireDate,
+      contractDate: emp.contractDate || emp.hireDate,
+      contractEndDate: emp.contractEndDate || '',
+      monthlyWorkHours: emp.monthlyWorkHours || IRAN_LABOR_LAW_RATES.MONTHLY_STANDARD_HOURS,
+      workplace: emp.workplace || ssoConfig.workshopAddress || '',
+      workSchedule: emp.workSchedule || '',
+      terminationConditions: emp.terminationConditions || '',
       bankName: emp.bankName,
       bankAccountNumber: emp.bankAccountNumber,
       shabaNumber: emp.shabaNumber,
@@ -360,19 +404,38 @@ export const PayrollStudio: React.FC = () => {
     setShowEmployeeModal(true);
   };
 
+  useEffect(() => {
+    const openEmployee = (employeeId: string) => {
+      localStorage.removeItem(PAYROLL_EDIT_EMPLOYEE_KEY);
+      const employee = employees.find(item => item.id === employeeId);
+      if (employee) {
+        setActiveTab('employees');
+        handleEditClick(employee);
+      } else {
+        showToast('کارمند انتخاب‌شده در این واحد پیدا نشد.', 'error');
+      }
+    };
+    const handleEditRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ tenantId?: string; employeeId?: string }>).detail;
+      if (detail?.tenantId !== activeTenantId || !detail.employeeId) return;
+      openEmployee(detail.employeeId);
+    };
+
+    window.addEventListener('habino_edit_payroll_employee', handleEditRequest);
+    const pendingEmployeeId = localStorage.getItem(PAYROLL_EDIT_EMPLOYEE_KEY);
+    if (pendingEmployeeId) openEmployee(pendingEmployeeId);
+    return () => window.removeEventListener('habino_edit_payroll_employee', handleEditRequest);
+  }, [activeTenantId, employees]);
+
   // Delete Employee
   const handleDeleteEmployee = (empId: string) => {
-    if (employees.length <= 1) {
-      showToast('حداقل وجود یک کارمند در سامانه الزامی است.', 'error');
-      return;
-    }
     const updatedEmployees = employees.filter(e => e.id !== empId);
     setEmployees(updatedEmployees);
-    saveStoredEmployees(updatedEmployees);
+    saveStoredEmployees(updatedEmployees, activeTenantId);
 
     const updatedSlips = slips.filter(s => s.employeeId !== empId);
     setSlips(updatedSlips);
-    saveStoredPayrollSlips(updatedSlips);
+    saveStoredPayrollSlips(updatedSlips, activeTenantId);
 
     showToast('پرونده پرسنل از سامانه حذف شد.', 'info');
   };
@@ -410,7 +473,7 @@ export const PayrollStudio: React.FC = () => {
 
       const updatedPeriods = periods.map(p => p.id === currentPeriod.id ? updatedPeriod : p);
       setPeriods(updatedPeriods);
-      saveStoredPayrollPeriods(updatedPeriods);
+      saveStoredPayrollPeriods(updatedPeriods, activeTenantId);
 
       showToast(`سند دوبل حقوق به شماره ${voucherNum} با موفقیت در دفتر روزنامه ثبت شد.`, 'success');
       setActiveTab('accounting_voucher');
@@ -561,7 +624,13 @@ export const PayrollStudio: React.FC = () => {
                   jobTitle: '',
                   department: 'فنی و مهندسی',
                   employmentType: 'full_time',
-                  hireDate: '1403/01/01',
+                  hireDate: getCurrentJalaliDate(),
+                  contractDate: getCurrentJalaliDate(),
+                  contractEndDate: '',
+                  monthlyWorkHours: 220,
+                  workplace: '',
+                  workSchedule: '',
+                  terminationConditions: '',
                   bankName: 'بانک ملت',
                   bankAccountNumber: '',
                   shabaNumber: 'IR',
@@ -903,7 +972,13 @@ export const PayrollStudio: React.FC = () => {
                   jobTitle: '',
                   department: 'فنی',
                   employmentType: 'full_time',
-                  hireDate: '1403/01/01',
+                  hireDate: getCurrentJalaliDate(),
+                  contractDate: getCurrentJalaliDate(),
+                  contractEndDate: '',
+                  monthlyWorkHours: 220,
+                  workplace: '',
+                  workSchedule: '',
+                  terminationConditions: '',
                   bankName: 'بانک ملت',
                   bankAccountNumber: '',
                   shabaNumber: 'IR',
@@ -1361,7 +1436,7 @@ export const PayrollStudio: React.FC = () => {
                   onChange={(e) => {
                     const updated = { ...ssoConfig, workshopCode: e.target.value };
                     setSsoConfig(updated);
-                    saveStoredSSOConfig(updated);
+                    saveStoredSSOConfig(updated, activeTenantId);
                   }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 font-mono text-xs font-bold focus:outline-none focus:border-indigo-500"
                 />
@@ -1374,7 +1449,7 @@ export const PayrollStudio: React.FC = () => {
                   onChange={(e) => {
                     const updated = { ...ssoConfig, subContractCode: e.target.value };
                     setSsoConfig(updated);
-                    saveStoredSSOConfig(updated);
+                    saveStoredSSOConfig(updated, activeTenantId);
                   }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 font-mono text-xs font-bold focus:outline-none focus:border-indigo-500"
                 />
@@ -1387,7 +1462,7 @@ export const PayrollStudio: React.FC = () => {
                   onChange={(e) => {
                     const updated = { ...ssoConfig, insuranceBranch: e.target.value };
                     setSsoConfig(updated);
-                    saveStoredSSOConfig(updated);
+                    saveStoredSSOConfig(updated, activeTenantId);
                   }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium focus:outline-none focus:border-indigo-500"
                 />
@@ -1400,7 +1475,7 @@ export const PayrollStudio: React.FC = () => {
                   onChange={(e) => {
                     const updated = { ...ssoConfig, employerName: e.target.value };
                     setSsoConfig(updated);
-                    saveStoredSSOConfig(updated);
+                    saveStoredSSOConfig(updated, activeTenantId);
                   }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium focus:outline-none focus:border-indigo-500"
                 />
@@ -1433,7 +1508,7 @@ export const PayrollStudio: React.FC = () => {
                         exemptionPercentage: 0
                       };
                       setSsoConfig(standardRates);
-                      saveStoredSSOConfig(standardRates);
+                      saveStoredSSOConfig(standardRates, activeTenantId);
                       handleRecalculatePeriod(standardRates);
                       showToast('درصدهای بیمه به نرخ‌های استاندارد قانون کار (۷٪ + ۲۰٪ + ۳٪) بازنشانی شد.', 'info');
                     }}
@@ -1470,7 +1545,7 @@ export const PayrollStudio: React.FC = () => {
                         const val = parseFloat(e.target.value) || 0;
                         const updated = { ...ssoConfig, employeeRate: val };
                         setSsoConfig(updated);
-                        saveStoredSSOConfig(updated);
+                        saveStoredSSOConfig(updated, activeTenantId);
                       }}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
                     />
@@ -1494,7 +1569,7 @@ export const PayrollStudio: React.FC = () => {
                         const val = parseFloat(e.target.value) || 0;
                         const updated = { ...ssoConfig, employerRate: val };
                         setSsoConfig(updated);
-                        saveStoredSSOConfig(updated);
+                        saveStoredSSOConfig(updated, activeTenantId);
                       }}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
                     />
@@ -1518,7 +1593,7 @@ export const PayrollStudio: React.FC = () => {
                         const val = parseFloat(e.target.value) || 0;
                         const updated = { ...ssoConfig, unemploymentRate: val };
                         setSsoConfig(updated);
-                        saveStoredSSOConfig(updated);
+                        saveStoredSSOConfig(updated, activeTenantId);
                       }}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
                     />
@@ -1542,7 +1617,7 @@ export const PayrollStudio: React.FC = () => {
                         const val = parseFloat(e.target.value) || 0;
                         const updated = { ...ssoConfig, extraHardLaborRate: val };
                         setSsoConfig(updated);
-                        saveStoredSSOConfig(updated);
+                        saveStoredSSOConfig(updated, activeTenantId);
                       }}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
                     />
@@ -1573,7 +1648,7 @@ export const PayrollStudio: React.FC = () => {
                     onChange={(e) => {
                       const updated = { ...ssoConfig, isExemptWorkshop5Persons: e.target.checked };
                       setSsoConfig(updated);
-                      saveStoredSSOConfig(updated);
+                      saveStoredSSOConfig(updated, activeTenantId);
                     }}
                     className="rounded text-emerald-600 focus:ring-emerald-500"
                   />
@@ -2164,6 +2239,81 @@ export const PayrollStudio: React.FC = () => {
                     <option value="contractual">قراردادی معین</option>
                     <option value="consultant">مشاوره‌ای</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-4">
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">تاریخ شروع کار:*</label>
+                  <CalendarJalaliDateInput
+                    required
+                    value={empForm.hireDate}
+                    onChange={(hireDate) => setEmpForm({ ...empForm, hireDate })}
+                    inputClassName="rounded-lg p-2 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">تاریخ انعقاد قرارداد:*</label>
+                  <CalendarJalaliDateInput
+                    required
+                    value={empForm.contractDate}
+                    onChange={(contractDate) => setEmpForm({ ...empForm, contractDate })}
+                    inputClassName="rounded-lg p-2 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">پایان قرارداد (در صورت وجود):</label>
+                  <CalendarJalaliDateInput
+                    value={empForm.contractEndDate}
+                    onChange={(contractEndDate) => setEmpForm({ ...empForm, contractEndDate })}
+                    placeholder="۱۴۰۳/۱۲/۲۹"
+                    inputClassName="rounded-lg p-2 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">ساعات کار ماهانه:</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={empForm.monthlyWorkHours}
+                    onChange={(e) => setEmpForm({ ...empForm, monthlyWorkHours: Number(e.target.value) || 0 })}
+                    className="w-full border border-slate-300 rounded-lg p-2 text-xs focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">محل انجام کار:*</label>
+                  <input
+                    type="text"
+                    required
+                    value={empForm.workplace}
+                    onChange={(e) => setEmpForm({ ...empForm, workplace: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-2 text-xs focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">ساعات کار، تعطیلات و مرخصی:*</label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={empForm.workSchedule}
+                    onChange={(e) => setEmpForm({ ...empForm, workSchedule: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-2 text-xs focus:outline-none focus:border-indigo-500"
+                    placeholder="برنامه ساعات کار، تعطیل هفتگی و توافق مرخصی"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 font-semibold block mb-1">شرایط و نحوه فسخ قرارداد:*</label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={empForm.terminationConditions}
+                    onChange={(e) => setEmpForm({ ...empForm, terminationConditions: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-2 text-xs focus:outline-none focus:border-indigo-500"
+                    placeholder="شرایط مورد توافق با رعایت قوانین لازم‌الاجرا"
+                  />
                 </div>
               </div>
 

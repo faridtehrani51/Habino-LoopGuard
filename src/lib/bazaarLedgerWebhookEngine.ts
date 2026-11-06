@@ -185,6 +185,21 @@ export class BazaarDoubleEntryLedgerEngine {
   ): WebhookProcessResult {
     const complianceAudit: WebhookProcessResult['complianceAudit'] = [];
 
+    if (payload.productId === 'habino_synapse_ai') {
+      complianceAudit.push({
+        ruleId: 10,
+        title: 'ممانعت از خرید قابلیت منتشرنشده',
+        passed: false,
+        evidence: 'افزونه سیناپس تا انتشار نسخه آینده قابل خرید یا فعال‌سازی نیست.'
+      });
+      return {
+        success: false,
+        message: 'افزونه هوش مصنوعی در نسخه فعلی عرضه نمی‌شود.',
+        errorCode: 'ERR_PRODUCT_UNAVAILABLE',
+        complianceAudit
+      };
+    }
+
     // --- RULE 1: الزام انتخاب و اعتبارسنجی طرف حساب (مخاطب) ---
     if (!payload.client || !payload.client.id || !payload.client.name || !payload.client.name.trim()) {
       complianceAudit.push({
@@ -899,7 +914,7 @@ export class BazaarDoubleEntryLedgerEngine {
       });
     }
 
-    // TEST 6: فعال‌سازی آنی اشتراک رسمی بازار و یکپارچگی با سایرافلو
+    // TEST 6: منع فروش افزونه منتشرنشده
     try {
       const mockPayloadAudit6: BazaarWebhookPayload = {
         eventId: 'evt-test-6',
@@ -920,19 +935,20 @@ export class BazaarDoubleEntryLedgerEngine {
 
       const res = this.processBazaarPaymentWebhook(mockPayloadAudit6);
       const passed =
-        res.success &&
-        res.licenseUpdate?.tier === 'bazaar' &&
-        res.licenseUpdate.licenseKey.startsWith('HAB-BAZAAR-');
+        !res.success &&
+        res.errorCode === 'ERR_PRODUCT_UNAVAILABLE' &&
+        !res.document &&
+        !res.licenseUpdate;
 
       reports.push({
         testId: 'TC-AUDIT-06',
-        title: 'فعال‌سازی آنی لایسنس نسخه رسمی بازار و ارتقای پلن هابینو',
+        title: 'ممانعت از فعال‌سازی افزونه سیناپس منتشرنشده',
         status: passed ? 'passed' : 'failed',
         executionTimeMs: Math.round(performance.now() - t0),
-        assertion: 'تولید شناسه لایسنس رسمی بازار و فعال‌سازی هوش مصنوعی سیناپس',
+        assertion: 'خرید سیناپس رد می‌شود و هیچ سند یا لایسنسی صادر نمی‌گردد',
         details: passed
-          ? `تست موفق: لایسنس ${res.licenseUpdate?.licenseKey} صادر و پلن بازار با موفقیت فعال شد.`
-          : 'شکست در فعال‌سازی لایسنس بازار'
+          ? 'تست موفق: افزونه آینده عرضه نشد و هیچ سند یا لایسنس صادر نشد.'
+          : 'شکست در ممانعت از فروش افزونه منتشرنشده'
       });
     } catch (e) {
       reports.push({

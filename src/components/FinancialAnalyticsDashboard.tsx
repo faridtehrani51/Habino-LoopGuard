@@ -50,8 +50,9 @@ import {
   Check,
   FileCode
 } from 'lucide-react';
-import { HabinoOfflineQueue } from '../lib/offlineQueueEngine';
+import { HabinoOfflineQueue, OfflineQueueItem } from '../lib/offlineQueueEngine';
 import { SupabaseSyncEngine } from '../lib/supabaseSyncEngine';
+import { getTransactionPurpose } from '../lib/transactionAccounting';
 
 const PERSIAN_MONTHS = [
   'فروردین',
@@ -112,7 +113,7 @@ const EXPENSE_CATEGORIES_COLORS = [
 export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: string) => void }> = ({
   onNavigateToModule
 }) => {
-  const { invoices, transactions, settings, isSupabaseLive, getIndexedDbStats } = useAccounting();
+  const { invoices, transactions, settings, activeTenantId, isSupabaseLive, getIndexedDbStats } = useAccounting();
 
   // State Filters
   const [selectedYear, setSelectedYear] = useState<string>('1403');
@@ -124,10 +125,12 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
   // Offline Resilience & Queue State
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [queueCount, setQueueCount] = useState<number>(0);
+  const [queueItems, setQueueItems] = useState<OfflineQueueItem[]>([]);
   const [isFlushingQueue, setIsFlushingQueue] = useState<boolean>(false);
   const [flushReport, setFlushReport] = useState<{
     processed: number;
     failed: number;
+    remaining: number;
     totalChunks: number;
     durationMs: number;
     latencySavingsPercent: number;
@@ -149,8 +152,10 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
 
     const updateQueue = async () => {
       try {
-        const count = await HabinoOfflineQueue.getCount();
-        setQueueCount(count);
+        const queueTenantId = activeTenantId === 'all' ? undefined : activeTenantId;
+        const items = await HabinoOfflineQueue.getAllItems(queueTenantId);
+        setQueueItems(items);
+        setQueueCount(items.length);
       } catch {
         // Fallback queue check
       }
@@ -163,7 +168,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       window.removeEventListener('offline', handleOffline);
       clearInterval(interval);
     };
-  }, []);
+  }, [activeTenantId]);
 
   // Fetch Migration SQL when modal opens
   const openMigrationModal = async () => {
@@ -211,20 +216,22 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
     setFlushReport(null);
 
     try {
-      const result = await SupabaseSyncEngine.flushOfflineQueue(undefined, {
+      const queueTenantId = activeTenantId === 'all' ? undefined : activeTenantId;
+      const result = await SupabaseSyncEngine.flushOfflineQueue(queueTenantId, {
         chunkSize: 50
       });
 
+      const updatedCount = await HabinoOfflineQueue.getCount(queueTenantId);
+      setQueueCount(updatedCount);
+      setQueueItems(await HabinoOfflineQueue.getAllItems(queueTenantId));
       setFlushReport({
         processed: result.processed,
         failed: result.failed,
+        remaining: updatedCount,
         totalChunks: result.totalChunks || 1,
         durationMs: result.durationMs || 0,
         latencySavingsPercent: result.networkLatencySavingsPercent || 75
       });
-
-      const updatedCount = await HabinoOfflineQueue.getCount();
-      setQueueCount(updatedCount);
     } catch (err) {
       console.warn('Flush error:', err);
     } finally {
@@ -301,11 +308,12 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       const parsed = parseDateToMonthIndex(tx.date);
       if (parsed && (selectedYear === 'all' || parsed.year === selectedYear)) {
         const m = parsed.monthIndex;
-        if (tx.type === 'expense') {
+        const purpose = getTransactionPurpose(tx);
+        if (purpose === 'expense') {
           slots[m].expense += tx.amount || 0;
           slots[m].transactionCount += 1;
           realDataFoundCount += 1;
-        } else if (tx.type === 'income') {
+        } else if (purpose === 'revenue') {
           // If transaction is not already counted as relatedInvoiceId
           if (!tx.relatedInvoiceId) {
             slots[m].income += tx.amount || 0;
@@ -404,7 +412,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
   const expenseCategoriesData = useMemo(() => {
     const map: Record<string, number> = {};
     transactions
-      .filter(tx => tx.type === 'expense')
+      .filter(tx => getTransactionPurpose(tx) === 'expense')
       .forEach(tx => {
         const cat = tx.category || 'هزینه‌های عمومی';
         map[cat] = (map[cat] || 0) + (tx.amount || 0);
@@ -605,13 +613,13 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
                 onClick={handleChunkedFlush}
                 disabled={isFlushingQueue}
                 className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50"
-                title="تخلیه صف اسناد در بسته‌های ۵۰ تایی جهت کاهش تأخیر شبکه"
+                title="ارسال عملیات همگام‌سازی معوق در بسته‌های ۵۰تایی"
               >
                 <Zap className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-spin' : ''}`} />
                 <span>
                   {isFlushingQueue
                     ? 'در حال ارسال بسته‌های ۵۰ تایی...'
-                    : `تخلیه صف (${toPersianDigits(queueCount)} سند - بسته‌های ۵۰تایی)`}
+                    : `همگام‌سازی (${toPersianDigits(queueCount)} عملیات معوق)`}
                 </span>
               </button>
             )}
@@ -628,11 +636,32 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
         </div>
 
         {/* Flush Report Notification if executed */}
+        {queueItems.some(item => item.lastError) && (
+          <details className="mt-3 rounded-xl border border-amber-700/50 bg-slate-950/40 p-3 text-xs text-amber-100">
+            <summary className="cursor-pointer font-bold">
+              جزئیات خطای عملیات صف ({toPersianDigits(queueItems.filter(item => item.lastError).length)})
+            </summary>
+            <div className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+              {queueItems.filter(item => item.lastError).map(item => (
+                <div key={item.id} className="rounded-lg bg-slate-950/60 p-2">
+                  <p className="font-semibold">
+                    {item.entityType === 'check' ? `چک ${item.payload?.check?.checkNumber || item.payload?.checkNumber || item.id}` : `${item.entityType} · ${item.id}`}
+                  </p>
+                  <p className="mt-1 break-words text-[11px] text-amber-200">{item.lastError}</p>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         {flushReport && (
           <div className="mt-3 pt-3 border-t border-indigo-900/50 flex items-center justify-between text-xs text-indigo-200">
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              تخلیه صف با موفقیت انجام شد: {toPersianDigits(flushReport.processed)} رکورد در {toPersianDigits(flushReport.totalChunks)} بسته ۵۰ تایی همگام شد.
+              {flushReport.failed === 0 && flushReport.remaining === 0
+                ? <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                : <AlertTriangle className="w-4 h-4 text-amber-400" />}
+              {toPersianDigits(flushReport.processed)} عملیات همگام شد؛
+              {' '}{toPersianDigits(flushReport.failed)} ناموفق و
+              {' '}{toPersianDigits(flushReport.remaining)} عملیات در صف باقی مانده است.
             </span>
             <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">
               صرفه‌جویی Latency: ~{toPersianDigits(flushReport.latencySavingsPercent)}٪ ({toPersianDigits(flushReport.durationMs)} میلی‌ثانیه)

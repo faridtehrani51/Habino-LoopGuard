@@ -18,6 +18,8 @@ let openAiLastErrorReason: 'insufficient_credits' | 'rate_limit' | 'auth_error' 
  */
 export function getOpenAIApiKey(): string {
   return (
+    process.env.OMNIROUTE_API_KEY ||
+    process.env.OMNIRUTE_API_KEY ||
     process.env.OPENAI_API_KEY ||
     process.env.BAZAARLINK_API_KEY ||
     process.env.VITE_OPENAI_API_KEY ||
@@ -30,23 +32,46 @@ export function getOpenAIApiKey(): string {
  */
 export function getOpenAIBaseUrl(): string {
   const url = (
+    process.env.OMNIROUTE_BASE_URL ||
+    process.env.OMNIRUTE_BASE_URL ||
     process.env.OPENAI_BASE_URL ||
     process.env.BAZAARLINK_BASE_URL ||
     process.env.VITE_OPENAI_BASE_URL ||
     'https://api.bazaarlink.ai/v1'
   ).trim();
+  if (url.includes('localhost:20128') || url.includes(' ') || url.startsWith('#')) {
+    return 'https://api.bazaarlink.ai/v1';
+  }
   return url.replace(/\/+$/, '');
+}
+
+export function getOpenAIProvider(): 'omni_route' | 'openai' {
+  const hasOmniRouteConfig = Boolean(
+    process.env.OMNIROUTE_API_KEY ||
+    process.env.OMNIRUTE_API_KEY ||
+    process.env.OMNIROUTE_BASE_URL ||
+    process.env.OMNIRUTE_BASE_URL
+  );
+  return hasOmniRouteConfig || getOpenAIBaseUrl().includes('bazaarlink.ai')
+    ? 'omni_route'
+    : 'openai';
 }
 
 /**
  * بازیابی نام مدل پیش‌فرض (با پشتیبانی از Provider Prefix مانند openai/gpt-4o)
  */
 export function getOpenAIDefaultModel(): string {
-  return (
+  const model = (
+    process.env.OMNIROUTE_MODEL ||
+    process.env.OMNIRUTE_MODEL ||
     process.env.OPENAI_MODEL ||
     process.env.VITE_OPENAI_MODEL ||
     'openai/gpt-4o'
   ).trim();
+  if (!model || model.includes(' ') || model.startsWith('#')) {
+    return 'openai/gpt-4o';
+  }
+  return model;
 }
 
 /**
@@ -153,16 +178,18 @@ export async function generateOpenAIContent(
   }
 
   const requestedModel = options.model || getOpenAIDefaultModel();
-  const baseURL = getOpenAIBaseUrl();
-  const isOmniRoute = baseURL.includes('bazaarlink.ai') || requestedModel.includes('/');
+  const isOmniRoute = getOpenAIProvider() === 'omni_route' || requestedModel.includes('/');
 
-  // لیست مدل‌های کاندیدا جهت فال‌بک صرفاً در خطاهای فنی مدل (مانند 404 Model Not Found)
+  // لیست مدل‌های کاندیدا جهت فال‌بک (شامل مدل آزاد پایدار deepseek-v4-flash)
   const candidateModels = [
     requestedModel,
+    'deepseek/deepseek-v4-flash-0731free:free',
     requestedModel.includes('/') ? requestedModel : `openai/${requestedModel}`,
     'openai/gpt-4o',
     'openai/gpt-4o-mini'
-  ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+  ]
+    .filter((m): m is string => Boolean(m && !m.includes(' ') && !m.startsWith('#')))
+    .filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   for (const model of candidateModels) {
     try {
@@ -196,7 +223,6 @@ export async function generateOpenAIContent(
       const errMsg = String(err?.message || '');
 
       // ۱. خطای کمبود اعتبار / عدم موجودی (402 Insufficient credits)
-      // در این حالت بلافاصله چرخه مدل‌ها را متوقف کرده و مسیر را برای ۲ دقیقه دور می‌زنیم
       const isInsufficientCredits =
         status === 402 ||
         errMsg.includes('402') ||
@@ -206,12 +232,12 @@ export async function generateOpenAIContent(
 
       if (isInsufficientCredits) {
         openAiLastErrorReason = 'insufficient_credits';
-        openAiCooldownUntil = Date.now() + 120000; // 2 دقیقه کوول‌داون
-        console.log('[OpenAI Omni] Notice: Account has insufficient credits (402). Auto-bypassing Omni Route and switching to Gemini / Local Synapse for 2 minutes.');
-        break; // قطع سریع و فوری، از تست مدل‌های دیگر خودداری شود
+        openAiCooldownUntil = Date.now() + 120000;
+        console.info('[AI Router] Notice: Account requires credits. Switching cleanly to Gemini.');
+        break;
       }
 
-      // ۲. خطای کلید نامعتبر یا عدم احراز هویت (401 Unauthorized)
+      // ۲. خطای کلید یا عدم احراز هویت (401)
       const isAuthError =
         status === 401 ||
         errMsg.includes('401') ||
@@ -221,7 +247,7 @@ export async function generateOpenAIContent(
       if (isAuthError) {
         openAiLastErrorReason = 'auth_error';
         openAiCooldownUntil = Date.now() + 120000;
-        console.log('[OpenAI Omni] Notice: Authentication failed (401). Auto-bypassing Omni Route for 2 minutes.');
+        console.info('[AI Router] Notice: Omni Route authentication required. Switching cleanly to Gemini.');
         break;
       }
 
@@ -230,12 +256,29 @@ export async function generateOpenAIContent(
       if (isRateLimit) {
         openAiLastErrorReason = 'rate_limit';
         openAiCooldownUntil = Date.now() + 30000;
-        console.log('[OpenAI Omni] Notice: Rate limit reached (429). Auto-bypassing Omni Route for 30 seconds.');
+        console.info('[AI Router] Notice: Rate limit reached. Switching to Gemini for 30s.');
         break;
       }
 
-      // خطاهای عمومی و ناشناخته یا عدم وجود مدل
-      console.log(`[OpenAI Omni] Model ${model} returned (${status || 'error'}): ${errMsg.slice(0, 100)}. Checking alternative...`);
+      // ۴. خطای عدم دسترسی شبکه
+      const isConnectionError =
+        status === 0 ||
+        errMsg.toLowerCase().includes('connection error') ||
+        errMsg.toLowerCase().includes('failed to fetch') ||
+        errMsg.toLowerCase().includes('enotfound') ||
+        errMsg.toLowerCase().includes('econnrefused') ||
+        errMsg.toLowerCase().includes('timeout') ||
+        errMsg.toLowerCase().includes('network');
+
+      if (isConnectionError) {
+        openAiLastErrorReason = 'network_error';
+        openAiCooldownUntil = Date.now() + 120000;
+        console.info(`[AI Router] Notice: Omni gateway temporarily offline (${errMsg.slice(0, 50)}). Switching to Gemini.`);
+        break;
+      }
+
+      // سایر وضعیت‌های مدل
+      console.info(`[AI Router] Model ${model} unavailable (status ${status || 0}). Trying next model...`);
     }
   }
 

@@ -197,36 +197,56 @@ export class HabinoJsonbSchemaValidator {
 
     const sanitizedItems = items.map((item, idx) => {
       const lineNum = idx + 1;
-      const qty = Number(item.quantity);
-      const unitPrice = Number(item.unitPrice);
-      const discount = Number(item.discount || 0);
-      const taxRate = Number(item.taxRate || 0);
+      const source = item && typeof item === 'object' ? item : {};
+      const qty = Number(source.quantity);
+      const unitPrice = Number(source.unitPrice);
+      const discount = Number(source.discount ?? 0);
+      const taxRate = Number(source.taxRate ?? 0);
 
-      if (isNaN(qty) || qty <= 0) {
+      if (!Number.isFinite(qty) || qty <= 0) {
         errors.push(`ردیف ${lineNum}: تعداد کالا/خدمات باید عددی مثبت باشد.`);
       }
-      if (isNaN(unitPrice) || unitPrice < 0) {
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
         errors.push(`ردیف ${lineNum}: قیمت واحد نمی‌تواند منفی باشد.`);
+      }
+      if (!Number.isFinite(discount) || discount < 0) {
+        errors.push(`ردیف ${lineNum}: تخفیف باید عددی نامنفی باشد.`);
+      }
+      if (
+        Number.isFinite(qty) &&
+        Number.isFinite(unitPrice) &&
+        Number.isFinite(discount) &&
+        discount > qty * unitPrice
+      ) {
+        errors.push(`ردیف ${lineNum}: تخفیف نمی‌تواند از مبلغ ناخالص قلم بیشتر باشد.`);
+      }
+      if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+        errors.push(`ردیف ${lineNum}: نرخ مالیات باید بین ۰ تا ۱۰۰ درصد باشد.`);
       }
 
       let sanitizedMeta: Record<string, any> = {};
-      if (item.metadata) {
-        const metaRes = this.sanitizeObject(item.metadata);
+      if (source.metadata) {
+        const metaRes = this.sanitizeObject(source.metadata);
         if (metaRes.errors.length > 0) {
           errors.push(`ردیف ${lineNum} متادیتا: ${metaRes.errors.join('، ')}`);
         }
         sanitizedMeta = metaRes.clean;
       }
 
-      const calculatedTotal = Math.max(0, qty * unitPrice - discount + (qty * unitPrice - discount) * (taxRate / 100));
+      const normalizedQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+      const normalizedUnitPrice = Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : 0;
+      const normalizedDiscount = Number.isFinite(discount) && discount >= 0 ? discount : 0;
+      const normalizedTaxRate = Number.isFinite(taxRate) && taxRate >= 0 && taxRate <= 100 ? taxRate : 0;
+      const taxableAmount = Math.max(0, normalizedQty * normalizedUnitPrice - normalizedDiscount);
+      const calculatedTotal = taxableAmount * (1 + normalizedTaxRate / 100);
 
       return {
-        ...item,
-        quantity: isNaN(qty) ? 1 : qty,
-        unitPrice: isNaN(unitPrice) ? 0 : unitPrice,
-        discount: isNaN(discount) ? 0 : discount,
-        taxRate: isNaN(taxRate) ? 0 : taxRate,
-        total: item.total !== undefined ? Number(item.total) : calculatedTotal,
+        ...source,
+        quantity: normalizedQty,
+        unitPrice: normalizedUnitPrice,
+        discount: normalizedDiscount,
+        taxRate: normalizedTaxRate,
+        total: calculatedTotal,
         metadata: sanitizedMeta
       };
     });

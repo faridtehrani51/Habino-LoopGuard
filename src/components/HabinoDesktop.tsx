@@ -8,7 +8,7 @@ import { Transactions } from './Transactions';
 import { Clients } from './Clients';
 import { Inventory } from './Inventory';
 import { Banks } from './Banks';
-import { Projects } from './Projects';
+import { FinancialProjects } from './FinancialProjects';
 import { Ledger } from './Ledger';
 import { Settings } from './Settings';
 import { DiagnosticModule } from './DiagnosticModule';
@@ -38,6 +38,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { DataSourceSyncBadge } from './DataSourceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecurityGate } from './common/SecurityGates';
+import { isModuleRelevantToGuild } from '../lib/moduleVisibility';
 
 import {
   LayoutDashboard,
@@ -107,7 +108,18 @@ interface HabinoDesktopProps {
 }
 
 export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicView, onSwitchToLandingView }) => {
-  const { invoices, checks, transactions, bankAccounts, settings, isOnline, currentUser, activeTenant, license } = useAccounting();
+  const {
+    invoices,
+    checks,
+    transactions,
+    bankAccounts,
+    settings,
+    isOnline,
+    currentUser,
+    activeTenant,
+    license,
+    canAccessModule
+  } = useAccounting();
 
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
   const isTrial = activeTenant?.subscription?.status === 'trial' || license.tier === 'trial';
@@ -157,6 +169,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
   const [startMenuOpen, setStartMenuOpen] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
 
@@ -184,7 +197,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     { id: 'inventory', title: 'خدمات و انبار', icon: Wrench, color: 'from-amber-500 to-orange-600', category: 'محصولات' },
     { id: 'barcode_scanner', title: 'بارکدخوان و اسکنر کالا', icon: ScanLine, color: 'from-emerald-500 to-teal-700', category: 'محصولات و انبار' },
     { id: 'banks', title: 'بانک‌ها و صندوق', icon: Landmark, color: 'from-slate-700 to-slate-900', category: 'بانک و چک' },
-    { id: 'projects', title: 'پروژه‌ها، RFP و مناقصات', icon: FolderKanban, color: 'from-indigo-600 to-blue-800', category: 'خدمات و مناقصات' },
+    { id: 'projects', title: 'پروژه‌ها و گزارش مالی', icon: FolderKanban, color: 'from-indigo-600 to-blue-800', category: 'گزارش‌های مالی' },
     { id: 'did_protocol', title: 'پروتکل هویت W3C DID و VC', icon: Fingerprint, color: 'from-blue-600 via-indigo-700 to-slate-900', category: 'زیرساخت هویت و امنیت' },
     { id: 'open_commerce', title: 'وب‌سرویس و وب‌هوک‌ها (API)', icon: Globe, color: 'from-indigo-600 to-blue-700', category: 'توسعه‌دهندگان' },
     { id: 'payroll', title: 'حقوق، دستمزد و بیمه تأمین اجتماعی', icon: Calculator, color: 'from-blue-600 to-indigo-800', category: 'منابع انسانی و بیمه' },
@@ -206,13 +219,24 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     { id: 'settings', title: 'تنظیمات هابینو', icon: SettingsIcon, color: 'from-slate-600 to-zinc-800', category: 'سیستم' },
   ];
 
+  const canShowModule = (moduleId: string): boolean =>
+    canAccessModule(moduleId).allowed &&
+    isModuleRelevantToGuild(moduleId, activeTenant?.guildType);
+
+  const visibleApps = apps.filter(app =>
+    app.id === 'landing_portal' || canShowModule(app.id)
+  );
+
   // Open / Focus Window
   const openApp = (appId: string) => {
     setStartMenuOpen(false);
+    setSearchQuery('');
+    setSelectedAppId(null);
     if (appId === 'landing_portal') {
       onSwitchToLandingView?.();
       return;
     }
+    if (!canShowModule(appId)) return;
     const existing = windows.find(w => w.moduleId === appId);
 
     if (existing) {
@@ -275,6 +299,29 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     }
   };
 
+  const toggleShowDesktop = () => {
+    const hasVisibleWindows = windows.some(w => !w.isMinimized);
+    if (hasVisibleWindows) {
+      setWindows(prev => prev.map(w => ({ ...w, isMinimized: true })));
+      setActiveWindowId('');
+      return;
+    }
+
+    const topWindow = windows.reduce<OpenWindow | null>(
+      (top, current) => !top || current.zIndex > top.zIndex ? current : top,
+      null
+    );
+    if (!topWindow) return;
+
+    setWindows(prev => prev.map(w => ({
+      ...w,
+      isMinimized: false,
+      ...(w.id === topWindow.id ? { zIndex: nextZIndex } : {})
+    })));
+    setActiveWindowId(topWindow.id);
+    setNextZIndex(prev => prev + 1);
+  };
+
   const toggleMaximizeWindow = (id: string, e?: React.MouseEvent | React.TouchEvent) => {
     if (e) e.stopPropagation();
     setWindows(prev => prev.map(w => w.id === id ? { ...w, isMaximized: !w.isMaximized } : w));
@@ -335,10 +382,12 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
   };
 
   const handleMouseDownHeader = (e: React.MouseEvent, win: OpenWindow) => {
+    if ((e.target as HTMLElement).closest('button')) return;
     handleStartDrag(e.clientX, e.clientY, win);
   };
 
   const handleTouchStartHeader = (e: React.TouchEvent, win: OpenWindow) => {
+    if ((e.target as HTMLElement).closest('button')) return;
     if (e.touches.length === 1) {
       handleStartDrag(e.touches[0].clientX, e.touches[0].clientY, win);
     }
@@ -555,7 +604,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       case 'transactions':
         return <Transactions />;
       case 'clients':
-        return <Clients />;
+        return <Clients onNavigateToPayroll={() => openApp('payroll')} />;
       case 'inventory':
         return <Inventory />;
       case 'barcode_scanner':
@@ -574,7 +623,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       case 'banks':
         return <Banks />;
       case 'projects':
-        return <Projects />;
+        return <FinancialProjects />;
       case 'did_protocol':
         return <DecentralizedIdStudio />;
       case 'open_commerce':
@@ -600,7 +649,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       case 'user_management':
         return <UserManagementView />;
       case 'admin_panel':
-        return <HabinoAdminPanel />;
+        return <HabinoAdminPanel onOpenLicenseManagement={() => openApp('license')} />;
       case 'roadmap':
         return <RoadmapStudio />;
       case 'hub':
@@ -629,7 +678,11 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
   const pendingChecks = checks.filter(c => c.status === 'pending');
   const pendingChecksCount = pendingChecks.length;
 
-  const filteredApps = apps.filter(a => a.title.includes(searchQuery) || a.category.includes(searchQuery));
+  const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
+  const filteredApps = visibleApps.filter(a =>
+    a.title.toLocaleLowerCase().includes(normalizedSearchQuery) ||
+    a.category.toLocaleLowerCase().includes(normalizedSearchQuery)
+  );
 
   return (
     <div
@@ -637,7 +690,10 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       dir="rtl"
       id="habino-desktop-environment"
       onClick={() => {
-        if (startMenuOpen) setStartMenuOpen(false);
+        if (startMenuOpen) {
+          setStartMenuOpen(false);
+          setSearchQuery('');
+        }
       }}
     >
       {/* Dynamic Desktop Wallpaper & Grid Atmosphere */}
@@ -655,18 +711,18 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           </div>
 
           <div className="hidden md:flex items-center gap-3 text-slate-400 border-r border-slate-700/60 pr-3">
-            <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('invoices')}>صدور سریع فاکتور</span>
-            <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('synapse')}>دستیار صوتی</span>
-            <span className="hover:text-indigo-300 text-indigo-400 font-bold cursor-pointer" onClick={() => openApp('agents_studio')}>استودیو ۵ ایجنت</span>
-            <span className="hover:text-emerald-300 text-slate-300 cursor-pointer flex items-center gap-1" onClick={() => openApp('user_management')}>
+            {canShowModule('invoices') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('invoices')}>صدور سریع فاکتور</span>}
+            {canShowModule('synapse') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('synapse')}>دستیار صوتی</span>}
+            {canShowModule('agents_studio') && <span className="hover:text-indigo-300 text-indigo-400 font-bold cursor-pointer" onClick={() => openApp('agents_studio')}>استودیو ۵ ایجنت</span>}
+            {canShowModule('user_management') && <span className="hover:text-emerald-300 text-slate-300 cursor-pointer flex items-center gap-1" onClick={() => openApp('user_management')}>
               <ShieldCheck className="w-3 h-3 text-emerald-400" />
               <span>کاربران و RBAC</span>
-            </span>
-            <span className="hover:text-amber-300 text-amber-300/90 font-bold cursor-pointer flex items-center gap-1" onClick={() => openApp('admin_panel')}>
+            </span>}
+            {canShowModule('admin_panel') && <span className="hover:text-amber-300 text-amber-300/90 font-bold cursor-pointer flex items-center gap-1" onClick={() => openApp('admin_panel')}>
               <Headphones className="w-3 h-3 text-amber-400" />
               <span>پنل ادمین پشتیبانی</span>
-            </span>
-            <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('diagnostics')}>وضعیت تراز</span>
+            </span>}
+            {canShowModule('diagnostics') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('diagnostics')}>وضعیت تراز</span>}
           </div>
         </div>
 
@@ -762,20 +818,34 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       <div className="relative w-full h-[calc(100vh-48px)] pt-11 px-4 pb-14 overflow-hidden">
         {/* Desktop Icons Grid (Adaptive for Mobile and Desktop) */}
         <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-flow-col md:grid-rows-6 gap-2 sm:gap-3 w-full max-w-md md:w-fit z-10 relative pointer-events-auto max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar pb-6">
-          {apps.map(app => {
+          {visibleApps.map(app => {
             const Icon = app.icon;
             const isOpen = windows.some(w => w.moduleId === app.id);
             return (
-              <div
+              <button
                 key={app.id}
+                type="button"
+                aria-label={app.title}
+                aria-pressed={selectedAppId === app.id}
                 onDoubleClick={() => openApp(app.id)}
                 onClick={() => {
-                  // In mobile single click opens the app
                   if (isMobile) {
+                    openApp(app.id);
+                    return;
+                  }
+                  setSelectedAppId(app.id);
+                }}
+                onKeyDown={(e) => {
+                  if (!isMobile && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
                     openApp(app.id);
                   }
                 }}
-                className="group flex flex-col items-center justify-center p-2 rounded-xl hover:bg-white/10 active:bg-white/15 transition-all cursor-pointer border border-transparent hover:border-white/10 active:scale-95 text-center relative"
+                className={`group flex flex-col items-center justify-center p-2 rounded-xl transition-all cursor-pointer border active:scale-95 text-center relative ${
+                  selectedAppId === app.id
+                    ? 'bg-white/15 border-blue-300/50'
+                    : 'border-transparent hover:bg-white/10 hover:border-white/10'
+                } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-300`}
                 title={app.title}
               >
                 <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br ${app.color} p-2.5 shadow-lg flex items-center justify-center text-white mb-1 group-hover:scale-105 transition-transform relative`}>
@@ -787,7 +857,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                 <span className="text-[10px] sm:text-[11px] text-slate-200 group-hover:text-white font-medium drop-shadow-md leading-tight line-clamp-2 px-0.5">
                   {app.title}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -801,60 +871,60 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
         )}
 
         {/* Desktop Live Financial & Synapse Widget (Left Side in RTL) */}
-        <div className="absolute top-14 left-6 hidden lg:flex flex-col gap-4 w-72 pointer-events-auto z-10">
-          {/* Quick Balance Widget */}
-          <div className="bg-slate-900/70 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-4 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
-                <Landmark className="w-4 h-4 text-emerald-400" />
-                موجودی نقد هابینو
-              </span>
-              <span className="text-[10px] px-2 py-0.5 bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 rounded-full font-bold">
-                برخط
-              </span>
-            </div>
-            <div>
-              <p className="text-xl font-bold text-white tracking-tight">
-                {formatCurrency(totalBalance, settings.currency)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">در سراسر حساب‌های بانکی متصل</p>
-            </div>
-            <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-xs">
-              <span className="text-slate-400">چک‌های در جریان وصول:</span>
-              <span className="font-bold text-amber-400">{pendingChecksCount} فقره</span>
-            </div>
-          </div>
-
-          {/* SiraFlow AI Voice & Orchestration Widget */}
-          <div
-            onClick={() => openApp('synapse')}
-            className="bg-gradient-to-br from-indigo-950/80 via-slate-900/80 to-blue-950/80 backdrop-blur-xl border border-indigo-700/50 hover:border-blue-500 rounded-2xl p-4 shadow-2xl space-y-3 cursor-pointer group transition-all"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <SiraFlowAvatar
-                  state="idle"
-                  size="sm"
-                  showStatusLabel={false}
-                  showBadges={false}
-                />
+        {(canShowModule('banks') || canShowModule('synapse')) && (
+          <div className="absolute top-14 left-6 hidden lg:flex flex-col gap-4 w-72 pointer-events-auto z-10">
+            {canShowModule('banks') && (
+              <div className="bg-slate-900/70 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-4 shadow-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+                    <Landmark className="w-4 h-4 text-emerald-400" />
+                    موجودی نقد هابینو
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 rounded-full font-bold">
+                    برخط
+                  </span>
+                </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white group-hover:text-blue-300 transition-colors flex items-center gap-1.5">
-                    <span>دستیار صوتی سایرافلو</span>
-                    <span className="text-[9px] px-1.5 py-0.2 bg-blue-500/20 text-blue-300 rounded border border-blue-500/30 font-mono">Bazaar</span>
-                  </h4>
-                  <p className="text-[10px] text-slate-300">ارکستراتور هوشمند هابینو</p>
+                  <p className="text-xl font-bold text-white tracking-tight">
+                    {formatCurrency(totalBalance, settings.currency)}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">در سراسر حساب‌های بانکی متصل</p>
+                </div>
+                {canShowModule('checks') && (
+                  <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-xs">
+                    <span className="text-slate-400">چک‌های در جریان وصول:</span>
+                    <span className="font-bold text-amber-400">{pendingChecksCount} فقره</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {canShowModule('synapse') && (
+              <div
+                onClick={() => openApp('synapse')}
+                className="bg-gradient-to-br from-indigo-950/80 via-slate-900/80 to-blue-950/80 backdrop-blur-xl border border-indigo-700/50 hover:border-blue-500 rounded-2xl p-4 shadow-2xl space-y-3 cursor-pointer group transition-all"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <SiraFlowAvatar state="idle" size="sm" showStatusLabel={false} showBadges={false} />
+                    <div>
+                      <h4 className="text-xs font-bold text-white group-hover:text-blue-300 transition-colors flex items-center gap-1.5">
+                        <span>دستیار صوتی سایرافلو</span>
+                        <span className="text-[9px] px-1.5 py-0.2 bg-blue-500/20 text-blue-300 rounded border border-blue-500/30 font-mono">Bazaar</span>
+                      </h4>
+                      <p className="text-[10px] text-slate-300">ارکستراتور هوشمند هابینو</p>
+                    </div>
+                  </div>
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-4 ring-emerald-400/20" />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-300 pt-1 border-t border-slate-800/80">
+                  <span className="text-slate-400">مکالمه صوتی و تحلیل:</span>
+                  <span className="text-emerald-400 font-medium">آماده دریافت فرمان</span>
                 </div>
               </div>
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-4 ring-emerald-400/20" />
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-slate-300 pt-1 border-t border-slate-800/80">
-              <span className="text-slate-400">مکالمه صوتی و تحلیل:</span>
-              <span className="text-emerald-400 font-medium">آماده دریافت فرمان</span>
-            </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Active Multi-Windows Container */}
         {windows.map(win => {
@@ -863,9 +933,9 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           const isActive = activeWindowId === win.id;
 
           const adaptiveWidth = isMax ? '100%' : `${Math.min(screenSize.width - 12, win.size.width)}px`;
-          const adaptiveHeight = isMax ? 'calc(100% - 2px)' : `${Math.min(screenSize.height - 95, win.size.height)}px`;
+          const adaptiveHeight = isMax ? 'calc(100% - 38px)' : `${Math.min(screenSize.height - 95, win.size.height)}px`;
           const adaptiveLeft = isMax ? 0 : `${Math.min(Math.max(4, screenSize.width - 60), win.position.x)}px`;
-          const adaptiveTop = isMax ? 0 : `${Math.max(38, Math.min(screenSize.height - 80, win.position.y))}px`;
+          const adaptiveTop = isMax ? '36px' : `${Math.max(38, Math.min(screenSize.height - 80, win.position.y))}px`;
 
           return (
             <div
@@ -893,7 +963,10 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
               <div
                 onMouseDown={(e) => handleMouseDownHeader(e, win)}
                 onTouchStart={(e) => handleTouchStartHeader(e, win)}
-                onDoubleClick={(e) => toggleMaximizeWindow(win.id, e)}
+                onDoubleClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  toggleMaximizeWindow(win.id, e);
+                }}
                 className={`h-11 px-3 sm:px-4 flex items-center justify-between cursor-move select-none border-b touch-none ${
                   isActive ? 'bg-slate-900 text-white border-slate-800' : 'bg-slate-800 text-slate-300 border-slate-700'
                 }`}
@@ -953,30 +1026,6 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   </button>
                 </div>
               </div>
-
-              {/* Floating Emergency Action Pill when Window is Maximized */}
-              {isMax && (
-                <div className="absolute top-12 left-4 z-40 flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/80 shadow-2xl animate-in fade-in duration-150">
-                  <button
-                    type="button"
-                    onClick={(e) => toggleMaximizeWindow(win.id, e)}
-                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg flex items-center gap-1 transition-colors cursor-pointer border border-slate-700"
-                    title="خروج از تمام‌صفحه (Restore)"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5 text-blue-400" />
-                    <span className="text-[11px]">کوچک‌کردن</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => closeWindow(win.id, e)}
-                    className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg flex items-center gap-1 shadow-md transition-colors cursor-pointer"
-                    title="بستن این پنجره و بازگشت به میزکار"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span className="text-[11px]">بستن صفحه</span>
-                  </button>
-                </div>
-              )}
 
               {/* Window Internal Body */}
               <div className="flex-1 w-full h-full overflow-y-auto bg-slate-50 text-slate-800 p-3 sm:p-4 md:p-6 relative">
@@ -1070,18 +1119,23 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   </button>
                 );
               })}
+              {filteredApps.length === 0 && (
+                <p className="col-span-2 px-2 py-4 text-center text-xs text-slate-400">
+                  برنامه‌ای با این نام پیدا نشد.
+                </p>
+              )}
             </div>
           </div>
 
           {/* Footer Actions */}
           <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-            <button
+            {canShowModule('synapse') ? <button
               onClick={() => openApp('synapse')}
               className="flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium"
             >
               <Bot className="w-4 h-4" />
               <span>دستیار صوتی سیناپس</span>
-            </button>
+            </button> : <span />}
             <span className="text-[10px] text-slate-500">نسخه ۱.۰.۰ ابری</span>
           </div>
         </div>
@@ -1095,7 +1149,8 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           <button
             onClick={(e) => {
               e.stopPropagation();
-              setStartMenuOpen(!startMenuOpen);
+              if (startMenuOpen) setSearchQuery('');
+              setStartMenuOpen(prev => !prev);
             }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-bold text-xs transition-all shadow-md ${
               startMenuOpen ? 'bg-blue-600 text-white ring-2 ring-blue-400' : 'bg-blue-600/90 hover:bg-blue-600 text-white'
@@ -1119,17 +1174,18 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                 }`}
               >
                 <button
-                  onClick={() => {
+                  onClick={(e) => {
                     if (win.isMinimized) {
                       focusWindow(win.id);
                     } else if (activeWindowId === win.id) {
-                      setWindows(prev => prev.map(w => w.id === win.id ? { ...w, isMinimized: true } : w));
+                      minimizeWindow(win.id, e);
                     } else {
                       focusWindow(win.id);
                     }
                   }}
                   className="flex items-center gap-1.5 max-w-[130px] sm:max-w-[170px] truncate cursor-pointer text-right"
-                  title={win.title}
+                  title={isActive ? `کوچک‌کردن ${win.title}` : `بازکردن ${win.title}`}
+                  aria-label={isActive ? `کوچک‌کردن ${win.title}` : `بازکردن ${win.title}`}
                 >
                   <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-blue-400' : 'text-slate-500'}`} />
                   <span className="truncate">{win.title}</span>
@@ -1153,15 +1209,16 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
         <div className="flex items-center gap-2 text-xs text-slate-400">
           {/* Quick Show Desktop Peek Button */}
           <button
-            onClick={() => {
-              const anyOpen = windows.some(w => !w.isMinimized);
-              setWindows(prev => prev.map(w => ({ ...w, isMinimized: anyOpen })));
-            }}
-            className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-blue-400 border border-slate-800 text-xs flex items-center gap-1 transition-colors cursor-pointer"
-            title="نمایش میزکار (کوچک‌کردن همه پنجره‌ها)"
+            onClick={toggleShowDesktop}
+            disabled={windows.length === 0}
+            className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-blue-400 border border-slate-800 text-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={windows.some(w => !w.isMinimized) ? 'نمایش میزکار' : 'بازگردانی پنجره‌ها'}
+            aria-label={windows.some(w => !w.isMinimized) ? 'نمایش میزکار' : 'بازگردانی پنجره‌ها'}
           >
             <Monitor className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline text-[11px]">میزکار</span>
+            <span className="hidden lg:inline text-[11px]">
+              {windows.some(w => !w.isMinimized) ? 'میزکار' : 'بازگردانی'}
+            </span>
           </button>
           {/* Always-on Upgrade Button in Taskbar */}
           <button
@@ -1180,13 +1237,13 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
           <PWAInstallButton variant="compact" />
 
-          <button
+          {canShowModule('synapse') && <button
             onClick={() => openApp('synapse')}
             className="p-1.5 rounded-lg hover:bg-slate-800 text-indigo-400 hover:text-indigo-300"
             title="دستیار صوتی سیناپس"
           >
             <Bot className="w-4 h-4" />
-          </button>
+          </button>}
 
           <DataSourceSyncBadge className="bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700" />
 
@@ -1199,15 +1256,6 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
             <span className="text-slate-200 font-bold text-xs">{currentTime}</span>
             <span className="text-[9px] text-slate-400">{currentDate}</span>
           </div>
-
-          {/* Show Desktop (Minimize All) */}
-          <div
-            onClick={() => {
-              setWindows(prev => prev.map(w => ({ ...w, isMinimized: true })));
-            }}
-            className="w-2.5 h-8 border-r-2 border-slate-700 hover:bg-blue-600/50 cursor-pointer rounded-xs transition-colors"
-            title="نمایش دسکتاپ (کوچک کردن همه)"
-          />
         </div>
       </div>
       <LoginModal

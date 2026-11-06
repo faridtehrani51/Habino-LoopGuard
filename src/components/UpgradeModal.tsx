@@ -48,7 +48,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
 
   const [activeTab, setActiveTab] = useState<'plans' | 'addons'>(initialTab);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanType>('professional');
-  const [activationMethod, setActivationMethod] = useState<'online' | 'serial'>('serial');
   const [serialInput, setSerialInput] = useState<string>('');
   const [addonSerialInputs, setAddonSerialInputs] = useState<Record<string, string>>({});
   const [activeAddonSerialId, setActiveAddonSerialId] = useState<string | null>(null);
@@ -62,7 +61,9 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
   const subscription = activeTenant?.subscription;
   const isTrial = subscription?.status === 'trial' || license.tier === 'trial';
   const remainingDays = subscription?.trialDaysRemaining ?? 30;
-  const activeAddonsList = subscription?.activeAddons || [];
+  const activeAddonsList = (subscription?.activeAddons || []).filter(addonId =>
+    HABINO_ADDONS.some(addon => addon.id === addonId && addon.status === 'available')
+  );
 
   const planOptions: {
     id: SubscriptionPlanType;
@@ -104,17 +105,16 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
     },
     {
       id: 'enterprise',
-      title: 'سطح ۳: سازمانی نامحدود + سیناپس (Enterprise)',
-      badge: 'کامل‌ترین نسخه با هوش صوتی',
+      title: 'سطح ۳: سازمانی نامحدود (Enterprise)',
+      badge: 'کامل‌ترین نسخه کسب‌وکار',
       price: 3900000,
-      description: 'دسترسی نامحدود به ارکستراتور، دفاتر دوبل، حقوق و دستمزد و هوش صوتی سیناپس',
+      description: 'دسترسی به امکانات منتشرشده سازمانی، دفاتر دوبل و حقوق و دستمزد',
       features: [
         'کلیه امکانات نسخه حرفه‌ای هابینو',
-        'دستیار صوتی هوشمند بلادرنگ سیناپس (Gemini Live CFO)',
         'دفتر روزنامه دوبل، تراز آزمایشی و ترازنامه متوازن',
         'ماژول حقوق و دستمزد و دیسکت بیمه تأمین اجتماعی',
         'کاربران نامحدود با تفکیک نقش‌های ۵ گانه RBAC',
-        'عیب‌یاب جامع تراز مالی و گزارش‌های سود و زیان دوره'
+        'گزارش‌های مالی و سود و زیان دوره'
       ]
     }
   ];
@@ -125,21 +125,12 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
     setIsProcessing(true);
 
     try {
-      let keyToUse: string | undefined = undefined;
-      if (activationMethod === 'serial') {
-        if (!serialInput.trim()) {
-          setErrorMsg('لطفاً کد سریال فعال‌سازی را وارد کنید.');
-          setIsProcessing(false);
-          return;
-        }
-        keyToUse = serialInput.trim().toUpperCase();
-      } else {
-        // Online Mock Payment
-        await new Promise(resolve => setTimeout(resolve, 800));
-        keyToUse = `HABINO-${selectedPlan.toUpperCase()}-${Math.floor(10000 + Math.random() * 90000)}-PAID`;
+      if (!serialInput.trim()) {
+        setErrorMsg('برای ارتقای فوری، کد لایسنس معتبر را از فروش یا پشتیبانی هابینو دریافت و وارد کنید.');
+        return;
       }
 
-      const res = await upgradeTenantSubscription(selectedPlan, keyToUse);
+      const res = await upgradeTenantSubscription(selectedPlan, serialInput.trim().toUpperCase());
       if (res.success) {
         setSuccessMsg(res.message);
       } else {
@@ -293,7 +284,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                شما در حال حاضر در <strong>دوره هدیه ۳۰ روزه هابینو</strong> هستید. در پایان این دوره جهت تداوم دسترسی، پلن خود را نهایی یا تمدید فرمایید.
+                شما در دورهٔ هدیهٔ ۳۰ روزه هستید، اما برای تهیهٔ پلن بالاتر نیازی به انتظار تا پایان دوره نیست. با فعال‌سازی لایسنس معتبر، پلن انتخابی فوراً فعال و دورهٔ هدیه خاتمه می‌یابد.
               </span>
             </div>
             <span className="bg-amber-200/80 text-amber-900 font-bold px-2 py-0.5 rounded-md text-[11px] shrink-0">
@@ -386,15 +377,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                   <button
                     type="button"
-                    onClick={() => {
-                      setActivationMethod('online');
-                      setErrorMsg('درگاه پرداخت مستقیم اینترنتی در فاز عرضه پایلوت محدود در حال آزمون و پیاده‌سازی شاپرک است. لطفاً از فعال‌سازی با کد سریال پشتیبانی یا دوره هدیه ۳۰ روزه استفاده فرمایید.');
-                    }}
-                    className={`p-3 rounded-xl border flex items-center gap-3 transition-all cursor-pointer text-right ${
-                      activationMethod === 'online'
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-900'
-                        : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
-                    }`}
+                    disabled
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-3 text-right opacity-70 cursor-not-allowed"
                   >
                     <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
                       <CreditCard className="w-4 h-4" />
@@ -404,19 +388,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                         <span>پرداخت آنلاین بانکی</span>
                         <span className="text-[9px] bg-amber-100 text-amber-800 border border-amber-300 px-1 rounded">به‌زودی</span>
                       </div>
-                      <div className="text-[10px] text-slate-500">اتصال رسمی به درگاه‌های بانکی عضو شتاب</div>
+                      <div className="text-[10px] text-slate-500">تا زمان اتصال درگاه، خرید آنلاین غیرفعال است.</div>
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActivationMethod('serial')}
-                    className={`p-3 rounded-xl border flex items-center gap-3 transition-all cursor-pointer text-right ${
-                      activationMethod === 'serial'
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-900'
-                        : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
+                  <div className="p-3 rounded-xl border border-blue-600 bg-blue-50/50 flex items-center gap-3 text-right text-blue-900">
                     <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
                       <Key className="w-4 h-4" />
                     </div>
@@ -424,24 +400,22 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                       <div className="text-xs font-bold">کد سریال خریداری‌شده</div>
                       <div className="text-[10px] text-slate-500">ثبت لایسنس تهیه‌شده از بازار، کافه‌بازار یا پشتیبانی هابینو</div>
                     </div>
-                  </button>
+                  </div>
                 </div>
 
-                {activationMethod === 'serial' && (
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 animate-in fade-in">
-                    <label className="block text-xs font-medium text-slate-700">کد فعال‌سازی ۱۶ رقمی لایسنس:</label>
-                    <input
-                      type="text"
-                      value={serialInput}
-                      onChange={(e) => setSerialInput(e.target.value)}
-                      placeholder="مثال: HAB-PRO-365-XXXX-YYYY"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-hidden focus:border-blue-600 text-xs font-mono text-left ltr bg-white"
-                    />
-                    <p className="text-[10px] text-slate-500">
-                      کد اختصاصی لایسنس را در کادر بالا وارد نمایید تا تغییر سطح بلافاصله اعمال گردد.
-                    </p>
-                  </div>
-                )}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 animate-in fade-in">
+                  <label className="block text-xs font-medium text-slate-700">کد فعال‌سازی لایسنس:</label>
+                  <input
+                    type="text"
+                    value={serialInput}
+                    onChange={(e) => setSerialInput(e.target.value)}
+                    placeholder="کد لایسنس خریداری‌شده را وارد کنید"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-hidden focus:border-blue-600 text-xs font-mono text-left ltr bg-white"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    با تأیید کد معتبر، پلن انتخابی همان لحظه فعال می‌شود و دورهٔ هدیهٔ باقی‌مانده جایگزین خواهد شد.
+                  </p>
+                </div>
               </div>
             </div>
           )}
@@ -463,7 +437,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                   </h4>
                   <p className="text-slate-600 leading-relaxed">
                     اگر در پکیج پایه (سطح ۱) یا حرفه‌ای (سطح ۲) قرار دارید، نیازی به پرداخت هزینه سنگین پکیج سازمانی ندارید.
-                    می‌توانید دقیقاً ماژول مورد نیاز خود (مانند هوش صوتی سیناپس یا حقوق و دستمزد) را به شکل افزونه فعال کنید.
+                    می‌توانید افزونه‌های منتشرشده مانند حقوق و دستمزد را جداگانه فعال کنید؛ هوش صوتی و ایجنت‌ها در نسخه‌های آینده عرضه می‌شوند.
                   </p>
                 </div>
               </div>
@@ -489,7 +463,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    افزونه‌های عملیاتی فعال (۴)
+                    افزونه‌های عملیاتی فعال ({HABINO_ADDONS.filter(addon => addon.category === 'operational' && addon.status === 'available').length})
                   </button>
                   <button
                     onClick={() => setAddonCategoryFilter('future_strategic')}
@@ -499,7 +473,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    افزونه‌های راهبردی آینده مصوب رودمپ (۴)
+                    افزونه‌های راهبردی آینده مصوب رودمپ ({HABINO_ADDONS.filter(addon => addon.category === 'future_strategic').length})
                   </button>
                 </div>
 
@@ -687,12 +661,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
                 <>
                   <Zap className="w-4 h-4 text-amber-300" />
                   <span>
-                    {activationMethod === 'online'
-                      ? `تایید و پرداخت ${formatCurrency(
-                          planOptions.find((p) => p.id === selectedPlan)?.price || 0,
-                          'IRT'
-                        )}`
-                      : 'اعمال کد فعال‌سازی لایسنس'}
+                    'تأیید و فعال‌سازی پلن'
                   </span>
                 </>
               )}

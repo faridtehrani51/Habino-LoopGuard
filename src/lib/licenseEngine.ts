@@ -140,14 +140,13 @@ export const TIER_DETAILS: Record<LicenseTier, { title: string; subtitle: string
   },
   bazaar: {
     title: 'نسخه رسمی بازار (Cafe Bazaar Edition)',
-    subtitle: 'بسته کامل فعال و نامحدود تمام ماژول‌های حسابداری، چک و هوش مصنوعی',
+    subtitle: 'بسته کامل امکانات منتشرشده حسابداری و کسب‌وکار',
     price: 1850000,
     features: [
       'صدور نامحدود فاکتورهای ۴ قالبه با شخصی‌سازی رنگ، فونت و پیش‌نمایش زنده',
       'سامانه جامع چک‌های صیادی ۱۶ رقمی و اتصال خودکار به اقساط و تسویه زنجیره‌ای',
       'دفتر روزنامه دوبل استاندارد و ممیزی تراز آزمایشی (بدون رکورد یتیم)',
       'صورت‌های مالی رسمی، ترازنامه متوازن و گزارش سود و زیان دوره (P&L)',
-      'هوش مصنوعی صوتی سیناپس (Gemini Live AI CFO) با تحلیل بلادرنگ نقدینگی',
       'حسابداری پروژه‌ها و تفکیک بهای تمام‌شده و سود خالص هر قرارداد',
       'مدیریت صندوق، تراکنش‌ها، تعرفه خدمات و پایگاه‌داده اشخاص کرکره‌ای',
       'پشتیبان‌گیری خودکار محلی و ابری با خروجی استاندارد JSON و کارکرد ۱۰۰٪ آفلاین PWA'
@@ -167,15 +166,13 @@ export const TIER_DETAILS: Record<LicenseTier, { title: string; subtitle: string
     ]
   },
   enterprise: {
-    title: 'اشتراک نامحدود سازمانی + سیناپس (Enterprise CFO)',
-    subtitle: 'بسته کامل با دستیار صوتی هوش مصنوعی Gemini (همیشگی / سالانه)',
+    title: 'اشتراک نامحدود سازمانی (Enterprise)',
+    subtitle: 'تمام امکانات منتشرشده کسب‌وکار و حسابداری، با کاربران نامحدود',
     price: 3900000,
     features: [
       'تمامی امکانات نسخه حرفه‌ای بدون محدودیت',
-      'هوش مصنوعی صوتی سیناپس (Gemini Live CFO)',
-      'پیش‌بینی جریان وجوه نقد (Predictive Cash Flow)',
+      'حقوق و دستمزد و گزارش‌های پیشرفته سازمانی',
       'چندکاربره و ایزوله‌سازی سازمانی (Multi-Tenant)',
-      'عیب‌یاب جامع ترازنامه و ممیزی هوشمند مغایرت‌ها',
       'شخصی‌سازی کامل تمپلیت فاکتور با رنگ و فونت برند'
     ]
   }
@@ -289,18 +286,18 @@ export const DEMO_VS_MARKET_COMPARISON: DemoVsMarketFeature[] = [
     category: 'هوش مصنوعی',
     title: 'دستیار صوتی سایرافلو (SiraFlow) با آواتار اختصاصی',
     description: 'دستیار صوتی و ارکستراتور پلتفرم هابینو با آواتار کوانتومی چندحالته، پردازش صوتی فارسی بلادرنگ، ممیزی دفاتر بازار و انطباق با رودمپ ۳۰ روزه',
-    demoStatus: 'فعال با آواتار هوشمند و تست صدا',
-    bazaarStatus: 'کاملاً فعال در نسخه رسمی بازار و پلن‌های حرفه‌ای رودمپ',
-    isActivatedInBazaar: true
+    demoStatus: 'نمونه آزمایشی داخلی؛ هنوز برای مشتریان منتشر نشده',
+    bazaarStatus: 'در نسخه‌های آینده منتشر می‌شود',
+    isActivatedInBazaar: false
   },
   {
     id: 'feat-diagnostics',
     category: 'ممیزی و امنیت',
     title: 'پایش و عیب‌یاب ترازنامه و صفر مغایرت',
     description: 'تطبیق تراز کل درآمد و هزینه با داشبورد، ردیابی رکوردهای یتیم و تست پذیرش خودکار ۶ مرحله‌ای',
-    demoStatus: 'فعال با گزارش ۱۰۰٪ سلامت',
-    bazaarStatus: 'کاملاً فعال جهت جلوگیری از هرگونه خطای دیتابیس',
-    isActivatedInBazaar: true
+    demoStatus: 'ابزار داخلی سازمان هابینو',
+    bazaarStatus: 'فقط برای مدیریت داخلی هابینو',
+    isActivatedInBazaar: false
   },
   {
     id: 'feat-backup',
@@ -393,7 +390,7 @@ export function validateAndParseLicenseKey(key: string, holderName: string = 'ک
       expiresAt: expires.toISOString(),
       maxInvoices: tier === 'trial' ? 20 : 999999,
       maxUsers: tier === 'enterprise' ? 10 : 1,
-      aiSynapseEnabled: tier === 'enterprise' || tier === 'pro',
+      aiSynapseEnabled: false,
       offlineSyncEnabled: true,
       features: TIER_DETAILS[tier].features
     };
@@ -420,7 +417,7 @@ export function validateAndParseLicenseKey(key: string, holderName: string = 'ک
       expiresAt: expires.toISOString(),
       maxInvoices: 999999,
       maxUsers: 99,
-      aiSynapseEnabled: true,
+      aiSynapseEnabled: false,
       offlineSyncEnabled: true,
       features: TIER_DETAILS.enterprise.features
     };
@@ -428,7 +425,7 @@ export function validateAndParseLicenseKey(key: string, holderName: string = 'ک
     return {
       valid: true,
       license,
-      message: 'لایسنس مستر مهندس فرید تهرانی با دسترسی کامل سازمانی و هوش مصنوعی فعال شد.'
+      message: 'لایسنس مستر مهندس فرید تهرانی با دسترسی سازمانی فعال شد.'
     };
   }
 
@@ -447,7 +444,7 @@ export function validateAndParseLicenseKey(key: string, holderName: string = 'ک
       expiresAt: expires.toISOString(),
       maxInvoices: 999999,
       maxUsers: 99,
-      aiSynapseEnabled: true,
+      aiSynapseEnabled: false,
       offlineSyncEnabled: true,
       features: TIER_DETAILS.bazaar.features
     };
@@ -455,7 +452,7 @@ export function validateAndParseLicenseKey(key: string, holderName: string = 'ک
     return {
       valid: true,
       license,
-      message: 'نسخه رسمی کافه بازار با موفقیت فعال شد؛ کلیه بخش‌ها و امکانات حسابداری، چک و هوش مصنوعی در دسترس شماست.'
+      message: 'نسخه رسمی کافه بازار با موفقیت فعال شد؛ امکانات منتشرشده حسابداری و کسب‌وکار در دسترس شماست.'
     };
   }
 
@@ -482,7 +479,7 @@ export function activateFullMarketEdition(holderName: string = 'کسب‌وکا�
     expiresAt: expires.toISOString(),
     maxInvoices: 999999,
     maxUsers: 99,
-    aiSynapseEnabled: true,
+    aiSynapseEnabled: false,
     offlineSyncEnabled: true,
     features: [
       ...TIER_DETAILS.bazaar.features,
@@ -490,7 +487,7 @@ export function activateFullMarketEdition(holderName: string = 'کسب‌وکا�
       'فاکتور ۴ قالبه با پیش‌نمایش زنده',
       'سامانه چک‌های صیادی و اقساط متصل',
       'دفتر روزنامه دوبل و تراز آزمایشی',
-      'سود و زیان رسمی و هوش مصنوعی سیناپس'
+      'سود و زیان رسمی و گزارش‌های پیشرفته سازمانی'
     ]
   };
 }
@@ -520,7 +517,7 @@ export async function verifyPurchaseMock(packageId: string, transactionId: strin
     expiresAt: expires.toISOString(),
     maxInvoices: 999999,
     maxUsers: tier === 'enterprise' ? 10 : 1,
-    aiSynapseEnabled: true,
+    aiSynapseEnabled: false,
     offlineSyncEnabled: true,
     features: TIER_DETAILS[tier].features
   };

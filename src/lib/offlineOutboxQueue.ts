@@ -9,10 +9,12 @@
 
 import { indexedDbEngine } from './indexedDbEngine';
 import { habinoFinancialAuditLogger } from './errorLogger';
+import { getSupabaseClient, getSupabaseConfig } from './supabase';
+import { orderOutboxItemsForSync } from './offlineOutboxOrdering';
 
 export interface OutboxItem<T = any> {
   id: string;
-  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'check' | 'entries';
+  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'check' | 'entries' | 'installment' | 'bankAccount';
   tenantId: string;
   payload: T;
   createdAt: number;
@@ -23,6 +25,25 @@ export interface OutboxItem<T = any> {
   errorMessage?: string;
   version?: number;
 }
+
+export const retainLatestClientOutboxItems = (items: OutboxItem[]): OutboxItem[] => {
+  const latestByClient = new Map<string, OutboxItem>();
+
+  for (const item of items) {
+    if (item.type !== 'client' || typeof item.payload?.id !== 'string' || !item.payload.id) continue;
+
+    const key = `${item.tenantId}:${item.payload.id}`;
+    const current = latestByClient.get(key);
+    if (!current || item.createdAt > current.createdAt) {
+      latestByClient.set(key, item);
+    }
+  }
+
+  return items.filter(item => {
+    if (item.type !== 'client' || typeof item.payload?.id !== 'string' || !item.payload.id) return true;
+    return latestByClient.get(`${item.tenantId}:${item.payload.id}`) === item;
+  });
+};
 
 const STORAGE_KEY = 'habino_offline_outbox_queue_v1';
 const MAX_DEFAULT_ATTEMPTS = 5;
@@ -121,6 +142,11 @@ class OfflineOutboxQueue {
       console.log('[OfflineOutboxQueue] Network restored (online event). Triggering flush...');
       this.flushQueue();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        this.flushQueue();
+      }
+    });
 
     // Periodic heartbeat sync every 45 seconds if pending items exist
     if (!this.autoSyncTimer) {
@@ -181,8 +207,9 @@ class OfflineOutboxQueue {
   }
 
   public clearCompleted(): void {
-    const toKeep = this.items.filter(i => i.status !== 'synced');
-    const removed = this.items.filter(i => i.status === 'synced');
+    // Remove both 'synced' and 'failed' items, keep only 'pending' items for retry
+    const toKeep = this.items.filter(i => i.status === 'pending');
+    const removed = this.items.filter(i => i.status !== 'pending');
     this.items = toKeep;
     this.saveToStorage();
     removed.forEach(r => indexedDbEngine.deleteItem('outboxItems', r.id).catch(() => {}));
@@ -194,6 +221,12 @@ class OfflineOutboxQueue {
     indexedDbEngine.clearStore('outboxItems').catch(() => {});
   }
 
+  public async clearTenant(tenantId: string): Promise<void> {
+    this.items = this.items.filter(item => item.tenantId !== tenantId);
+    this.saveToStorage();
+    await indexedDbEngine.clearTenantStore('outboxItems', tenantId);
+  }
+
   public removeItem(id: string): void {
     this.items = this.items.filter(i => i.id !== id);
     this.saveToStorage();
@@ -203,7 +236,7 @@ class OfflineOutboxQueue {
   /**
    * Process and flush all pending outbox items
    */
-  public async flushQueue(): Promise<{ synced: number; failed: number }> {
+  public async flushQueue(options: { retryFailed?: boolean } = {}): Promise<{ synced: number; failed: number }> {
     if (this.isFlushing) {
       return { synced: 0, failed: 0 };
     }
@@ -212,11 +245,73 @@ class OfflineOutboxQueue {
     let synced = 0;
     let failed = 0;
 
-    const pending = this.items.filter(
-      item => item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts)
+    if (options.retryFailed) {
+      this.items.forEach(item => {
+        if (item.status === 'failed') {
+          item.status = 'pending';
+          item.attempts = 0;
+        }
+      });
+      this.saveToStorage();
+    }
+
+    const latestItems = retainLatestClientOutboxItems(this.items);
+    const latestItemIds = new Set(latestItems.map(item => item.id));
+    const supersededClientItems = this.items.filter(item =>
+      item.type === 'client' &&
+      typeof item.payload?.id === 'string' &&
+      item.payload.id &&
+      !latestItemIds.has(item.id)
     );
+    if (supersededClientItems.length > 0) {
+      const supersededIds = new Set(supersededClientItems.map(item => item.id));
+      this.items = this.items.filter(item => !supersededIds.has(item.id));
+      this.saveToStorage();
+      for (const item of supersededClientItems) {
+        indexedDbEngine.deleteItem('outboxItems', item.id).catch(err =>
+          console.warn('[OfflineOutboxQueue] Failed to remove superseded client update:', err)
+        );
+      }
+    }
+
+    let recoveredInterruptedClientSync = false;
+    for (const item of this.items) {
+      if (item.type === 'client' && item.status === 'syncing') {
+        item.status = 'pending';
+        recoveredInterruptedClientSync = true;
+      }
+    }
+    if (recoveredInterruptedClientSync) this.saveToStorage();
+
+    const pending = orderOutboxItemsForSync(this.items.filter(
+      item => item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts)
+    ));
 
     for (const item of pending) {
+      if (item.type === 'invoice') {
+        const config = getSupabaseConfig();
+        if (!config.isConfigured) {
+          item.errorMessage = 'برای همگام‌سازی خودکار فاکتور، اتصال Supabase پیکربندی نشده است.';
+          this.saveToStorage();
+          continue;
+        }
+
+        try {
+          const { data, error } = await getSupabaseClient().auth.getSession();
+          if (error || !data?.session?.user) {
+            item.errorMessage = error
+              ? `بررسی نشست Supabase ناموفق بود: ${error.message}`
+              : 'برای ارسال فاکتور، نشست احراز هویت‌شده Supabase لازم است؛ پس از ورود دوباره خودکار تلاش می‌شود.';
+            this.saveToStorage();
+            continue;
+          }
+        } catch (error) {
+          item.errorMessage = `بررسی نشست Supabase ناموفق بود: ${error instanceof Error ? error.message : 'خطای نامشخص'}`;
+          this.saveToStorage();
+          continue;
+        }
+      }
+
       item.status = 'syncing';
       item.attempts += 1;
       item.lastAttemptAt = Date.now();
@@ -267,6 +362,7 @@ class OfflineOutboxQueue {
       this.saveToStorage();
     }
 
+    this.clearCompleted();
     this.isFlushing = false;
     return { synced, failed };
   }
@@ -283,11 +379,48 @@ class OfflineOutboxQueue {
         await SupabaseSyncEngine.syncAccountingEntries(item.payload, item.tenantId);
         return true;
       }
-      case 'transaction':
-      case 'invoice':
-      case 'client':
-      case 'check':
-        return await this.syncGenericItem(item);
+      case 'client': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncClient(item.payload, item.tenantId, item.createdAt);
+      }
+      case 'invoice': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        const invoice = item.payload?.invoice || item.payload;
+        const entries = Array.isArray(item.payload?.accountingEntries)
+          ? item.payload.accountingEntries
+          : undefined;
+        return await SupabaseSyncEngine.syncInvoice(
+          invoice,
+          item.tenantId,
+          entries,
+          false,
+          item.payload?.correlationId
+        );
+      }
+      case 'transaction': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncTransaction(item.payload, item.tenantId);
+      }
+      case 'installment': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncInstallment(item.payload, item.tenantId);
+      }
+      case 'bankAccount': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncBankAccount(item.payload, item.tenantId);
+      }
+      case 'check': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        if (item.payload?.check && Array.isArray(item.payload?.accountingEntries)) {
+          return await SupabaseSyncEngine.syncCheck(
+            item.payload.check,
+            item.tenantId,
+            item.payload.accountingEntries,
+            false
+          );
+        }
+        return await SupabaseSyncEngine.syncCheck(item.payload, item.tenantId);
+      }
       default:
         console.warn(`[OfflineOutboxQueue] Unknown type: ${item.type}`);
         return true;
@@ -328,29 +461,6 @@ class OfflineOutboxQueue {
     return Boolean(data.success);
   }
 
-  private async syncGenericItem(item: OutboxItem): Promise<boolean> {
-    // Send to central batch sync or transaction router
-    const response = await fetch('/api/sync/outbox-batch', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Tenant-Id': item.tenantId || 'tenant-main'
-      },
-      body: JSON.stringify({
-        itemId: item.id,
-        itemType: item.type,
-        payload: item.payload,
-        createdAt: item.createdAt
-      })
-    });
-
-    if (response.status === 404) {
-      // Fallback: If dedicated endpoint isn't mounted yet, log and mark synced to prevent endless loop
-      return true;
-    }
-
-    return response.ok;
-  }
 }
 
 // Global Singleton Instance

@@ -7,6 +7,7 @@
 import { AccountingEntry, Client, Invoice, Check, Transaction, Project, InventoryItem, BankAccount, TafsiliType } from '../types';
 import { toBaseCurrency, BASE_FINANCIAL_CURRENCY, IRT_TO_IRR_MULTIPLIER } from './currencyUtils';
 import { resolveAccountCoding } from './chartOfAccountsData';
+import { getTransactionAccountCode, getTransactionPurpose } from './transactionAccounting';
 import { habinoFinancialAuditLogger } from './errorLogger';
 
 
@@ -183,7 +184,7 @@ export class HabinoAccountingKernel {
         });
       }
     } else if (invType === 'sale_return') {
-      // برگشت از فروش: بدهکار برگشت از فروش و ارزش افزوده، بستانکار حساب مشتری
+      const returnIsCash = invoice.metadata?.returnSettlementMethod === 'cash';
       const netAmount = invoice.subtotal - (invoice.totalDiscount || 0);
       entries.push({
         id: this.generateUUID(),
@@ -222,9 +223,9 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `کاهش طلب از مشتری بابت مرجوعی شماره ${invoice.invoiceNumber}`,
-        accountCode: '10201',
-        accountTitle: 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
+        description: `تسویه برگشت از فروش شماره ${invoice.invoiceNumber}`,
+        accountCode: returnIsCash ? '10101' : '10201',
+        accountTitle: returnIsCash ? 'موجودی نقد و بانک‌ها' : 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
         debit: 0,
         credit: invoice.grandTotal,
         clientId: invoice.clientId,
@@ -232,16 +233,16 @@ export class HabinoAccountingKernel {
         created_at: new Date().toISOString()
       });
     } else if (invType === 'purchase_return') {
-      // برگشت از خرید: بدهکار حساب تأمین‌کننده، بستانکار موجودی کالا و ارزش افزوده
+      const returnIsCash = invoice.metadata?.returnSettlementMethod === 'cash';
       const netAmount = invoice.subtotal - (invoice.totalDiscount || 0);
       entries.push({
         id: this.generateUUID(),
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `کاهش بدهی با برگشت از خرید فاکتور شماره ${invoice.invoiceNumber} به ${invoice.clientName || 'تأمین‌کننده'}`,
-        accountCode: '20101',
-        accountTitle: 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)',
+        description: `تسویه برگشت از خرید فاکتور شماره ${invoice.invoiceNumber} به ${invoice.clientName || 'تأمین‌کننده'}`,
+        accountCode: returnIsCash ? '10101' : '20101',
+        accountTitle: returnIsCash ? 'موجودی نقد و بانک‌ها' : 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)',
         debit: invoice.grandTotal,
         credit: 0,
         clientId: invoice.clientId,
@@ -651,6 +652,9 @@ export class HabinoAccountingKernel {
     const docNum = `DOC-OPN-BNK-${bank.id.substring(0, 8).toUpperCase()}`;
     const dateStr = new Date().toLocaleDateString('fa-IR');
     const baseAmount = toBaseCurrency(rawBalance, 'IRT');
+    const accountCode = bank.accountCode || (bank.accountType === 'cash' ? '10101' : '10102');
+    const accountTitle = bank.accountTitle ||
+      (bank.accountType === 'cash' ? 'صندوق ریالی و وجوه نقد' : 'بانک‌ها و حساب‌های جاری ریالی');
 
     return [
       {
@@ -658,9 +662,9 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / موجودی نقد و بانک اول دوره - ${bank.bankName} (${bank.accountNumber})`,
-        accountCode: '10101',
-        accountTitle: 'صندوق و موجودی نقد نزد بانک‌ها',
+        description: `تراز افتتاحیه / ${bank.accountType === 'cash' ? 'موجودی صندوق' : 'موجودی بانک'} اول دوره - ${bank.bankName}${bank.accountNumber ? ` (${bank.accountNumber})` : ''}`,
+        accountCode,
+        accountTitle,
         debit: rawBalance,
         credit: 0,
         referenceId: bank.id,
@@ -772,10 +776,18 @@ export class HabinoAccountingKernel {
     // دارایی‌های نقد اول دوره
     const totalCashAssets = params.bankAccounts.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
 
-    // مطالبات اول دوره (مشتریان بدهکار)
-    const totalReceivables = params.clients
-      .filter(c => (Number(c.balance) || 0) > 0)
-      .reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+    const clientIds = new Set(params.clients.map(client => client.id));
+    const clientOpeningEntries = params.entries.filter(
+      entry =>
+        entry.documentNumber?.startsWith('DOC-OPN') &&
+        entry.referenceId &&
+        clientIds.has(entry.referenceId)
+    );
+
+    // مانده افتتاحیه را از سندهای افتتاحیه می‌خوانیم؛ client.balance گردش‌های بعدی را هم دربرمی‌گیرد.
+    const totalReceivables = clientOpeningEntries
+      .filter(entry => entry.accountCode === '10201')
+      .reduce((sum, entry) => sum + (Number(entry.debit) || 0) - (Number(entry.credit) || 0), 0);
 
     // موجودی انبار اول دوره
     const totalInventoryAssets = params.inventory.reduce(
@@ -786,9 +798,9 @@ export class HabinoAccountingKernel {
     const totalAssets = totalCashAssets + totalReceivables + totalInventoryAssets;
 
     // بدهی‌های اول دوره (طرف‌حساب‌های بستانکار)
-    const totalPayables = params.clients
-      .filter(c => (Number(c.balance) || 0) < 0)
-      .reduce((sum, c) => sum + Math.abs(Number(c.balance) || 0), 0);
+    const totalPayables = clientOpeningEntries
+      .filter(entry => entry.accountCode === '20101')
+      .reduce((sum, entry) => sum + (Number(entry.credit) || 0) - (Number(entry.debit) || 0), 0);
 
     // حقوق صاحبان سهام / سرمایه اولیه افتتاحیه (معادل خالص دارایی‌ها منهای بدهی‌ها)
     const totalEquity = totalAssets - totalPayables;
@@ -910,79 +922,109 @@ export class HabinoAccountingKernel {
    */
   public static createDoubleEntryForTransaction(
     tx: Transaction,
-    tenantId: string
+    tenantId: string,
+    accountType: BankAccount['accountType'] = 'cash',
+    accountDetails?: {
+      cashAccountCode?: string;
+      cashAccountTitle?: string;
+      expenseAccountCode?: string;
+      expenseAccountTitle?: string;
+      counterAccountCode?: string;
+      counterAccountTitle?: string;
+      destinationAccountCode?: string;
+      destinationAccountTitle?: string;
+    }
   ): AccountingEntry[] {
     const docNum = `DOC-TX-${tx.id.slice(0, 8)}`;
     const dateStr = tx.date;
-    const isIncome = tx.type === 'income';
+    const purpose = getTransactionPurpose(tx);
+    const cashAccountCode = accountDetails?.cashAccountCode ||
+      (accountType === 'bank' ? '10102' : '10101');
+    const cashAccountTitle = accountDetails?.cashAccountTitle ||
+      (accountType === 'bank' ? 'بانک‌ها و حساب‌های جاری ریالی' : 'صندوق ریالی و وجوه نقد');
+    const counterAccountCode = accountDetails?.counterAccountCode ||
+      getTransactionAccountCode(tx) ||
+      (purpose === 'revenue' ? '40102' : '60102');
+    const counterAccountTitle = accountDetails?.counterAccountTitle ||
+      accountDetails?.expenseAccountTitle ||
+      (purpose === 'revenue' ? 'درآمد ارائه خدمات فنی و مهندسی' : 'حساب مقابل تراکنش');
+    const baseEntry = {
+      tenantId,
+      documentNumber: docNum,
+      date: dateStr,
+      clientId: tx.clientId,
+      clientName: tx.clientName,
+      projectTag: tx.projectId,
+      referenceId: tx.id,
+      created_at: new Date().toISOString()
+    };
 
-    if (isIncome) {
+    if (purpose === 'transfer') {
       return [
         {
           id: this.generateUUID(),
-          tenantId,
-          documentNumber: docNum,
-          date: dateStr,
-          description: `وصول وجه نقد/بانک: ${tx.description || tx.category}`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
+          ...baseEntry,
+          description: `انتقال وجه به ${accountDetails?.destinationAccountTitle || tx.toAccount || 'حساب مقصد'}: ${tx.description}`,
+          accountCode: accountDetails?.destinationAccountCode || '',
+          accountTitle: accountDetails?.destinationAccountTitle || tx.toAccount || 'حساب مقصد',
           debit: tx.amount,
-          credit: 0,
-          clientId: tx.clientId,
-          projectTag: tx.projectId, // فقط برچسب پروژه
-          referenceId: tx.id,
-          created_at: new Date().toISOString()
+          credit: 0
         },
         {
           id: this.generateUUID(),
-          tenantId,
-          documentNumber: docNum,
-          date: dateStr,
-          description: `بستانکاری طرف‌حساب بابت وصول وجه: ${tx.clientName || 'مخاطب'}`,
-          accountCode: '10201',
-          accountTitle: 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
+          ...baseEntry,
+          description: `انتقال وجه از ${cashAccountTitle}: ${tx.description}`,
+          accountCode: cashAccountCode,
+          accountTitle: cashAccountTitle,
           debit: 0,
-          credit: tx.amount,
-          clientId: tx.clientId,
-          projectTag: tx.projectId,
-          referenceId: tx.id,
-          created_at: new Date().toISOString()
-        }
-      ];
-    } else {
-      return [
-        {
-          id: this.generateUUID(),
-          tenantId,
-          documentNumber: docNum,
-          date: dateStr,
-          description: `هزینه عملیاتی / پرداخت وجه: ${tx.description || tx.category}`,
-          accountCode: '60102',
-          accountTitle: 'هزینه‌های جاری و عملیاتی',
-          debit: tx.amount,
-          credit: 0,
-          clientId: tx.clientId,
-          projectTag: tx.projectId,
-          referenceId: tx.id,
-          created_at: new Date().toISOString()
-        },
-        {
-          id: this.generateUUID(),
-          tenantId,
-          documentNumber: docNum,
-          date: dateStr,
-          description: `خروج وجه نقد/بانک بابت هزینه: ${tx.clientName || 'مخاطب'}`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
-          debit: 0,
-          credit: tx.amount,
-          clientId: tx.clientId,
-          projectTag: tx.projectId,
-          referenceId: tx.id,
-          created_at: new Date().toISOString()
+          credit: tx.amount
         }
       ];
     }
+
+    if (tx.type === 'income') {
+      return [
+        {
+          id: this.generateUUID(),
+          ...baseEntry,
+          description: `دریافت وجه (${tx.category}): ${tx.description}`,
+          accountCode: cashAccountCode,
+          accountTitle: cashAccountTitle,
+          debit: tx.amount,
+          credit: 0
+        },
+        {
+          id: this.generateUUID(),
+          ...baseEntry,
+          description: `${tx.category}: ${tx.description}`,
+          accountCode: counterAccountCode,
+          accountTitle: counterAccountTitle,
+          debit: 0,
+          credit: tx.amount
+        }
+      ];
+    }
+
+    return [
+      {
+        id: this.generateUUID(),
+        ...baseEntry,
+        description: `${tx.category}: ${tx.description}`,
+        accountCode: counterAccountCode,
+        accountTitle: counterAccountTitle,
+        debit: tx.amount,
+        credit: 0
+      },
+      {
+        id: this.generateUUID(),
+        ...baseEntry,
+        description: `پرداخت وجه از ${cashAccountTitle}: ${tx.description}`,
+        accountCode: cashAccountCode,
+        accountTitle: cashAccountTitle,
+        debit: 0,
+        credit: tx.amount
+      }
+    ];
   }
 
   /**
@@ -1125,8 +1167,8 @@ export class HabinoAccountingKernel {
           documentNumber: docNum,
           date: clearDate,
           description: `برداشت وجه چک شماره ${check.checkNumber} از حساب بانکی`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
+          accountCode: check.metadata?.bankAccountCode || '10102',
+          accountTitle: check.metadata?.bankAccountTitle || `بانک ${check.bankName}`,
           debit: 0,
           credit: check.amount,
           clientId: check.clientId,

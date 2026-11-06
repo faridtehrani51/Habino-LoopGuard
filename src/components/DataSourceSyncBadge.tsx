@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { getSupabaseConfig, setSupabaseCredentials, testSupabaseDirectConnection } from '../lib/supabase';
 import { createBackupSnapshot, downloadBackupJson, parseBackupFile } from '../lib/backupEngine';
+import { offlineOutbox } from '../lib/offlineOutboxQueue';
 import {
   Database,
   Cloud,
@@ -19,7 +20,8 @@ import {
   Server,
   Layers,
   ShieldCheck,
-  Info
+  Info,
+  Sparkles
 } from 'lucide-react';
 
 interface DataSourceSyncBadgeProps {
@@ -69,6 +71,62 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
 
   const isCloudConnected = Boolean(isOnline && isSupabaseLive && currentConfig.isConfigured);
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const [isAligning, setIsAligning] = useState(false);
+
+  // 0. Force Full Two-Way Cloud Alignment & Reset Synchronization
+  const handleForceCloudAlignment = async () => {
+    setIsAligning(true);
+    setFeedback({ type: 'info', text: 'در حال استعلام مرجع ریست، تخلیه صف آفلاین و تطبیق دوطرفه با پایگاه ابری...' });
+    try {
+      const targetTenant = isSuperAdmin ? 'all' : (activeTenantId || 'tenant-main');
+
+      // الف. استعلام بلادرنگ وضعیت ریست کارخانه از سرور ابری
+      try {
+        const resetRes = await fetch(`/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`);
+        if (resetRes.ok) {
+          const resetData = await resetRes.json();
+          if (resetData.success && resetData.factory_reset_version) {
+            const remoteVer = Number(resetData.factory_reset_version);
+            localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, String(remoteVer));
+            if (resetData.factory_reset_at) {
+              localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, resetData.factory_reset_at);
+              localStorage.setItem(`habino_factory_reset_${targetTenant}`, resetData.factory_reset_at);
+            }
+          }
+        }
+      } catch (_) {}
+
+      // ب. اگر در این محیط اقلام انبار وجود دارند، ارسال به پایگاه ابری جهت تثبیت
+      if (inventory.length > 0) {
+        try {
+          await pushToSupabase();
+        } catch (_) {}
+      }
+
+      // ج. تخلیه صف آفلاین محلی به ابر
+      try {
+        await offlineOutbox.flushQueue();
+      } catch (_) {}
+
+      // د. دریافت و اعمال داده‌های ابری بر روی سیستم محلی
+      const res = await syncFromSupabase(targetTenant);
+      if (res.success) {
+        setFeedback({
+          type: 'success',
+          text: `یکپارچه‌سازی و تطبیق با کلود با موفقیت کامل شد. تمام اسناد و انبار (${inventory.length} قلم کالا) با پایگاه ابری Supabase هم‌تراز شدند.`
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.message || 'خطا در واکشی داده‌های ابری.'
+        });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'خطای غیرمنتظره در همگام‌سازی ابری.' });
+    } finally {
+      setIsAligning(false);
+    }
+  };
 
   // 1. Push Local Data to Supabase
   const handlePushData = async () => {
@@ -394,15 +452,32 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
               </div>
 
               {/* Cloud Sync Actions */}
-              <div className="space-y-2">
-                <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
-                  <Cloud className="w-4 h-4 text-emerald-600" />
-                  همگام‌سازی مستقیم با پایگاه ابری:
-                </h4>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <Cloud className="w-4 h-4 text-emerald-600" />
+                    همگام‌سازی مستقیم با پایگاه ابری:
+                  </h4>
+                  <span className="text-[10px] text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full font-medium">
+                    سازگار با چندمستأجری V1.0
+                  </span>
+                </div>
+
+                {/* Primary Force Sync Button */}
+                <button
+                  onClick={handleForceCloudAlignment}
+                  disabled={isAligning || isPushing || isPulling}
+                  className="w-full p-3 bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-50"
+                  title="استعلام بلادرنگ ریست، تخلیه صف آفلاین و همگام‌سازی کامل دوطرفه با پایگاه ابری"
+                >
+                  {isAligning ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-amber-300" />}
+                  <span>همگام‌سازی اجباری دوطرفه و تطبیق با کلود (Force Cloud Alignment)</span>
+                </button>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     onClick={handlePushData}
-                    disabled={isPushing}
+                    disabled={isPushing || isAligning}
                     className="p-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
                   >
                     {isPushing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
@@ -411,7 +486,7 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
 
                   <button
                     onClick={handlePullData}
-                    disabled={isPulling}
+                    disabled={isPulling || isAligning}
                     className="p-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
                   >
                     {isPulling ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}

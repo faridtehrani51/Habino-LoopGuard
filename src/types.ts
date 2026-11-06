@@ -20,6 +20,7 @@ export interface Client {
   status?: 'active' | 'inactive';
   metadata?: Record<string, any>; // JSONB guild/custom metadata
   created_at?: string;
+  createdAt?: string;
 }
 
 export interface InventoryItem {
@@ -53,6 +54,7 @@ export interface BarcodeScanRecord {
 
 export interface InvoiceItem {
   id: string;
+  sourceItemId?: string;
   itemId?: string;
   code?: string;
   description: string;
@@ -74,7 +76,14 @@ export type InvoiceType =
   | 'proforma' 
   | 'service';
 export type InvoiceStatus = 'draft' | 'pending' | 'paid' | 'cancelled' | 'overdue';
-export type InvoiceTemplate = 'professional' | 'modern' | 'minimal' | 'classic';
+export type InvoiceTemplate =
+  | 'professional'
+  | 'modern'
+  | 'minimal'
+  | 'classic'
+  | 'executive'
+  | 'atelier'
+  | 'nordic';
 
 export interface InvoiceDesignConfig {
   primaryColor?: string; // Hex color or preset e.g. #1e40af, #047857, #b91c1c, #4f46e5, #0f172a
@@ -163,6 +172,7 @@ export type CheckStatus = 'pending' | 'cleared' | 'bounced' | 'cancelled';
 export interface Check {
   id: string;
   tenantId?: string;
+  bankAccountId?: string;
   checkNumber: string;
   sayadNumber?: string;
   bankName: string;
@@ -179,9 +189,23 @@ export interface Check {
   notes?: string;
   relatedInvoiceId?: string;
   relatedInstallmentId?: string;
+  metadata?: Record<string, any>;
+  created_at?: string;
 }
 
 export type TransactionType = 'income' | 'expense' | 'transfer';
+export type TransactionPurpose =
+  | 'revenue'
+  | 'receivable_collection'
+  | 'customer_advance'
+  | 'loan_proceeds'
+  | 'owner_contribution'
+  | 'expense'
+  | 'payable_settlement'
+  | 'supplier_advance'
+  | 'loan_repayment'
+  | 'owner_withdrawal'
+  | 'transfer';
 
 export interface Transaction {
   id: string;
@@ -189,16 +213,22 @@ export interface Transaction {
   date: string;
   type: TransactionType;
   category: string;
+  purpose?: TransactionPurpose;
+  counterAccountCode?: string;
+  expenseAccountCode?: string;
   amount: number;
   description: string;
   fromAccount?: string;
   toAccount?: string;
+  destinationAccountId?: string;
   clientId?: string;
   clientName?: string;
   projectId?: string;
+  cashAccountId?: string;
   relatedInvoiceId?: string;
   relatedCheckId?: string;
   metadata?: Record<string, any>; // JSONB guild/audit metadata
+  created_at?: string;
 }
 
 export interface Installment {
@@ -208,17 +238,29 @@ export interface Installment {
   installmentNumber: number;
   totalInstallments: number;
   amount: number;
+  principalAmount: number;
+  interestAmount: number;
+  serviceFeeAmount: number;
+  paidAmount: number;
+  paidPrincipalAmount: number;
+  paidInterestAmount: number;
+  paidServiceFeeAmount: number;
   dueDate: string;
   status: 'pending' | 'paid' | 'overdue';
   paidDate?: string;
   checkId?: string;
   clientId: string;
   clientName?: string;
+  planApprovedBy: string;
+  planApprovedAt: string;
 }
 
 export interface BankAccount {
   id: string;
   tenantId?: string;
+  accountType?: 'cash' | 'bank';
+  accountCode?: string;
+  accountTitle?: string;
   bankName: string;
   accountNumber: string;
   cardNumber?: string;
@@ -242,7 +284,53 @@ export interface Project {
   totalExpense?: number;
   netProfit?: number;
   description?: string;
+  laborDays?: ProjectLaborDaysRecord[];
+  progressStatements?: ProjectProgressStatement[];
+  metadata?: Record<string, any>;
   rfpId?: string; // Linked RFP if originated from SiraFlow workflow
+}
+
+export interface ProjectLaborDaysRecord {
+  id: string;
+  contractorName: string;
+  workerName: string;
+  date: string;
+  days: number;
+  description?: string;
+}
+
+export type ProjectProgressStatementStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+
+export interface ProjectProgressStatementLine {
+  id: string;
+  description: string;
+  unit: string;
+  previousQuantity: number;
+  currentQuantity: number;
+  unitRate: number;
+}
+
+export interface ProjectProgressStatementDeduction {
+  id: string;
+  title: string;
+  amount: number;
+}
+
+export interface ProjectProgressStatement {
+  id: string;
+  number: string;
+  date: string;
+  period: string;
+  status: ProjectProgressStatementStatus;
+  lines: ProjectProgressStatementLine[];
+  vatRate: number;
+  deductions: ProjectProgressStatementDeduction[];
+  rejectionReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  submittedAt?: string;
+  approvedAt?: string;
+  rejectedAt?: string;
 }
 
 // ==========================================
@@ -538,6 +626,7 @@ export interface CompanySettings {
   invoiceTerms?: string;
   defaultInvoiceTemplate?: InvoiceTemplate;
   defaultInvoiceDesign?: InvoiceDesignConfig;
+  openingPeriodStatus?: 'in_progress' | 'completed';
   ssoConfig?: SSODisketteConfig;
   guild?: string; // Tenant business guild e.g. services, consumables, installation, gold, it, general
   guildType?: string; // Guild type strategy alias
@@ -726,6 +815,12 @@ export interface Employee {
   department?: string;
   employmentType: EmploymentType;
   hireDate: string;
+  contractDate?: string;
+  contractEndDate?: string;
+  monthlyWorkHours?: number;
+  workplace?: string;
+  workSchedule?: string;
+  terminationConditions?: string;
   bankName: string;
   bankAccountNumber: string;
   shabaNumber: string; // IR...
@@ -894,6 +989,7 @@ export type UserPermission =
   | 'accounting:access_ledger'   // دسترسی به دفتر کل، روزنامه و ثبت اسناد دوبل
   | 'accounting:manage_invoices' // صدور، ویرایش و تایید فاکتورها
   | 'accounting:manage_checks'   // ثبت و تغییر وضعیت چک‌های صیادی
+  | 'accounting:manage_installments' // تایید برنامه تقسیط و ثبت وصول اقساط
   | 'accounting:manage_payroll'  // دسترسی به سیستم حقوق و دستمزد
   | 'accounting:view_reports'    // مشاهده ترازنامه، سود و زیان و گزارش‌های تحلیلی
   | 'accounting:view_profit'     // مشاهده سود خالص، حاشیه سود و سرمایه کسب‌وکار
@@ -1019,4 +1115,3 @@ export interface FormFieldComponent {
   defaultValue?: any;
   children?: FormFieldComponent[]; // Composite child nodes
 }
-

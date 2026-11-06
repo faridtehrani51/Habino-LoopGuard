@@ -16,17 +16,28 @@ export const OutboxSyncBadge: React.FC = () => {
   }, []);
 
   const pendingCount = items.filter(i => i.status === 'pending' || i.status === 'failed').length;
+  const pendingError = items.find(i =>
+    (i.status === 'pending' || i.status === 'failed') && i.errorMessage
+  )?.errorMessage;
 
   const handleManualSync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     setLastSyncResult(null);
     try {
-      const result = await offlineOutbox.flushQueue();
+      const result = await offlineOutbox.flushQueue({ retryFailed: true });
+      const remainingItems = offlineOutbox.getPendingItems();
+      const latestError = remainingItems.find(item => item.errorMessage)?.errorMessage;
       if (result.synced > 0) {
-        setLastSyncResult(`${toPersianDigits(result.synced)} سند همگام شد`);
+        setLastSyncResult(
+          remainingItems.length > 0
+            ? `${toPersianDigits(result.synced)} سند همگام شد؛ ${toPersianDigits(remainingItems.length)} باقی ماند`
+            : `${toPersianDigits(result.synced)} سند همگام شد`
+        );
       } else if (result.failed > 0) {
-        setLastSyncResult(`${toPersianDigits(result.failed)} سند با خطا مواجه شد`);
+        setLastSyncResult(latestError || `${toPersianDigits(result.failed)} سند با خطا مواجه شد`);
+      } else if (remainingItems.length > 0) {
+        setLastSyncResult(latestError || 'ارسال انجام نشد؛ وضعیت نشست Supabase را بررسی کنید.');
       } else {
         setLastSyncResult('صف خالی است');
       }
@@ -39,7 +50,9 @@ export const OutboxSyncBadge: React.FC = () => {
     }
   };
 
-  if (pendingCount === 0 && !lastSyncResult) {
+  // Show empty state when queue has no items, regardless of lastSyncResult state
+  // This ensures the empty state is always visible when there are no outbox items
+  if (items.length === 0 && !lastSyncResult) {
     return (
       <button
         onClick={handleManualSync}
@@ -52,6 +65,11 @@ export const OutboxSyncBadge: React.FC = () => {
     );
   }
 
+  // Reset lastSyncResult when queue becomes empty after sync
+  if (items.length === 0 && lastSyncResult) {
+    setLastSyncResult(null);
+  }
+
   return (
     <button
       onClick={handleManualSync}
@@ -61,7 +79,9 @@ export const OutboxSyncBadge: React.FC = () => {
           ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
           : 'bg-emerald-50 text-emerald-800 border border-emerald-300'
       }`}
-      title={pendingCount > 0 ? `${toPersianDigits(pendingCount)} سند در صف ارسال آفلاین - کلیک جهت ارسال فوری` : 'همگام‌سازی'}
+      title={pendingCount > 0
+        ? `${toPersianDigits(pendingCount)} سند در صف ارسال آفلاین${pendingError ? `: ${pendingError}` : ' - کلیک جهت ارسال فوری'}`
+        : 'همگام‌سازی'}
     >
       {isSyncing ? (
         <RefreshCw className="w-3.5 h-3.5 text-amber-600 animate-spin" />

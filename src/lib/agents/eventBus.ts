@@ -106,8 +106,10 @@ class AgentEventBus {
     return this.messageHistory.slice(0, count);
   }
 
-  public clearHistory(): void {
-    this.messageHistory = [];
+  public clearHistory(tenantId?: string): void {
+    this.messageHistory = tenantId
+      ? this.messageHistory.filter(message => message.tenantId !== tenantId)
+      : [];
   }
 }
 

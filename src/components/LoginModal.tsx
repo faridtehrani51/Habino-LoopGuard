@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
+import { supabase, syncSupabaseConfigWithServer } from '../lib/supabase';
 import { GuildType, SubscriptionPlanType } from '../types';
 import { ROLE_DETAILS_FA, PLAN_LIMITS } from '../lib/authEngine';
 import {
@@ -42,6 +43,14 @@ interface LoginModalProps {
   onOpenUpgradeModal?: () => void;
 }
 
+const getAuthCallbackType = (): 'invite' | 'recovery' | null => {
+  if (typeof window === 'undefined') return null;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const callbackType = searchParams.get('auth') || searchParams.get('type') || hashParams.get('type');
+  return callbackType === 'invite' || callbackType === 'recovery' ? callbackType : null;
+};
+
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
   onClose,
@@ -63,6 +72,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     if (initialMode) return initialMode;
     return currentUser ? 'profile' : 'login';
   });
+  const [recoveryMode, setRecoveryMode] = useState<boolean>(() => getAuthCallbackType() !== null);
+  const [inviteSetupMode, setInviteSetupMode] = useState<boolean>(() => getAuthCallbackType() === 'invite');
+  const [authSessionReady, setAuthSessionReady] = useState<boolean>(false);
+  const [recoveryEmail, setRecoveryEmail] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState<string>('');
 
   // 4-Step Registration Stepper
   const [regStep, setRegStep] = useState<1 | 2 | 3 | 4>(1);
@@ -86,7 +101,199 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [regGuildType, setRegGuildType] = useState<GuildType>('services');
   const [regGuildCategory, setRegGuildCategory] = useState<string>('خدمات تخصصی و مشاوره');
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe = () => {};
+
+    const handleInviteLink = (sessionEmail?: string) => {
+      if (getAuthCallbackType() !== 'invite') return;
+      setRecoveryEmail(sessionEmail || '');
+      setRecoveryMode(true);
+      setInviteSetupMode(true);
+      setAuthSessionReady(Boolean(sessionEmail));
+      setViewMode('login');
+      setErrorMsg(sessionEmail ? '' : 'پیوند دعوت معتبر نیست یا منقضی شده است؛ از مدیر سازمان بخواهید دعوت تازه‌ای ارسال کند.');
+      setSuccessMsg('');
+    };
+
+    syncSupabaseConfigWithServer().then(async config => {
+      if (cancelled) return;
+      if (!config.isConfigured) {
+        if (getAuthCallbackType()) {
+          setErrorMsg('اتصال احراز هویت برای تکمیل پیوند در دسترس نیست؛ تنظیم Supabase را بررسی کنید.');
+        }
+        return;
+      }
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_IN' && getAuthCallbackType() === 'invite') {
+          handleInviteLink(session?.user.email);
+        } else if (event === 'PASSWORD_RECOVERY') {
+          setRecoveryEmail(session?.user.email || '');
+          setRecoveryMode(true);
+          setInviteSetupMode(false);
+          setAuthSessionReady(Boolean(session?.user));
+          setViewMode('login');
+          setErrorMsg('');
+          setSuccessMsg('');
+        }
+      });
+      unsubscribe = () => subscription.unsubscribe();
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (error) {
+        if (getAuthCallbackType() === 'invite') {
+          handleInviteLink();
+        }
+        return;
+      }
+      const callbackType = getAuthCallbackType();
+      if (callbackType === 'invite') {
+        handleInviteLink(session?.user.email);
+      } else if (callbackType === 'recovery') {
+        setRecoveryEmail(session?.user.email || '');
+        setRecoveryMode(true);
+        setInviteSetupMode(false);
+        setAuthSessionReady(Boolean(session?.user));
+        if (!session) setErrorMsg('پیوند بازیابی معتبر نیست یا منقضی شده است؛ دوباره درخواست بازیابی رمز بدهید.');
+      }
+    }).catch(error => {
+      if (getAuthCallbackType() === 'invite') {
+        setRecoveryMode(true);
+        setInviteSetupMode(true);
+        setAuthSessionReady(false);
+        setErrorMsg(`بررسی پیوند دعوت ناموفق بود: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  if (!isOpen && !recoveryMode) return null;
+
+  const handlePasswordResetRequest = async () => {
+    const email = identifier.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setErrorMsg('برای بازیابی رمز، ابتدا ایمیل ثبت‌شده خود را وارد کنید.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const config = await syncSupabaseConfigWithServer();
+      if (!config.isConfigured) {
+        setErrorMsg('اتصال به سرویس احراز هویت برقرار نیست؛ لطفاً بعداً دوباره تلاش کنید.');
+        return;
+      }
+
+      const configResponse = await fetch('/api/config/supabase');
+      const serverConfig = configResponse.ok ? await configResponse.json() : null;
+      const configuredAppUrl = typeof serverConfig?.appUrl === 'string' ? serverConfig.appUrl : '';
+      let recoveryOrigin = window.location.origin;
+
+      if (configuredAppUrl) {
+        const parsedAppUrl = new URL(configuredAppUrl);
+        if (parsedAppUrl.protocol !== 'https:' && parsedAppUrl.hostname !== 'localhost' && parsedAppUrl.hostname !== '127.0.0.1') {
+          throw new Error('آدرس عمومی برنامه در تنظیمات سرور معتبر نیست.');
+        }
+        recoveryOrigin = parsedAppUrl.origin;
+      } else {
+        const hostname = window.location.hostname.toLowerCase();
+        const localOrPrivateHost =
+          hostname === 'localhost' ||
+          hostname.endsWith('.localhost') ||
+          hostname === '::1' ||
+          /^127(?:\.\d{1,3}){3}$/.test(hostname) ||
+          /^10(?:\.\d{1,3}){3}$/.test(hostname) ||
+          /^192\.168(?:\.\d{1,3}){2}$/.test(hostname) ||
+          /^172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}$/.test(hostname);
+        if (localOrPrivateHost && !import.meta.env.DEV) {
+          throw new Error('دامنه عمومی برنامه تنظیم نشده است؛ مدیر سامانه باید APP_PUBLIC_URL را در سرور تنظیم کند.');
+        }
+      }
+
+      const redirectUrl = new URL(window.location.pathname, recoveryOrigin);
+      redirectUrl.search = '?auth=recovery';
+      redirectUrl.hash = '';
+      const redirectTo = redirectUrl.toString();
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) {
+        setErrorMsg(`ارسال لینک بازیابی انجام نشد: ${error.message}`);
+        return;
+      }
+
+      setSuccessMsg('اگر برای این ایمیل حسابی ثبت شده باشد، لینک بازیابی رمز ارسال می‌شود. پوشه هرزنامه را نیز بررسی کنید.');
+    } catch (error) {
+      setErrorMsg(`ارسال لینک بازیابی ناموفق بود: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePasswordRecoverySubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!authSessionReady) {
+      setErrorMsg('نشست تأییدشده‌ای برای این پیوند پیدا نشد؛ لینک را دوباره از ایمیل باز کنید یا دعوت تازه بخواهید.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setErrorMsg('رمز جدید باید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMsg('تکرار رمز جدید با رمز واردشده یکسان نیست.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        setErrorMsg(`تغییر رمز انجام نشد: ${error.message}`);
+        return;
+      }
+
+      const { error: signOutError } = await supabase.auth.signOut();
+      setRecoveryMode(false);
+      setInviteSetupMode(false);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setIdentifier(recoveryEmail);
+      setPassword('');
+      setViewMode('login');
+      const callbackUrl = new URL(window.location.href);
+      callbackUrl.searchParams.delete('auth');
+      callbackUrl.searchParams.delete('type');
+      callbackUrl.hash = '';
+      window.history.replaceState({}, '', `${callbackUrl.pathname}${callbackUrl.search}`);
+      setSuccessMsg(
+        inviteSetupMode
+          ? signOutError
+            ? `رمز حساب تنظیم شد، اما خروج کامل نشد: ${signOutError.message}`
+            : 'حساب شما فعال شد؛ اکنون با ایمیل و رمز شخصی‌تان وارد شوید.'
+          : signOutError
+          ? `رمز تغییر کرد، اما خروج از نشست کامل نشد: ${signOutError.message}`
+          : 'رمز عبور با موفقیت تغییر کرد؛ اکنون با رمز جدید وارد شوید.'
+      );
+    } catch (error) {
+      setErrorMsg(`تغییر رمز ناموفق بود: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleClose = () => {
+    setRecoveryMode(false);
+    setInviteSetupMode(false);
+    setAuthSessionReady(false);
+    onClose();
+  };
 
   // Handle Standard Login
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -130,12 +337,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setErrorMsg('شماره همراه برای ایجاد حساب و ثبت‌نام الزامی است.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
+      setErrorMsg('برای ثبت‌نام پایدار، وارد کردن ایمیل واقعی و معتبر الزامی است.');
+      return;
+    }
     if (!regBusinessName.trim()) {
       setErrorMsg('نام شرکت یا کسب‌وکار الزامی است.');
       return;
     }
-    if (!regPassword.trim() || regPassword.length < 4) {
-      setErrorMsg('کلمه عبور باید حداقل ۴ کاراکتر باشد.');
+    if (regPassword.length < 8) {
+      setErrorMsg('کلمه عبور باید حداقل ۸ کاراکتر باشد.');
       return;
     }
     setErrorMsg('');
@@ -159,7 +370,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   // Step 4 Final Activation (Instant 30-Day Free Trial)
-  const handleFinalActivation = () => {
+  const handleFinalActivation = async () => {
     if (!acceptedTerms) {
       setErrorMsg('تایید قوانین و شرایط هابینو الزامی است.');
       setRegStep(2);
@@ -169,10 +380,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setIsSubmitting(true);
     setErrorMsg('');
     try {
-      const res = registerTenant({
+      const res = await registerTenant({
         businessName: regBusinessName.trim(),
         ownerFullName: regFullName.trim(),
-        email: regEmail.trim() || `${regPhone.trim()}@habino.local`,
+        email: regEmail.trim().toLowerCase(),
         phone: regPhone.trim(),
         password: regPassword,
         guildType: regGuildType,
@@ -226,7 +437,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -234,7 +445,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         </div>
 
         {/* View Switcher Tabs (If not locked to profile) */}
-        {viewMode !== 'profile' && (
+        {viewMode !== 'profile' && !recoveryMode && (
           <div className="px-6 pt-4 pb-0 bg-slate-50 border-b border-slate-200">
             <div className="flex bg-slate-200/80 p-1 rounded-xl">
               <button
@@ -289,15 +500,74 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         )}
 
         {/* Form Body */}
-        <div className="p-6 overflow-y-auto max-h-[75vh]">
+        <div className="p-6 overflow-y-auto max-h-[75vh] text-slate-800">
+          {/* ============================================================ */}
+          {/* MODE 0: PASSWORD RECOVERY                                   */}
+          {/* ============================================================ */}
+          {recoveryMode && (
+            <form onSubmit={handlePasswordRecoverySubmit} className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">
+                  {inviteSetupMode ? 'تکمیل دعوت و تعیین رمز ورود' : 'تعیین رمز عبور جدید'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  {inviteSetupMode
+                    ? recoveryEmail
+                      ? `برای عضویت در سازمان، برای ${recoveryEmail} رمز شخصی تعیین کنید.`
+                      : 'پیوند دعوت معتبر نیست یا منقضی شده است؛ از مدیر سازمان دعوت تازه بخواهید.'
+                    : recoveryEmail
+                      ? `برای حساب ${recoveryEmail} رمز جدید تعیین کنید.`
+                      : 'رمز جدید حساب خود را وارد کنید.'}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">رمز جدید</label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs text-left ltr"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">تکرار رمز جدید</label>
+                <input
+                  type="password"
+                  value={confirmNewPassword}
+                  onChange={(event) => setConfirmNewPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs text-left ltr"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSubmitting || !authSessionReady}
+                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {isSubmitting
+                  ? 'در حال ثبت...'
+                  : !authSessionReady
+                  ? 'در حال بررسی پیوند...'
+                  : inviteSetupMode
+                  ? 'فعال‌سازی حساب و ثبت رمز'
+                  : 'ثبت رمز جدید'}
+              </button>
+            </form>
+          )}
+
           {/* ============================================================ */}
           {/* MODE 1: STANDARD LOGIN                                       */}
           {/* ============================================================ */}
-          {viewMode === 'login' && (
+          {!recoveryMode && viewMode === 'login' && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  ایمیل یا شماره همراه
+                  ایمیل ثبت‌شده یا شماره همراه ذخیره‌شده
                 </label>
                 <div className="relative">
                   <input
@@ -305,12 +575,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="example@mail.com یا ۰۹۱۲..."
-                    className="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                    className="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
                     required
                     autoFocus
                   />
                   <Mail className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
                 </div>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  برای ورود از دستگاه جدید، ایمیل واقعی حساب را وارد کنید.
+                </p>
               </div>
 
               <div>
@@ -323,7 +596,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="کلمه عبور حساب کاربری"
-                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
                     required
                   />
                   <Lock className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
@@ -350,12 +623,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => {
-                    setErrorMsg('برای بازیابی کلمه عبور با پشتیبانی سیستم تماس حاصل نمایید.');
-                  }}
+                  onClick={handlePasswordResetRequest}
+                  disabled={isSubmitting}
                   className="text-blue-600 hover:text-blue-700 text-xs hover:underline cursor-pointer"
                 >
-                  فراموشی رمز عبور؟
+                  {isSubmitting ? 'در حال ارسال...' : 'فراموشی رمز عبور؟'}
                 </button>
               </div>
 
@@ -389,7 +661,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {/* ============================================================ */}
           {/* MODE 2: 4-STEP REGISTRATION & TRIAL ACTIVATION               */}
           {/* ============================================================ */}
-          {viewMode === 'register' && (
+          {!recoveryMode && viewMode === 'register' && (
             <div className="space-y-4">
               {/* Stepper Progress Bar */}
               <div className="grid grid-cols-4 gap-1 sm:gap-2 pb-3 border-b border-slate-100 text-center">
@@ -400,7 +672,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       ? 'border-blue-600 text-blue-600 font-bold'
                       : regStep > 1
                       ? 'border-emerald-500 text-emerald-700'
-                      : 'border-transparent text-slate-400'
+                      : 'border-transparent text-slate-600'
                   }`}
                 >
                   <span className="text-[11px] block">۱. مشخصات</span>
@@ -414,7 +686,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       ? 'border-blue-600 text-blue-600 font-bold'
                       : regStep > 2
                       ? 'border-emerald-500 text-emerald-700'
-                      : 'border-transparent text-slate-400'
+                      : 'border-transparent text-slate-600'
                   }`}
                 >
                   <span className="text-[11px] block">۲. قرارداد</span>
@@ -428,7 +700,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       ? 'border-blue-600 text-blue-600 font-bold'
                       : regStep > 3
                       ? 'border-emerald-500 text-emerald-700'
-                      : 'border-transparent text-slate-400'
+                      : 'border-transparent text-slate-600'
                   }`}
                 >
                   <span className="text-[11px] block">۳. راهنمای پنل‌ها</span>
@@ -440,7 +712,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   className={`cursor-pointer pb-1 border-b-2 transition-all ${
                     regStep === 4
                       ? 'border-blue-600 text-blue-600 font-bold'
-                      : 'border-transparent text-slate-400'
+                      : 'border-transparent text-slate-600'
                   }`}
                 >
                   <span className="text-[11px] block">۴. فعال‌سازی</span>
@@ -460,7 +732,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         value={regFullName}
                         onChange={(e) => setRegFullName(e.target.value)}
                         placeholder="مثال: علی محمدی"
-                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs"
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs"
                         required
                         autoFocus
                       />
@@ -479,7 +751,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           value={regPhone}
                           onChange={(e) => setRegPhone(e.target.value)}
                           placeholder="۰۹۱۲..."
-                          className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                          className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
                           required
                         />
                         <Phone className="w-4 h-4 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
@@ -488,7 +760,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        ایمیل (اختیاری)
+                        ایمیل واقعی (شناسه ورود) *
                       </label>
                       <div className="relative">
                         <input
@@ -496,7 +768,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           value={regEmail}
                           onChange={(e) => setRegEmail(e.target.value)}
                           placeholder="mail@domain.com"
-                          className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                          className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                          required
                         />
                         <Mail className="w-4 h-4 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
                       </div>
@@ -512,8 +785,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         type="password"
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="حداقل ۴ کاراکتر"
-                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
+                        placeholder="حداقل ۸ کاراکتر"
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs text-left ltr"
                         required
                       />
                       <Lock className="w-4 h-4 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
@@ -530,7 +803,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         value={regBusinessName}
                         onChange={(e) => setRegBusinessName(e.target.value)}
                         placeholder="مثال: شرکت فنی مهندسی آریا"
-                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs"
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs"
                         required
                       />
                       <Building2 className="w-4 h-4 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
@@ -544,7 +817,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     <select
                       value={regGuildType}
                       onChange={(e) => setRegGuildType(e.target.value as GuildType)}
-                      className="w-full py-2 px-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs bg-white"
+                      className="w-full py-2 px-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-hidden focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-xs"
                     >
                       <option value="services">خدماتی و مشاوره (اولویت اول هابینو)</option>
                       <option value="technology">فناوری، مهندسی و انفورماتیک</option>
@@ -762,9 +1035,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         <strong className="text-slate-900">{regFullName}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-500 block text-[10px]">شناسه ورود (شماره همراه):</span>
+                        <span className="text-slate-500 block text-[10px]">شناسه ورود (ایمیل):</span>
                         <strong className="text-slate-900 font-mono" dir="ltr">
-                          {regPhone}
+                          {regEmail.trim().toLowerCase()}
                         </strong>
                       </div>
                       <div>
@@ -830,7 +1103,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {/* ============================================================ */}
           {/* MODE 3: LOGGED-IN PROFILE                                    */}
           {/* ============================================================ */}
-          {viewMode === 'profile' && currentUser && (
+          {!recoveryMode && viewMode === 'profile' && currentUser && (
             <div className="space-y-4">
               {/* Profile Card */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">

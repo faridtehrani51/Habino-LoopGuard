@@ -197,7 +197,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   isDark ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-blue-600'
                 }`}
               >
-                ⚡ دستیار هوش مصنوعی
+                ⚡ دستیار هوشمند (نسخه آینده)
               </button>
 
               <button
@@ -348,7 +348,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 📋 مناقصات و پروژه‌ها
               </button>
               <button onClick={() => scrollToSection('cyraflow')} className="text-right py-1 hover:text-white">
-                ⚡ دستیار هوش مصنوعی سایرافلو
+                ⚡ دستیار هوشمند سایرافلو (نسخه آینده)
               </button>
             </div>
           </div>
@@ -397,7 +397,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
               بازارچه‌ای برای{' '}
               <span className={`font-black ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>محصولات فروشگاهی</span>، ویترینی برای{' '}
               <span className={`font-black ${isDark ? 'text-cyan-300' : 'text-blue-800'}`}>تبلیغات مشاغل خدماتی</span>، و سیستم{' '}
-              <span className={`font-black ${isDark ? 'text-pink-300' : 'text-purple-800'}`}>مناقصه هوشمند سایرافلو</span> برای پروژه‌ها — همراه با{' '}
+              <span className={`font-black ${isDark ? 'text-pink-300' : 'text-purple-800'}`}>پیش‌نمایش مناقصه هوشمند سایرافلو (نسخه آینده)</span> برای پروژه‌ها — همراه با{' '}
               <span className={`font-black ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>سیستم‌عامل جامع حسابداری چندمستأجری</span> هابینو.
             </p>
 
@@ -465,12 +465,12 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 </button>
                 <span>•</span>
                 <button
-                  onClick={() => onEnterAccounting('synapse')}
+                  onClick={() => scrollToSection('cyraflow')}
                   className={`font-bold underline underline-offset-4 ${
                     isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
                   }`}
                 >
-                  دستیار صوتی سایرافلو
+                  دستیار هوشمند (نسخه آینده)
                 </button>
                 <span>•</span>
                 <button
@@ -581,7 +581,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   مناقصه پروژه‌ها
                 </div>
                 <div className={`text-xs leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  دوربین مداربسته، شبکه، برق و ساختمان با تبدیل خودکار پروژه به مناقصه توسط سایرافلو
+                  پیش‌نمایش قابلیت تبدیل پروژه به مناقصه با سایرافلو؛ این قابلیت در نسخه فعلی فعال نیست
                 </div>
               </div>
             </div>
@@ -706,13 +706,13 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   }`}
                 >
                   <span className={`text-xs block mb-1 font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    ایجنت‌های هوش مالی
+                    ایجنت‌های هوش مالی (نسخه آینده)
                   </span>
                   <span className={`text-2xl sm:text-3xl font-black ${isDark ? 'text-purple-300' : 'text-purple-900'}`}>
-                    ۵ ایجنت
+                    ۵ ایجنت برنامه‌ریزی‌شده
                   </span>
                   <span className={`text-[10px] block mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    سیناپس، سایرافلو و ممیز
+                    قابلیت‌های هوشمند نسخه‌های آینده
                   </span>
                 </div>
               </div>
@@ -759,16 +759,16 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 </button>
 
                 <button
-                  onClick={() => onEnterAccounting('synapse')}
+                  disabled
                   className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
                     isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-cyan-400'
+                      ? 'bg-slate-800/50 border-slate-700 opacity-70 cursor-not-allowed'
+                      : 'bg-white border-slate-200 opacity-70 cursor-not-allowed'
                   }`}
                 >
-                  <Bot className="w-5 h-5 text-cyan-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>سایرافلو صوتی</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>دستیار گفتگوی صوتی</div>
+                  <Bot className="w-5 h-5 text-cyan-600 mb-2" />
+                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>سایرافلو (نسخه آینده)</div>
+                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>دستیار هوشمند در حال توسعه</div>
                 </button>
 
                 <button
@@ -1265,15 +1265,15 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-100 text-blue-900 border-blue-300'
               }`}
             >
-              📋 مناقصات هوشمند سایرافلو
+              📋 پیش‌نمایش مناقصه هوشمند سایرافلو — نسخه آینده
             </div>
             <h2 className={`text-3xl sm:text-5xl font-black mb-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              پروژه دارید؟ <span className="gradient-text">سایرافلو</span> آن را به مناقصه تبدیل می‌کند
+              در نسخه آینده: <span className="gradient-text">سایرافلو</span> پروژه را به مناقصه تبدیل می‌کند
             </h2>
             <p className={`text-sm sm:text-base max-w-3xl mx-auto font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-              برای مشاغل پروژه‌ای نظیر{' '}
+              این قابلیت هوشمند هنوز عرضه نشده است. در نسخه‌های آینده برای مشاغل پروژه‌ای نظیر{' '}
               <span className={`font-bold ${isDark ? 'text-purple-300' : 'text-purple-900'}`}>نصب دوربین مداربسته</span>،{' '}
-              <span className={`font-bold ${isDark ? 'text-blue-300' : 'text-blue-900'}`}>شبکه‌های کامپیوتری</span> و ساختمانی، سایرافلو نیازمندی‌ها را به RFP و مناقصه استاندارد تبدیل می‌کند
+              <span className={`font-bold ${isDark ? 'text-blue-300' : 'text-blue-900'}`}>شبکه‌های کامپیوتری</span> و ساختمانی، سایرافلو در نسخه‌های آینده نیازمندی‌ها را به RFP و مناقصه استاندارد تبدیل خواهد کرد؛ این قابلیت اکنون غیرفعال است.
             </p>
           </div>
 
@@ -1302,9 +1302,9 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 ۲
               </div>
               <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                تنظیم مناقصه
+                تنظیم مناقصه (نسخه آینده)
               </div>
-              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>سایرافلو هوشمندانه RFP می‌سازد</div>
+              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>پیش‌نمایش قابلیت آینده؛ اکنون غیرفعال</div>
             </div>
 
             <div
@@ -1465,15 +1465,15 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-50 text-blue-800 border-blue-200'
                 }`}
               >
-                ⚡ موتور هوش مصنوعی هابینو
+                ⚡ دستیار هوشمند هابینو — نسخه آینده
               </div>
               <h2 className={`text-3xl sm:text-5xl font-black mb-4 leading-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
                 <span className="gradient-text">سایرافلو (SiraFlow)</span>
                 <br />
-                <span className="text-2xl sm:text-3xl">سایت‌ساز، دستیار صوتی و مغز متفکر کسب‌وکار</span>
+                <span className="text-2xl sm:text-3xl">پیش‌نمایش دستیار صوتی و هوشمند</span>
               </h2>
               <p className={`text-sm sm:text-base mb-6 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                سایرافلو به هسته حسابداری و CMS متصل است: با صوت و فرمان شما فاکتور صادر می‌کند، ترازنامه را می‌خواند، مناقصه تنظیم می‌کند و با مشتریان شما گفتگو می‌کند.
+                دستیار صوتی و ایجنت‌های هوشمند هابینو در نسخه‌های آینده منتشر می‌شوند. این بخش پیش‌نمایش مفهومی است و در نسخه فعلی امکان مکالمه یا اجرای فرمان مالی ندارد.
               </p>
 
               <div className="space-y-4 mb-8">
@@ -1487,10 +1487,10 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   </div>
                   <div>
                     <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      دستیار گفتگوی صوتی ۲۴/۷
+                      دستیار گفتگوی صوتی (نسخه آینده)
                     </div>
                     <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                      فرمان صوتی برای صدور فاکتور و گزارش مالی بدون نیاز به تایپ
+                      فرمان صوتی برای عملیات مالی؛ در نسخه فعلی غیرفعال است
                     </div>
                   </div>
                 </div>
@@ -1523,7 +1523,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   </div>
                   <div>
                     <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      هماهنگ با ۵ ایجنت خودمختار
+                      برنامه‌ریزی برای هماهنگی با ۵ ایجنت هوشمند در نسخه‌های آینده
                     </div>
                     <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                       تیم ممیزی، پیش‌بینی نقدینگی، ثبت خودکار سند و تحلیل تراز
@@ -1533,11 +1533,12 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
               </div>
 
               <button
-                onClick={() => onEnterAccounting('synapse')}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-7 py-3.5 rounded-xl font-bold text-sm shadow-md flex items-center gap-2 transition"
+                type="button"
+                disabled
+                className="bg-slate-400 text-white px-7 py-3.5 rounded-xl font-bold text-sm shadow-md flex items-center gap-2 cursor-not-allowed"
               >
                 <Bot className="w-4 h-4" />
-                <span>شروع مکالمه با سایرافلو در حسابداری ✨</span>
+                <span>عرضه در نسخه‌های آینده</span>
               </button>
             </div>
 
@@ -1558,19 +1559,20 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                     </div>
                     <div className={`text-[10px] flex items-center gap-1 font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                       <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping" />
-                      متصل به دیتابیس حسابداری هابینو
+                      پیش‌نمایش مفهومی — فعال نیست
                     </div>
                   </div>
                 </div>
                 <button
-                  onClick={() => onEnterAccounting('synapse')}
+                  type="button"
+                  disabled
                   className={`text-xs px-3 py-1.5 rounded-lg font-bold border transition ${
                     isDark
-                      ? 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700'
-                      : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
+                      ? 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
+                      : 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
                   }`}
                 >
-                  احضار صوتی
+                  نسخه آینده
                 </button>
               </div>
 
@@ -1580,11 +1582,11 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                     isDark ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-200'
                   }`}
                 >
-                  سلام مهندس فرید! هسته حسابداری هابینو آماده است. آخرین فاکتور صادره مربوط به پروژه دوربین مداربسته بود. دستور بعدی شما چیست؟
+                  نمونهٔ نمایشی و غیرفعال: «سلام! این فقط پیش‌نمایش رابط کاربری است و به اطلاعات حساب شما دسترسی ندارد.»
                 </div>
 
                 <div className="bg-blue-600 p-3.5 rounded-2xl rounded-tl-none text-white mr-8 shadow-xs font-medium">
-                  وضعیت چک‌های سررسید هفته آینده و مانده نقدینگی ترازنامه رو بگو
+                  نمونه فرمان (قابل اجرا نیست): «وضعیت چک‌ها و مانده نقدینگی را خلاصه کن.»
                 </div>
 
                 <div
@@ -1596,17 +1598,9 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 >
                   <div className={`flex items-center gap-1.5 font-bold mb-1 ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>تحلیل نقدینگی هوشمند سیناپس:</span>
+                    <span>نمونه پاسخ غیرواقعی — سیناپس فعال نیست:</span>
                   </div>
-                  موجودی نقد شما{' '}
-                  <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                    {totalBalance.toLocaleString('fa-IR')} تومان
-                  </span>{' '}
-                  است. تعداد{' '}
-                  <span className={`font-bold ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
-                    {pendingChecksCount} فقره چک
-                  </span>{' '}
-                  در جریان سررسید است که نسبت نقدینگی در محدوده امن ۱.۶ قرار دارد.
+                  این متن صرفاً نمونه‌ای از طراحی آینده است؛ هیچ گزارشی از دفتر یا اطلاعات واقعی خوانده نشده است.
                 </div>
               </div>
             </div>
@@ -1786,7 +1780,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 <span className="text-2xl font-black text-white">هابینو</span>
               </div>
               <p className="text-xs text-slate-300 max-w-sm leading-relaxed mb-4">
-                اکوسیستم هوشمند کسب‌وکار ایران. سیستم‌عامل جامع حسابداری چندمستأجری، بازارچه امانت‌فروشی، مناقصات هوشمند سایرافلو و کیف پول یکپارچه.
+                اکوسیستم کسب‌وکار هابینو؛ سیستم حسابداری چندمستأجری و بازارچه، با پیش‌نمایش مناقصات هوشمند سایرافلو برای نسخه‌های آینده.
               </p>
               <div className="text-xs text-cyan-300 font-mono">
                 نسخه نقشه راه: m-baz-01 | چارک ۱۴۰۳-Q3
@@ -1823,13 +1817,13 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
               <h4 className="font-bold text-xs text-white mb-3">هوش مصنوعی</h4>
               <ul className="space-y-2 text-xs text-slate-300">
                 <li>
-                  <button onClick={() => onEnterAccounting('synapse')} className="hover:text-white transition">
-                    دستیار صوتی سایرافلو
+                  <button onClick={() => scrollToSection('cyraflow')} className="hover:text-white transition">
+                    دستیار صوتی (نسخه آینده)
                   </button>
                 </li>
                 <li>
-                  <button onClick={() => onEnterAccounting('agents_studio')} className="hover:text-white transition">
-                    استودیو ۵ ایجنت
+                  <button onClick={() => scrollToSection('cyraflow')} className="hover:text-white transition">
+                    ایجنت‌های هوشمند (نسخه آینده)
                   </button>
                 </li>
                 <li>

@@ -55,6 +55,9 @@ export const BazaarOnboardingModal: React.FC<BazaarOnboardingModalProps> = ({
     updateSettings
   } = useAccounting();
 
+  // Guard: ensure required data is available
+  const effectiveTenantId = activeTenantId || 'tenant-habino-primary';
+
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [selectedGuild, setSelectedGuild] = useState<BazaarGuildType>('retail');
   const [isInjectingCatalog, setIsInjectingCatalog] = useState(false);
@@ -76,63 +79,120 @@ export const BazaarOnboardingModal: React.FC<BazaarOnboardingModalProps> = ({
     return BAZAAR_INDUSTRY_PRESETS[selectedGuild];
   }, [selectedGuild]);
 
+  // Step 3 Calculations (Rules of Hooks: must be declared before any early return)
+  const calculatedSubtotal = useMemo(() => {
+    return Math.max(0, invoiceItemPrice * invoiceItemQty);
+  }, [invoiceItemPrice, invoiceItemQty]);
+
+  const calculatedTax = useMemo(() => {
+    // 10% standard Iranian VAT
+    const net = Math.max(0, calculatedSubtotal - invoiceItemDiscount);
+    return Math.round(net * 0.1);
+  }, [calculatedSubtotal, invoiceItemDiscount]);
+
+  const calculatedGrandTotal = useMemo(() => {
+    const net = Math.max(0, calculatedSubtotal - invoiceItemDiscount);
+    return net + calculatedTax;
+  }, [calculatedSubtotal, invoiceItemDiscount, calculatedTax]);
+
   if (!isOpen) return null;
 
   // Handle injecting the chosen industry presets into the live store
   const handleInjectCatalog = async () => {
     setIsInjectingCatalog(true);
     setInvoiceError(null);
+    setInjectedCount(0);
+    setInjectedClientId(null);
 
     try {
       // 1. Create or ensure default client
       let targetClientId = '';
-      const existingClient = clients.find(c => c.name === currentPreset.defaultClient.name);
+      const clientName = currentPreset?.defaultClient?.name || 'فروشگاه پیش‌فرض';
+      const existingClient = clients?.find(c => c.name === clientName);
       if (existingClient) {
         targetClientId = existingClient.id;
+        setInjectedClientId(targetClientId);
+        setInvoiceClientId(targetClientId);
       } else {
-        const newClient = await addClient({
-          ...currentPreset.defaultClient,
-          tenantId: activeTenantId || 'tenant-habino-primary'
-        });
-        targetClientId = newClient.id;
+        try {
+          const newClient = await addClient({
+            ...currentPreset.defaultClient,
+            tenantId: effectiveTenantId
+          });
+          targetClientId = newClient.id;
+          setInjectedClientId(targetClientId);
+          setInvoiceClientId(targetClientId);
+        } catch (clientErr) {
+          // If client creation fails, try using first available client or fallback
+          const fallbackClient = clients?.[0];
+          if (fallbackClient) {
+            targetClientId = fallbackClient.id;
+            setInjectedClientId(targetClientId);
+            setInvoiceClientId(targetClientId);
+            setInvoiceError('یک مشتری پیش‌فرض پیدا شد و moulinject Katalog proceed می‌شود.');
+          } else {
+            setInvoiceError('مخاطب پیش‌فرض ایجاد نشد. لطفاً ابتدا یک مشتری ثبت کنید.');
+            setIsInjectingCatalog(false);
+            return;
+          }
+        }
       }
-      setInjectedClientId(targetClientId);
-      setInvoiceClientId(targetClientId);
 
       // 2. Inject preset items into inventory
       let itemsAdded = 0;
-      for (const item of currentPreset.suggestedItems) {
-        const alreadyExists = inventory.some(inv => inv.code === item.code || inv.barcode === item.barcode);
+      const itemsToAdd = currentPreset?.suggestedItems || [];
+      for (const item of itemsToAdd) {
+        const alreadyExists = inventory?.some(inv => inv.code === item.code || inv.barcode === item.barcode);
         if (!alreadyExists) {
-          await addInventoryItem({
-            ...item,
-            tenantId: activeTenantId || 'tenant-habino-primary'
-          });
-          itemsAdded++;
+          try {
+            await addInventoryItem({
+              ...item,
+              tenantId: effectiveTenantId
+            });
+            itemsAdded++;
+          } catch (itemErr) {
+            // Continuing if one item fails - not critical for onboarding
+            console.warn('Inject item failed:', itemErr.message);
+          }
+        } else {
+          itemsAdded++; // Count already-existing items too
         }
       }
 
       setInjectedCount(itemsAdded);
 
-      // 3. Select first item for quick invoice
-      if (currentPreset.suggestedItems.length > 0) {
+      // 3. Select first item for quick invoice (only if we have items)
+      if (currentPreset?.suggestedItems?.length > 0) {
         const first = currentPreset.suggestedItems[0];
         setInvoiceItemCode(first.code);
         setInvoiceItemPrice(first.sellPrice);
+      } else if (inventory?.length > 0) {
+        // Fallback: use first inventory item
+        const firstInv = inventory[0];
+        setInvoiceItemCode(firstInv.code);
+        setInvoiceItemPrice(firstInv.sellPrice);
       }
 
-      // Update company settings category if appropriate
+      // Update company settings category if settings are available
       if (settings) {
-        updateSettings({
-          guild: selectedGuild,
-          guildType: selectedGuild === 'services' ? 'service' : selectedGuild === 'retail' ? 'trading' : 'manufacturing'
-        });
+        try {
+          updateSettings({
+            guild: selectedGuild,
+            guildType: selectedGuild === 'services' ? 'service' : selectedGuild === 'retail' ? 'trading' : 'manufacturing'
+          });
+        } catch (settingsErr) {
+          // Non-critical - continue onboarding without settings update
+          console.warn('Settings update failed:', settingsErr.message);
+        }
       }
 
       SiraFlowAudio.playResponseChime();
       setStep(3);
     } catch (err: any) {
-      setInvoiceError(err?.message || 'خطا در بارگذاری سرفصل‌ها و اقلام صنف.');
+      // Comprehensive error handling with user-friendly messages
+      setInvoiceError(err?.message || 'خطا در بارگذاری سرفصل‌ها و اقلام industrials.');
+      // Still allow user to proceed or close the modal
+      setIsInjectingCatalog(false);
     } finally {
       setIsInjectingCatalog(false);
     }
@@ -152,21 +212,6 @@ export const BazaarOnboardingModal: React.FC<BazaarOnboardingModalProps> = ({
     }
   };
 
-  // Step 3 Calculations
-  const calculatedSubtotal = useMemo(() => {
-    return Math.max(0, invoiceItemPrice * invoiceItemQty);
-  }, [invoiceItemPrice, invoiceItemQty]);
-
-  const calculatedTax = useMemo(() => {
-    // 10% standard Iranian VAT
-    const net = Math.max(0, calculatedSubtotal - invoiceItemDiscount);
-    return Math.round(net * 0.1);
-  }, [calculatedSubtotal, invoiceItemDiscount]);
-
-  const calculatedGrandTotal = useMemo(() => {
-    const net = Math.max(0, calculatedSubtotal - invoiceItemDiscount);
-    return net + calculatedTax;
-  }, [calculatedSubtotal, invoiceItemDiscount, calculatedTax]);
 
   // Handle Step 3: Fast-Track First Invoice Submission (Atomic Transaction)
   const handleCreateFirstInvoice = async () => {

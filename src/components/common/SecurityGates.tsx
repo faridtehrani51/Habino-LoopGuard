@@ -181,6 +181,35 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     );
   }
 
+  if (access.gateType === 'platform' || access.gateType === 'release') {
+    return (
+      <div className="w-full max-w-3xl mx-auto py-12 px-4 font-sans" dir="rtl">
+        <div className="bg-white border-2 border-amber-200 rounded-3xl p-8 shadow-xl">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+              {access.gateType === 'platform' ? <Shield className="w-6 h-6" /> : <Sparkles className="w-6 h-6" />}
+            </div>
+            <div>
+              <h2 className="text-xl font-black text-slate-900">
+                {access.gateType === 'platform' ? 'ابزار داخلی هابینو' : 'قابلیت نسخه‌های آینده'}
+              </h2>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed">{access.reasonFa}</p>
+            </div>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="mt-6 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+            >
+              بازگشت به داشبورد
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // Locked by Tenant Staff Role (Level 3 or Level 1)
   const userRoleDetails = currentUser ? ROLE_DETAILS_FA[currentUser.role] : null;
 

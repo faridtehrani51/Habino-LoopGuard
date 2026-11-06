@@ -630,6 +630,101 @@ export const PAYROLL_EMPLOYEES_KEY = 'habino_payroll_employees_v1';
 export const PAYROLL_PERIODS_KEY = 'habino_payroll_periods_v1';
 export const PAYROLL_SLIPS_KEY = 'habino_payroll_slips_v1';
 export const PAYROLL_SSO_CONFIG_KEY = 'habino_payroll_sso_config_v1';
+export const PAYROLL_EDIT_EMPLOYEE_KEY = 'habino_payroll_edit_employee';
+
+const tenantStorageKey = (key: string, tenantId?: string): string =>
+  tenantId ? `${key}_${encodeURIComponent(tenantId)}` : key;
+
+const readLegacyRows = <T extends { tenantId?: string }>(key: string, tenantId?: string): T[] => {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  const rows: unknown = JSON.parse(raw);
+  if (!Array.isArray(rows)) return [];
+  return (rows as T[]).filter(row => !tenantId || !row.tenantId || row.tenantId === tenantId);
+};
+
+const readTenantRows = <T extends { tenantId?: string; id?: string }>(key: string, tenantId?: string): T[] => {
+  const scopedKey = tenantStorageKey(key, tenantId);
+  const scopedRaw = localStorage.getItem(scopedKey);
+  if (scopedRaw !== null) {
+    const rows: unknown = JSON.parse(scopedRaw);
+    return Array.isArray(rows) ? rows as T[] : [];
+  }
+
+  const allLegacyRows = readLegacyRows<T>(key);
+  const legacyRows = tenantId
+    ? allLegacyRows.filter(row =>
+      !row.tenantId ||
+      row.tenantId === tenantId ||
+      (tenantId !== 'tenant-demo' && row.tenantId === 'tenant-demo')
+    )
+    : allLegacyRows;
+  if (tenantId && legacyRows.length > 0) {
+    const migratedRows = legacyRows.map(row =>
+      row.tenantId === tenantId ? row : { ...row, tenantId }
+    );
+    localStorage.setItem(scopedKey, JSON.stringify(migratedRows));
+    const migratedIds = new Set(legacyRows.map(row => row.id));
+    localStorage.setItem(
+      key,
+      JSON.stringify(allLegacyRows.filter(row => !migratedIds.has(row.id)))
+    );
+    return migratedRows;
+  }
+  return legacyRows;
+};
+
+const saveTenantRows = <T>(key: string, rows: T[], tenantId?: string): void => {
+  localStorage.setItem(tenantStorageKey(key, tenantId), JSON.stringify(rows));
+};
+
+export const clearStoredPayrollDataForTenant = (tenantId: string): void => {
+  const employeeKey = tenantStorageKey(PAYROLL_EMPLOYEES_KEY, tenantId);
+  const periodKey = tenantStorageKey(PAYROLL_PERIODS_KEY, tenantId);
+  const slipKey = tenantStorageKey(PAYROLL_SLIPS_KEY, tenantId);
+  localStorage.setItem(employeeKey, JSON.stringify([]));
+  localStorage.setItem(periodKey, JSON.stringify([]));
+  localStorage.setItem(slipKey, JSON.stringify([]));
+
+  const legacyEmployees = readLegacyRows<Employee>(PAYROLL_EMPLOYEES_KEY);
+  const removedEmployeeIds = new Set(
+    legacyEmployees
+      .filter(employee => !employee.tenantId || employee.tenantId === tenantId || employee.tenantId === 'tenant-demo')
+      .map(employee => employee.id)
+  );
+  const retainedEmployees = legacyEmployees.filter(employee => !removedEmployeeIds.has(employee.id));
+  localStorage.setItem(PAYROLL_EMPLOYEES_KEY, JSON.stringify(retainedEmployees));
+
+  const legacyPeriods = readLegacyRows<PayrollPeriod>(PAYROLL_PERIODS_KEY);
+  const removedPeriodIds = new Set(
+    legacyPeriods
+      .filter(period => !period.tenantId || period.tenantId === tenantId || period.tenantId === 'tenant-demo')
+      .map(period => period.id)
+  );
+  const retainedEmployeeIds = new Set(retainedEmployees.map(employee => employee.id));
+  const retainedPeriodIds = new Set(
+    legacyPeriods
+      .filter(period => !removedPeriodIds.has(period.id))
+      .map(period => period.id)
+  );
+  localStorage.setItem(
+    PAYROLL_PERIODS_KEY,
+    JSON.stringify(legacyPeriods.filter(period => !removedPeriodIds.has(period.id)))
+  );
+
+  const legacySlips = readLegacyRows<PayrollSlip & { tenantId?: string }>(PAYROLL_SLIPS_KEY);
+  localStorage.setItem(
+    PAYROLL_SLIPS_KEY,
+    JSON.stringify(legacySlips.filter(slip =>
+      !removedEmployeeIds.has(slip.employeeId) &&
+      !removedPeriodIds.has(slip.periodId) &&
+      (
+        (!!slip.tenantId && slip.tenantId !== tenantId && slip.tenantId !== 'tenant-demo') ||
+        (!slip.tenantId && retainedEmployeeIds.has(slip.employeeId) && retainedPeriodIds.has(slip.periodId))
+      )
+    ))
+  );
+};
 
 export const DEFAULT_SSO_CONFIG: SSODisketteConfig = {
   workshopCode: '0184920481',
@@ -773,32 +868,30 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   }
 ];
 
-export function getStoredEmployees(): Employee[] {
+export function getStoredEmployees(tenantId?: string): Employee[] {
   try {
-    const raw = localStorage.getItem(PAYROLL_EMPLOYEES_KEY);
-    if (!raw) {
-      localStorage.setItem(PAYROLL_EMPLOYEES_KEY, JSON.stringify(INITIAL_EMPLOYEES));
-      return INITIAL_EMPLOYEES;
-    }
-    return JSON.parse(raw);
+    return readTenantRows<Employee>(PAYROLL_EMPLOYEES_KEY, tenantId);
   } catch {
-    return INITIAL_EMPLOYEES;
+    console.error('Failed to read payroll employees from localStorage.');
+    return [];
   }
 }
 
-export function saveStoredEmployees(employees: Employee[]): void {
+export function saveStoredEmployees(employees: Employee[], tenantId?: string): void {
   try {
-    localStorage.setItem(PAYROLL_EMPLOYEES_KEY, JSON.stringify(employees));
+    saveTenantRows(PAYROLL_EMPLOYEES_KEY, employees, tenantId);
   } catch (err) {
     console.error('Failed to save employees to localStorage:', err);
   }
 }
 
-export function getStoredSSOConfig(): SSODisketteConfig {
+export function getStoredSSOConfig(tenantId?: string): SSODisketteConfig {
   try {
-    const raw = localStorage.getItem(PAYROLL_SSO_CONFIG_KEY);
+    const key = tenantStorageKey(PAYROLL_SSO_CONFIG_KEY, tenantId);
+    const raw = localStorage.getItem(key) ??
+      (tenantId === 'tenant-demo' ? localStorage.getItem(PAYROLL_SSO_CONFIG_KEY) : null);
     if (!raw) {
-      localStorage.setItem(PAYROLL_SSO_CONFIG_KEY, JSON.stringify(DEFAULT_SSO_CONFIG));
+      localStorage.setItem(key, JSON.stringify(DEFAULT_SSO_CONFIG));
       return DEFAULT_SSO_CONFIG;
     }
     const parsed = JSON.parse(raw);
@@ -817,9 +910,9 @@ export function getStoredSSOConfig(): SSODisketteConfig {
   }
 }
 
-export function saveStoredSSOConfig(config: SSODisketteConfig): void {
+export function saveStoredSSOConfig(config: SSODisketteConfig, tenantId?: string): void {
   try {
-    localStorage.setItem(PAYROLL_SSO_CONFIG_KEY, JSON.stringify(config));
+    localStorage.setItem(tenantStorageKey(PAYROLL_SSO_CONFIG_KEY, tenantId), JSON.stringify(config));
   } catch (err) {
     console.error('Failed to save SSO config:', err);
   }
@@ -965,59 +1058,41 @@ export const DEFAULT_PAYROLL_PERIODS: PayrollPeriod[] = [
   }
 ];
 
-export function getStoredPayrollPeriods(): PayrollPeriod[] {
+export function getStoredPayrollPeriods(tenantId?: string): PayrollPeriod[] {
   try {
-    const raw = localStorage.getItem(PAYROLL_PERIODS_KEY);
-    if (!raw) {
-      localStorage.setItem(PAYROLL_PERIODS_KEY, JSON.stringify(DEFAULT_PAYROLL_PERIODS));
-      return DEFAULT_PAYROLL_PERIODS;
-    }
-    const parsed: PayrollPeriod[] = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length <= 1) {
-      // Merge with default periods so trend charts and history are fully populated
-      localStorage.setItem(PAYROLL_PERIODS_KEY, JSON.stringify(DEFAULT_PAYROLL_PERIODS));
-      return DEFAULT_PAYROLL_PERIODS;
-    }
-    return parsed;
+    return readTenantRows<PayrollPeriod>(PAYROLL_PERIODS_KEY, tenantId);
   } catch {
-    return DEFAULT_PAYROLL_PERIODS;
+    console.error('Failed to read payroll periods from localStorage.');
+    return [];
   }
 }
 
-export function saveStoredPayrollPeriods(periods: PayrollPeriod[]): void {
+export function saveStoredPayrollPeriods(periods: PayrollPeriod[], tenantId?: string): void {
   try {
-    localStorage.setItem(PAYROLL_PERIODS_KEY, JSON.stringify(periods));
+    saveTenantRows(PAYROLL_PERIODS_KEY, periods, tenantId);
   } catch (err) {
     console.error('Failed to save payroll periods:', err);
   }
 }
 
-export function getStoredPayrollSlips(periodId?: string): PayrollSlip[] {
+export function getStoredPayrollSlips(periodId?: string, tenantId?: string): PayrollSlip[] {
   try {
-    const raw = localStorage.getItem(PAYROLL_SLIPS_KEY);
-    if (!raw) {
-      // Generate default slips for initial demonstration period
-      const employees = getStoredEmployees();
-      const initialSlips = employees.map(emp => 
-        calculateEmployeePayrollSlip(emp, 'period-1403-12', {
-          daysWorked: 29,
-          overtimeHours: emp.id === 'emp-001' ? 18 : 8,
-          bonuses: emp.id === 'emp-001' ? 15_000_000 : 5_000_000
-        })
-      );
-      localStorage.setItem(PAYROLL_SLIPS_KEY, JSON.stringify(initialSlips));
-      return periodId ? initialSlips.filter(s => s.periodId === periodId) : initialSlips;
-    }
-    const slips: PayrollSlip[] = JSON.parse(raw);
+    const employees = getStoredEmployees(tenantId);
+    const periods = getStoredPayrollPeriods(tenantId);
+    const employeeIds = new Set(employees.map(employee => employee.id));
+    const periodIds = new Set(periods.map(period => period.id));
+    const slips = readTenantRows<PayrollSlip & { tenantId?: string }>(PAYROLL_SLIPS_KEY, tenantId)
+      .filter(slip => employeeIds.has(slip.employeeId) && periodIds.has(slip.periodId));
     return periodId ? slips.filter(s => s.periodId === periodId) : slips;
   } catch {
+    console.error('Failed to read payroll slips from localStorage.');
     return [];
   }
 }
 
-export function saveStoredPayrollSlips(slips: PayrollSlip[]): void {
+export function saveStoredPayrollSlips(slips: PayrollSlip[], tenantId?: string): void {
   try {
-    localStorage.setItem(PAYROLL_SLIPS_KEY, JSON.stringify(slips));
+    saveTenantRows(PAYROLL_SLIPS_KEY, slips, tenantId);
   } catch (err) {
     console.error('Failed to save payroll slips:', err);
   }
@@ -1032,4 +1107,3 @@ export {
   SSO_KAR_DBF_FIELDS,
   SSO_VOR_DBF_FIELDS
 } from './ssoDbfEngine';
-

@@ -390,8 +390,17 @@ export class HabinoDatabaseTestEngine {
           totalInstallments: 1,
           clientId,
           amount: 3000000,
+          principalAmount: 3000000,
+          interestAmount: 0,
+          serviceFeeAmount: 0,
+          paidAmount: 0,
+          paidPrincipalAmount: 0,
+          paidInterestAmount: 0,
+          paidServiceFeeAmount: 0,
           dueDate: '1403/08/01',
           status: 'pending',
+          planApprovedBy: 'test',
+          planApprovedAt: new Date().toISOString(),
           tenantId
         }],
         checks: [{

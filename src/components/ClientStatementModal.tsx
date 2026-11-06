@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { Client, Invoice, Transaction, AccountingEntry, Check, CompanySettings } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { exportClientStatementToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
+import { getClientEntryDocumentLabel, getClientLedgerSummary } from '../lib/clientLedger';
+import { formatDocumentTime } from '../lib/documentTime';
 import {
   X,
   Printer,
@@ -21,12 +23,15 @@ import {
   Share2,
   MessageSquare,
   Copy,
-  Check as CheckIcon
+  Check as CheckIcon,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
 
 interface StatementRow {
   id: string;
   date: string;
+  created_at?: string;
   type: 'invoice' | 'payment' | 'check' | 'opening' | 'entry';
   typeFa: string;
   referenceNumber: string;
@@ -51,145 +56,59 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
   client,
   onClose,
   invoices,
-  transactions,
   accountingEntries,
-  checks,
   settings
 }) => {
   const [activeFilter, setActiveFilter] = useState<'all' | 'invoices' | 'payments' | 'checks' | 'opening'>('all');
+  const [isMaximized, setIsMaximized] = useState(false);
 
   // Build the complete chronological statement rows
   const { statementRows, totalDebit, totalCredit, finalBalance } = useMemo(() => {
-    const rawRows: Array<Omit<StatementRow, 'runningBalance' | 'diagnosis'>> = [];
+    const clientLedger = getClientLedgerSummary(accountingEntries, client.id, client.name);
+    const rawRows: Array<Omit<StatementRow, 'runningBalance' | 'diagnosis'>> = clientLedger.entries.map(entry => {
+      const type: StatementRow['type'] = entry.documentNumber?.startsWith('DOC-OPN')
+        ? 'opening'
+        : entry.documentNumber?.startsWith('DOC-INV')
+        ? 'invoice'
+        : entry.documentNumber?.startsWith('DOC-TX')
+        ? 'payment'
+        : entry.documentNumber?.startsWith('DOC-CHK')
+        ? 'check'
+        : 'entry';
 
-    // ۱. Opening Balance Entries from Accounting Entries or initial client balance
-    const clientOpeningEntries = accountingEntries.filter(
-      e => e.clientId === client.id && e.documentNumber?.startsWith('DOC-OPN')
-    );
+      return {
+        id: entry.id,
+        date: entry.date || '۱۴۰۳/۰۱/۰۱',
+        created_at: entry.created_at,
+        type,
+        typeFa: getClientEntryDocumentLabel(entry, invoices),
+        referenceNumber: entry.documentNumber || '—',
+        description: entry.description || 'گردش حساب طرف‌حساب',
+        debit: Number(entry.debit) || 0,
+        credit: Number(entry.credit) || 0
+      };
+    });
 
-    if (clientOpeningEntries.length > 0) {
-      clientOpeningEntries.forEach(entry => {
-        rawRows.push({
-          id: `opn-${entry.id}`,
-          date: entry.date || '۱۴۰۳/۰۱/۰۱',
-          type: 'opening',
-          typeFa: 'سند افتتاحیه',
-          referenceNumber: entry.documentNumber || 'OPN-101',
-          description: entry.description || 'مانده ابتدای دوره در دفتر کل',
-          debit: entry.debit || 0,
-          credit: entry.credit || 0
-        });
-      });
-    } else if (client.balance !== 0) {
-      // Fallback if ledger opening not yet synced
-      const bal = Number(client.balance) || 0;
+    if (rawRows.length === 0 && Number(client.balance)) {
+      const balance = Number(client.balance);
       rawRows.push({
-        id: `opn-direct-${client.id}`,
+        id: `opening-fallback-${client.id}`,
         date: '۱۴۰۳/۰۱/۰۱',
         type: 'opening',
         typeFa: 'مانده اولیه',
         referenceNumber: 'OPN-001',
-        description: 'مانده حساب انتقالی اول دوره',
-        debit: bal > 0 ? bal : 0,
-        credit: bal < 0 ? Math.abs(bal) : 0
+        description: 'مانده حساب انتقالی اول دوره (بدون آرتیکل دفترکل)',
+        debit: balance > 0 ? balance : 0,
+        credit: balance < 0 ? Math.abs(balance) : 0
       });
     }
 
-    // ۲. Invoices
-    const clientInvoices = invoices.filter(
-      inv => inv.clientId === client.id && inv.type !== 'proforma' && inv.type !== 'proforma_sale' && inv.type !== 'proforma_purchase'
-    );
-
-    clientInvoices.forEach(inv => {
-      const isReturn = inv.type === 'sale_return' || inv.type === 'purchase_return';
-      const isPurchase = inv.type === 'purchase';
-
-      if (isPurchase) {
-        rawRows.push({
-          id: `inv-${inv.id}`,
-          date: inv.date,
-          type: 'invoice',
-          typeFa: 'فاکتور خرید',
-          referenceNumber: `INV-${inv.invoiceNumber}`,
-          description: `فاکتور خرید کالا/خدمات (${inv.items.length} ردیف) ${inv.notes ? ' - ' + inv.notes : ''}`,
-          debit: 0,
-          credit: inv.grandTotal
-        });
-      } else if (isReturn) {
-        rawRows.push({
-          id: `inv-${inv.id}`,
-          date: inv.date,
-          type: 'invoice',
-          typeFa: 'برگشت از فروش',
-          referenceNumber: `INV-${inv.invoiceNumber}`,
-          description: `فاکتور برگشت از فروش (${inv.items.length} ردیف)`,
-          debit: 0,
-          credit: inv.grandTotal
-        });
-      } else {
-        // Standard Sale or Service
-        rawRows.push({
-          id: `inv-${inv.id}`,
-          date: inv.date,
-          type: 'invoice',
-          typeFa: 'فاکتور فروش',
-          referenceNumber: `INV-${inv.invoiceNumber}`,
-          description: `صدور فاکتور رسمی (${inv.items.length} ردیف کالا/خدمات) ${inv.notes ? ' - ' + inv.notes : ''}`,
-          debit: inv.grandTotal,
-          credit: 0
-        });
-      }
-
-      // If initial payment was recorded inside invoice
-      if (inv.amountPaid && inv.amountPaid > 0) {
-        rawRows.push({
-          id: `inv-pay-${inv.id}`,
-          date: inv.date,
-          type: 'payment',
-          typeFa: 'پرداخت فاکتور',
-          referenceNumber: `PAY-${inv.invoiceNumber}`,
-          description: `تسویه/پیش‌پرداخت نقدی مربوط به فاکتور #${inv.invoiceNumber}`,
-          debit: 0,
-          credit: inv.amountPaid
-        });
-      }
+    // Opening balance is the starting point even if its posting date was saved as the client creation date.
+    rawRows.sort((a, b) => {
+      if (a.type === 'opening' && b.type !== 'opening') return -1;
+      if (b.type === 'opening' && a.type !== 'opening') return 1;
+      return a.date.localeCompare(b.date);
     });
-
-    // ۳. Direct Transactions
-    const clientTx = transactions.filter(t => t.clientId === client.id);
-    clientTx.forEach(t => {
-      const isIncome = t.type === 'income';
-      rawRows.push({
-        id: `tx-${t.id}`,
-        date: t.date,
-        type: 'payment',
-        typeFa: isIncome ? 'دریافت وجه' : 'پرداخت وجه',
-        referenceNumber: `TRX-${t.id.slice(0, 6)}`,
-        description: t.description || (isIncome ? 'دریافت نقدی / واریز به حساب' : 'پرداخت وجه نقد / حواله'),
-        debit: isIncome ? 0 : t.amount,
-        credit: isIncome ? t.amount : 0
-      });
-    });
-
-    // ۴. Checks
-    const clientChecks = checks.filter(c => c.clientId === client.id);
-    clientChecks.forEach(c => {
-      const isReceivable = c.type === 'receivable';
-      const statusFa = c.status === 'cleared' ? 'پاس شده' : c.status === 'bounced' ? 'برگشتی' : 'در جریان وصول';
-      rawRows.push({
-        id: `chk-${c.id}`,
-        date: c.dueDate || c.issueDate,
-        type: 'check',
-        typeFa: isReceivable ? 'چک دریافتی' : 'چک پرداختی',
-        referenceNumber: `CHK-${c.checkNumber}`,
-        description: `چک صیادی بانک ${c.bankName} (سررسید: ${toPersianDigits(c.dueDate || '-')} - وضعیت: ${statusFa})`,
-        debit: isReceivable ? 0 : c.amount,
-        credit: isReceivable ? c.amount : 0
-      });
-    });
-
-    // Sort chronologically by date
-    rawRows.sort((a, b) => (a.date > b.date ? 1 : -1));
 
     // Calculate Running Balance
     let accumulator = 0;
@@ -215,14 +134,20 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
       statementRows: rowsWithBalance,
       totalDebit: sumDebit,
       totalCredit: sumCredit,
-      finalBalance: accumulator
+      finalBalance: rawRows.length > 0 ? accumulator : clientLedger.balance
     };
-  }, [client, invoices, transactions, accountingEntries, checks]);
+  }, [client, invoices, accountingEntries]);
 
   // Filtered rows for current active tab
   const displayedRows = useMemo(() => {
     if (activeFilter === 'all') return statementRows;
-    return statementRows.filter(r => r.type === activeFilter);
+    const typeByFilter = {
+      invoices: 'invoice',
+      payments: 'payment',
+      checks: 'check',
+      opening: 'opening'
+    } as const;
+    return statementRows.filter(r => r.type === typeByFilter[activeFilter]);
   }, [statementRows, activeFilter]);
 
   // Credit limit calculation
@@ -266,19 +191,47 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
   };
 
   const handlePrint = () => {
+    const statement = document.getElementById('client-statement-printable');
+    if (!statement) {
+      console.error('[ClientStatementModal] Printable statement content was not found.');
+      return;
+    }
+
+    const printPortal = document.createElement('div');
+    printPortal.id = 'habino-client-statement-print-portal';
+    printPortal.appendChild(statement.cloneNode(true));
+    document.body.appendChild(printPortal);
+    document.body.classList.add('habino-client-statement-print');
+
+    let cleanupTimer: number | undefined;
+    const cleanup = () => {
+      if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
+      printPortal.remove();
+      document.body.classList.remove('habino-client-statement-print');
+      window.removeEventListener('afterprint', cleanup);
+    };
+
+    window.addEventListener('afterprint', cleanup, { once: true });
+    cleanupTimer = window.setTimeout(cleanup, 60_000);
     window.print();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs print:bg-white ${
+        isMaximized ? 'overflow-hidden p-0' : 'overflow-y-auto p-3 sm:p-6'
+      }`}
       dir="rtl"
       id="client-statement-modal"
     >
-      <div className="bg-white rounded-3xl w-full max-w-5xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] my-auto">
+      <div id="client-statement-printable" className={`bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:shadow-none print:border-0 ${
+        isMaximized
+          ? 'rounded-none w-full h-full max-w-none max-h-none my-0'
+          : 'rounded-3xl w-full max-w-5xl max-h-[92vh] my-auto'
+      }`}>
         
         {/* Header - Screen & Print */}
-        <div className="p-5 bg-linear-to-r from-slate-900 via-slate-800 to-indigo-950 text-white flex items-center justify-between gap-4 shrink-0 print:bg-white print:text-black print:border-b print:border-slate-300">
+        <div className="client-statement-print-header p-5 bg-linear-to-r from-slate-900 via-slate-800 to-indigo-950 text-white flex items-center justify-between gap-4 shrink-0 print:bg-white print:text-black print:border-b print:border-slate-300">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center border border-indigo-400/30 print:hidden">
               <FileSpreadsheet className="w-6 h-6" />
@@ -286,14 +239,14 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-bold text-white print:text-black">
-                  کارت حساب تفصیلی و گردش اسناد: {client.name}
+                  کارت حساب تفصیلی و گردش بده/بستان: {client.name}
                 </h3>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 print:border-slate-400 print:text-black">
                   {client.type === 'corporate' ? 'شخصیت حقوقی' : 'شخصیت حقیقی'}
                 </span>
               </div>
               <p className="text-xs text-slate-300 print:text-slate-600 mt-0.5">
-                {settings.name} | صورت ریز اقلام فاکتورها، تراکنش‌ها، چک‌ها و اسناد دفتر کل
+                {settings.name} | مانده بر پایه حساب‌های دریافتنی/پرداختنی دفترکل؛ بدون جمع‌زدن درآمد، مالیات یا سرمایه
               </p>
             </div>
           </div>
@@ -329,6 +282,15 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
             >
               <Printer className="w-4 h-4" />
               <span>چاپ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMaximized(value => !value)}
+              className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+              title={isMaximized ? 'بازگشت به اندازه عادی' : 'بزرگ‌نمایی کارت حساب'}
+              aria-label={isMaximized ? 'بازگشت به اندازه عادی' : 'بزرگ‌نمایی کارت حساب'}
+            >
+              {isMaximized ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
             </button>
             <button
               type="button"
@@ -509,7 +471,10 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                   displayedRows.map((row, idx) => (
                     <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3 text-center text-slate-400 font-mono">{idx + 1}</td>
-                      <td className="p-3 font-mono text-slate-600">{toPersianDigits(row.date)}</td>
+                      <td className="p-3 font-mono text-slate-600">
+                        <div>{toPersianDigits(row.date)}</div>
+                        <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(row.created_at)}</div>
+                      </td>
                       <td className="p-3">
                         <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold ${
                           row.type === 'invoice'

@@ -308,10 +308,11 @@ CREATE POLICY "Allow public delete backups" ON public.backups
   };
 
   const handleExportTransactionsCsv = () => {
-    const headers = ['تاریخ', 'نوع', 'دسته‌بندی', 'مبلغ', 'شرح', 'مشتری'];
+    const headers = ['تاریخ', 'نوع جریان وجه', 'ماهیت حسابداری', 'دسته‌بندی', 'مبلغ', 'شرح', 'مشتری'];
     const rows = transactions.map(tx => [
       tx.date,
-      tx.type === 'income' ? 'درآمد' : tx.type === 'expense' ? 'هزینه' : 'انتقال',
+      tx.type === 'income' ? 'دریافت' : tx.type === 'expense' ? 'پرداخت' : 'انتقال',
+      tx.purpose || '',
       tx.category,
       tx.amount,
       tx.description,

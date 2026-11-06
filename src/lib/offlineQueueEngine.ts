@@ -3,6 +3,8 @@
  * مدیریت صف درخواست‌های آفلاین با ماندگاری کامل در IndexedDB
  * ثبت درخواست‌های همگام‌سازی ناموفق و تلاش مجدد خودکار (Auto-Retry on Reconnect)
  */
+import type { Transaction } from '../types';
+import { getTransactionPartyBalanceDelta } from './transactionAccounting';
 
 export interface OfflineQueueItem {
   id: string;
@@ -37,6 +39,25 @@ const ENTITY_TOPOLOGICAL_PRIORITY: Record<OfflineQueueItem['entityType'], number
   entry: 80,
   settings: 90
 };
+
+function sortQueueItems(items: OfflineQueueItem[]): OfflineQueueItem[] {
+  return items.sort((a, b) => {
+    const priorityA = ENTITY_TOPOLOGICAL_PRIORITY[a.entityType] ?? 99;
+    const priorityB = ENTITY_TOPOLOGICAL_PRIORITY[b.entityType] ?? 99;
+    return priorityA - priorityB || a.timestamp - b.timestamp;
+  });
+}
+
+export async function processQueueItemsSequentially<T, R>(
+  items: T[],
+  processItem: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = [];
+  for (const item of items) {
+    results.push(await processItem(item));
+  }
+  return results;
+}
 
 const DB_NAME = 'habino_offline_store';
 const DB_VERSION = 1;
@@ -184,12 +205,9 @@ export class HabinoInMemoryTransactionQueue {
           pendingDebit += amount;
         }
       } else if (item.entityType === 'transaction') {
-        const amount = Number(payload.amount || 0);
-        if (payload.type === 'income') {
-          pendingCredit += amount;
-        } else if (payload.type === 'expense') {
-          pendingDebit += amount;
-        }
+        const partyDelta = getTransactionPartyBalanceDelta(payload as Transaction);
+        if (partyDelta > 0) pendingDebit += partyDelta;
+        if (partyDelta < 0) pendingCredit -= partyDelta;
       }
     }
 
@@ -512,7 +530,15 @@ export class HabinoOfflineQueue {
     } catch {
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         try {
-          localStorage.removeItem('habino_fallback_queue');
+          if (!tenantId) {
+            localStorage.removeItem('habino_fallback_queue');
+          } else {
+            const fallback: OfflineQueueItem[] = JSON.parse(localStorage.getItem('habino_fallback_queue') || '[]');
+            localStorage.setItem(
+              'habino_fallback_queue',
+              JSON.stringify(fallback.filter(item => item.tenantId && item.tenantId !== tenantId))
+            );
+          }
         } catch {
           // ignore
         }
@@ -622,12 +648,7 @@ export class HabinoOfflineQueue {
           if (tenantId) {
             results = results.filter(i => !i.tenantId || i.tenantId === tenantId);
           }
-          resolve(results.sort((a, b) => {
-            const prioA = ENTITY_TOPOLOGICAL_PRIORITY[a.entityType] || 99;
-            const prioB = ENTITY_TOPOLOGICAL_PRIORITY[b.entityType] || 99;
-            if (prioA !== prioB) return prioA - prioB;
-            return a.timestamp - b.timestamp;
-          }));
+          resolve(sortQueueItems(results));
         };
         req.onerror = () => reject(req.error);
       });
@@ -635,10 +656,10 @@ export class HabinoOfflineQueue {
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         try {
           const fallback: OfflineQueueItem[] = JSON.parse(localStorage.getItem('habino_fallback_queue') || '[]');
-          if (tenantId) {
-            return fallback.filter(i => !i.tenantId || i.tenantId === tenantId);
-          }
-          return fallback;
+          const filtered = tenantId
+            ? fallback.filter(i => !i.tenantId || i.tenantId === tenantId)
+            : fallback;
+          return sortQueueItems(filtered);
         } catch {
           // fallback to memory
         }
@@ -647,12 +668,7 @@ export class HabinoOfflineQueue {
       if (tenantId) {
         mem = mem.filter(i => !i.tenantId || i.tenantId === tenantId);
       }
-      return mem.sort((a, b) => {
-        const prioA = ENTITY_TOPOLOGICAL_PRIORITY[a.entityType] || 99;
-        const prioB = ENTITY_TOPOLOGICAL_PRIORITY[b.entityType] || 99;
-        if (prioA !== prioB) return prioA - prioB;
-        return a.timestamp - b.timestamp;
-      });
+      return sortQueueItems(mem);
     }
   }
 
@@ -718,9 +734,10 @@ export class HabinoOfflineQueue {
    * کاهش چشمگیر Latency شبکه از طریق پردازش همزمان درون بسته‌ها و حذف دسته‌ای اتمیک
    */
   public static async flush(
-    syncHandler: (item: OfflineQueueItem) => Promise<boolean>,
+    syncHandler: (item: OfflineQueueItem) => Promise<boolean | { success: boolean; error?: string }>,
     options?: {
       chunkSize?: number;
+      tenantId?: string;
       onProgress?: (stats: {
         currentChunk: number;
         totalChunks: number;
@@ -758,7 +775,7 @@ export class HabinoOfflineQueue {
     let chunkDurations: number[] = [];
 
     try {
-      const items = await this.getAllItems();
+      const items = await this.getAllItems(options?.tenantId);
       if (items.length === 0) {
         return {
           processed: 0,
@@ -778,38 +795,50 @@ export class HabinoOfflineQueue {
         const chunk = chunks[chunkIndex];
         const chunkStart = Date.now();
 
-        // ۲. پردازش همزمان آیتم‌های بسته ۵۰ تایی جهت کاهش Latency رفت و برگشت شبکه
-        const results = await Promise.allSettled(
-          chunk.map(async (item) => {
-            // گیت امنیتی پروتکل هوش صوتی سیناپس: عملیات‌های نیازمند تایید صوتی تا زمان تایید صریح مسدود می‌مانند
-            if (item.requiresVoiceConfirmation && item.voiceConfirmationStatus !== 'confirmed') {
-              console.info(`[OfflineQueue Synapse Voice Gate] سند ${item.id} منتظر تایید صوتی صریح فرید تهرانی است و در صف ابقا می‌شود.`);
-              return { id: item.id, success: false };
-            }
+        // Process in dependency order; concurrent requests can send a check before its client or invoice.
+        const results = await processQueueItemsSequentially(chunk, async (item) => {
+          if (item.requiresVoiceConfirmation && item.voiceConfirmationStatus !== 'confirmed') {
+            console.info(`[OfflineQueue Synapse Voice Gate] سند ${item.id} منتظر تایید صوتی صریح فرید تهرانی است و در صف ابقا می‌شود.`);
+            return { id: item.id, success: false, error: 'در انتظار تأیید صوتی سیناپس است.' };
+          }
 
-            try {
-              const success = await syncHandler(item);
-              return { id: item.id, success };
-            } catch (err: any) {
-              console.warn(`[OfflineQueue] Sync failed for item in chunk ${chunkIndex + 1}:`, item.id, err);
-              return { id: item.id, success: false };
-            }
-          })
-        );
+          try {
+            const result = await syncHandler(item);
+            return typeof result === 'boolean'
+              ? { id: item.id, success: result }
+              : { id: item.id, success: result.success, error: result.error };
+          } catch (err) {
+            console.warn(`[OfflineQueue] Sync failed for item in chunk ${chunkIndex + 1}:`, item.id, err);
+            return {
+              id: item.id,
+              success: false,
+              error: err instanceof Error ? err.message : String(err)
+            };
+          }
+        });
 
         // ۳. جمع‌آوری شناسه‌های موفق جهت حذف اتمیک و یکپارچه
         const successfulIds: string[] = [];
-        for (const res of results) {
-          if (res.status === 'fulfilled' && res.value.success) {
-            successfulIds.push(res.value.id);
+        for (const result of results) {
+          if (result.success) {
+            successfulIds.push(result.id);
             processed++;
           } else {
             failed++;
+            const failedItem = items.find(item => item.id === result.id);
+            if (failedItem) {
+              failedItem.lastError = result.error || 'همگام‌سازی ناموفق بود؛ جزئیات بیشتری از سرویس دریافت نشد.';
+              await this.putDirect(failedItem);
+            }
           }
         }
 
         // ۴. حذف یکباره رکوردهای موفق بسته از IndexedDB در یک تراکنش واحد
         if (successfulIds.length > 0) {
+          successfulIds.forEach(id => {
+            const syncedItem = items.find(item => item.id === id);
+            if (syncedItem) syncedItem.lastError = undefined;
+          });
           await this.removeBatch(successfulIds);
         }
 

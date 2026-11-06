@@ -57,7 +57,7 @@ interface ConvergenceReport {
 }
 
 export const LiveAgentDiagnosticStudio: React.FC = () => {
-  const { invoices, checks, transactions } = useAccounting();
+  const { invoices, checks, transactions, activeTenantId } = useAccounting();
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [gaps, setGaps] = useState<ConvergenceGap[]>([]);
   const [report, setReport] = useState<ConvergenceReport | null>(null);
@@ -104,7 +104,7 @@ export const LiveAgentDiagnosticStudio: React.FC = () => {
   // Load Supabase Telemetry
   const loadDbTelemetry = async () => {
     try {
-      const telem = await SupabaseAgentStudioService.getTelemetry('tenant-main');
+      const telem = await SupabaseAgentStudioService.getTelemetry(activeTenantId);
       setSupabaseTelemetry(telem);
     } catch (e) {
       console.warn('Telemetry load failed:', e);
@@ -116,7 +116,7 @@ export const LiveAgentDiagnosticStudio: React.FC = () => {
     setIsSyncingDb(true);
     setSyncFeedback(null);
     try {
-      const res = await SupabaseAgentStudioService.syncAgentSnapshot('tenant-main', gaps, events);
+      const res = await SupabaseAgentStudioService.syncAgentSnapshot(activeTenantId, gaps, events);
       if (res.error) {
         setSyncFeedback(`خطا در همگام‌سازی: ${res.error}`);
       } else {
@@ -135,7 +135,7 @@ export const LiveAgentDiagnosticStudio: React.FC = () => {
     loadDbTelemetry();
     let eventSource: EventSource | null = null;
     try {
-      eventSource = new EventSource('/api/agents/live-stream');
+      eventSource = new EventSource(`/api/agents/live-stream?tenantId=${encodeURIComponent(activeTenantId)}`);
       eventSource.onopen = () => {
         setSseConnected(true);
       };
@@ -161,7 +161,18 @@ export const LiveAgentDiagnosticStudio: React.FC = () => {
     return () => {
       eventSource?.close();
     };
-  }, []);
+  }, [activeTenantId]);
+
+  useEffect(() => {
+    const handleFactoryReset = (event: Event) => {
+      const resetTenantId = (event as CustomEvent<{ tenantId?: string }>).detail?.tenantId;
+      if (resetTenantId !== activeTenantId) return;
+      setEvents([]);
+      setSupabaseTelemetry(null);
+    };
+    window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
+    return () => window.removeEventListener('habino_factory_reset_occurred', handleFactoryReset);
+  }, [activeTenantId]);
 
   // 2. Fetch Initial Convergence Gaps & Report
   const loadConvergenceData = async () => {
@@ -497,7 +508,7 @@ export const LiveAgentDiagnosticStudio: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 mt-1">
-                جداول اختصاصی ابری: agent_convergence_gaps، agent_event_logs، agent_diagnostic_events با ایزولاسیون کامل بر پایه tenant_id = 'tenant-main'
+                جداول اختصاصی ابری: agent_convergence_gaps، agent_event_logs، agent_diagnostic_events با ایزولاسیون کامل بر پایه tenant_id = '{activeTenantId}'
               </p>
             </div>
           </div>

@@ -38,6 +38,8 @@ import {
   ALL_STANDARD_GUILDS
 } from '../lib/guildsData';
 import { HabinoDistributedLockManager } from '../lib/distributedLockEngine';
+import { getCurrentJalaliDate } from '../lib/dateUtils';
+import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 
 export const Projects: React.FC = () => {
   const {
@@ -88,13 +90,13 @@ export const Projects: React.FC = () => {
   // Accounting Advance Payment & Profit Close States (اصول ۶ و ۷ حسابداری هابینو)
   const [advanceModalProject, setAdvanceModalProject] = useState<Project | null>(null);
   const [advanceAmount, setAdvanceAmount] = useState<number>(0);
-  const [advanceDate, setAdvanceDate] = useState<string>(new Date().toLocaleDateString('fa-IR'));
+  const [advanceDate, setAdvanceDate] = useState<string>(getCurrentJalaliDate);
   const [advanceDescription, setAdvanceDescription] = useState<string>('پیش‌پرداخت قرارداد پروژه');
   const [advanceError, setAdvanceError] = useState<string>('');
   const [advanceSuccess, setAdvanceSuccess] = useState<string>('');
 
   const [closeProfitModalProject, setCloseProfitModalProject] = useState<Project | null>(null);
-  const [closeProfitDate, setCloseProfitDate] = useState<string>(new Date().toLocaleDateString('fa-IR'));
+  const [closeProfitDate, setCloseProfitDate] = useState<string>(getCurrentJalaliDate);
   const [closeProfitError, setCloseProfitError] = useState<string>('');
   const [closeProfitSuccess, setCloseProfitSuccess] = useState<string>('');
 
@@ -117,6 +119,7 @@ export const Projects: React.FC = () => {
     }
 
     setAdvanceModalProject(p);
+    setAdvanceDate(getCurrentJalaliDate());
     setAdvanceAmount(0);
     setAdvanceDescription(`پیش‌پرداخت پروژه ${p.title}`);
     setAdvanceError('');
@@ -152,6 +155,7 @@ export const Projects: React.FC = () => {
     }
 
     setCloseProfitModalProject(p);
+    setCloseProfitDate(getCurrentJalaliDate());
     setCloseProfitError('');
     setCloseProfitSuccess('');
   };
@@ -1528,13 +1532,7 @@ export const Projects: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">تاریخ دریافت *</label>
-                  <input
-                    type="text"
-                    required
-                    value={advanceDate}
-                    onChange={e => setAdvanceDate(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  />
+                  <CalendarJalaliDateInput required value={advanceDate} onChange={setAdvanceDate} />
                 </div>
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">روش تسویه</label>
@@ -1652,13 +1650,7 @@ export const Projects: React.FC = () => {
               <form onSubmit={handleCloseProfitSubmit} className="space-y-3 text-xs">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">تاریخ بستن حساب و شناسایی سود *</label>
-                  <input
-                    type="text"
-                    required
-                    value={closeProfitDate}
-                    onChange={e => setCloseProfitDate(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono"
-                  />
+                  <CalendarJalaliDateInput required value={closeProfitDate} onChange={setCloseProfitDate} />
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">

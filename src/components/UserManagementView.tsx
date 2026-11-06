@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
 import {
   ROLE_DETAILS_FA,
@@ -50,6 +50,7 @@ export const UserManagementView: React.FC = () => {
     auditLogs,
     switchTenant,
     createTenantUser,
+    refreshTenantUsers,
     updateTenantUser,
     deleteTenantUser,
     loginAsPredefined
@@ -68,9 +69,25 @@ export const UserManagementView: React.FC = () => {
   const [newUserRole, setNewUserRole] = useState<UserRole>('tenant_cashier');
   const [newUserTenantId, setNewUserTenantId] = useState<string>(activeTenant.id);
   const [newUserNotes, setNewUserNotes] = useState<string>('');
+  const [isInvitingUser, setIsInvitingUser] = useState<boolean>(false);
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isOwner = currentUser?.role === 'tenant_owner' || isSuperAdmin;
+
+  useEffect(() => {
+    let active = true;
+    refreshTenantUsers(activeTenant.id).catch(error => {
+      if (active) {
+        setFeedbackMsg({
+          type: 'error',
+          text: error instanceof Error ? error.message : 'دریافت اعضای پایدار سازمان ناموفق بود.'
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeTenant.id]);
 
   // Filtered users
   const filteredUsers = tenantUsers.filter(u => {
@@ -107,6 +124,7 @@ export const UserManagementView: React.FC = () => {
     { id: 'accounting:access_ledger', labelFa: 'دسترسی به دفتر کل و ثبت سند دوبل', category: 'مالی و حسابداری' },
     { id: 'accounting:manage_invoices', labelFa: 'صدور، تایید و ویرایش فاکتورها', category: 'مالی و حسابداری' },
     { id: 'accounting:manage_checks', labelFa: 'ثبت و وصول چک‌های صیادی', category: 'مالی و حسابداری' },
+    { id: 'accounting:manage_installments', labelFa: 'تأیید برنامه تقسیط و ثبت وصول اقساط', category: 'مالی و حسابداری' },
     { id: 'accounting:manage_payroll', labelFa: 'محاسبه حقوق، دستمزد و دیسکت بیمه', category: 'مالی و حسابداری' },
     { id: 'accounting:view_reports', labelFa: 'مشاهده صورت‌های مالی و ترازنامه', category: 'گزارش‌گیری' },
     { id: 'accounting:view_profit', labelFa: 'مشاهده ارقام سود خالص، حاشیه سود و بهای تمام‌شده', category: 'گزارش‌گیری' },
@@ -136,6 +154,7 @@ export const UserManagementView: React.FC = () => {
       return;
     }
 
+    setIsInvitingUser(true);
     try {
       await createTenantUser({
         tenantId: newUserTenantId,
@@ -148,30 +167,57 @@ export const UserManagementView: React.FC = () => {
         notes: newUserNotes.trim()
       });
 
-      setFeedbackMsg({ type: 'success', text: `کاربر «${newUserFullName}» با موفقیت اضافه شد.` });
+      setFeedbackMsg({
+        type: 'success',
+        text: `دعوت‌نامه برای «${newUserFullName}» ارسال شد؛ پس از تعیین رمز با ایمیل خود وارد می‌شود.`
+      });
       setShowAddModal(false);
       setNewUserFullName('');
       setNewUserEmail('');
       setNewUserPhone('');
       setNewUserNotes('');
-    } catch (e: any) {
-      setFeedbackMsg({ type: 'error', text: e?.message || 'خطا در ثبت کاربر' });
+    } catch (error) {
+      setFeedbackMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'ارسال دعوت‌نامه ناموفق بود.'
+      });
+    } finally {
+      setIsInvitingUser(false);
     }
   };
 
   const handleToggleUserStatus = async (user: AppUser) => {
     const nextStatus = user.status === 'active' ? 'disabled' : 'active';
-    await updateTenantUser(user.id, { status: nextStatus });
-    setFeedbackMsg({
-      type: 'success',
-      text: `وضعیت کاربر «${user.fullName}» به ${nextStatus === 'active' ? 'فعال' : 'غیرفعال'} تغییر یافت.`
-    });
+    try {
+      await updateTenantUser(user.id, { status: nextStatus });
+      setFeedbackMsg({
+        type: 'success',
+        text: `وضعیت ورود «${user.fullName}» به ${nextStatus === 'active' ? 'فعال' : 'غیرفعال'} تغییر یافت.`
+      });
+    } catch (error) {
+      setFeedbackMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'تغییر وضعیت ورود عضو ناموفق بود.'
+      });
+    }
   };
 
   const handleDeleteUser = async (userId: string, fullName: string) => {
     if (window.confirm(`آیا از حذف کاربر «${fullName}» از پایگاه داده اطمینان دارید؟`)) {
-      await deleteTenantUser(userId);
-      setFeedbackMsg({ type: 'success', text: `کاربر «${fullName}» حذف شد.` });
+      try {
+        await deleteTenantUser(userId);
+        setFeedbackMsg({ type: 'success', text: `حساب ورود و عضویت «${fullName}» حذف شد.` });
+      } catch (error) {
+        try {
+          await refreshTenantUsers(activeTenant.id);
+        } catch (refreshError) {
+          console.error('Could not refresh tenant members after a failed deletion:', refreshError);
+        }
+        setFeedbackMsg({
+          type: 'error',
+          text: error instanceof Error ? error.message : 'حذف عضو سازمان ناموفق بود.'
+        });
+      }
     }
   };
 
@@ -258,17 +304,19 @@ export const UserManagementView: React.FC = () => {
           <span>کاربران و اعضای مستأجر ({filteredUsers.length})</span>
         </button>
 
-        <button
-          onClick={() => setActiveSubTab('tenants')}
-          className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-            activeSubTab === 'tenants'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>مستأجران سازمانی هابینو ({availableTenants.length})</span>
-        </button>
+        {isSuperAdmin && (
+          <button
+            onClick={() => setActiveSubTab('tenants')}
+            className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+              activeSubTab === 'tenants'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            <span>مستأجران سازمانی هابینو ({availableTenants.length})</span>
+          </button>
+        )}
 
         <button
           onClick={() => setActiveSubTab('matrix')}
@@ -306,17 +354,19 @@ export const UserManagementView: React.FC = () => {
           <span>لاگ‌های امنیتی ورود و رخدادها ({auditLogs.length})</span>
         </button>
 
-        <button
-          onClick={() => setActiveSubTab('isolation')}
-          className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-            activeSubTab === 'isolation'
-              ? 'bg-gradient-to-r from-red-600 to-amber-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <ShieldAlert className="w-4 h-4 text-amber-300" />
-          <span>تست ایزولاسیون مستأجران (RLS Studio)</span>
-        </button>
+        {isSuperAdmin && (
+          <button
+            onClick={() => setActiveSubTab('isolation')}
+            className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+              activeSubTab === 'isolation'
+                ? 'bg-gradient-to-r from-red-600 to-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4 text-amber-300" />
+            <span>تست ایزولاسیون مستأجران (RLS Studio)</span>
+          </button>
+        )}
       </div>
 
       {/* TAB 1: USERS LIST */}
@@ -504,7 +554,7 @@ export const UserManagementView: React.FC = () => {
       )}
 
       {/* TAB 2: TENANTS LIST & WORKSPACE SWITCHER */}
-      {activeSubTab === 'tenants' && (
+      {isSuperAdmin && activeSubTab === 'tenants' && (
         <div className="space-y-4">
           <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-blue-800">
             <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
@@ -767,7 +817,7 @@ export const UserManagementView: React.FC = () => {
       )}
 
       {/* TAB 6: ISOLATION AUDIT & BREACH SIMULATOR */}
-      {activeSubTab === 'isolation' && (
+      {isSuperAdmin && activeSubTab === 'isolation' && (
         <TenantIsolationVerificationStudio />
       )}
 
@@ -832,10 +882,8 @@ export const UserManagementView: React.FC = () => {
                   <option value="tenant_cashier">صندوق‌دار و متصدی فروش (ثبت سریع فاکتور و چک)</option>
                   <option value="tenant_inventory">انباردار و مجری خدمات (موجودی کالا، بارکد و فرم اصناف)</option>
                   <option value="tenant_accountant">حسابدار ارشد مستأجر (دفتر کل دوبل، تراز و حقوق)</option>
-                  <option value="tenant_owner">مدیر ارشد و مالک مستأجر (دسترسی کامل شرکتی)</option>
+                  {isSuperAdmin && <option value="tenant_owner">مدیر ارشد و مالک مستأجر (دسترسی کامل شرکتی)</option>}
                   <option value="tenant_auditor">حسابرس و ناظر مالی (فقط‌خواندنی)</option>
-                  {isSuperAdmin && <option value="hubino_support">پشتیبان فنی هابینو (سطح پلتفرم / عیب‌یابی)</option>}
-                  {isSuperAdmin && <option value="super_admin">ادمین ارشد هابینو (دسترسی فراگیر)</option>}
                 </select>
                 <p className="text-[10px] text-slate-400 mt-1">
                   {ROLE_DETAILS_FA[newUserRole]?.description}
@@ -868,6 +916,13 @@ export const UserManagementView: React.FC = () => {
                 />
               </div>
 
+              <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-[11px] leading-relaxed text-blue-800">
+                پس از ثبت، پیوند دعوت به ایمیل عضو ارسال می‌شود. عضو خودش رمز ورود را تعیین می‌کند و سپس با ایمیل و رمز شخصی وارد نرم‌افزار می‌شود؛ رمز او برای مدیر نمایش داده نمی‌شود.
+              </p>
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
+                ارسال ایمیل از تنظیمات مشترک پروژه Supabase انجام می‌شود، نه از تنظیمات مستأجر. مدیر فنی باید SMTP را در مسیر Authentication → SMTP Settings تنظیم کند؛ اطلاعات SMTP را در این فرم وارد نکنید.
+              </p>
+
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -878,9 +933,10 @@ export const UserManagementView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs"
+                  disabled={isInvitingUser}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-60"
                 >
-                  ثبت و فعال‌سازی کاربر
+                  {isInvitingUser ? 'در حال ارسال دعوت‌نامه...' : 'ثبت عضو و ارسال دعوت‌نامه'}
                 </button>
               </div>
             </form>

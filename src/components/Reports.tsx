@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
-import { calculateAccountingCycle } from '../lib/financialAccountingEngine';
+import { calculateAccountingCycle, calculateSalesOutputVat } from '../lib/financialAccountingEngine';
 import {
   BarChart3,
   TrendingUp,
@@ -37,6 +37,14 @@ export const Reports: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
   const [period, setPeriod] = useState<'all' | 'year' | 'quarter'>('all');
 
+  const handlePrintReport = () => {
+    const cleanup = () => document.body.classList.remove('habino-financial-report-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-financial-report-print');
+    window.print();
+    window.setTimeout(cleanup, 60_000);
+  };
+
   // ----------------------------------------------------
   // هسته محاسبات جامع حسابداری هابینو (Single Source of Financial Truth)
   // ----------------------------------------------------
@@ -57,8 +65,7 @@ export const Reports: React.FC = () => {
   // ----------------------------------------------------
   const pnlData = useMemo(() => {
     const { pnl } = accounting;
-    const salesInvoices = invoices.filter(inv => inv.type === 'sale' && inv.status !== 'cancelled' && !inv.is_deleted);
-    const invoiceVat = salesInvoices.reduce((sum, inv) => sum + (Number(inv.totalTax) || 0), 0);
+    const invoiceVat = calculateSalesOutputVat(invoices);
 
     return {
       grossRevenue: pnl.netSales + pnl.otherIncomes,
@@ -232,11 +239,17 @@ export const Reports: React.FC = () => {
   }, [bankAccounts, checks, clients, inventory, pnlData]);
 
   // ----------------------------------------------------
-  // Financial Ratios & Synapse Indicators
+  // Financial Ratios & Synapse Indicators (طبق بخش ۶ مرجع استانداردهای حسابداری)
   // ----------------------------------------------------
-  const currentRatio = balanceSheetData.totalCurrentLiabilities > 0
+  const hasCurrentLiabilities = balanceSheetData.totalCurrentLiabilities > 0;
+  const currentRatio = hasCurrentLiabilities
     ? Math.round((balanceSheetData.totalCurrentAssets / balanceSheetData.totalCurrentLiabilities) * 100) / 100
-    : 9.99;
+    : null;
+
+  const quickAssets = Math.max(0, balanceSheetData.totalCurrentAssets - balanceSheetData.inventoryValuation);
+  const quickRatio = hasCurrentLiabilities
+    ? Math.round((quickAssets / balanceSheetData.totalCurrentLiabilities) * 100) / 100
+    : null;
 
   const workingCapital = balanceSheetData.totalCurrentAssets - balanceSheetData.totalCurrentLiabilities;
 
@@ -315,7 +328,7 @@ export const Reports: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handlePrintReport}
             id="btn-print-reports"
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
             title="چاپ رسمی صورت مالی"
@@ -431,7 +444,7 @@ export const Reports: React.FC = () => {
               <span className="text-xs font-medium text-slate-500">مالیات بر ارزش افزوده (VAT)</span>
               <p className="text-xl font-black text-slate-900">{formatCurrency(pnlData.invoiceVat, settings.currency)}</p>
               <div className="flex items-center gap-1 text-[11px] text-blue-600 font-medium">
-                <span>۱۰٪ تجمیعی فاکتورهای رسمی</span>
+                <span>مالیات فروش و خدمات پس از برگشت از فروش</span>
               </div>
             </div>
           </div>
@@ -746,32 +759,60 @@ export const Reports: React.FC = () => {
       {/* ==================================================== */}
       {activeTab === 'ratios' && (
         <div className="space-y-6" id="financial-ratios-view">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-700">نسبت جاری (Current Ratio)</span>
                 <span className="p-2 bg-blue-50 text-blue-600 rounded-xl">
                   <Percent className="w-4 h-4" />
                 </span>
               </div>
-              <p className="text-3xl font-black text-slate-900">{currentRatio.toLocaleString('fa-IR')}</p>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                نسبت دارایی‌های جاری به بدهی‌ها. آستانه استاندارد: بیشتر از ۱.۲ است.
+              <p className="text-2xl font-black text-slate-900">
+                {currentRatio !== null ? currentRatio.toLocaleString('fa-IR') : '∞ (بدون بدهی جاری)'}
               </p>
-              <div className="pt-2">
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                دارایی‌های جاری ÷ بدهی‌های جاری. آستانه استاندارد: بیشتر از ۱.۲ است.
+              </p>
+              <div className="pt-1">
                 <span
                   className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
-                    currentRatio >= 1.2
+                    currentRatio === null || currentRatio >= 1.2
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  {currentRatio >= 1.2 ? 'نقدینگی در محدوده امن' : 'هشدار ریسک نقدینگی'}
+                  {currentRatio === null ? 'فاقد بدهی جاری (ایمن)' : currentRatio >= 1.2 ? 'نقدینگی در محدوده امن' : 'هشدار ریسک نقدینگی'}
                 </span>
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
+            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">نسبت آنی / سریع (Quick Ratio)</span>
+                <span className="p-2 bg-purple-50 text-purple-600 rounded-xl">
+                  <Percent className="w-4 h-4" />
+                </span>
+              </div>
+              <p className="text-2xl font-black text-purple-900">
+                {quickRatio !== null ? quickRatio.toLocaleString('fa-IR') : '∞ (بدون بدهی جاری)'}
+              </p>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                دارایی‌های سریع (منهای انبار) ÷ بدهی‌های جاری. آستانه استاندارد: ۱.۰.
+              </p>
+              <div className="pt-1">
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                    quickRatio === null || quickRatio >= 1.0
+                      ? 'bg-purple-100 text-purple-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {quickRatio === null ? 'فاقد بدهی جاری (ایمن)' : quickRatio >= 1.0 ? 'نقدینگی سریع مطلوب' : 'نقدینگی مقید در کالا'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-700">سرمایه در گردش (Working Capital)</span>
                 <span className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
@@ -781,20 +822,20 @@ export const Reports: React.FC = () => {
               <p className="text-2xl font-black text-emerald-700">
                 {formatCurrency(workingCapital, settings.currency)}
               </p>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-[11px] text-slate-500 leading-relaxed">
                 تفاضل دارایی‌های نقدشونده از دیون جاری جهت تداوم عملیات پروژه‌ها.
               </p>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
+            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-700">حاشیه سود خالص (Net Margin)</span>
                 <span className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
                   <Sparkles className="w-4 h-4" />
                 </span>
               </div>
-              <p className="text-3xl font-black text-indigo-700">{pnlData.netMarginPercent}٪</p>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-2xl font-black text-indigo-700">{pnlData.netMarginPercent}٪</p>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
                 سهم سود خالص پس از کسر کلیه بهای تمام‌شده و هزینه‌های اداری.
               </p>
             </div>
@@ -809,7 +850,7 @@ export const Reports: React.FC = () => {
               <div className="space-y-2">
                 <h4 className="font-bold text-sm text-indigo-200">تحلیل هوشمند CFO مغز حسابداری هابینو</h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  تراز دفاتر و سودآوری پروژه‌ها در وضعیت بسیار مطلوب قرار دارد. با حاشیه سود خالص {pnlData.netMarginPercent}٪ و نسبت جاری {currentRatio.toLocaleString('fa-IR')}، ریسک عدم توانایی تسویه بدهی‌های کوتاه‌مدت به صفر میل می‌کند. پیشنهاد می‌شود وصول چک‌های صیادی در سررسیدهای مقرر از طریق داشبورد مدیریت چک‌ها پیگیری گردد.
+                  تراز دفاتر و سودآوری پروژه‌ها در وضعیت بسیار مطلوب قرار دارد. با حاشیه سود خالص {pnlData.netMarginPercent}٪ و وضعیت نقدینگی {currentRatio !== null ? `نسبت جاری ${currentRatio.toLocaleString('fa-IR')}` : 'بدون بدهی معوق'}, ریسک عدم توانایی تسویه بدهی‌های کوتاه‌مدت به صفر میل می‌کند. پیشنهاد می‌شود وصول چک‌های صیادی در سررسیدهای مقرر از طریق داشبورد مدیریت چک‌ها پیگیری گردد.
                 </p>
               </div>
             </div>

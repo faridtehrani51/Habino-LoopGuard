@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { AccountingEntry, Client } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { getCurrentJalaliDate } from '../lib/dateUtils';
+import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { validateDocumentEntries } from '../lib/accountingEngine';
 import { exportContactsLedgerToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
 import {
@@ -51,6 +53,9 @@ import { MultiColumnTrialBalanceView } from './MultiColumnTrialBalanceView';
 import { DocumentOcrStudio } from './DocumentOcrStudio';
 import { getUnifiedFloatingTafsiliList } from '../lib/floatingTafsiliEngine';
 import { AccountingVerificationStudio } from './AccountingVerificationStudio';
+import { getClientLedgerSummary } from '../lib/clientLedger';
+import { getEntriesWithRunningBalance } from '../lib/ledgerBalances';
+import { formatDocumentTime } from '../lib/documentTime';
 
 export const STANDARD_CHART_OF_ACCOUNTS = [
   { code: '10101', title: 'صندوق و موجودی نقد', category: 'دارایی‌های جاری', nature: 'debit' },
@@ -102,6 +107,12 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     setActiveTabState(tab);
     localStorage.setItem('habino_ledger_subtab', tab);
   };
+  const handlePrintReport = () => {
+    const cleanup = () => document.body.classList.remove('habino-ledger-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-ledger-print');
+    window.print();
+  };
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showModal, setShowModal] = useState<boolean>(false);
@@ -123,7 +134,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
 
   // Form State for new journal entry
   const [documentNumber, setDocumentNumber] = useState<string>(() => `${100 + accountingEntries.length + 1}`);
-  const [date, setDate] = useState<string>(() => new Date().toLocaleDateString('fa-IR'));
+  const [date, setDate] = useState<string>(getCurrentJalaliDate);
   const [clientId, setClientId] = useState<string>('');
   const [rows, setRows] = useState<{ accountCode: string; accountTitle: string; debit: number; credit: number; description: string }[]>([
     { accountCode: '10102', accountTitle: 'بانک‌ها و حساب‌های جاری', debit: 0, credit: 0, description: '' },
@@ -151,30 +162,31 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     if (selectedAccountCode !== 'all') {
       list = list.filter(e => e.accountCode === selectedAccountCode);
     }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(e =>
-        e.description.toLowerCase().includes(q) ||
-        e.accountTitle.toLowerCase().includes(q) ||
-        e.accountCode.includes(q) ||
-        e.documentNumber.includes(q)
-      );
-    }
 
-    // Sort chronologically
-    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    const withBalances = getEntriesWithRunningBalance(list);
 
-    // Calculate running balance
-    let balance = 0;
-    return sorted.map(item => {
-      balance += (item.debit - item.credit);
-      return {
-        ...item,
-        runningBalance: Math.abs(balance),
-        balanceType: balance > 0 ? ('بد' as const) : balance < 0 ? ('بس' as const) : ('—' as const)
-      };
-    });
+    if (!searchQuery.trim()) return withBalances;
+    const q = searchQuery.toLowerCase();
+    return withBalances.filter(item =>
+      item.description.toLowerCase().includes(q) ||
+      item.accountTitle.toLowerCase().includes(q) ||
+      item.accountCode.includes(q) ||
+      item.documentNumber.includes(q)
+    );
   }, [accountingEntries, selectedAccountCode, searchQuery]);
+
+  const selectedAccountSummary = useMemo(() => {
+    if (selectedAccountCode === 'all') return null;
+
+    const accountEntries = searchQuery.trim()
+      ? ledgerEntriesWithBalance
+      : accountingEntries.filter(entry => entry.accountCode === selectedAccountCode);
+    const totalDebit = accountEntries.reduce((total, entry) => total + (Number(entry.debit) || 0), 0);
+    const totalCredit = accountEntries.reduce((total, entry) => total + (Number(entry.credit) || 0), 0);
+    const balance = totalDebit - totalCredit;
+
+    return { totalDebit, totalCredit, balance, isSearchFiltered: Boolean(searchQuery.trim()) };
+  }, [accountingEntries, selectedAccountCode, searchQuery, ledgerEntriesWithBalance]);
 
   // Trial balance calculations (تراز آزمایشی سرفصل‌های دفتر کل)
   const trialBalance = useMemo(() => {
@@ -212,9 +224,10 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
   // Contacts Review Calculations (مرور حساب‌های معین و تفصیلی اشخاص)
   const contactReviews = useMemo(() => {
     return clients.map(client => {
-      const clientEntries = accountingEntries.filter(e => e.clientId === client.id);
-      let totalDebit = clientEntries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
-      let totalCredit = clientEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      const clientLedger = getClientLedgerSummary(accountingEntries, client.id, client.name);
+      const clientEntries = clientLedger.entries;
+      let totalDebit = clientLedger.totalDebit;
+      let totalCredit = clientLedger.totalCredit;
 
       const clientInvoices = (invoices || []).filter(
         inv => inv.clientId === client.id && inv.type !== 'proforma' && inv.type !== 'proforma_sale' && inv.type !== 'proforma_purchase'
@@ -223,7 +236,9 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       const clientTxns = (transactions || []).filter(t => t.clientId === client.id);
 
       // Current balance: either direct from client record or from debit - credit
-      const currentBalance = client.balance !== undefined ? Number(client.balance) : (totalDebit - totalCredit);
+      const currentBalance = clientEntries.length > 0
+        ? clientLedger.balance
+        : (client.balance !== undefined ? Number(client.balance) : 0);
 
       // If accounting entries were not generated for initial balance or prior records
       if (totalDebit === 0 && totalCredit === 0 && currentBalance !== 0) {
@@ -427,14 +442,17 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => window.print()}
+            onClick={handlePrintReport}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             چاپ گزارش
           </button>
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => {
+              setDate(getCurrentJalaliDate());
+              setShowModal(true);
+            }}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             id="create-journal-entry-btn"
           >
@@ -687,6 +705,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
         </div>
       </div>
 
+      <div id="ledger-print-content">
       {/* VIEW: 3-Level Chart of Accounts (سرفصل‌های ۳ سطحی حسابداری) */}
       {activeTab === 'chart' && (
         <ChartOfAccountsView
@@ -741,6 +760,31 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
             </span>
           </div>
 
+          {selectedAccountSummary ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-white border-b border-slate-200 text-xs">
+              <div className="rounded-xl bg-emerald-50 p-3 text-emerald-800">
+                <span className="block text-[10px]">{selectedAccountSummary.isSearchFiltered ? 'جمع بدهکار نتایج جست‌وجو' : 'جمع گردش بدهکار این حساب'}</span>
+                <strong className="block mt-1 font-mono">{formatCurrency(selectedAccountSummary.totalDebit, settings.currency)}</strong>
+              </div>
+              <div className="rounded-xl bg-rose-50 p-3 text-rose-800">
+                <span className="block text-[10px]">{selectedAccountSummary.isSearchFiltered ? 'جمع بستانکار نتایج جست‌وجو' : 'جمع گردش بستانکار این حساب'}</span>
+                <strong className="block mt-1 font-mono">{formatCurrency(selectedAccountSummary.totalCredit, settings.currency)}</strong>
+              </div>
+              <div className="rounded-xl bg-blue-50 p-3 text-blue-900">
+                <span className="block text-[10px]">{selectedAccountSummary.isSearchFiltered ? 'مانده نتایج جست‌وجو' : 'مانده نهایی این حساب'}</span>
+                <strong className="block mt-1 font-mono">
+                  {formatCurrency(Math.abs(selectedAccountSummary.balance), settings.currency)}
+                  {' '}
+                  {selectedAccountSummary.balance > 0 ? 'بدهکار' : selectedAccountSummary.balance < 0 ? 'بستانکار' : 'تسویه'}
+                </strong>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-2.5 bg-blue-50 border-b border-blue-100 text-[11px] text-blue-900">
+              مانده در این نمای ترکیبی برای هر حساب جداگانه است؛ ردیف درآمد و مالیات ماندهٔ همان حساب را نشان می‌دهد، نه بدهی مشتری. برای ماندهٔ فرید مقدم حساب دریافتنی ۱۰۲۰۱ را انتخاب کنید یا کارت حساب او را در «مرور مخاطبین» ببینید.
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse text-xs">
               <thead>
@@ -768,7 +812,10 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                     <tr key={`${item.id || 'ledger'}-${idx}`} className="hover:bg-slate-50/60 transition-colors font-mono">
                       <td className="p-3 text-center text-slate-400 font-sans">{idx + 1}</td>
                       <td className="p-3 font-bold text-slate-800">#{item.documentNumber}</td>
-                      <td className="p-3 text-slate-500">{item.date}</td>
+                      <td className="p-3 text-slate-500">
+                        <div>{item.date}</div>
+                        <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(item.created_at)}</div>
+                      </td>
                       <td className="p-3 font-sans text-slate-800">
                         <span className="font-mono text-blue-600 font-bold ml-1">{item.accountCode}</span>
                         <span>{item.accountTitle}</span>
@@ -828,7 +875,10 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 {accountingEntries.map((e, idx) => (
                   <tr key={`${e.id || 'entry'}-${idx}`} className="hover:bg-slate-50/60 transition-colors">
                     <td className="p-3 font-bold text-slate-800">#{e.documentNumber}</td>
-                    <td className="p-3 text-slate-500">{e.date}</td>
+                    <td className="p-3 text-slate-500">
+                      <div>{e.date}</div>
+                      <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(e.created_at)}</div>
+                    </td>
                     <td className="p-3 font-sans text-slate-800">
                       <span className="text-blue-600 font-mono font-bold ml-1">{e.accountCode}</span> - {e.accountTitle}
                     </td>
@@ -1299,6 +1349,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
           </div>
         </div>
       )}
+      </div>
 
       {/* Manual Journal Entry Modal */}
       {showModal && (
@@ -1329,12 +1380,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 </div>
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">تاریخ ثبت</label>
-                  <input
-                    type="text"
-                    value={date}
-                    onChange={e => setDate(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border rounded-xl font-mono"
-                  />
+                  <CalendarJalaliDateInput value={date} onChange={setDate} />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">طرف‌حساب معین (اختیاری)</label>

@@ -172,6 +172,7 @@ class IndexedDbEngine {
       });
     } catch (err) {
       console.warn(`IndexedDB deleteItem error in ${storeName}:`, err);
+      throw err;
     }
   }
 
@@ -192,6 +193,62 @@ class IndexedDbEngine {
     } catch (err) {
       console.warn(`IndexedDB clearStore error in ${storeName}:`, err);
     }
+  }
+
+  public async clearTenantStore(storeName: IndexedDbStoreName, tenantId: string): Promise<void> {
+    if (tenantId === 'all') {
+      await this.clearStore(storeName);
+      return;
+    }
+    if (!this.isSupported()) return;
+
+    try {
+      const db = await this.getDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([storeName], 'readwrite');
+        const store = tx.objectStore(storeName);
+        const request = store.getAll();
+
+        request.onsuccess = () => {
+          (request.result as Array<{ id: string; tenantId?: string; tenant_id?: string }>).forEach(row => {
+            const belongsToTenant =
+              row.tenantId === tenantId ||
+              row.tenant_id === tenantId ||
+              (!row.tenantId && !row.tenant_id && tenantId === 'tenant-main');
+            if (belongsToTenant) store.delete(row.id);
+          });
+        };
+        request.onerror = () => reject(request.error);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(new Error(`IndexedDB tenant cleanup in ${storeName} was aborted.`));
+      });
+    } catch (err) {
+      console.warn(`IndexedDB clearTenantStore error in ${storeName} for ${tenantId}:`, err);
+      throw err;
+    }
+  }
+
+  public async countTenantStoreRecords(storeName: IndexedDbStoreName, tenantId: string): Promise<number> {
+    if (!this.isSupported()) return 0;
+
+    const db = await this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([storeName], 'readonly');
+      const request = tx.objectStore(storeName).getAll();
+
+      request.onsuccess = () => {
+        const rows = request.result as Array<{ tenantId?: string; tenant_id?: string }>;
+        resolve(rows.filter(row =>
+          row.tenantId === tenantId ||
+          row.tenant_id === tenantId ||
+          (!row.tenantId && !row.tenant_id && tenantId === 'tenant-main')
+        ).length);
+      };
+      request.onerror = () => reject(request.error);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(new Error(`IndexedDB tenant verification in ${storeName} was aborted.`));
+    });
   }
 
   /**

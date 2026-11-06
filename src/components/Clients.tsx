@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
-import { Client } from '../types';
+import { Client, Employee } from '../types';
 import { formatCurrency } from '../lib/currencyUtils';
 import {
   Plus,
@@ -21,11 +21,14 @@ import {
   FileSpreadsheet,
   RefreshCw,
   ShieldAlert,
-  Scale
+  Scale,
+  Cloud
 } from 'lucide-react';
 import { ClientStatementModal } from './ClientStatementModal';
+import { getClientAccountBalance } from '../lib/clientLedger';
+import { getStoredEmployees, PAYROLL_EDIT_EMPLOYEE_KEY } from '../lib/payrollEngine';
 
-export const Clients: React.FC = () => {
+export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavigateToPayroll }) => {
   const {
     clients,
     invoices,
@@ -36,12 +39,30 @@ export const Clients: React.FC = () => {
     addClient,
     updateClient,
     deleteClient,
-    reconcileLedgerAndOpeningBalances
+    reconcileLedgerAndOpeningBalances,
+    syncFromSupabase,
+    isSupabaseLive,
+    activeTenantId
   } = useAccounting();
+
+  const employees = useMemo<Employee[]>(
+    () => getStoredEmployees(activeTenantId),
+    [activeTenantId]
+  );
+
+  const openEmployeeEditor = (employee: Employee) => {
+    localStorage.setItem(PAYROLL_EDIT_EMPLOYEE_KEY, employee.id);
+    window.dispatchEvent(new CustomEvent('habino_edit_payroll_employee', {
+      detail: { tenantId: activeTenantId, employeeId: employee.id }
+    }));
+    onNavigateToPayroll?.();
+  };
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'debtor' | 'creditor' | 'settled'>('all');
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [syncStatusMsg, setSyncStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Expanded client row IDs
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -50,6 +71,8 @@ export const Clients: React.FC = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
+  const [formStep, setFormStep] = useState<1 | 2 | 3>(1);
+  const [clientFormError, setClientFormError] = useState<string | null>(null);
 
   // Detailed Statement Modal State
   const [statementClient, setStatementClient] = useState<Client | null>(null);
@@ -72,6 +95,14 @@ export const Clients: React.FC = () => {
   const [creditLimit, setCreditLimit] = useState<number>(0);
   const [isBlockedForCredit, setIsBlockedForCredit] = useState<boolean>(false);
 
+  const clientBalances = useMemo(
+    () => new Map(clients.map(client => [
+      client.id,
+      getClientAccountBalance(accountingEntries, client.id, client.balance || 0, client.name)
+    ])),
+    [clients, accountingEntries]
+  );
+
   // Filter clients
   const filteredClients = useMemo(() => {
     return clients.filter(client => {
@@ -86,25 +117,28 @@ export const Clients: React.FC = () => {
       }
 
       // Balance status
-      const bal = client.balance || 0;
+      const bal = clientBalances.get(client.id) || 0;
       if (statusFilter === 'debtor' && bal <= 0) return false;
       if (statusFilter === 'creditor' && bal >= 0) return false;
       if (statusFilter === 'settled' && bal !== 0) return false;
 
       return true;
     });
-  }, [clients, searchQuery, statusFilter]);
+  }, [clients, clientBalances, searchQuery, statusFilter]);
 
   // Statistics
   const stats = useMemo(() => {
     const totalCount = clients.length;
-    const totalDebtor = clients.filter(c => (c.balance || 0) > 0).reduce((s, c) => s + (c.balance || 0), 0);
-    const totalCreditor = clients.filter(c => (c.balance || 0) < 0).reduce((s, c) => s + Math.abs(c.balance || 0), 0);
+    const balances = clients.map(client => clientBalances.get(client.id) || 0);
+    const totalDebtor = balances.filter(balance => balance > 0).reduce((s, balance) => s + balance, 0);
+    const totalCreditor = balances.filter(balance => balance < 0).reduce((s, balance) => s + Math.abs(balance), 0);
     return { totalCount, totalDebtor, totalCreditor };
-  }, [clients]);
+  }, [clients, clientBalances]);
 
   const openCreateModal = () => {
     setEditingClient(null);
+    setFormStep(1);
+    setClientFormError(null);
     setName('');
     setPhone('');
     setCompanyName('');
@@ -123,6 +157,8 @@ export const Clients: React.FC = () => {
   const openEditModal = (client: Client, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setEditingClient(client);
+    setFormStep(1);
+    setClientFormError(null);
     setName(client.name || '');
     setPhone(client.phone || '');
     setCompanyName(client.companyName || '');
@@ -178,15 +214,24 @@ export const Clients: React.FC = () => {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+  const handleSubmit = async () => {
+    if (formStep < 3) {
+      setClientFormError('برای ثبت طرف‌حساب، ابتدا مراحل را تا بخش «مانده و اعتبار» ادامه دهید.');
+      return;
+    }
+    if (!name.trim()) {
+      setClientFormError('نام طرف‌حساب را وارد کنید.');
+      setFormStep(1);
+      return;
+    }
 
-    const finalBalance = balanceType === 'debtor'
+    const requestedBalance = balanceType === 'debtor'
       ? Math.abs(Number(balance) || 0)
       : balanceType === 'creditor'
       ? -Math.abs(Number(balance) || 0)
       : 0;
+    const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
+    const finalBalance = isOpeningPeriod ? requestedBalance : (editingClient?.balance || 0);
 
     const payload = {
       name,
@@ -203,12 +248,52 @@ export const Clients: React.FC = () => {
     };
 
     if (editingClient) {
-      await updateClient(editingClient.id, payload);
+      await updateClient(editingClient.id, payload, isOpeningPeriod);
     } else {
       await addClient(payload);
     }
 
     setShowModal(false);
+  };
+
+  const goToClientFormStep = (step: 1 | 2 | 3) => {
+    if (step > 1 && !name.trim()) {
+      setClientFormError('برای ادامه، نام طرف‌حساب را وارد کنید.');
+      return;
+    }
+    setClientFormError(null);
+    setFormStep(step);
+  };
+
+  const advanceClientForm = () => {
+    goToClientFormStep(Math.min(formStep + 1, 3) as 1 | 2 | 3);
+  };
+
+  const handleCloudSync = async () => {
+    setIsSyncingCloud(true);
+    setSyncStatusMsg(null);
+    try {
+      const res = await syncFromSupabase();
+      if (res.success) {
+        setSyncStatusMsg({
+          type: 'success',
+          text: res.message || 'همگام‌سازی ابری طرف‌های حساب با موفقیت انجام شد.'
+        });
+      } else {
+        setSyncStatusMsg({
+          type: 'error',
+          text: res.message || 'خطا در دریافت اطلاعات از پایگاه ابری.'
+        });
+      }
+    } catch (err: any) {
+      setSyncStatusMsg({
+        type: 'error',
+        text: 'خطا در برقراری ارتباط با پایگاه ابری: ' + (err?.message || err)
+      });
+    } finally {
+      setIsSyncingCloud(false);
+      setTimeout(() => setSyncStatusMsg(null), 4500);
+    }
   };
 
   return (
@@ -222,8 +307,27 @@ export const Clients: React.FC = () => {
           <p className="text-xs text-slate-500 mt-0.5">
             فهرست کرکره‌ای یکپارچه، جستجوی سریع، کارت حساب تفصیلی، کنترل سقف اعتبار و دفتر کل
           </p>
+          {syncStatusMsg && (
+            <div className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium ${
+              syncStatusMsg.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+            }`}>
+              {syncStatusMsg.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+              <span>{syncStatusMsg.text}</span>
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleCloudSync}
+            disabled={isSyncingCloud}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer border border-emerald-200 disabled:opacity-60 shadow-2xs"
+            title="دریافت و بروزرسانی بلادرنگ مخاطبین از پایگاه داده ابری سوپابیس"
+            id="cloud-sync-clients-btn"
+          >
+            <Cloud className={`w-3.5 h-3.5 text-emerald-600 ${isSyncingCloud ? 'animate-pulse' : ''}`} />
+            <span>{isSyncingCloud ? 'در حال همگام‌سازی...' : 'بروزرسانی از ابر'}</span>
+          </button>
           <button
             type="button"
             onClick={handleRunReconcile}
@@ -244,6 +348,42 @@ export const Clients: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <section className="bg-white rounded-2xl border border-indigo-100 shadow-2xs overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">پرسنل و کارکنان</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">فهرست کارکنان این واحد؛ ویرایش اطلاعات کامل در ماژول حقوق و دستمزد</p>
+          </div>
+          <span className="text-xs text-slate-500">{employees.length} نفر</span>
+        </div>
+        {employees.length > 0 ? (
+          <div className="divide-y divide-slate-100">
+            {employees.map(employee => (
+              <div key={employee.id} className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800">{employee.firstName} {employee.lastName}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {[employee.jobTitle, employee.department].filter(Boolean).join(' · ') || 'عنوان شغلی ثبت نشده'}
+                    {' · '}
+                    {employee.status === 'active' ? 'فعال' : employee.status === 'leave' ? 'مرخصی' : 'قطع همکاری'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openEmployeeEditor(employee)}
+                  disabled={!onNavigateToPayroll}
+                  className="shrink-0 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 rounded-lg border border-indigo-100"
+                >
+                  ویرایش پرونده
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="px-4 py-5 text-xs text-slate-500">برای این واحد پرونده پرسنلی ثبت نشده است.</p>
+        )}
+      </section>
 
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -327,7 +467,7 @@ export const Clients: React.FC = () => {
                 : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
             }`}
           >
-            بدهکاران ({clients.filter(c => (c.balance || 0) > 0).length})
+            بدهکاران ({clients.filter(c => (clientBalances.get(c.id) || 0) > 0).length})
           </button>
           <button
             type="button"
@@ -338,7 +478,7 @@ export const Clients: React.FC = () => {
                 : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
             }`}
           >
-            بستانکاران ({clients.filter(c => (c.balance || 0) < 0).length})
+            بستانکاران ({clients.filter(c => (clientBalances.get(c.id) || 0) < 0).length})
           </button>
           <button
             type="button"
@@ -349,7 +489,7 @@ export const Clients: React.FC = () => {
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            بی‌حساب ({clients.filter(c => (c.balance || 0) === 0).length})
+            بی‌حساب ({clients.filter(c => (clientBalances.get(c.id) || 0) === 0).length})
           </button>
         </div>
       </div>
@@ -359,11 +499,23 @@ export const Clients: React.FC = () => {
         {filteredClients.length === 0 ? (
           <div className="p-10 text-center text-slate-400 text-xs">
             هیچ مخاطبی مطابق با جستجوی شما یافت نشد.
+            {(searchQuery || statusFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                }}
+                className="block mx-auto mt-3 px-3 py-1.5 rounded-lg border border-slate-200 text-blue-700 hover:bg-blue-50 font-semibold"
+              >
+                پاک‌کردن جستجو و فیلترها
+              </button>
+            )}
           </div>
         ) : (
           filteredClients.map(client => {
             const isExpanded = expandedId === client.id;
-            const bal = client.balance || 0;
+            const bal = clientBalances.get(client.id) || 0;
             const clientInvoices = invoices.filter(i => i.clientId === client.id);
             const clientChecks = checks.filter(c => c.clientId === client.id);
 
@@ -461,6 +613,12 @@ export const Clients: React.FC = () => {
                       {/* Accordion Toggle */}
                       <button
                         type="button"
+                        aria-label={isExpanded ? `بستن جزئیات ${client.name}` : `نمایش جزئیات ${client.name}`}
+                        aria-expanded={isExpanded}
+                        onClick={e => {
+                          e.stopPropagation();
+                          toggleExpand(client.id);
+                        }}
                         className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
                       >
                         {isExpanded ? (
@@ -594,263 +752,304 @@ export const Clients: React.FC = () => {
 
       {/* Modal: Add or Edit Client */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto relative">
-            <div className="sticky top-0 bg-white/95 backdrop-blur-md z-30 pb-3 border-b flex items-center justify-between -mx-4 sm:-mx-6 px-4 sm:px-6 -mt-4 sm:-mt-6 pt-4 sm:pt-6">
-              <h3 className="text-base font-bold text-slate-900">
-                {editingClient ? 'ویرایش اطلاعات طرف‌حساب' : 'افزودن طرف‌حساب جدید'}
-              </h3>
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white rounded-3xl max-w-3xl w-full h-[min(90dvh,680px)] max-h-[90dvh] p-4 sm:p-6 shadow-2xl border border-slate-100 flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 shrink-0">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  {editingClient ? 'ویرایش طرف‌حساب' : 'افزودن طرف‌حساب'}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">اطلاعات را در سه گام کوتاه تکمیل کنید.</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="flex items-center gap-1.5 px-3 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
-                title="بستن فرم طرف‌حساب (Esc)"
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 rounded-xl text-xs font-bold transition-colors"
+                aria-label="بستن فرم طرف‌حساب"
               >
-                <X className="w-3.5 h-3.5" />
-                <span>بستن فرم</span>
+                <X className="w-4 h-4" />
+                <span className="hidden sm:inline">بستن</span>
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">نام کامل یا عنوان *</label>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    placeholder="مثال: مهندس فرید تهرانی"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                  />
-                </div>
+            <div className="grid grid-cols-3 gap-2 py-3 shrink-0" aria-label="مراحل فرم">
+              {[
+                { step: 1 as const, label: 'اطلاعات اصلی' },
+                { step: 2 as const, label: 'راه‌های ارتباطی' },
+                { step: 3 as const, label: 'مانده و اعتبار' }
+              ].map(({ step, label }) => (
+                <button
+                  key={step}
+                  type="button"
+                  onClick={() => goToClientFormStep(step)}
+                  aria-current={formStep === step ? 'step' : undefined}
+                  className={`rounded-xl px-2 py-2 text-[10px] sm:text-xs font-semibold transition-colors ${
+                    formStep === step
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : formStep > step
+                      ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                      : 'bg-slate-50 text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  <span className="ml-1">{step}.</span>{label}
+                </button>
+              ))}
+            </div>
 
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">نوع شخصیت</label>
-                  <select
-                    value={type}
-                    onChange={e => setType(e.target.value as any)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                  >
-                    <option value="individual">حقیقی (فردی / کارفرما)</option>
-                    <option value="corporate">حقوقی (شرکت / سازمان)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
-                  <input
-                    type="text"
-                    value={companyName}
-                    onChange={e => setCompanyName(e.target.value)}
-                    placeholder="مثال: شرکت فنی مهندسی هابینو"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">شماره تماس همراه / ثابت</label>
-                  <input
-                    type="text"
-                    value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    placeholder="0912..."
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">کد ملی / شناسه ملی</label>
-                  <input
-                    type="text"
-                    value={nationalCode}
-                    onChange={e => setNationalCode(e.target.value)}
-                    placeholder="۱۰ رقم یا ۱۱ رقم"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">کد اقتصادی</label>
-                  <input
-                    type="text"
-                    value={economicCode}
-                    onChange={e => setEconomicCode(e.target.value)}
-                    placeholder="کد اقتصادی ۱۲ رقمی"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">پست الکترونیکی (ایمیل)</label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    placeholder="info@example.com"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono text-left"
-                  />
-                </div>
-
-                <div className="col-span-1 sm:col-span-2 bg-blue-50/50 p-3.5 rounded-2xl border border-blue-100 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                      <CreditCard className="w-4 h-4 text-blue-600" />
-                      <span>وضعیت مانده‌حساب اول دوره (تراز افتتاحیه دفتر کل)</span>
-                    </label>
-                    <span className="text-[11px] text-blue-700 font-medium">
-                      واحد پول: {settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-xl border border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBalanceType('zero');
-                        setBalance(0);
-                      }}
-                      className={`py-2 px-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        balanceType === 'zero'
-                          ? 'bg-slate-800 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      بی‌حساب (صفر)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBalanceType('debtor')}
-                      className={`py-2 px-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        balanceType === 'debtor'
-                          ? 'bg-amber-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      بدهکار به ما (مشتری)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBalanceType('creditor')}
-                      className={`py-2 px-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        balanceType === 'creditor'
-                          ? 'bg-emerald-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      بستانکار از ما (طلبکار)
-                    </button>
-                  </div>
-
-                  {balanceType !== 'zero' && (
-                    <div className="space-y-1.5 pt-1 animate-in fade-in duration-200">
-                      <div className="flex items-center gap-2">
+            <div className="flex-1 min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 py-2">
+                {formStep === 1 && (
+                  <section className="space-y-4" aria-labelledby="client-form-step-1">
+                    <div>
+                      <h4 id="client-form-step-1" className="text-sm font-bold text-slate-800">اطلاعات اصلی</h4>
+                      <p className="text-[11px] text-slate-500 mt-1">نام و نوع طرف‌حساب را وارد کنید؛ شماره تماس برای جستجوی سریع مفید است.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">نام کامل یا عنوان *</label>
                         <input
-                          type="number"
-                          min="0"
-                          value={balance || ''}
-                          onChange={e => setBalance(Math.max(0, Number(e.target.value)))}
-                          placeholder={`مبلغ مانده اولیه به ${settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}...`}
-                          className="w-full p-2.5 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 font-mono text-sm font-bold text-slate-800"
+                          type="text"
+                          required
+                          autoFocus
+                          value={name}
+                          onChange={e => {
+                            setName(e.target.value);
+                            setClientFormError(null);
+                          }}
+                          placeholder="مثال: شرکت فنی مهندسی هابینو"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
                         />
                       </div>
-                      <div className="flex items-start gap-1.5 text-[11px] text-slate-600 bg-white/80 p-2 rounded-xl border border-blue-100">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>
-                          {balanceType === 'debtor'
-                            ? `طرف‌حساب مبلغ ${formatCurrency(balance, settings.currency)} بدهکار به شما خواهد بود.`
-                            : `طرف‌حساب مبلغ ${formatCurrency(balance, settings.currency)} بستانکار (طلبکار از شما) خواهد بود.`}
-                          {' '}سند متوازن افتتاحیه در دفتر کل صادر شده و در بخش «مانده حساب از قبل» فاکتورهای این طرف‌حساب نیز اعمال می‌گردد.
-                        </span>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">نوع شخصیت</label>
+                        <select
+                          value={type}
+                          onChange={e => setType(e.target.value as 'individual' | 'corporate')}
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
+                        >
+                          <option value="individual">حقیقی (فردی / کارفرما)</option>
+                          <option value="corporate">حقوقی (شرکت / سازمان)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
+                        <input
+                          type="text"
+                          value={companyName}
+                          onChange={e => setCompanyName(e.target.value)}
+                          placeholder="در صورت وجود"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">شماره تماس</label>
+                        <input
+                          type="tel"
+                          value={phone}
+                          onChange={e => setPhone(e.target.value)}
+                          placeholder="مثال: ۰۹۱۲۱۲۳۴۵۶۷"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                        />
                       </div>
                     </div>
-                  )}
-                </div>
+                  </section>
+                )}
+
+                {formStep === 2 && (
+                  <section className="space-y-4" aria-labelledby="client-form-step-2">
+                    <div>
+                      <h4 id="client-form-step-2" className="text-sm font-bold text-slate-800">شناسه‌ها و راه‌های ارتباطی</h4>
+                      <p className="text-[11px] text-slate-500 mt-1">این اطلاعات اختیاری‌اند و بعداً هم قابل ویرایش هستند.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">کد ملی / شناسه ملی</label>
+                        <input
+                          type="text"
+                          value={nationalCode}
+                          onChange={e => setNationalCode(e.target.value)}
+                          placeholder="۱۰ یا ۱۱ رقم"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">کد اقتصادی</label>
+                        <input
+                          type="text"
+                          value={economicCode}
+                          onChange={e => setEconomicCode(e.target.value)}
+                          placeholder="کد اقتصادی"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="font-semibold text-slate-700 block mb-1">پست الکترونیکی</label>
+                        <input
+                          type="email"
+                          dir="ltr"
+                          value={email}
+                          onChange={e => setEmail(e.target.value)}
+                          placeholder="info@example.com"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono text-left"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="font-semibold text-slate-700 block mb-1">نشانی</label>
+                        <textarea
+                          rows={3}
+                          value={address}
+                          onChange={e => setAddress(e.target.value)}
+                          placeholder="استان، شهر، خیابان، پلاک و کد پستی"
+                          className="w-full resize-none p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                        />
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {formStep === 3 && (
+                  <section className="space-y-3" aria-labelledby="client-form-step-3">
+                    <div>
+                      <h4 id="client-form-step-3" className="text-sm font-bold text-slate-800">مانده اول دوره و اعتبار</h4>
+                      <p className="text-[11px] text-slate-500 mt-1">تنظیم مانده اختیاری است؛ با صفر، کاردکس بدون مانده افتتاحیه ساخته می‌شود.</p>
+                    </div>
+
+                    <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-3 space-y-2.5">
+                      {settings.openingPeriodStatus === 'completed' ? (
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          دوره افتتاحیه بسته شده است؛ مانده از طریق فاکتور، دریافت، پرداخت یا سند اصلاحی ثبت می‌شود.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                              <CreditCard className="w-4 h-4 text-blue-600" />
+                              مانده حساب اول دوره
+                            </label>
+                            <span className="text-[10px] text-blue-700">
+                              {settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 p-1 bg-white rounded-xl border border-slate-200">
+                            <button
+                              type="button"
+                              onClick={() => { setBalanceType('zero'); setBalance(0); }}
+                              className={`py-2 px-1 text-[10px] sm:text-xs font-bold rounded-lg ${
+                                balanceType === 'zero' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              بی‌حساب
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBalanceType('debtor')}
+                              className={`py-2 px-1 text-[10px] sm:text-xs font-bold rounded-lg ${
+                                balanceType === 'debtor' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              بدهکار به ما
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBalanceType('creditor')}
+                              className={`py-2 px-1 text-[10px] sm:text-xs font-bold rounded-lg ${
+                                balanceType === 'creditor' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              بستانکار از ما
+                            </button>
+                          </div>
+                          {balanceType !== 'zero' && (
+                            <div>
+                              <input
+                                type="number"
+                                min="0"
+                                value={balance || ''}
+                                onChange={e => setBalance(Math.max(0, Number(e.target.value)))}
+                                placeholder={`مبلغ مانده به ${settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}`}
+                                aria-label="مبلغ مانده اول دوره"
+                                className="w-full p-2.5 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 font-mono text-sm font-bold text-slate-800"
+                              />
+                              <p className="mt-1 text-[10px] text-slate-600">
+                                سند متوازن افتتاحیه در دفتر کل ثبت می‌شود.
+                              </p>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-800 text-xs">
+                        <ShieldAlert className="w-4 h-4 text-amber-600" />
+                        سقف اعتبار و فروش نسیه
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                        <div>
+                          <label className="text-[11px] text-slate-600 block mb-1">حداکثر بدهی مجاز (صفر = نامحدود)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={creditLimit || ''}
+                            onChange={e => setCreditLimit(Math.max(0, Number(e.target.value)))}
+                            placeholder="مثلاً ۵۰,۰۰۰,۰۰۰"
+                            className="w-full p-2.5 bg-white border border-amber-200 rounded-xl focus:ring-2 focus:ring-amber-500 font-mono text-xs font-bold"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-bold text-rose-700">
+                          <input
+                            type="checkbox"
+                            checked={isBlockedForCredit}
+                            onChange={e => setIsBlockedForCredit(e.target.checked)}
+                            className="w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500"
+                          />
+                          مسدودکردن کامل صدور فاکتور نسیه
+                        </label>
+                      </div>
+                    </div>
+                  </section>
+                )}
               </div>
 
-              {/* Credit Limit & Credit Risk Controls */}
-              <div className="bg-amber-50/60 p-3.5 rounded-2xl border border-amber-200/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                    <ShieldAlert className="w-4 h-4 text-amber-600" />
-                    <span>سقف اعتبار مالی و کنترل ریسک بدهی</span>
-                  </label>
-                  <span className="text-[11px] text-amber-700 font-medium">
-                    واحد: {settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-600 block mb-1 font-semibold">
-                      حداکثر سقف بدهی مجاز طرف‌حساب
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={creditLimit || ''}
-                      onChange={e => setCreditLimit(Math.max(0, Number(e.target.value)))}
-                      placeholder="مثلاً: ۵۰,۰۰۰,۰۰۰ (صفر برای نامحدود)"
-                      className="w-full p-2 bg-white border border-amber-200 rounded-xl focus:ring-2 focus:ring-amber-500 font-mono text-xs font-bold text-slate-800"
-                    />
-                    <span className="text-[10px] text-slate-400 mt-1 block">
-                      در صورت عبور مجموع بدهی فاکتورها از این سقف، صدور فاکتور نسیه هشدار و منع می‌شود.
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col justify-center">
-                    <label className="flex items-center gap-2 cursor-pointer select-none mt-2">
-                      <input
-                        type="checkbox"
-                        checked={isBlockedForCredit}
-                        onChange={e => setIsBlockedForCredit(e.target.checked)}
-                        className="w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500"
-                      />
-                      <span className="text-xs font-bold text-rose-700">
-                        مسدودیت کامل صدور نسیه (اعتبار صفر)
-                      </span>
-                    </label>
-                    <span className="text-[10px] text-slate-500 mt-1">
-                      با فعال‌سازی این گزینه، صدور هرگونه فاکتور نسیه جدید برای این مخاطب متوقف می‌گردد.
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">نشانی و آدرس دقیق</label>
-                <textarea
-                  rows={2}
-                  value={address}
-                  onChange={e => setAddress(e.target.value)}
-                  placeholder="استان، شهر، خیابان، پلاک، کد پستی..."
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+              {clientFormError && (
+                <p role="alert" className="mb-2 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+                  {clientFormError}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl"
+                  onClick={() => {
+                    if (formStep === 1) setShowModal(false);
+                    else {
+                      setClientFormError(null);
+                      setFormStep(step => Math.max(step - 1, 1) as 1 | 2 | 3);
+                    }
+                  }}
+                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-xs font-semibold"
                 >
-                  انصراف
+                  {formStep === 1 ? 'انصراف' : 'مرحله قبل'}
                 </button>
-                <button
-                  type="submit"
-                  className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{editingClient ? 'ذخیره تغییرات' : 'ثبت طرف‌حساب'}</span>
-                </button>
+                {formStep < 3 ? (
+                  <button
+                    type="button"
+                    onClick={advanceClientForm}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
+                  >
+                    ادامه
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmit()}
+                    className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{editingClient ? 'ذخیره تغییرات' : 'ثبت طرف‌حساب'}</span>
+                  </button>
+                )}
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
