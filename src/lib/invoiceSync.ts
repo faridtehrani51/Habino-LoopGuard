@@ -179,18 +179,53 @@ export const mergeCloudRowsWithLocal = <T extends TenantScopedRow>(
 export const mergeCloudClientsWithLocal = (
   localRows: Client[],
   remoteRows?: Client[],
-  tenantId: string = 'tenant-main'
+  tenantId: string = 'tenant-main',
+  deletedClientIds?: Set<string>
 ): Client[] => {
-  const mergedRows = mergeCloudRowsWithLocal(localRows, remoteRows, tenantId);
-  if (!remoteRows) return mergedRows;
+  const effectiveDeletedIds =
+    deletedClientIds ??
+    (() => {
+      try {
+        // Lazy dynamic import not needed in runtime via static helper:
+        const prefix = 'habino_deleted_clients_';
+        const set = new Set<string>();
+        if (typeof localStorage === 'undefined') return set;
+        const readKey = (k: string) => {
+          const raw = localStorage.getItem(k);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach(id => typeof id === 'string' && id.trim() && set.add(id.trim()));
+          }
+        };
+        if (tenantId === 'all') {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(prefix)) readKey(k);
+          }
+        } else {
+          readKey(`${prefix}${tenantId || 'tenant-main'}`);
+        }
+        return set;
+      } catch {
+        return new Set<string>();
+      }
+    })();
+
+  const isTombstoned = (id?: string): boolean => Boolean(id && effectiveDeletedIds.has(id));
+  const filteredRemoteRows = remoteRows?.filter(row => !isTombstoned(row?.id));
+  const filteredLocalRows = localRows.filter(row => !isTombstoned(row?.id));
+
+  const mergedRows = mergeCloudRowsWithLocal(filteredLocalRows, filteredRemoteRows, tenantId);
+  if (!filteredRemoteRows) return mergedRows;
 
   const localById = new Map(
-    localRows
+    filteredLocalRows
       .filter(row => tenantId === 'all' || getRowTenantId(row) === tenantId)
       .map(row => [row.id, row])
   );
   const remoteIds = new Set(
-    remoteRows
+    filteredRemoteRows
       .filter(row => tenantId === 'all' || getRowTenantId(row) === tenantId)
       .map(row => row.id)
   );
@@ -204,17 +239,27 @@ export const mergeCloudClientsWithLocal = (
       Number(localClient.creditLimit) > 0 && !(Number(client.creditLimit) > 0);
     const preserveLocalCreditBlock =
       localClient.isBlockedForCredit === true && client.isBlockedForCredit !== true;
-    if (!preserveLocalCreditLimit && !preserveLocalCreditBlock) return client;
+    const localArchived =
+      localClient.isActive === false || localClient.status === 'inactive' || localClient.metadata?.habino_is_active === false;
+    const remoteHasExplicitArchiveFlag =
+      client.metadata?.habino_is_active !== undefined ||
+      client.metadata?.habino_status !== undefined ||
+      client.status !== undefined;
+    const preserveLocalArchive = localArchived && !remoteHasExplicitArchiveFlag;
+
+    if (!preserveLocalCreditLimit && !preserveLocalCreditBlock && !preserveLocalArchive) return client;
 
     return {
       ...client,
       ...(preserveLocalCreditLimit ? { creditLimit: localClient.creditLimit } : {}),
       ...(preserveLocalCreditBlock ? { isBlockedForCredit: true } : {}),
+      ...(preserveLocalArchive ? { isActive: false, status: 'inactive' as const } : {}),
       metadata: {
         ...(client.metadata || {}),
         ...(localClient.metadata || {}),
         ...(preserveLocalCreditLimit ? { habino_credit_limit: localClient.creditLimit } : {}),
-        ...(preserveLocalCreditBlock ? { habino_is_blocked_for_credit: true } : {})
+        ...(preserveLocalCreditBlock ? { habino_is_blocked_for_credit: true } : {}),
+        ...(preserveLocalArchive ? { habino_is_active: false, habino_status: 'inactive' } : {})
       }
     };
   });
@@ -411,8 +456,8 @@ export const hasFinancialRecordsNotSafelyOlderThan = (
   return records.some(record => {
     const recordTs = parseRecordTimestamp(record);
     if (recordTs === null) {
-      // Under an active reset, unparseable legacy records are safely treated as older than the reset
-      return false;
+      // Undated financial records cannot be proven older than the reset timestamp; preserve them safely
+      return true;
     }
     return recordTs >= resetTimestamp;
   });

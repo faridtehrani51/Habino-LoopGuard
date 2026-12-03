@@ -14,6 +14,7 @@ import {
   calculateProjectProgressStatementTotals,
   getProjectProgressStatementCumulativeTotals
 } from '../lib/projectProgressStatements';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 type Props = {
   project: Project;
@@ -69,6 +70,11 @@ export const ProjectProgressStatements: React.FC<Props> = ({ project, currency, 
   const [viewing, setViewing] = useState<ProjectProgressStatement | null>(null);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingDialog, setPendingDialog] = useState<
+    | { kind: 'reject'; statement: ProjectProgressStatement }
+    | { kind: 'delete'; statement: ProjectProgressStatement }
+    | null
+  >(null);
 
   const approvedCumulativeTotal = useMemo(
     () => getProjectProgressStatementCumulativeTotals(statements),
@@ -160,19 +166,42 @@ export const ProjectProgressStatements: React.FC<Props> = ({ project, currency, 
     statement: ProjectProgressStatement,
     status: 'approved' | 'rejected'
   ) => {
-    const rejectionReason = status === 'rejected'
-      ? window.prompt('علت رد یا موارد نیازمند اصلاح را بنویسید:')
-      : undefined;
-    if (status === 'rejected' && !rejectionReason?.trim()) return;
+    if (status === 'rejected') {
+      setPendingDialog({ kind: 'reject', statement });
+      return;
+    }
 
-    const updated: ProjectProgressStatement = status === 'approved'
-      ? { ...statement, status, approvedAt: new Date().toISOString(), rejectionReason: undefined }
-      : { ...statement, status, rejectedAt: new Date().toISOString(), rejectionReason: rejectionReason!.trim() };
+    const updated: ProjectProgressStatement = {
+      ...statement,
+      status: 'approved',
+      approvedAt: new Date().toISOString(),
+      rejectionReason: undefined
+    };
     await saveStatement(updated);
   };
 
-  const removeStatement = async (statement: ProjectProgressStatement) => {
-    if (!window.confirm(`صورت‌وضعیت ${statement.number} حذف شود؟`)) return;
+  const confirmRejectStatement = async (reason?: string) => {
+    if (!pendingDialog || pendingDialog.kind !== 'reject') return;
+    const trimmed = (reason || '').trim();
+    if (!trimmed) return;
+    const target = pendingDialog.statement;
+    setPendingDialog(null);
+    await saveStatement({
+      ...target,
+      status: 'rejected',
+      rejectedAt: new Date().toISOString(),
+      rejectionReason: trimmed
+    });
+  };
+
+  const removeStatement = (statement: ProjectProgressStatement) => {
+    setPendingDialog({ kind: 'delete', statement });
+  };
+
+  const confirmRemoveStatement = async () => {
+    if (!pendingDialog || pendingDialog.kind !== 'delete') return;
+    const statement = pendingDialog.statement;
+    setPendingDialog(null);
     setError('');
     setIsSaving(true);
     try {
@@ -290,6 +319,27 @@ export const ProjectProgressStatements: React.FC<Props> = ({ project, currency, 
           onPrint={printStatement}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={pendingDialog !== null}
+        title={pendingDialog?.kind === 'reject' ? 'ثبت علت اصلاح صورت‌وضعیت' : 'حذف صورت‌وضعیت پروژه'}
+        message={
+          pendingDialog?.kind === 'reject'
+            ? `برای ثبت وضعیت نیازمند اصلاح روی صورت‌وضعیت ${pendingDialog.statement.number}، علت رد یا موارد نیازمند اصلاح را بنویسید.`
+            : pendingDialog
+              ? `آیا از حذف صورت‌وضعیت ${pendingDialog.statement.number} اطمینان دارید؟`
+              : ''
+        }
+        tone={pendingDialog?.kind === 'reject' ? 'warning' : 'danger'}
+        confirmText={pendingDialog?.kind === 'reject' ? 'ثبت و بازگشت برای اصلاح' : 'بله، حذف شود'}
+        inputLabel={pendingDialog?.kind === 'reject' ? 'علت رد / موارد نیازمند اصلاح' : undefined}
+        inputPlaceholder={pendingDialog?.kind === 'reject' ? 'مثال: تطبیق حجم کارکرد ردیف ۲ با صورت‌جلسه کارگاه' : undefined}
+        initialInputValue={pendingDialog?.kind === 'reject' ? (pendingDialog.statement.rejectionReason || '') : ''}
+        inputRequired={pendingDialog?.kind === 'reject'}
+        isLoading={isSaving}
+        onConfirm={pendingDialog?.kind === 'reject' ? confirmRejectStatement : confirmRemoveStatement}
+        onCancel={() => setPendingDialog(null)}
+      />
     </section>
   );
 };

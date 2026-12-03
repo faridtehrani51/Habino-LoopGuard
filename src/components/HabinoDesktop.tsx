@@ -20,7 +20,8 @@ import { LiveAgentDiagnosticStudio } from './LiveAgentDiagnosticStudio';
 import { UserManagementView } from './UserManagementView';
 import { LoginModal } from './LoginModal';
 import { UpgradeModal } from './UpgradeModal';
-import { ROLE_DETAILS_FA } from '../lib/authEngine';
+import { PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from '../lib/authEngine';
+import { PlatformImpersonationBanner } from './PlatformImpersonationBanner';
 import { Dashboard } from './Dashboard';
 import { LicenseManager } from './LicenseManager';
 import { BackupManager } from './BackupManager';
@@ -39,7 +40,6 @@ import { DataSourceSyncBadge } from './DataSourceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecurityGate } from './common/SecurityGates';
 import { isModuleRelevantToGuild } from '../lib/moduleVisibility';
-
 import {
   LayoutDashboard,
   BarChart3,
@@ -63,6 +63,8 @@ import {
   X,
   Maximize2,
   Minimize2,
+  Sun,
+  Moon,
   Clock,
   Calendar,
   Wifi,
@@ -90,6 +92,15 @@ import {
   AlertTriangle
 } from 'lucide-react';
 
+const RND_AND_SYSTEM_MODULES = new Set([
+  'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa',
+  'accounting_verification', 'agents_studio', 'stress_test', 'tenant_isolation'
+]);
+const TENANT_ACCOUNTING_MODULES = new Set([
+  'invoices', 'checks', 'installments', 'transactions', 'clients', 'inventory',
+  'barcode_scanner', 'banks', 'projects', 'payroll', 'ledger', 'reports'
+]);
+
 export interface OpenWindow {
   id: string;
   moduleId: string;
@@ -105,9 +116,14 @@ export interface OpenWindow {
 interface HabinoDesktopProps {
   onSwitchToClassicView?: () => void;
   onSwitchToLandingView?: () => void;
+  onBackToAdmin?: () => void;
 }
 
-export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicView, onSwitchToLandingView }) => {
+export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
+  onSwitchToClassicView,
+  onSwitchToLandingView,
+  onBackToAdmin
+}) => {
   const {
     invoices,
     checks,
@@ -117,14 +133,32 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     isOnline,
     currentUser,
     activeTenant,
+    impersonationSession,
     license,
     canAccessModule
   } = useAccounting();
+  const isPlatformControlPlane = (
+    currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support'
+  ) && !impersonationSession?.isActive;
 
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
-  const isTrial = activeTenant?.subscription?.status === 'trial' || license.tier === 'trial';
-  const trialDaysRemaining = activeTenant?.subscription?.trialDaysRemaining ?? 30;
-  const isSuspended = activeTenant?.subscription?.isSuspended || (isTrial && trialDaysRemaining <= 0);
+  const [themePreference, setThemePreference] = useState<'auto' | 'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    const stored = localStorage.getItem('habino_desktop_theme');
+    return stored === 'dark' || stored === 'light' || stored === 'auto' ? stored : 'auto';
+  });
+  const [systemDarkMode, setSystemDarkMode] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+  const [systemHour, setSystemHour] = useState(() => new Date().getHours());
+  const isAutoNight = systemDarkMode || systemHour >= 19 || systemHour < 7;
+  const isDarkMode = themePreference === 'dark' || (themePreference === 'auto' && isAutoNight);
+  const hasActiveSubscription = activeTenant?.subscription?.status === 'active';
+  const isTrial = !hasActiveSubscription && (activeTenant?.subscription?.status === 'trial' || license.tier === 'trial');
+  const trialDaysRemaining = activeTenant?.subscription?.trialEndsAt && Number.isFinite(Date.parse(activeTenant.subscription.trialEndsAt))
+    ? Math.max(0, Math.ceil((Date.parse(activeTenant.subscription.trialEndsAt) - Date.now()) / 86_400_000))
+    : (activeTenant?.subscription?.trialDaysRemaining ?? 30);
+  const isSuspended = Boolean(activeTenant?.subscription?.isSuspended) || (isTrial && trialDaysRemaining <= 0);
 
   // Screen size & Mobile viewport detection
   const [screenSize, setScreenSize] = useState(() => ({
@@ -132,6 +166,43 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     height: typeof window !== 'undefined' ? window.innerHeight : 768
   }));
   const isMobile = screenSize.width < 768;
+
+  useEffect(() => {
+    localStorage.setItem('habino_desktop_theme', themePreference);
+    window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: themePreference }));
+    document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
+  }, [themePreference]);
+
+  useEffect(() => {
+    if (themePreference !== 'auto') return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const updateSystemTheme = () => {
+      setSystemDarkMode(mediaQuery.matches);
+      setSystemHour(new Date().getHours());
+    };
+    const timer = window.setInterval(updateSystemTheme, 60_000);
+    mediaQuery.addEventListener?.('change', updateSystemTheme);
+    updateSystemTheme();
+    return () => {
+      window.clearInterval(timer);
+      mediaQuery.removeEventListener?.('change', updateSystemTheme);
+    };
+  }, [themePreference]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
+  }, [isDarkMode]);
+
+  useEffect(() => {
+    const handleThemeChange = (event: Event) => {
+      const preference = (event as CustomEvent<'auto' | 'light' | 'dark'>).detail;
+      if (preference === 'auto' || preference === 'light' || preference === 'dark') {
+        setThemePreference(preference);
+      }
+    };
+    window.addEventListener('habino-theme-change', handleThemeChange);
+    return () => window.removeEventListener('habino-theme-change', handleThemeChange);
+  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -170,8 +241,173 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const defaultDesktopAppIds = [
+    'dashboard',
+    'analytics',
+    'invoices',
+    'checks',
+    'transactions',
+    'clients',
+    'inventory',
+    'reports'
+  ];
+  const desktopLayoutKey = `habino_desktop_pinned_apps_${currentUser?.id || 'guest'}_${activeTenant?.id || 'tenant-main'}`;
+  const [desktopPinnedIds, setDesktopPinnedIds] = useState<string[]>(defaultDesktopAppIds);
+  const [desktopWidgetIds, setDesktopWidgetIds] = useState<string[]>([]);
+  const [desktopAppPositions, setDesktopAppPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [isDesktopDropTarget, setIsDesktopDropTarget] = useState(false);
+  const [desktopContextMenu, setDesktopContextMenu] = useState<{
+    itemId: string;
+    itemType: 'app' | 'widget';
+    x: number;
+    y: number;
+  } | null>(null);
+  const loadedDesktopLayoutKeyRef = useRef<string | null>(null);
+  const [readyDesktopLayoutKey, setReadyDesktopLayoutKey] = useState<string | null>(null);
+  const desktopIconAreaRef = useRef<HTMLDivElement>(null);
+  const desktopContextMenuItemRef = useRef<HTMLButtonElement>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
+
+  const getDefaultDesktopPositions = (appIds: string[], widgetIds: string[] = []) => {
+    const areaWidth = Math.max(1, screenSize.width - 64);
+    const areaHeight = Math.max(1, screenSize.height - 48 - 80);
+    const horizontalTravel = Math.max(1, areaWidth - 104);
+    const verticalTravel = Math.max(1, areaHeight - 112);
+    const positions = appIds.reduce<Record<string, { x: number; y: number }>>((result, id, index) => {
+      result[id] = {
+        x: Math.max(0, 1 - (index % 4) * 112 / horizontalTravel),
+        y: Math.min(Math.floor(index / 4) * 120 / verticalTravel, 1)
+      };
+      return result;
+    }, {});
+    const appRows = Math.ceil(appIds.length / 4);
+    widgetIds.forEach((id, index) => {
+      positions[`widget:${id}`] = {
+        x: index % 2 === 0 ? 1 : 0,
+        y: Math.min((appRows * 120 + Math.floor(index / 2) * 126) / verticalTravel, 1)
+      };
+    });
+    return positions;
+  };
+
+  const legacyFinancialWidgetId = 'bank_checks_summary';
+
+  const isLegacyDefaultLayout = (
+    appIds: string[],
+    positions: Record<string, { x: number; y: number }>
+  ) => {
+    const areaWidth = Math.max(1, screenSize.width - 32);
+    const areaHeight = Math.max(1, screenSize.height - 48 - 80);
+    const legacyDefaults = appIds.reduce<Record<string, { x: number; y: number }>>((defaults, id, index) => {
+      defaults[id] = {
+        x: Math.min((index % 4) * 112 / Math.max(1, areaWidth - 104), 1),
+        y: Math.min(Math.floor(index / 4) * 120 / Math.max(1, areaHeight - 112), 1)
+      };
+      return defaults;
+    }, {});
+    return appIds.every(id =>
+      positions[id] &&
+      Math.abs(positions[id].x - legacyDefaults[id].x) < 0.0001 &&
+      Math.abs(positions[id].y - legacyDefaults[id].y) < 0.0001
+    );
+  };
+
+  useEffect(() => {
+    if (desktopContextMenu) desktopContextMenuItemRef.current?.focus();
+  }, [desktopContextMenu]);
+
+  useEffect(() => {
+    if (loadedDesktopLayoutKeyRef.current === desktopLayoutKey) return;
+    loadedDesktopLayoutKeyRef.current = desktopLayoutKey;
+    try {
+      const saved = localStorage.getItem(desktopLayoutKey);
+      if (!saved) {
+        setDesktopPinnedIds(defaultDesktopAppIds);
+        setDesktopAppPositions(getDefaultDesktopPositions(defaultDesktopAppIds));
+        setDesktopWidgetIds([legacyFinancialWidgetId]);
+        setReadyDesktopLayoutKey(desktopLayoutKey);
+        return;
+      }
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        const pinnedIds = parsed.filter((id): id is string => typeof id === 'string');
+        setDesktopPinnedIds(pinnedIds);
+        setDesktopWidgetIds([legacyFinancialWidgetId]);
+        setDesktopAppPositions(getDefaultDesktopPositions(pinnedIds, [legacyFinancialWidgetId]));
+      } else if (parsed && typeof parsed === 'object') {
+        const pinnedIds = Array.isArray(parsed.pinnedIds)
+          ? parsed.pinnedIds.filter((id: unknown): id is string => typeof id === 'string')
+          : defaultDesktopAppIds;
+        const savedWidgetIds = Array.isArray(parsed.widgetIds)
+          ? parsed.widgetIds.filter((id: unknown): id is string => typeof id === 'string')
+          : [];
+        const hasMigratedLegacyWidget = parsed.widgetMigrationVersion === 1;
+        const widgetIds = hasMigratedLegacyWidget
+          ? savedWidgetIds
+          : [...new Set([...savedWidgetIds, legacyFinancialWidgetId])];
+        const savedPositions = parsed.positions && typeof parsed.positions === 'object'
+          ? parsed.positions as Record<string, unknown>
+          : {};
+        const validPositions = Object.entries(savedPositions).reduce<Record<string, { x: number; y: number }>>(
+          (positions, [id, value]) => {
+            if (
+              value &&
+              typeof value === 'object' &&
+              'x' in value &&
+              'y' in value &&
+              typeof value.x === 'number' &&
+              Number.isFinite(value.x) &&
+              typeof value.y === 'number' &&
+              Number.isFinite(value.y)
+            ) {
+              positions[id] = {
+                x: Math.max(0, Math.min(1, value.x)),
+                y: Math.max(0, Math.min(1, value.y))
+              };
+            }
+            return positions;
+          },
+          {}
+        );
+        if (isLegacyDefaultLayout(pinnedIds, validPositions)) {
+          setDesktopPinnedIds(pinnedIds);
+          setDesktopWidgetIds(widgetIds);
+          setDesktopAppPositions(getDefaultDesktopPositions(pinnedIds, widgetIds));
+          setReadyDesktopLayoutKey(desktopLayoutKey);
+          return;
+        }
+        setDesktopPinnedIds(pinnedIds);
+        setDesktopWidgetIds(widgetIds);
+        setDesktopAppPositions({ ...getDefaultDesktopPositions(pinnedIds, widgetIds), ...validPositions });
+      } else {
+        setDesktopPinnedIds(defaultDesktopAppIds);
+        setDesktopWidgetIds([legacyFinancialWidgetId]);
+        setDesktopAppPositions(getDefaultDesktopPositions(defaultDesktopAppIds));
+      }
+      setReadyDesktopLayoutKey(desktopLayoutKey);
+    } catch (error) {
+      console.error('[HabinoDesktop] Failed to load pinned desktop apps:', error);
+      setDesktopPinnedIds(defaultDesktopAppIds);
+      setDesktopWidgetIds([legacyFinancialWidgetId]);
+      setDesktopAppPositions(getDefaultDesktopPositions(defaultDesktopAppIds, [legacyFinancialWidgetId]));
+      setReadyDesktopLayoutKey(desktopLayoutKey);
+    }
+  }, [desktopLayoutKey]);
+
+  useEffect(() => {
+    if (readyDesktopLayoutKey !== desktopLayoutKey) return;
+    try {
+      localStorage.setItem(desktopLayoutKey, JSON.stringify({
+        pinnedIds: desktopPinnedIds,
+        widgetIds: desktopWidgetIds,
+        widgetMigrationVersion: 1,
+        positions: desktopAppPositions
+      }));
+    } catch (error) {
+      console.error('[HabinoDesktop] Failed to save pinned desktop apps:', error);
+    }
+  }, [desktopLayoutKey, desktopPinnedIds, desktopWidgetIds, desktopAppPositions, readyDesktopLayoutKey]);
 
   // Clock interval
   useEffect(() => {
@@ -187,22 +423,22 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
   // Desktop Applications List
   const apps = [
-    { id: 'dashboard', title: 'داشبورد اصلی', icon: LayoutDashboard, color: 'from-blue-500 to-indigo-600', category: 'مدیریت' },
-    { id: 'analytics', title: 'داشبورد تحلیلی ماهانه', icon: BarChart3, color: 'from-violet-600 to-indigo-700', category: 'گزارش‌ها و هوش تجاری' },
-    { id: 'invoices', title: 'فاکتورها و صدور', icon: FileText, color: 'from-sky-500 to-blue-600', category: 'فروش' },
-    { id: 'checks', title: 'چک‌های صیادی', icon: CreditCard, color: 'from-purple-500 to-indigo-600', category: 'بانک و چک' },
+    { id: 'dashboard', title: 'داشبورد اصلی', icon: LayoutDashboard, color: 'from-[#2aa99d] to-[#38b9a5]', category: 'مدیریت' },
+    { id: 'analytics', title: 'داشبورد تحلیلی ماهانه', icon: BarChart3, color: 'from-[#2aa99d] to-[#68c8b7]', category: 'گزارش‌ها و هوش تجاری' },
+    { id: 'invoices', title: 'فاکتورها و صدور', icon: FileText, color: 'from-[#35a9a0] to-[#2d8eaf]', category: 'فروش' },
+    { id: 'checks', title: 'چک‌های صیادی', icon: CreditCard, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'بانک و چک' },
     { id: 'installments', title: 'اقساط و وصولی', icon: Layers, color: 'from-violet-500 to-purple-700', category: 'مالی' },
-    { id: 'transactions', title: 'درآمد و هزینه', icon: ArrowLeftRight, color: 'from-emerald-500 to-teal-600', category: 'مالی' },
-    { id: 'clients', title: 'طرف‌های حساب', icon: Users, color: 'from-teal-500 to-cyan-600', category: 'پایگاه مشتریان' },
-    { id: 'inventory', title: 'خدمات و انبار', icon: Wrench, color: 'from-amber-500 to-orange-600', category: 'محصولات' },
+    { id: 'transactions', title: 'درآمد و هزینه', icon: ArrowLeftRight, color: 'from-[#3aa98d] to-[#2aa99d]', category: 'مالی' },
+    { id: 'clients', title: 'طرف‌های حساب', icon: Users, color: 'from-[#35a9a0] to-[#58c6b6]', category: 'پایگاه مشتریان' },
+    { id: 'inventory', title: 'خدمات و انبار', icon: Wrench, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'محصولات' },
     { id: 'barcode_scanner', title: 'بارکدخوان و اسکنر کالا', icon: ScanLine, color: 'from-emerald-500 to-teal-700', category: 'محصولات و انبار' },
-    { id: 'banks', title: 'بانک‌ها و صندوق', icon: Landmark, color: 'from-slate-700 to-slate-900', category: 'بانک و چک' },
-    { id: 'projects', title: 'پروژه‌ها و گزارش مالی', icon: FolderKanban, color: 'from-indigo-600 to-blue-800', category: 'گزارش‌های مالی' },
+    { id: 'banks', title: 'بانک‌ها و صندوق', icon: Landmark, color: 'from-[#2d8eaf] to-[#277fc1]', category: 'بانک و چک' },
+    { id: 'projects', title: 'پروژه‌ها و گزارش مالی', icon: FolderKanban, color: 'from-[#b79a4a] to-[#9f8439]', category: 'گزارش‌های مالی' },
     { id: 'did_protocol', title: 'پروتکل هویت W3C DID و VC', icon: Fingerprint, color: 'from-blue-600 via-indigo-700 to-slate-900', category: 'زیرساخت هویت و امنیت' },
     { id: 'open_commerce', title: 'وب‌سرویس و وب‌هوک‌ها (API)', icon: Globe, color: 'from-indigo-600 to-blue-700', category: 'توسعه‌دهندگان' },
     { id: 'payroll', title: 'حقوق، دستمزد و بیمه تأمین اجتماعی', icon: Calculator, color: 'from-blue-600 to-indigo-800', category: 'منابع انسانی و بیمه' },
-    { id: 'ledger', title: 'دفتر کل و روزنامه', icon: BookOpen, color: 'from-gray-700 to-slate-800', category: 'اسناد استاندارد' },
-    { id: 'reports', title: 'صورت‌های مالی و P&L', icon: BarChart3, color: 'from-emerald-600 to-green-700', category: 'گزارش‌ها' },
+    { id: 'ledger', title: 'دفتر کل و روزنامه', icon: BookOpen, color: 'from-[#2d8eaf] to-[#277fc1]', category: 'اسناد استاندارد' },
+    { id: 'reports', title: 'صورت‌های مالی و P&L', icon: BarChart3, color: 'from-[#2aa99d] to-[#3aa98d]', category: 'گزارش‌ها' },
     { id: 'synapse', title: 'دستیار صوتی سایرافلو', icon: Bot, color: 'from-blue-600 via-indigo-600 to-purple-600', category: 'هوش مصنوعی' },
     { id: 'agents_studio', title: 'استودیو ۵ ایجنت هابینو', icon: Cpu, color: 'from-purple-600 via-indigo-600 to-pink-600', category: 'هوش مصنوعی و ایجنت‌ها' },
     { id: 'admin_panel', title: 'کنسول مدیریت و پشتیبانی پیشرفته', icon: Headphones, color: 'from-slate-900 via-indigo-950 to-slate-900', category: 'مدیریت و پشتیبانی' },
@@ -223,9 +459,162 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     canAccessModule(moduleId).allowed &&
     isModuleRelevantToGuild(moduleId, activeTenant?.guildType);
 
-  const visibleApps = apps.filter(app =>
-    app.id === 'landing_portal' || canShowModule(app.id)
+  useEffect(() => {
+    const permittedWindows = windows.filter(
+      win => !PLATFORM_ONLY_MODULES.has(win.moduleId) || canShowModule(win.moduleId)
+    );
+    if (permittedWindows.length === windows.length) return;
+
+    setWindows(permittedWindows);
+    if (!permittedWindows.some(win => win.id === activeWindowId)) {
+      const topWindow = permittedWindows
+        .filter(win => !win.isMinimized)
+        .reduce<OpenWindow | null>(
+          (top, win) => !top || win.zIndex > top.zIndex ? win : top,
+          null
+        );
+      setActiveWindowId(topWindow?.id || '');
+    }
+  }, [windows, activeWindowId, currentUser?.id, currentUser?.role, activeTenant?.guildType]);
+
+  const controlPlaneApps = new Set(['admin_panel', 'landing_portal']);
+  const visibleApps = apps.filter(app => {
+    if (isPlatformControlPlane) {
+      return controlPlaneApps.has(app.id) &&
+        !TENANT_ACCOUNTING_MODULES.has(app.id) &&
+        !RND_AND_SYSTEM_MODULES.has(app.id);
+    }
+    return !RND_AND_SYSTEM_MODULES.has(app.id) &&
+      (import.meta.env.DEV || ![
+        'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'stress_test', 'tenant_isolation'
+      ].includes(app.id)) &&
+      (app.id === 'landing_portal' || canShowModule(app.id));
+  });
+  const desktopApps = desktopPinnedIds
+    .map(id => visibleApps.find(app => app.id === id))
+    .filter((app): app is typeof visibleApps[number] => Boolean(app));
+  const defaultDesktopPositions = getDefaultDesktopPositions(desktopPinnedIds, desktopWidgetIds);
+  const totalBalance = bankAccounts.reduce((sum, bank) => sum + (bank.balance || 0), 0);
+  const pendingChecks = checks.filter(check => check.status === 'pending');
+  const pendingChecksCount = pendingChecks.length;
+  const unpaidSalesInvoices = invoices.filter(invoice =>
+    ['sale', 'service'].includes(invoice.type) &&
+    invoice.status !== 'draft' &&
+    invoice.status !== 'cancelled' &&
+    (invoice.remainingAmount || 0) > 0
   );
+  const unpaidPurchaseInvoices = invoices.filter(invoice =>
+    invoice.type === 'purchase' &&
+    invoice.status !== 'draft' &&
+    invoice.status !== 'cancelled' &&
+    (invoice.remainingAmount || 0) > 0
+  );
+  const availableDesktopWidgets = isPlatformControlPlane ? [] : [
+    {
+      id: legacyFinancialWidgetId,
+      title: 'موجودی بانک و چک‌های در جریان',
+      icon: Landmark,
+      value: formatCurrency(totalBalance, settings.currency),
+      detail: `${pendingChecksCount} چک در جریان`,
+      color: 'text-emerald-600',
+      available: canShowModule('banks')
+    },
+    {
+      id: 'bank_balance',
+      title: 'موجودی بانک‌ها',
+      icon: Landmark,
+      value: formatCurrency(totalBalance, settings.currency),
+      detail: `${bankAccounts.length} حساب بانکی`,
+      color: 'text-emerald-600',
+      available: canShowModule('banks')
+    },
+    {
+      id: 'receivable_checks',
+      title: 'چک‌های دریافتنی در جریان',
+      icon: CreditCard,
+      value: `${checks.filter(check => check.type === 'receivable' && check.status === 'pending').length} فقره`,
+      detail: formatCurrency(checks.filter(check => check.type === 'receivable' && check.status === 'pending').reduce((sum, check) => sum + (check.amount || 0), 0), settings.currency),
+      color: 'text-amber-600',
+      available: canShowModule('checks')
+    },
+    {
+      id: 'payable_checks',
+      title: 'چک‌های پرداختنی در جریان',
+      icon: CreditCard,
+      value: `${checks.filter(check => check.type === 'payable' && check.status === 'pending').length} فقره`,
+      detail: formatCurrency(checks.filter(check => check.type === 'payable' && check.status === 'pending').reduce((sum, check) => sum + (check.amount || 0), 0), settings.currency),
+      color: 'text-rose-600',
+      available: canShowModule('checks')
+    },
+    {
+      id: 'sales_receivables',
+      title: 'مانده فاکتورهای فروش',
+      icon: FileText,
+      value: formatCurrency(unpaidSalesInvoices.reduce((sum, invoice) => sum + (invoice.remainingAmount || 0), 0), settings.currency),
+      detail: `${unpaidSalesInvoices.length} فاکتور تسویه‌نشده`,
+      color: 'text-blue-600',
+      available: canShowModule('invoices')
+    },
+    {
+      id: 'purchase_payables',
+      title: 'مانده فاکتورهای خرید',
+      icon: FileText,
+      value: formatCurrency(unpaidPurchaseInvoices.reduce((sum, invoice) => sum + (invoice.remainingAmount || 0), 0), settings.currency),
+      detail: `${unpaidPurchaseInvoices.length} فاکتور تسویه‌نشده`,
+      color: 'text-violet-600',
+      available: canShowModule('invoices')
+    }
+  ].filter(widget => widget.available);
+  const desktopWidgets = desktopWidgetIds
+    .map(id => availableDesktopWidgets.find(widget => widget.id === id))
+    .filter((widget): widget is typeof availableDesktopWidgets[number] => Boolean(widget));
+
+  const handleDesktopDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDesktopDropTarget(false);
+    const draggedDesktopWidgetId = event.dataTransfer.getData('text/habino-desktop-widget');
+    const widgetId = draggedDesktopWidgetId || event.dataTransfer.getData('text/habino-widget');
+    const draggedDesktopAppId = event.dataTransfer.getData('text/habino-desktop-app');
+    const appId = draggedDesktopAppId || event.dataTransfer.getData('text/habino-app');
+    if (widgetId && !availableDesktopWidgets.some(widget => widget.id === widgetId)) return;
+    if (!widgetId && (!appId || !visibleApps.some(app => app.id === appId))) return;
+    const area = desktopIconAreaRef.current?.getBoundingClientRect();
+    if (!area) return;
+    const itemWidth = widgetId ? 240 : 104;
+    const itemHeight = widgetId ? 112 : 112;
+    const xTravel = Math.max(1, area.width - itemWidth);
+    const yTravel = Math.max(1, area.height - itemHeight);
+    const position = {
+      x: Math.max(0, Math.min(1, (event.clientX - area.left - itemWidth / 2) / xTravel)),
+      y: Math.max(0, Math.min(1, (event.clientY - area.top - itemHeight / 2) / yTravel))
+    };
+    if (widgetId) {
+      setDesktopWidgetIds(current => current.includes(widgetId) ? current : [...current, widgetId]);
+      setDesktopAppPositions(current => ({ ...current, [`widget:${widgetId}`]: position }));
+    } else if (appId) {
+      setDesktopPinnedIds(current => current.includes(appId) ? current : [...current, appId]);
+      setDesktopAppPositions(current => ({ ...current, [appId]: position }));
+    }
+    setDesktopContextMenu(null);
+  };
+
+  const openDesktopContextMenu = (
+    event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>,
+    itemId: string,
+    itemType: 'app' | 'widget'
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const clientX = 'clientX' in event ? event.clientX : bounds.left + bounds.width / 2;
+    const clientY = 'clientY' in event ? event.clientY : bounds.top + bounds.height / 2;
+    setDesktopContextMenu({
+      itemId,
+      itemType,
+      x: Math.max(8, Math.min(clientX, window.innerWidth - 200)),
+      y: Math.max(8, Math.min(clientY, window.innerHeight - 96))
+    });
+  };
 
   // Open / Focus Window
   const openApp = (appId: string) => {
@@ -234,6 +623,10 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     setSelectedAppId(null);
     if (appId === 'landing_portal') {
       onSwitchToLandingView?.();
+      return;
+    }
+    if (appId === 'admin_panel' && onBackToAdmin) {
+      onBackToAdmin();
       return;
     }
     if (!canShowModule(appId)) return;
@@ -649,7 +1042,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       case 'user_management':
         return <UserManagementView />;
       case 'admin_panel':
-        return <HabinoAdminPanel onOpenLicenseManagement={() => openApp('license')} />;
+        return <HabinoAdminPanel />;
       case 'roadmap':
         return <RoadmapStudio />;
       case 'hub':
@@ -673,11 +1066,6 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
     }
   };
 
-  // Financial Quick Stats for Desktop Widget
-  const totalBalance = bankAccounts.reduce((sum, b) => sum + (b.balance || 0), 0);
-  const pendingChecks = checks.filter(c => c.status === 'pending');
-  const pendingChecksCount = pendingChecks.length;
-
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredApps = visibleApps.filter(a =>
     a.title.toLocaleLowerCase().includes(normalizedSearchQuery) ||
@@ -686,7 +1074,12 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
   return (
     <div
-      className="relative w-full h-screen overflow-hidden select-none bg-radial from-slate-900 via-slate-950 to-black text-slate-100 font-sans"
+      className={`relative w-full h-screen overflow-hidden select-none font-sans transition-colors duration-300 ${
+        isDarkMode
+          ? 'bg-[radial-gradient(ellipse_at_top_right,#1e3a5f_0%,#111827_50%,#080d18_100%)] text-slate-100'
+          : 'bg-[radial-gradient(ellipse_at_top_right,#dbeafe_0%,#f1f5f9_48%,#e2e8f0_100%)] text-slate-800'
+      }`}
+      data-theme={isDarkMode ? 'dark' : 'light'}
       dir="rtl"
       id="habino-desktop-environment"
       onClick={() => {
@@ -696,47 +1089,64 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
         }
       }}
     >
-      {/* Dynamic Desktop Wallpaper & Grid Atmosphere */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b15_1px,transparent_1px),linear-gradient(to_bottom,#1e293b15_1px,transparent_1px)] bg-[size:40px_40px] pointer-events-none" />
-      <div className="absolute top-12 left-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-20 right-1/3 w-80 h-80 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
+      <PlatformImpersonationBanner onBackToAdmin={onBackToAdmin} />
+      {/* Desktop wallpaper */}
+      <div className={`absolute inset-0 pointer-events-none ${
+        isDarkMode
+          ? 'bg-[linear-gradient(to_right,#cbd5e10a_1px,transparent_1px),linear-gradient(to_bottom,#cbd5e10a_1px,transparent_1px)] bg-[size:48px_48px]'
+          : 'bg-[linear-gradient(to_right,#64748b0a_1px,transparent_1px),linear-gradient(to_bottom,#64748b0a_1px,transparent_1px)] bg-[size:48px_48px]'
+      }`} />
+      <div className={`absolute top-12 left-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none ${isDarkMode ? 'bg-sky-500/10' : 'bg-sky-300/20'}`} />
+      <div className={`absolute bottom-20 right-1/3 w-80 h-80 rounded-full blur-3xl pointer-events-none ${isDarkMode ? 'bg-indigo-500/10' : 'bg-indigo-200/30'}`} />
+      <div className="absolute inset-0 hidden md:flex items-center justify-center pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src="/habino-desktop-logo-transparent.png"
+          alt=""
+          className={`w-[min(38vw,520px)] h-auto object-contain translate-y-10 drop-shadow-[0_8px_18px_rgba(80,65,35,0.18)] ${isDarkMode ? 'opacity-[0.58]' : 'opacity-[0.72]'}`}
+        />
+      </div>
 
-      {/* Desktop Top Status & Brand Header Bar */}
-      <div className="absolute top-0 inset-x-0 h-9 bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between px-3 sm:px-4 z-30 text-xs">
+      {/* Desktop brand and account bar */}
+      <div className={`absolute top-0 inset-x-0 h-10 backdrop-blur-xl border-b shadow-sm flex items-center justify-between px-3 sm:px-5 z-30 text-xs transition-colors ${
+        isDarkMode ? 'bg-slate-950/75 border-slate-700/80' : 'bg-white/85 border-slate-200/90'
+      }`}>
         <div className="flex items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 font-bold text-slate-200">
-            <div className="w-5 h-5 rounded-md bg-blue-600 flex items-center justify-center text-white text-[11px]">هـ</div>
+          <div className={`flex items-center gap-2 font-bold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+            <img src="/habino-desktop-logo-transparent.png" alt="لوگوی هابینو" className="w-8 h-8 object-contain rounded-lg shadow-sm" />
             <span className="hidden xs:inline">میزکار هابینو</span>
-            <span className="text-[10px] text-blue-400 font-normal px-1.5 py-0.5 bg-blue-950/60 border border-blue-800/60 rounded">Hubino OS 2.5</span>
-          </div>
-
-          <div className="hidden md:flex items-center gap-3 text-slate-400 border-r border-slate-700/60 pr-3">
-            {canShowModule('invoices') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('invoices')}>صدور سریع فاکتور</span>}
-            {canShowModule('synapse') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('synapse')}>دستیار صوتی</span>}
-            {canShowModule('agents_studio') && <span className="hover:text-indigo-300 text-indigo-400 font-bold cursor-pointer" onClick={() => openApp('agents_studio')}>استودیو ۵ ایجنت</span>}
-            {canShowModule('user_management') && <span className="hover:text-emerald-300 text-slate-300 cursor-pointer flex items-center gap-1" onClick={() => openApp('user_management')}>
-              <ShieldCheck className="w-3 h-3 text-emerald-400" />
-              <span>کاربران و RBAC</span>
-            </span>}
-            {canShowModule('admin_panel') && <span className="hover:text-amber-300 text-amber-300/90 font-bold cursor-pointer flex items-center gap-1" onClick={() => openApp('admin_panel')}>
-              <Headphones className="w-3 h-3 text-amber-400" />
-              <span>پنل ادمین پشتیبانی</span>
-            </span>}
-            {canShowModule('diagnostics') && <span className="hover:text-slate-200 cursor-pointer" onClick={() => openApp('diagnostics')}>وضعیت تراز</span>}
+            <span className="text-[10px] text-[#927832] font-medium px-1.5 py-0.5 bg-[#fff9e8] border border-[#eadcae] rounded-md">هابینو</span>
           </div>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Always-on Upgrade Button */}
+          {(currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support') && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onBackToAdmin) {
+                  onBackToAdmin();
+                  return;
+                }
+                window.history.pushState({}, '', '/admin');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-semibold text-[11px] shadow-sm transition-colors cursor-pointer"
+              title="بازگشت به پنل پشتیبانی"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>بازگشت به پنل پشتیبانی</span>
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => setUpgradeModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-[11px] shadow-sm transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] shadow-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
             title="خرید و ارتقای اشتراک هابینو"
           >
-            <Crown className="w-3.5 h-3.5 text-slate-950" />
+            <Crown className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">خرید و ارتقای اشتراک</span>
             {isTrial && (
-              <span className="bg-amber-950/20 text-slate-950 text-[10px] px-1 py-0.2 rounded-full font-medium hidden sm:inline">
+              <span className="bg-white/20 text-white text-[10px] px-1.5 py-0.5 rounded-full font-medium hidden sm:inline">
                 {trialDaysRemaining} روز هدیه
               </span>
             )}
@@ -744,70 +1154,69 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
           {/* User Profile & Auth Pill */}
           <button
+            type="button"
             onClick={() => setLoginModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-950/60 hover:bg-blue-900/80 text-blue-200 border border-blue-800/60 text-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
             title={currentUser ? 'مشاهده حساب کاربری' : 'ورود / ثبت‌نام در سامانه'}
           >
             {currentUser ? (
               <>
-                <div className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center text-[9px] font-bold">
+                <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-bold">
                   {currentUser.fullName[0]}
                 </div>
-                <span className="font-semibold hidden xs:inline">{currentUser.fullName}</span>
-                <span className="text-[10px] text-blue-300 px-1 py-0.5 bg-blue-900/50 rounded font-mono">
-                  {activeTenant?.name || 'سازمان'}
+                <span className="font-semibold hidden xs:inline max-w-32 truncate">{currentUser.fullName}</span>
+                <span className="text-[10px] text-slate-500 px-1.5 py-0.5 bg-slate-100 rounded-md max-w-28 truncate">
+                  {activeTenant?.name || settings.name || 'سازمان'}
                 </span>
               </>
             ) : (
               <>
-                <LogIn className="w-3.5 h-3.5 text-blue-400" />
+                <LogIn className="w-3.5 h-3.5 text-blue-600" />
                 <span className="font-semibold">ورود / ثبت‌نام</span>
               </>
             )}
           </button>
 
-          {onSwitchToLandingView && (
-            <button
-              onClick={onSwitchToLandingView}
-              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-cyan-300 hover:text-white border border-slate-700 text-[11px] transition-colors"
-              title="مشاهده صفحه فرود و پورتال اصلی هابینو"
-            >
-              <Globe className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">صفحه فرود</span>
-            </button>
-          )}
-
           {onSwitchToClassicView && (
             <button
+              type="button"
               onClick={onSwitchToClassicView}
-              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-[11px] transition-colors"
+              className="hidden sm:flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] transition-colors"
               title="تغییر به نمای پنل سایدباری"
             >
-              <LayoutGrid className="w-3.5 h-3.5 text-blue-400" />
-              <span className="hidden sm:inline">نمای داشبورد وب</span>
+              <LayoutGrid className="w-3.5 h-3.5 text-blue-700" />
+              <span>نمای وب</span>
             </button>
           )}
-
-          <div className="flex items-center gap-1.5 sm:gap-2 text-slate-400">
-            <span className="font-mono text-slate-300 text-xs">{currentTime}</span>
-            <span className="text-slate-500 hidden sm:inline">|</span>
-            <span className="hidden sm:inline">{currentDate}</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setThemePreference(isDarkMode ? 'light' : 'dark')}
+            className={`flex items-center justify-center w-8 h-8 rounded-lg border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
+              isDarkMode
+                ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+            title={isDarkMode ? 'فعال‌کردن حالت روز دستی' : 'فعال‌کردن حالت شب دستی'}
+            aria-label={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
+            aria-pressed={isDarkMode}
+          >
+            {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
         </div>
       </div>
 
       {/* Desktop Suspension Warning Banner */}
       {isSuspended && (
-        <div className="absolute top-9 inset-x-0 z-30 bg-rose-600 text-white px-4 py-2 flex items-center justify-between text-xs shadow-lg">
+        <div className="absolute top-10 inset-x-0 z-30 bg-rose-50 text-rose-900 border-b border-rose-200 px-4 py-2 flex items-center justify-between text-xs shadow-sm">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>
               <strong>حساب کاربری هابینو در وضعیت پایان دوره هدیه (تعلیق) قرار دارد.</strong> جهت ادامه کار و دسترسی به امکانات پیشرفته، نسبت به نهایی‌سازی خرید اقدام فرمایید.
             </span>
           </div>
           <button
             onClick={() => setUpgradeModalOpen(true)}
-            className="px-3 py-1 bg-white text-rose-700 font-bold rounded-lg text-xs hover:bg-rose-50 shadow-xs cursor-pointer shrink-0 transition-colors mr-2"
+            className="px-3 py-1.5 bg-rose-700 text-white font-semibold rounded-lg text-xs hover:bg-rose-800 shadow-xs cursor-pointer shrink-0 transition-colors mr-2"
           >
             خرید و فعال‌سازی
           </button>
@@ -815,52 +1224,209 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       )}
 
       {/* Desktop Main Workspace Area */}
-      <div className="relative w-full h-[calc(100vh-48px)] pt-11 px-4 pb-14 overflow-hidden">
-        {/* Desktop Icons Grid (Adaptive for Mobile and Desktop) */}
-        <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-flow-col md:grid-rows-6 gap-2 sm:gap-3 w-full max-w-md md:w-fit z-10 relative pointer-events-auto max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar pb-6">
-          {visibleApps.map(app => {
+      <div
+        className={`relative w-full h-[calc(100vh-48px)] pt-11 px-4 pb-14 overflow-hidden transition-colors ${
+          isDesktopDropTarget ? 'bg-[#e8f7f5]/60 ring-2 ring-inset ring-[#2aa99d]/50' : ''
+        }`}
+        onClick={() => setDesktopContextMenu(null)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setDesktopContextMenu(null);
+        }}
+        onDragOver={(event) => {
+          const draggingDesktopApp = event.dataTransfer.types.includes('text/habino-desktop-app');
+          const draggingWidget = event.dataTransfer.types.includes('text/habino-widget') ||
+            event.dataTransfer.types.includes('text/habino-desktop-widget');
+          if (!draggingDesktopApp && !draggingWidget && !event.dataTransfer.types.includes('text/habino-app')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = draggingDesktopApp || event.dataTransfer.types.includes('text/habino-desktop-widget')
+            ? 'move'
+            : 'copy';
+          setIsDesktopDropTarget(true);
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget === event.target) setIsDesktopDropTarget(false);
+        }}
+        onDrop={handleDesktopDrop}
+      >
+        {isDesktopDropTarget && (
+          <div className="absolute inset-x-4 top-12 z-20 rounded-2xl border-2 border-dashed border-[#2aa99d] bg-white/80 px-4 py-3 text-center text-xs font-bold text-[#238e83] backdrop-blur-sm">
+            آیکون را در محل دلخواه رها کنید
+          </div>
+        )}
+        <div ref={desktopIconAreaRef} className="absolute inset-x-4 top-12 bottom-14 z-10 pointer-events-none">
+          {desktopApps.map(app => {
             const Icon = app.icon;
             const isOpen = windows.some(w => w.moduleId === app.id);
+            const position = desktopAppPositions[app.id] || defaultDesktopPositions[app.id];
             return (
-              <button
+              <div
                 key={app.id}
-                type="button"
-                aria-label={app.title}
-                aria-pressed={selectedAppId === app.id}
-                onDoubleClick={() => openApp(app.id)}
-                onClick={() => {
-                  if (isMobile) {
-                    openApp(app.id);
-                    return;
-                  }
-                  setSelectedAppId(app.id);
+                className="absolute w-[104px] pointer-events-auto"
+                style={{
+                  left: `${position.x * 100}%`,
+                  top: `${position.y * 100}%`,
+                  transform: `translate(${-position.x * 100}%, ${-position.y * 100}%)`
                 }}
-                onKeyDown={(e) => {
-                  if (!isMobile && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    openApp(app.id);
-                  }
-                }}
-                className={`group flex flex-col items-center justify-center p-2 rounded-xl transition-all cursor-pointer border active:scale-95 text-center relative ${
-                  selectedAppId === app.id
-                    ? 'bg-white/15 border-blue-300/50'
-                    : 'border-transparent hover:bg-white/10 hover:border-white/10'
-                } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-300`}
-                title={app.title}
               >
-                <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br ${app.color} p-2.5 shadow-lg flex items-center justify-center text-white mb-1 group-hover:scale-105 transition-transform relative`}>
-                  <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
-                  {isOpen && (
-                    <span className="absolute -bottom-1 w-2 h-2 bg-emerald-400 rounded-full ring-2 ring-slate-900" />
-                  )}
-                </div>
-                <span className="text-[10px] sm:text-[11px] text-slate-200 group-hover:text-white font-medium drop-shadow-md leading-tight line-clamp-2 px-0.5">
-                  {app.title}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  draggable
+                  aria-label={app.title}
+                  aria-pressed={selectedAppId === app.id}
+                  onDoubleClick={() => openApp(app.id)}
+                  onClick={() => {
+                    if (isMobile) {
+                      openApp(app.id);
+                      return;
+                    }
+                    setSelectedAppId(app.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                      openDesktopContextMenu(event, app.id, 'app');
+                    } else if (!isMobile && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      openApp(app.id);
+                    }
+                  }}
+                  onContextMenu={(event) => openDesktopContextMenu(event, app.id, 'app')}
+                  className={`group flex w-full flex-col items-center justify-center p-3 rounded-2xl transition-all cursor-grab active:cursor-grabbing active:scale-[0.98] text-center relative ${
+                    selectedAppId === app.id
+                      ? isDarkMode
+                        ? 'bg-slate-800/95 border-[#2aa99d]/60 shadow-md ring-2 ring-[#2aa99d]/20'
+                        : 'bg-white/95 border-[#2aa99d] shadow-md ring-2 ring-[#bde5de]'
+                      : isDarkMode
+                        ? 'bg-slate-900/55 border-slate-700/70 hover:bg-slate-800/95 hover:border-[#2aa99d]/40 hover:shadow-md'
+                        : 'bg-white/65 border-white/80 hover:bg-white/95 hover:border-[#bde5de] hover:shadow-md'
+                  } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-300`}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('text/habino-desktop-app', app.id);
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragEnd={() => setIsDesktopDropTarget(false)}
+                  title={app.title}
+                >
+                  <div className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br ${app.color} p-3.5 shadow-md flex items-center justify-center text-white mb-2 group-hover:-translate-y-0.5 transition-transform relative`}>
+                    <Icon className="w-7 h-7" />
+                    {isOpen && (
+                      <span className={`absolute -bottom-1 w-2 h-2 bg-emerald-500 rounded-full ring-2 ${isDarkMode ? 'ring-slate-800' : 'ring-white'}`} />
+                    )}
+                  </div>
+                  <span className={`text-[10px] sm:text-[11px] font-medium leading-tight line-clamp-2 px-0.5 ${
+                    isDarkMode ? 'text-slate-200 group-hover:text-white' : 'text-slate-700 group-hover:text-slate-950'
+                  }`}>
+                    {app.title}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+          {desktopWidgets.map(widget => {
+            const Icon = widget.icon;
+            const position = desktopAppPositions[`widget:${widget.id}`] ||
+              defaultDesktopPositions[`widget:${widget.id}`] ||
+              { x: 1, y: 0 };
+            return (
+              <div
+                key={`widget:${widget.id}`}
+                className="absolute w-60 pointer-events-auto"
+                onContextMenu={(event) => openDesktopContextMenu(event, widget.id, 'widget')}
+                style={{
+                  left: `${position.x * 100}%`,
+                  top: `${position.y * 100}%`,
+                  transform: `translate(${-position.x * 100}%, ${-position.y * 100}%)`
+                }}
+              >
+                <button
+                  type="button"
+                  draggable
+                  onKeyDown={(event) => {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                      openDesktopContextMenu(event, widget.id, 'widget');
+                    }
+                  }}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('text/habino-desktop-widget', widget.id);
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragEnd={() => setIsDesktopDropTarget(false)}
+                  className={`w-full rounded-2xl border p-4 text-right shadow-lg backdrop-blur-xl transition-colors cursor-grab active:cursor-grabbing ${
+                    isDarkMode
+                      ? 'border-slate-700 bg-slate-900/90 hover:bg-slate-900'
+                      : 'border-white bg-white/90 hover:bg-white'
+                  }`}
+                  aria-label={`ویجت ${widget.title}`}
+                  title="برای جابه‌جایی بکشید؛ برای گزینه‌ها راست‌کلیک کنید"
+                >
+                  <span className="flex items-center gap-2 text-xs font-medium">
+                    <Icon className={`h-4 w-4 ${widget.color}`} />
+                    {widget.title}
+                  </span>
+                  <span className={`mt-2 block truncate text-lg font-bold ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                    {widget.value}
+                  </span>
+                  <span className={`mt-1 block truncate text-[11px] ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {widget.detail}
+                  </span>
+                </button>
+              </div>
             );
           })}
         </div>
+        {desktopContextMenu && (
+          <div
+            role="menu"
+            aria-label="گزینه‌های میانبر میزکار"
+            className={`fixed z-50 w-48 rounded-xl border p-1.5 shadow-xl ${
+              isDarkMode
+                ? 'border-slate-700 bg-slate-900 text-slate-100'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+            style={{ left: desktopContextMenu.x, top: desktopContextMenu.y }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              ref={desktopContextMenuItemRef}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setDesktopAppPositions(getDefaultDesktopPositions(desktopPinnedIds, desktopWidgetIds));
+                setDesktopContextMenu(null);
+              }}
+              className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2aa99d] ${
+                isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4" />
+              <span>چیدمان منظم خودکار</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (desktopContextMenu.itemType === 'app') {
+                  setDesktopPinnedIds(current => current.filter(id => id !== desktopContextMenu.itemId));
+                } else {
+                  setDesktopWidgetIds(current => current.filter(id => id !== desktopContextMenu.itemId));
+                }
+                setDesktopAppPositions(current => {
+                  const positions = { ...current };
+                  delete positions[desktopContextMenu.itemType === 'widget'
+                    ? `widget:${desktopContextMenu.itemId}`
+                    : desktopContextMenu.itemId];
+                  return positions;
+                });
+                setDesktopContextMenu(null);
+              }}
+              className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2aa99d] ${
+                isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+            >
+              <Minus className="h-4 w-4" />
+              <span>{desktopContextMenu.itemType === 'widget' ? 'برداشتن ویجت از میزکار' : 'برداشتن از میزکار'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Two-finger Pinch Resize Floating Toast Feedback */}
         {pinchFeedback && (
@@ -870,64 +1436,40 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           </div>
         )}
 
-        {/* Desktop Live Financial & Synapse Widget (Left Side in RTL) */}
-        {(canShowModule('banks') || canShowModule('synapse')) && (
-          <div className="absolute top-14 left-6 hidden lg:flex flex-col gap-4 w-72 pointer-events-auto z-10">
-            {canShowModule('banks') && (
-              <div className="bg-slate-900/70 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-4 shadow-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
-                    <Landmark className="w-4 h-4 text-emerald-400" />
-                    موجودی نقد هابینو
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 rounded-full font-bold">
-                    برخط
-                  </span>
-                </div>
-                <div>
-                  <p className="text-xl font-bold text-white tracking-tight">
-                    {formatCurrency(totalBalance, settings.currency)}
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">در سراسر حساب‌های بانکی متصل</p>
-                </div>
-                {canShowModule('checks') && (
-                  <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-xs">
-                    <span className="text-slate-400">چک‌های در جریان وصول:</span>
-                    <span className="font-bold text-amber-400">{pendingChecksCount} فقره</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {canShowModule('synapse') && (
-              <div
-                onClick={() => openApp('synapse')}
-                className="bg-gradient-to-br from-indigo-950/80 via-slate-900/80 to-blue-950/80 backdrop-blur-xl border border-indigo-700/50 hover:border-blue-500 rounded-2xl p-4 shadow-2xl space-y-3 cursor-pointer group transition-all"
-              >
+        {/* Desktop Synapse Widget */}
+        {canShowModule('synapse') && (
+          <div className="absolute top-14 left-6 hidden lg:flex flex-col gap-4 w-72 pointer-events-auto z-0">
+            <div
+              onClick={() => openApp('synapse')}
+              className={`backdrop-blur-xl rounded-2xl p-4 shadow-lg space-y-3 cursor-pointer group transition-all ${
+                isDarkMode ? 'bg-slate-900/85 border border-indigo-800 hover:border-indigo-500 shadow-black/20' : 'bg-white/90 border border-indigo-100 hover:border-indigo-300 shadow-slate-900/5'
+              }`}
+            >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <SiraFlowAvatar state="idle" size="sm" showStatusLabel={false} showBadges={false} />
                     <div>
-                      <h4 className="text-xs font-bold text-white group-hover:text-blue-300 transition-colors flex items-center gap-1.5">
+                      <h4 className={`text-xs font-bold group-hover:text-blue-500 transition-colors flex items-center gap-1.5 ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
                         <span>دستیار صوتی سایرافلو</span>
-                        <span className="text-[9px] px-1.5 py-0.2 bg-blue-500/20 text-blue-300 rounded border border-blue-500/30 font-mono">Bazaar</span>
+                        <span className="text-[9px] px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100 font-medium">دستیار</span>
                       </h4>
-                      <p className="text-[10px] text-slate-300">ارکستراتور هوشمند هابینو</p>
+                      <p className={`text-[10px] ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>دستیار صوتی هابینو</p>
                     </div>
                   </div>
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-4 ring-emerald-400/20" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-300 pt-1 border-t border-slate-800/80">
-                  <span className="text-slate-400">مکالمه صوتی و تحلیل:</span>
-                  <span className="text-emerald-400 font-medium">آماده دریافت فرمان</span>
+                <div className={`flex items-center justify-between text-[11px] pt-1 border-t ${isDarkMode ? 'text-slate-300 border-slate-700' : 'text-slate-600 border-slate-100'}`}>
+                  <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>وضعیت:</span>
+                  <span className="text-emerald-700 font-medium">آماده استفاده</span>
                 </div>
-              </div>
-            )}
+            </div>
           </div>
         )}
 
         {/* Active Multi-Windows Container */}
-        {windows.map(win => {
+        {windows.filter(win =>
+          !PLATFORM_ONLY_MODULES.has(win.moduleId) || canShowModule(win.moduleId)
+        ).map(win => {
           if (win.isMinimized) return null;
           const isMax = win.isMaximized;
           const isActive = activeWindowId === win.id;
@@ -939,6 +1481,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
           return (
             <div
+              data-desktop-window
               key={win.id}
               onClick={() => focusWindow(win.id)}
               onTouchStart={(e) => handleWindowTouchStart(e, win)}
@@ -955,8 +1498,8 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                 isMax ? 'rounded-none inset-0' : ''
               } ${
                 isActive
-                  ? 'border border-blue-500/50 shadow-blue-900/30 bg-white ring-1 ring-white/20'
-                  : 'border border-slate-700 bg-white/95 opacity-95 shadow-black/50'
+                  ? 'border border-blue-200 shadow-slate-900/15 bg-white ring-1 ring-blue-100'
+                  : 'border border-slate-200 bg-white/95 opacity-95 shadow-slate-900/10'
               }`}
             >
               {/* Window Header Titlebar (Draggable & Touch-Move Handle) */}
@@ -968,11 +1511,11 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   toggleMaximizeWindow(win.id, e);
                 }}
                 className={`h-11 px-3 sm:px-4 flex items-center justify-between cursor-move select-none border-b touch-none ${
-                  isActive ? 'bg-slate-900 text-white border-slate-800' : 'bg-slate-800 text-slate-300 border-slate-700'
+                  isActive ? 'bg-white text-slate-800 border-slate-200' : 'bg-slate-50 text-slate-600 border-slate-200'
                 }`}
               >
                 <div className="flex items-center gap-2 font-bold text-xs truncate max-w-[55%]">
-                  <div className="p-1 rounded-md bg-blue-600/30 text-blue-400 shrink-0">
+                  <div className="p-1 rounded-md bg-blue-50 text-blue-700 shrink-0">
                     <win.icon className="w-4 h-4" />
                   </div>
                   <span className="truncate">{win.title}</span>
@@ -983,16 +1526,18 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   {/* Fit to Mobile Button */}
                   <button
                     onClick={(e) => fitToMobileWindow(win.id, e)}
-                    className="w-7 h-7 rounded-lg hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-blue-400 transition-colors cursor-pointer"
+                    className="w-7 h-7 rounded-lg hover:bg-blue-50 flex items-center justify-center text-slate-500 hover:text-blue-700 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
                     title="تطبیق سریع اندازه با موبایل"
+                    aria-label="تطبیق اندازه پنجره با موبایل"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
                   </button>
 
                   <button
                     onClick={(e) => minimizeWindow(win.id, e)}
-                    className="w-7 h-7 rounded-lg hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
                     title="کوچک‌کردن پنجره (Minimize)"
+                    aria-label={`کوچک‌کردن ${win.title}`}
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
@@ -1000,17 +1545,19 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   {isMax ? (
                     <button
                       onClick={(e) => toggleMaximizeWindow(win.id, e)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
                       title="خروج از تمام‌صفحه و بازیابی اندازه پنجره"
+                      aria-label="بازیابی اندازه پنجره"
                     >
-                      <Minimize2 className="w-3.5 h-3.5 text-blue-400" />
+                      <Minimize2 className="w-3.5 h-3.5 text-blue-700" />
                       <span className="hidden sm:inline">کوچک‌کردن</span>
                     </button>
                   ) : (
                     <button
                       onClick={(e) => toggleMaximizeWindow(win.id, e)}
-                      className="w-7 h-7 rounded-lg hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
                       title="بزرگ‌نمایی کامل (Maximize)"
+                      aria-label={`بزرگ‌نمایی ${win.title}`}
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                     </button>
@@ -1018,8 +1565,9 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
                   <button
                     onClick={(e) => closeWindow(win.id, e)}
-                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 text-xs font-bold transition-all shadow-xs cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-100 flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600"
                     title="بستن این صفحه و بازگشت به میزکار"
+                    aria-label={`بستن ${win.title}`}
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>بستن</span>
@@ -1028,11 +1576,12 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
               </div>
 
               {/* Window Internal Body */}
-              <div className="flex-1 w-full h-full overflow-y-auto bg-slate-50 text-slate-800 p-3 sm:p-4 md:p-6 relative">
+              <div className="flex-1 w-full h-full overflow-y-auto bg-slate-50/70 text-slate-800 p-3 sm:p-4 md:p-6 relative">
                 <SecurityGate
                   moduleId={win.moduleId}
                   moduleTitleFa={win.title}
                   onNavigate={(tab) => openApp(tab)}
+                  onBackToAdmin={onBackToAdmin}
                   onOpenLoginModal={() => setLoginModalOpen(true)}
                 >
                   {renderModule(win.moduleId, win.id)}
@@ -1052,7 +1601,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                       handleStartResize(e.touches[0].clientX, e.touches[0].clientY, win);
                     }
                   }}
-                  className="absolute bottom-0 left-0 w-8 h-8 flex items-end justify-start p-1.5 cursor-nesw-resize text-slate-400 hover:text-blue-500 bg-slate-200/60 hover:bg-blue-100 rounded-tr-xl touch-none z-30 transition-colors"
+                  className="absolute bottom-0 left-0 w-8 h-8 flex items-end justify-start p-1.5 cursor-nesw-resize text-slate-400 hover:text-blue-700 bg-slate-100/80 hover:bg-blue-50 rounded-tr-xl touch-none z-30 transition-colors"
                   title="تغییر اندازه پنجره (کشیدن گوشه یا دو انگشتی)"
                 >
                   <Move className="w-4 h-4 rotate-45" />
@@ -1067,22 +1616,33 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
       {startMenuOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-14 left-2 right-2 sm:left-auto sm:right-4 w-auto sm:w-96 max-h-[520px] bg-slate-900/95 backdrop-blur-2xl border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-2xl z-50 flex flex-col space-y-3 sm:space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-150"
+          id="habino-start-menu"
+          role="dialog"
+          aria-label="برنامه‌ها و تنظیمات هابینو"
+          className={`absolute bottom-14 left-2 right-2 sm:left-auto sm:right-4 w-auto sm:w-96 max-h-[520px] backdrop-blur-2xl border rounded-3xl p-4 sm:p-5 shadow-2xl z-50 flex flex-col space-y-3 sm:space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-150 ${
+            isDarkMode ? 'bg-slate-900/95 border-slate-700 shadow-black/30' : 'bg-white/95 border-slate-200 shadow-slate-900/15'
+          }`}
         >
           {/* User Profile in Start Menu */}
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className={`flex items-center justify-between pb-3 border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-100'}`}>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-600 flex items-center justify-center font-bold text-white text-base shadow-md">
-                ف
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-base shadow-sm ${
+                isDarkMode ? 'bg-blue-950 text-blue-300 border border-blue-900' : 'bg-blue-50 text-blue-700 border border-blue-100'
+              }`}>
+                {currentUser?.fullName?.[0] || settings.name?.[0] || 'ه'}
               </div>
               <div>
-                <h3 className="font-bold text-sm text-slate-100">مهندس فرید تهرانی</h3>
-                <p className="text-[11px] text-slate-400">{settings.name}</p>
+                <h3 className={`font-bold text-sm ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>{currentUser?.fullName || 'کاربر هابینو'}</h3>
+                <p className={`text-[11px] ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{activeTenant?.name || settings.name}</p>
               </div>
             </div>
             <button
+              type="button"
               onClick={() => openApp('settings')}
-              className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl"
+              className={`p-2 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                isDarkMode ? 'text-slate-400 hover:text-blue-300 hover:bg-slate-800' : 'text-slate-500 hover:text-blue-700 hover:bg-blue-50'
+              }`}
+              aria-label="باز کردن تنظیمات"
             >
               <SettingsIcon className="w-4 h-4" />
             </button>
@@ -1090,19 +1650,57 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
 
           {/* Search Box */}
           <div className="relative">
-            <Search className="w-4 h-4 absolute right-3 top-2.5 text-slate-400" />
+            <Search className={`w-4 h-4 absolute right-3 top-2.5 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`} />
             <input
               type="text"
               placeholder="جستجوی برنامه‌ها و اسناد هابینو..."
+              aria-label="جستجوی برنامه‌ها"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pr-9 pl-4 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-400 focus:outline-blue-500"
+              className={`w-full pr-9 pl-4 py-2 border rounded-xl text-xs focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 ${
+                isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-500' : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+              }`}
             />
           </div>
 
+          {availableDesktopWidgets.length > 0 && <div className="space-y-1">
+            <p className={`px-2 text-[10px] font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              ویجت‌های اطلاعاتی · برای افزودن بکشید
+            </p>
+            <div className="grid max-h-24 grid-cols-2 gap-1 overflow-y-auto">
+              {availableDesktopWidgets.map(widget => {
+                const Icon = widget.icon;
+                const isAdded = desktopWidgetIds.includes(widget.id);
+                return (
+                  <button
+                    key={widget.id}
+                    type="button"
+                    draggable={!isAdded}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData('text/habino-widget', widget.id);
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    className={`flex min-w-0 items-center gap-2 rounded-xl border p-2 text-right transition-colors cursor-grab active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2aa99d] ${
+                      isDarkMode
+                        ? 'border-slate-700 bg-slate-800/70 hover:bg-slate-800'
+                        : 'border-slate-100 bg-slate-50 hover:bg-blue-50'
+                    }`}
+                    aria-label={`${widget.title}${isAdded ? '، افزوده‌شده' : '، افزودن به میزکار'}`}
+                    title={isAdded ? 'این ویجت روی میزکار است؛ برای جابه‌جایی خود ویجت را بکشید' : 'برای افزودن به میزکار بکشید'}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${widget.color}`} />
+                    <span className={`truncate text-[10px] font-medium ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                      {widget.title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>}
+
           {/* Apps List */}
-          <div className="flex-1 overflow-y-auto max-h-64 space-y-1 pr-1">
-            <p className="text-[10px] font-bold text-slate-400 px-2 mb-2">برنامه‌های نصب‌شده</p>
+          <div className="flex-1 overflow-y-auto max-h-48 space-y-1 pr-1">
+            <p className={`text-[10px] font-bold px-2 mb-2 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>برنامه‌ها و بخش‌ها</p>
             <div className="grid grid-cols-2 gap-1.5">
               {filteredApps.map(app => {
                 const Icon = app.icon;
@@ -1110,17 +1708,24 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   <button
                     key={app.id}
                     onClick={() => openApp(app.id)}
-                    className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-800/80 text-right transition-colors"
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData('text/habino-app', app.id);
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    className={`flex items-center gap-2.5 p-2 rounded-xl text-right transition-colors cursor-grab active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2aa99d] ${
+                      isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-blue-50'
+                    }`}
                   >
                     <div className={`p-1.5 rounded-lg bg-gradient-to-br ${app.color} text-white`}>
                       <Icon className="w-4 h-4" />
                     </div>
-                    <span className="text-xs text-slate-200 font-medium truncate">{app.title}</span>
+                    <span className={`text-xs font-medium truncate ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>{app.title}</span>
                   </button>
                 );
               })}
               {filteredApps.length === 0 && (
-                <p className="col-span-2 px-2 py-4 text-center text-xs text-slate-400">
+                <p className={`col-span-2 px-2 py-4 text-center text-xs ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                   برنامه‌ای با این نام پیدا نشد.
                 </p>
               )}
@@ -1128,21 +1733,24 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <div className={`pt-3 border-t flex items-center justify-between text-xs ${isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-100 text-slate-500'}`}>
             {canShowModule('synapse') ? <button
+              type="button"
               onClick={() => openApp('synapse')}
-              className="flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium"
+              className={`flex items-center gap-1.5 font-medium ${isDarkMode ? 'text-indigo-300 hover:text-indigo-200' : 'text-indigo-700 hover:text-indigo-900'}`}
             >
               <Bot className="w-4 h-4" />
               <span>دستیار صوتی سیناپس</span>
             </button> : <span />}
-            <span className="text-[10px] text-slate-500">نسخه ۱.۰.۰ ابری</span>
+            <span className={`text-[10px] ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>حسابداری هابینو</span>
           </div>
         </div>
       )}
 
       {/* Desktop Bottom Taskbar / Dock */}
-      <div className="absolute bottom-0 inset-x-0 h-12 bg-slate-950/90 backdrop-blur-2xl border-t border-slate-800/80 flex items-center justify-between px-3 z-40">
+      <div className={`absolute bottom-0 inset-x-0 h-12 backdrop-blur-2xl border-t flex items-center justify-between px-3 z-40 transition-colors ${
+        isDarkMode ? 'bg-slate-950/85 border-slate-700 shadow-[0_-4px_20px_rgba(0,0,0,0.2)]' : 'bg-white/90 border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.04)]'
+      }`}>
         {/* Start Button & Running Windows Tabs */}
         <div className="flex items-center gap-2 max-w-[70%] overflow-x-auto no-scrollbar">
           {/* Start Menu Trigger */}
@@ -1152,8 +1760,12 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
               if (startMenuOpen) setSearchQuery('');
               setStartMenuOpen(prev => !prev);
             }}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-bold text-xs transition-all shadow-md ${
-              startMenuOpen ? 'bg-blue-600 text-white ring-2 ring-blue-400' : 'bg-blue-600/90 hover:bg-blue-600 text-white'
+            type="button"
+            aria-expanded={startMenuOpen}
+            aria-haspopup="dialog"
+            aria-controls="habino-start-menu"
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-bold text-xs transition-all shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+              startMenuOpen ? 'bg-blue-700 text-white ring-2 ring-blue-200' : 'bg-blue-600 hover:bg-blue-700 text-white'
             }`}
           >
             <div className="w-4 h-4 bg-white/20 rounded flex items-center justify-center text-[10px]">هـ</div>
@@ -1169,8 +1781,12 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                 key={win.id}
                 className={`group flex items-center gap-1 pl-1.5 pr-2.5 py-1 rounded-xl text-xs font-medium transition-all ${
                   isActive
-                    ? 'bg-slate-800 text-white border border-slate-700 shadow-sm ring-1 ring-blue-500/40'
-                    : 'bg-slate-900/60 text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border border-transparent'
+                    ? isDarkMode
+                      ? 'bg-blue-950/70 text-blue-200 border border-blue-900 shadow-sm'
+                      : 'bg-blue-50 text-blue-900 border border-blue-100 shadow-sm'
+                    : isDarkMode
+                      ? 'bg-slate-800/70 text-slate-300 hover:bg-slate-800 hover:text-white border border-transparent'
+                      : 'bg-slate-100/70 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent'
                 }`}
               >
                 <button
@@ -1187,7 +1803,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                   title={isActive ? `کوچک‌کردن ${win.title}` : `بازکردن ${win.title}`}
                   aria-label={isActive ? `کوچک‌کردن ${win.title}` : `بازکردن ${win.title}`}
                 >
-                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-blue-400' : 'text-slate-500'}`} />
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? (isDarkMode ? 'text-blue-300' : 'text-blue-700') : (isDarkMode ? 'text-slate-400' : 'text-slate-500')}`} />
                   <span className="truncate">{win.title}</span>
                 </button>
                 <button
@@ -1195,7 +1811,9 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
                     e.stopPropagation();
                     closeWindow(win.id, e);
                   }}
-                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-rose-600 transition-colors cursor-pointer shrink-0"
+                  className={`p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                    isDarkMode ? 'text-slate-500 hover:text-rose-300 hover:bg-rose-950/50' : 'text-slate-400 hover:text-rose-700 hover:bg-rose-100'
+                  }`}
                   title={`بستن ${win.title}`}
                 >
                   <X className="w-3 h-3" />
@@ -1206,12 +1824,14 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
         </div>
 
         {/* System Tray (Clock, Network, Show Desktop) */}
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className={`flex items-center gap-2 text-xs ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
           {/* Quick Show Desktop Peek Button */}
           <button
             onClick={toggleShowDesktop}
             disabled={windows.length === 0}
-            className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-blue-400 border border-slate-800 text-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className={`px-2 py-1 rounded-lg text-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              isDarkMode ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-blue-300 border border-slate-700' : 'bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200'
+            }`}
             title={windows.some(w => !w.isMinimized) ? 'نمایش میزکار' : 'بازگردانی پنجره‌ها'}
             aria-label={windows.some(w => !w.isMinimized) ? 'نمایش میزکار' : 'بازگردانی پنجره‌ها'}
           >
@@ -1220,41 +1840,32 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({ onSwitchToClassicV
               {windows.some(w => !w.isMinimized) ? 'میزکار' : 'بازگردانی'}
             </span>
           </button>
-          {/* Always-on Upgrade Button in Taskbar */}
-          <button
-            onClick={() => setUpgradeModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold rounded-lg text-xs shadow-sm transition-all cursor-pointer"
-            title="خرید و ارتقای اشتراک هابینو"
-          >
-            <Crown className="w-3.5 h-3.5 text-slate-950" />
-            <span className="hidden sm:inline">خرید و ارتقای اشتراک</span>
-            {isTrial && (
-              <span className="bg-amber-950/20 text-slate-950 text-[10px] px-1 py-0.2 rounded-full font-medium">
-                {trialDaysRemaining} روز
-              </span>
-            )}
-          </button>
-
           <PWAInstallButton variant="compact" />
 
           {canShowModule('synapse') && <button
+            type="button"
             onClick={() => openApp('synapse')}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-indigo-400 hover:text-indigo-300"
+            className={`p-1.5 rounded-lg ${isDarkMode ? 'hover:bg-slate-800 text-indigo-300 hover:text-indigo-200' : 'hover:bg-indigo-50 text-indigo-700 hover:text-indigo-900'}`}
             title="دستیار صوتی سیناپس"
+            aria-label="باز کردن دستیار صوتی سیناپس"
           >
             <Bot className="w-4 h-4" />
           </button>}
 
-          <DataSourceSyncBadge className="bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700" />
+          {!(impersonationSession?.isActive && impersonationSession.readOnly) && (
+            <DataSourceSyncBadge className={isDarkMode ? 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'} />
+          )}
 
-          <div className="flex items-center gap-1.5 px-2 py-1 bg-slate-900 rounded-lg border border-slate-800">
-            <Wifi className={`w-3.5 h-3.5 ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`} />
+          <div className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+            isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+          }`}>
+            <Wifi className={`w-3.5 h-3.5 ${isOnline ? 'text-emerald-600' : 'text-amber-600'}`} />
             <span className="text-[10px] hidden sm:inline">{isOnline ? 'آنلاین' : 'آفلاین'}</span>
           </div>
 
           <div className="flex flex-col items-end leading-tight px-1 font-mono">
-            <span className="text-slate-200 font-bold text-xs">{currentTime}</span>
-            <span className="text-[9px] text-slate-400">{currentDate}</span>
+            <span className={`font-bold text-xs ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>{currentTime}</span>
+            <span className={`text-[9px] ${isDarkMode ? 'text-slate-500' : 'text-slate-500'}`}>{currentDate}</span>
           </div>
         </div>
       </div>

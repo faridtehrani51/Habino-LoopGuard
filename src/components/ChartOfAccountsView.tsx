@@ -6,8 +6,8 @@ import {
   addCustomAccountMoein,
   generateNextMoeinCode
 } from '../lib/chartOfAccountsData';
-import { AccountGroup, AccountKol, AccountMoein, AccountNature } from '../types';
-import { toPersianDigits } from '../lib/currencyUtils';
+import { AccountGroup, AccountKol, AccountMoein, AccountNature, AccountingEntry, CurrencyType } from '../types';
+import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import {
   FolderTree,
   Folder,
@@ -28,9 +28,15 @@ import {
 
 interface Props {
   onSelectMoein?: (moeinCode: string) => void;
+  accountingEntries?: AccountingEntry[];
+  currency?: CurrencyType;
 }
 
-export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
+export const ChartOfAccountsView: React.FC<Props> = ({
+  onSelectMoein,
+  accountingEntries = [],
+  currency = 'IRT'
+}) => {
   const [moeins, setMoeins] = useState<AccountMoein[]>(() => getAllAccountMoeins());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
@@ -118,6 +124,29 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
     }
   };
 
+  const handlePrintCoding = () => {
+    const cleanup = () => document.body.classList.remove('habino-ledger-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-ledger-print');
+    window.print();
+    window.setTimeout(cleanup, 60_000);
+  };
+
+  // Moein live balance aggregation from accountingEntries
+  const moeinBalanceMap = useMemo(() => {
+    const map = new Map<string, { debit: number; credit: number; count: number }>();
+    accountingEntries.forEach(entry => {
+      const code = entry.moeinCode || entry.accountCode;
+      if (!code) return;
+      const current = map.get(code) || { debit: 0, credit: 0, count: 0 };
+      current.debit += Number(entry.debit) || 0;
+      current.credit += Number(entry.credit) || 0;
+      current.count += 1;
+      map.set(code, current);
+    });
+    return map;
+  }, [accountingEntries]);
+
   // Hierarchy Computation & Search Filter
   const filteredHierarchy = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -163,7 +192,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
   return (
     <div className="space-y-4">
       {/* Top Header & Stats */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="no-print bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
             <FolderTree className="w-5 h-5" />
@@ -192,7 +221,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
           </button>
 
           <button
-            onClick={() => window.print()}
+            onClick={handlePrintCoding}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
@@ -202,7 +231,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
       </div>
 
       {/* Summary Badges Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
           <div>
             <p className="text-[11px] text-slate-500 font-medium">سطح ۱: گروه‌های حساب</p>
@@ -245,7 +274,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
       </div>
 
       {/* Filter & Search Toolbar */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="no-print bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-1">
           <div className="relative flex-1 max-w-md">
             <input
@@ -367,6 +396,22 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
                           </div>
 
                           <div className="flex items-center gap-2">
+                            {(() => {
+                              const kolNet = kol.moeins.reduce((sum, m) => {
+                                const stats = moeinBalanceMap.get(m.code);
+                                if (!stats) return sum;
+                                return sum + (kol.nature === 'credit'
+                                  ? stats.credit - stats.debit
+                                  : stats.debit - stats.credit);
+                              }, 0);
+                              const kolCount = kol.moeins.reduce((sum, m) => sum + (moeinBalanceMap.get(m.code)?.count || 0), 0);
+                              if (kolCount === 0) return null;
+                              return (
+                                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-mono font-bold tabular-nums">
+                                  مانده: {formatCurrency(Math.abs(kolNet), currency)}
+                                </span>
+                              );
+                            })()}
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -392,7 +437,12 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
                         {/* Level 3: Moeins inside Kol */}
                         {isKolExpanded && (
                           <div className="mt-2 mr-6 border-r-2 border-slate-200 pr-3 space-y-1.5">
-                            {kol.moeins.map(moein => (
+                            {kol.moeins.map(moein => {
+                              const stats = moeinBalanceMap.get(moein.code);
+                              const rawDiff = stats ? stats.debit - stats.credit : 0;
+                              const isDebitBalance = rawDiff > 0.01;
+                              const isCreditBalance = rawDiff < -0.01;
+                              return (
                               <div
                                 key={moein.code}
                                 onClick={() => onSelectMoein?.(moein.code)}
@@ -414,7 +464,19 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap justify-end">
+                                  {stats && stats.count > 0 && (
+                                    <span className={`text-[10px] px-2 py-0.5 rounded-md font-mono font-bold tabular-nums border ${
+                                      isDebitBalance
+                                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                        : isCreditBalance
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}>
+                                      {formatCurrency(Math.abs(rawDiff), currency)}{' '}
+                                      {isDebitBalance ? '(بدهکار)' : isCreditBalance ? '(بستانکار)' : '(تسویه)'}
+                                    </span>
+                                  )}
                                   {moein.isFloatingTafsiliAllowed ? (
                                     <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
                                       پذیرنده تفصیلی شناور
@@ -432,7 +494,8 @@ export const ChartOfAccountsView: React.FC<Props> = ({ onSelectMoein }) => {
                                   )}
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
 
                             {kol.moeins.length === 0 && (
                               <div className="py-2 text-[11px] text-slate-400 italic">

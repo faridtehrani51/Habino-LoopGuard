@@ -10,7 +10,8 @@
  * ۵. نسبت‌های استاندارد سلامت مالی (نسبت جاری، نسبت سریع، حاشیه سود)
  */
 
-import { Invoice, Transaction, Check, InventoryItem, Project, BankAccount, Client } from '../types';
+import { AccountingEntry, BankAccount, Check, Client, Installment, InventoryItem, Invoice, Project, Transaction } from '../types';
+import { affectsProfitAndLoss } from './transactionAccounting';
 
 export interface IncomeStatementBreakdown {
   // ۱. فروش و درآمدهای عملیاتی
@@ -55,6 +56,13 @@ export interface BalanceSheetSummary {
 
   workingCapital: number;       // سرمایه در گردش (دارایی جاری - بدهی جاری)
   netEquity: number;            // حقوق صاحبان سهام / خالص دارایی‌ها
+  fixedAssetsNet?: number;      // دارایی‌های ثابت مشهود پس از کسر استهلاک انباشته (206xx - 211xx)
+  totalAssets?: number;         // جمع کل دارایی‌ها (جاری + ثابت)
+  totalLiabilities?: number;    // جمع کل بدهی‌ها
+  statutoryEquity?: number;     // سرمایه، اندوخته‌ها و سود انباشته (گروه ۳xxxx)
+  currentPeriodNetProfit?: number; // سود یا زیان خالص دوره جاری
+  totalEquity?: number;         // جمع کل حقوق صاحبان سهام (گروه ۳xxxx + سود دوره)
+  accountingEquationBalanced?: boolean; // توازن معادله اساسی حسابداری: دارایی‌ها = بدهی‌ها + سرمایه
 }
 
 export interface FinancialHealthRatios {
@@ -87,14 +95,23 @@ export interface CalculateAccountingCycleParams {
   checks?: Check[];
   bankAccounts?: BankAccount[];
   clients?: Client[];
+  installments?: Installment[];
+  accountingEntries?: AccountingEntry[];
 }
+
+const isInstallmentFeeItem = (item: { description?: string; metadata?: Record<string, any> }): boolean =>
+  Boolean(item.metadata?.isInstallmentCharge) ||
+  item.description === 'بهره فروش اقساطی' ||
+  item.description === 'کارمزد خدمات تقسیط';
 
 export function calculateInvoiceNetSalesAmount(invoice: Invoice): number {
   if (invoice.items?.length) {
-    return invoice.items.reduce((sum, item) => {
-      const gross = (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0);
-      return sum + Math.max(0, gross - (Number(item.discount) || 0));
-    }, 0);
+    return invoice.items
+      .filter(item => !isInstallmentFeeItem(item))
+      .reduce((sum, item) => {
+        const gross = (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0);
+        return sum + Math.max(0, gross - (Number(item.discount) || 0));
+      }, 0);
   }
 
   const subtotal = Number(invoice.subtotal);
@@ -122,6 +139,25 @@ export function calculateSalesOutputVat(invoices: Invoice[]): number {
     );
 }
 
+export function calculatePurchaseInputVat(invoices: Invoice[]): number {
+  return invoices
+    .filter(inv =>
+      !inv.is_deleted &&
+      inv.status !== 'cancelled' &&
+      inv.status !== 'draft' &&
+      (inv.type === 'purchase' || inv.type === 'purchase_return')
+    )
+    .reduce(
+      (total, invoice) =>
+        total + (invoice.type === 'purchase_return' ? -1 : 1) * (Number(invoice.totalTax) || 0),
+      0
+    );
+}
+
+export function calculateNetVatPayable(invoices: Invoice[]): number {
+  return calculateSalesOutputVat(invoices) - calculatePurchaseInputVat(invoices);
+}
+
 /**
  * تابع جامع محاسبه چرخه کامل حسابداری بر اساس استانداردهای دوبل و GAAP
  */
@@ -132,7 +168,9 @@ export function calculateAccountingCycle({
   projects = [],
   checks = [],
   bankAccounts = [],
-  clients = []
+  clients = [],
+  installments = [],
+  accountingEntries = []
 }: CalculateAccountingCycleParams): AccountingCycleResult {
 
   // ۱. فیلتر کردن فاکتورهای معتبر و فعال (نادیده گرفتن فاکتورهای حذف شده یا باطل شده)
@@ -153,12 +191,14 @@ export function calculateAccountingCycle({
   salesInvoices.forEach(inv => {
     let invoiceItemsGross = 0;
     if (inv.items && inv.items.length > 0) {
-      inv.items.forEach(it => {
-        const lineGross = (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0);
-        const lineDiscount = Number(it.discount) || 0;
-        invoiceItemsGross += lineGross;
-        salesDiscounts += lineDiscount;
-      });
+      inv.items
+        .filter(it => !isInstallmentFeeItem(it))
+        .forEach(it => {
+          const lineGross = (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0);
+          const lineDiscount = Number(it.discount) || 0;
+          invoiceItemsGross += lineGross;
+          salesDiscounts += lineDiscount;
+        });
     } else {
       invoiceItemsGross = (Number(inv.subtotal) || 0) + (Number(inv.totalDiscount) || 0);
       salesDiscounts += Number(inv.totalDiscount) || 0;
@@ -206,12 +246,24 @@ export function calculateAccountingCycle({
     if (inv.items && inv.items.length > 0) {
       inv.items.forEach(it => {
         const qty = Number(it.quantity) || 0;
-        const matchedInv = inventory.find(item => 
-          (it.itemId && item.id === it.itemId) ||
-          (item.name && it.description && item.name.trim().toLowerCase() === it.description.trim().toLowerCase())
-        );
-        if (matchedInv && Number(matchedInv.buyPrice) > 0) {
-          goodsCost = Math.max(0, goodsCost - (qty * Number(matchedInv.buyPrice)));
+        if (qty <= 0) return;
+
+        let unitBuyPrice = 0;
+        if (it.metadata && typeof it.metadata.buyPrice === 'number' && it.metadata.buyPrice > 0) {
+          unitBuyPrice = it.metadata.buyPrice;
+        } else {
+          const matchedInv = inventory.find(item =>
+            (it.itemId && item.id === it.itemId) ||
+            (it.code && item.code && item.code === it.code) ||
+            (item.name && it.description && item.name.trim().toLowerCase() === it.description.trim().toLowerCase())
+          );
+          if (matchedInv && Number(matchedInv.buyPrice) > 0) {
+            unitBuyPrice = Number(matchedInv.buyPrice);
+          }
+        }
+
+        if (unitBuyPrice > 0) {
+          goodsCost = Math.max(0, goodsCost - (qty * unitBuyPrice));
         }
       });
     }
@@ -227,13 +279,13 @@ export function calculateAccountingCycle({
   const grossMarginPercent = netSales > 0 ? (grossProfit / netSales) * 100 : 0;
 
   // ۴. تفکیک هزینه‌های جاری و عملیاتی (OPEX)
-  // طبق اصل تعهدی، تراکنش‌های خرید دارایی/انبار نباید مجدداً در هزینه‌های جاری جمع شوند
+  // طبق اصل تعهدی، تنها تراکنش‌های دارای ماهیت سودوزیانی (affectsProfitAndLoss) و غیر از خرید دارایی/انبار در سودوزیان لحاظ می‌شوند
   const nonOperatingExpenseKeywords = ['خرید کالا', 'موجودی کالا', 'سرمایه‌گذاری', 'برداشت مالک', 'انتقال'];
-  
+
   let operatingExpenses = 0;
   let otherExpenses = 0;
 
-  transactions.filter(t => t.type === 'expense' && !t.relatedInvoiceId).forEach(t => {
+  transactions.filter(t => t.type === 'expense' && !t.relatedInvoiceId && affectsProfitAndLoss(t)).forEach(t => {
     const desc = (t.description || '').toLowerCase();
     const cat = (t.category || '').toLowerCase();
     const isAssetPurchase = nonOperatingExpenseKeywords.some(kw => desc.includes(kw) || cat.includes(kw));
@@ -248,21 +300,104 @@ export function calculateAccountingCycle({
 
   const operatingProfit = grossProfit - operatingExpenses;
 
-  // ۵. درآمدهای متفرقه و غیرعملیاتی (سود بانکی، درآمدهای نقدی بدون فاکتور)
-  const otherIncomes = transactions
-    .filter(t => t.type === 'income' && !t.relatedInvoiceId)
+  // ۵. درآمدهای متفرقه، غیرعملیاتی و درآمد بهره/کارمزد اقساط تحقق‌یافته (40104 و 40105)
+  const realizedInstallmentIncomeFromSchedule = installments.reduce(
+    (sum, item) => sum + (Number(item.paidInterestAmount) || 0) + (Number(item.paidServiceFeeAmount) || 0),
+    0
+  );
+  const realizedInstallmentIncomeFromGl = accountingEntries
+    .filter(e => e.accountCode === '40104' || e.accountCode === '40105')
+    .reduce((sum, e) => sum + (Number(e.credit) || 0) - (Number(e.debit) || 0), 0);
+  const realizedInstallmentIncome =
+    installments.length > 0 ? realizedInstallmentIncomeFromSchedule : Math.max(0, realizedInstallmentIncomeFromGl);
+
+  const nonInvoiceOtherIncomes = transactions
+    .filter(t => t.type === 'income' && !t.relatedInvoiceId && affectsProfitAndLoss(t))
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+  const otherIncomes = nonInvoiceOtherIncomes + realizedInstallmentIncome;
 
   const taxes = 0; // مالیات عملکرد در پایان دوره بسته می‌شود
 
-  // ۶. سود خالص دوره مالی (Net Profit)
+  // ۶. سود خالص دوره مالی (Net Profit) و هم‌ترازی با مرجع واحد حقیقت دفتر کل ۵رقمی
   const netProfit = operatingProfit + otherIncomes - taxes;
   const totalRevenueForMargin = netSales + otherIncomes;
   const netMarginPercent = totalRevenueForMargin > 0 ? (netProfit / totalRevenueForMargin) * 100 : 0;
 
-  // ۷. ترازنامه و دارایی‌های جاری
+  const standardGlEntries = accountingEntries.filter(e => /^\d{5}$/.test((e.accountCode || '').trim()));
+  const hasStandardGl = standardGlEntries.length > 0;
+  const sumGlDebit = (pred: (entry: AccountingEntry) => boolean): number =>
+    standardGlEntries.reduce((s, e) => (pred(e) ? s + (Number(e.debit) || 0) - (Number(e.credit) || 0) : s), 0);
+  const sumGlCredit = (pred: (entry: AccountingEntry) => boolean): number => -sumGlDebit(pred);
+
+  let effectiveGrossSales = grossSales;
+  let effectiveSalesDiscounts = salesDiscounts;
+  let effectiveSalesReturns = salesReturns;
+  let effectiveNetSales = netSales;
+  let effectiveGoodsCost = goodsCost;
+  let effectiveServicesCost = servicesCost;
+  let effectiveTotalCogs = totalCogs;
+  let effectiveGrossProfit = grossProfit;
+  let effectiveGrossMarginPercent = grossMarginPercent;
+  let effectiveOperatingExpenses = operatingExpenses;
+  let effectiveOperatingProfit = operatingProfit;
+  let effectiveOtherIncomes = otherIncomes;
+  let effectiveNetProfit = netProfit;
+  let effectiveNetMarginPercent = netMarginPercent;
+
+  if (hasStandardGl) {
+    const glPrimarySales = sumGlCredit(e => e.accountCode === '40101' || e.accountCode === '40103');
+    const glDiscounts = Math.max(0, sumGlDebit(e => e.accountCode === '40103'));
+    const glOtherRev = sumGlCredit(e => e.accountCode.startsWith('4') && !['40101', '40103'].includes(e.accountCode));
+    const glGoodsCost = sumGlDebit(e => e.accountCode === '50101');
+    const glServicesCost = sumGlDebit(e => e.accountCode === '50102');
+    const glOtherDirectCost = sumGlDebit(
+      e => e.accountCode.startsWith('5') && e.accountCode !== '50101' && e.accountCode !== '50102'
+    );
+    const glOpex = sumGlDebit(e => e.accountCode.startsWith('6'));
+
+    const hasGlSales = standardGlEntries.some(e => e.accountCode === '40101' || e.accountCode === '40103');
+    const hasGlGoodsCogs = standardGlEntries.some(e => e.accountCode === '50101');
+    const hasGlServiceCogs = standardGlEntries.some(e => e.accountCode === '50102');
+    const hasGlOtherDirectCost = standardGlEntries.some(
+      e => e.accountCode.startsWith('5') && e.accountCode !== '50101' && e.accountCode !== '50102'
+    );
+    const hasGlOpex = standardGlEntries.some(e => e.accountCode.startsWith('6'));
+    const hasGlOtherRev = standardGlEntries.some(
+      e => e.accountCode.startsWith('4') && !['40101', '40103'].includes(e.accountCode)
+    );
+
+    if (hasGlSales || standardGlEntries.some(e => e.accountCode.startsWith('4'))) {
+      effectiveNetSales = glPrimarySales;
+      effectiveSalesDiscounts = Math.max(salesDiscounts, glDiscounts);
+      effectiveGrossSales = Math.max(grossSales, glPrimarySales + effectiveSalesDiscounts + effectiveSalesReturns);
+    }
+    if (hasGlGoodsCogs) {
+      effectiveGoodsCost = glGoodsCost;
+    }
+    if (hasGlServiceCogs || hasGlOtherDirectCost) {
+      effectiveServicesCost = glServicesCost + glOtherDirectCost;
+    }
+    effectiveTotalCogs = effectiveGoodsCost + effectiveServicesCost;
+    effectiveGrossProfit = effectiveNetSales - effectiveTotalCogs;
+    effectiveGrossMarginPercent = effectiveNetSales > 0 ? (effectiveGrossProfit / effectiveNetSales) * 100 : 0;
+
+    if (hasGlOpex) {
+      effectiveOperatingExpenses = glOpex;
+    }
+    effectiveOperatingProfit = effectiveGrossProfit - effectiveOperatingExpenses;
+
+    if (hasGlOtherRev) {
+      effectiveOtherIncomes = glOtherRev;
+    }
+    effectiveNetProfit = effectiveOperatingProfit + effectiveOtherIncomes - taxes;
+    const effTotalRev = effectiveNetSales + effectiveOtherIncomes;
+    effectiveNetMarginPercent = effTotalRev > 0 ? (effectiveNetProfit / effTotalRev) * 100 : 0;
+  }
+
+  // ۷. ترازنامه و دارایی‌های جاری و غیرجاری
   const bankAccountsTotal = bankAccounts.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
-  
+
   // اگر حساب بانکی ثبت نشده، موجودی نقد از گردش خالص تراکنش‌ها به دست می‌آید
   const transactionCashFlow = transactions.reduce((acc, t) => {
     if (t.type === 'income') return acc + (Number(t.amount) || 0);
@@ -270,23 +405,38 @@ export function calculateAccountingCycle({
     return acc;
   }, 0);
 
-  const cashAndBanks = bankAccountsTotal > 0 ? bankAccountsTotal : Math.max(0, transactionCashFlow);
+  const glCashAndBanks = sumGlDebit(e => e.accountCode.startsWith('101'));
+  const cashAndBanks = hasStandardGl && standardGlEntries.some(e => e.accountCode.startsWith('101'))
+    ? glCashAndBanks
+    : (bankAccountsTotal > 0 ? bankAccountsTotal : Math.max(0, transactionCashFlow));
 
   // چک‌های اسناد دریافتنی و پرداختنی
-  const pendingReceivableChecks = checks
+  const pendingReceivableChecksOp = checks
     .filter(c => c.type === 'receivable' && c.status === 'pending')
     .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  const glReceivableChecks = sumGlDebit(e => e.accountCode === '10202' || e.accountCode === '10203');
+  const pendingReceivableChecks = hasStandardGl && standardGlEntries.some(e => e.accountCode === '10202' || e.accountCode === '10203')
+    ? glReceivableChecks
+    : pendingReceivableChecksOp;
 
-  const pendingPayableChecks = checks
+  const pendingPayableChecksOp = checks
     .filter(c => c.type === 'payable' && c.status === 'pending')
     .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  const glPayableChecks = sumGlCredit(e => e.accountCode === '20102');
+  const pendingPayableChecks = hasStandardGl && standardGlEntries.some(e => e.accountCode === '20102')
+    ? glPayableChecks
+    : pendingPayableChecksOp;
 
-  // ارزش دفتری موجودی کالا در انبار (بر اساس بهای تمام‌شده خرید)
-  const inventoryValuation = inventory.reduce((sum, item) => {
+  // ارزش دفتری موجودی کالا در انبار (بر اساس میانگین موزون متحرک و سرفصل ۱۰۳۰۱)
+  const opInventoryValuation = inventory.reduce((sum, item) => {
     const stock = Math.max(0, Number(item.stock) || 0);
     const buyPrice = Number(item.buyPrice) || 0;
     return sum + (stock * buyPrice);
   }, 0);
+  const glInventoryValuation = sumGlDebit(e => e.accountCode === '10301' || e.accountCode === '10302');
+  const inventoryValuation = hasStandardGl && standardGlEntries.some(e => e.accountCode === '10301' || e.accountCode === '10302')
+    ? glInventoryValuation
+    : opInventoryValuation;
 
   // مطالبات تجاری (حساب‌های دریافتنی از مشتریان)
   const accountsReceivable = clients
@@ -298,16 +448,47 @@ export function calculateAccountingCycle({
     .filter(c => (Number(c.balance) || 0) < 0)
     .reduce((sum, c) => sum + Math.abs(Number(c.balance)), 0);
 
-  const currentAssets = cashAndBanks + pendingReceivableChecks + accountsReceivable + inventoryValuation;
-  const currentLiabilities = accountsPayable + pendingPayableChecks;
+  // بدهی بهره و کارمزد تحقق‌نیافته فروش اقساطی (20501 و 20502)
+  const unearnedInstallmentFromSchedule = installments.reduce(
+    (sum, item) =>
+      sum +
+      Math.max(0, (Number(item.interestAmount) || 0) - (Number(item.paidInterestAmount) || 0)) +
+      Math.max(0, (Number(item.serviceFeeAmount) || 0) - (Number(item.paidServiceFeeAmount) || 0)),
+    0
+  );
+  const unearnedInstallmentFromGl = sumGlCredit(e => e.accountCode === '20501' || e.accountCode === '20502');
+  const unearnedInstallmentLiabilities = hasStandardGl
+    ? Math.max(0, unearnedInstallmentFromGl)
+    : (installments.length > 0 ? unearnedInstallmentFromSchedule : 0);
+
+  const glCurrentAssets = sumGlDebit(e => e.accountCode.startsWith('10'));
+  const glFixedAssetsNet = sumGlDebit(e => e.accountCode.startsWith('206') || e.accountCode.startsWith('211'));
+  const glLiabilities = sumGlCredit(
+    e => e.accountCode.startsWith('2') && !e.accountCode.startsWith('206') && !e.accountCode.startsWith('211')
+  );
+  const glStatutoryEquity = sumGlCredit(e => e.accountCode.startsWith('3'));
+
+  const operationalCurrentAssets = cashAndBanks + pendingReceivableChecks + accountsReceivable + inventoryValuation;
+  const currentAssets = hasStandardGl ? glCurrentAssets : operationalCurrentAssets;
+  const fixedAssetsNet = hasStandardGl ? glFixedAssetsNet : 0;
+  const totalAssets = currentAssets + fixedAssetsNet;
+
+  const operationalCurrentLiabilities = accountsPayable + pendingPayableChecks + unearnedInstallmentLiabilities;
+  const currentLiabilities = hasStandardGl ? glLiabilities : operationalCurrentLiabilities;
+  const totalLiabilities = currentLiabilities;
+  const statutoryEquity = hasStandardGl ? glStatutoryEquity : 0;
+  const totalEquity = hasStandardGl ? statutoryEquity + effectiveNetProfit : (currentAssets - currentLiabilities);
   const workingCapital = currentAssets - currentLiabilities;
-  const netEquity = currentAssets - currentLiabilities;
+  const netEquity = totalEquity;
+  const accountingEquationBalanced = hasStandardGl
+    ? Math.abs(totalAssets - (totalLiabilities + totalEquity)) <= 0.05
+    : true;
 
   // ۸. نسبت‌های استاندارد سلامت مالی
   const currentRatio = currentLiabilities > 0 ? currentAssets / currentLiabilities : (currentAssets > 0 ? Infinity : 1);
   const quickAssets = Math.max(0, currentAssets - inventoryValuation);
   const quickRatio = currentLiabilities > 0 ? quickAssets / currentLiabilities : (quickAssets > 0 ? Infinity : 1);
-  const debtRatio = currentAssets > 0 ? (currentLiabilities / currentAssets) * 100 : 0;
+  const debtRatio = totalAssets > 0 ? (totalLiabilities / totalAssets) * 100 : 0;
 
   let liquidityStatus: 'stable' | 'watch' | 'warning' | 'critical' = 'stable';
   let liquidityMessageFa = 'وضعیت تراز نقدینگی و توان ایفای تعهدات پایدار است.';
@@ -328,22 +509,22 @@ export function calculateAccountingCycle({
 
   return {
     pnl: {
-      grossSales,
-      salesDiscounts,
-      salesReturns,
-      netSales,
-      goodsCost,
-      servicesCost,
-      totalCogs,
-      grossProfit,
-      grossMarginPercent,
-      operatingExpenses,
-      operatingProfit,
-      otherIncomes,
+      grossSales: effectiveGrossSales,
+      salesDiscounts: effectiveSalesDiscounts,
+      salesReturns: effectiveSalesReturns,
+      netSales: effectiveNetSales,
+      goodsCost: effectiveGoodsCost,
+      servicesCost: effectiveServicesCost,
+      totalCogs: effectiveTotalCogs,
+      grossProfit: effectiveGrossProfit,
+      grossMarginPercent: effectiveGrossMarginPercent,
+      operatingExpenses: effectiveOperatingExpenses,
+      operatingProfit: effectiveOperatingProfit,
+      otherIncomes: effectiveOtherIncomes,
       otherExpenses,
       taxes,
-      netProfit,
-      netMarginPercent
+      netProfit: effectiveNetProfit,
+      netMarginPercent: effectiveNetMarginPercent
     },
     balanceSheet: {
       cashAndBanks,
@@ -355,12 +536,19 @@ export function calculateAccountingCycle({
       payableChecks: pendingPayableChecks,
       currentLiabilities,
       workingCapital,
-      netEquity
+      netEquity,
+      fixedAssetsNet,
+      totalAssets,
+      totalLiabilities,
+      statutoryEquity,
+      currentPeriodNetProfit: effectiveNetProfit,
+      totalEquity,
+      accountingEquationBalanced
     },
     ratios: {
       currentRatio: Number.isFinite(currentRatio) ? Number(currentRatio.toFixed(2)) : currentRatio,
       quickRatio: Number.isFinite(quickRatio) ? Number(quickRatio.toFixed(2)) : quickRatio,
-      debtRatio: Number(debtRatio.toFixed(1)),
+      debtRatio: Number.isFinite(debtRatio) ? Number(debtRatio.toFixed(1)) : 0,
       liquidityStatus,
       liquidityMessageFa
     },

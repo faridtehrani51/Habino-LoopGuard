@@ -5,7 +5,7 @@ import {
   getRemainingDays,
   DEMO_VS_MARKET_COMPARISON
 } from '../lib/licenseEngine';
-import { SubscriptionPlanType } from '../types';
+import { SubscriptionPlanType, Tenant } from '../types';
 import { formatCurrency } from '../lib/currencyUtils';
 import { UpgradeModal } from './UpgradeModal';
 import { issuePlatformAddonLicense, issuePlatformLicense } from '../lib/platformSupportService';
@@ -34,7 +34,13 @@ import {
 } from 'lucide-react';
 import { HABINO_ADDONS, PLAN_LIMITS } from '../lib/authEngine';
 
-export const LicenseManager: React.FC = () => {
+interface LicenseManagerProps {
+  defaultTab?: 'comparison' | 'plans' | 'environment' | 'master';
+  tenantsOverride?: Tenant[];
+  initialTenantId?: string;
+}
+
+export const LicenseManager: React.FC<LicenseManagerProps> = ({ defaultTab, tenantsOverride, initialTenantId }) => {
   const {
     license,
     activeTenant,
@@ -48,7 +54,7 @@ export const LicenseManager: React.FC = () => {
   } = useAccounting();
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'comparison' | 'plans' | 'environment' | 'master'>('comparison');
+  const [activeTab, setActiveTab] = useState<'comparison' | 'plans' | 'environment' | 'master'>(defaultTab || 'comparison');
   const [modalInitialTab, setModalInitialTab] = useState<'plans' | 'addons'>('plans');
 
   // Activation Key Input
@@ -60,7 +66,7 @@ export const LicenseManager: React.FC = () => {
   // Master Generator State (For Farid Tehrani)
   const [genTier, setGenTier] = useState<SubscriptionPlanType>('starter');
   const [genDuration, setGenDuration] = useState<number>(365);
-  const [genTenantId, setGenTenantId] = useState<string>(activeTenant.id);
+  const [genTenantId, setGenTenantId] = useState<string>(initialTenantId || activeTenant.id);
   const [generatedKey, setGeneratedKey] = useState<{
     serialKey: string;
     expiresAt: string | null;
@@ -77,18 +83,33 @@ export const LicenseManager: React.FC = () => {
   const [envMsg, setEnvMsg] = useState<string | null>(null);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const licenseTargetTenant = availableTenants.find(tenant => tenant.id === genTenantId);
+  const canIssueLicenses = currentUser?.role === 'super_admin' ||
+    currentUser?.adminTier === 'founder' ||
+    currentUser?.adminTier === 'billing';
+  const targetTenants = tenantsOverride?.length ? tenantsOverride : availableTenants;
+  const licenseTargetTenant = targetTenants.find(tenant => tenant.id === genTenantId);
 
   useEffect(() => {
-    setGenTenantId(activeTenant.id);
-  }, [activeTenant.id]);
+    setGenTenantId(initialTenantId || activeTenant.id);
+  }, [activeTenant.id, initialTenantId]);
 
-  const remaining = getRemainingDays(license.expiresAt);
+  useEffect(() => {
+    if (targetTenants.length === 0) return;
+    setGenTenantId(prev => (
+      targetTenants.some(tenant => tenant.id === prev)
+        ? prev
+        : targetTenants[0].id
+    ));
+  }, [targetTenants]);
+
+  const isLifetimeSubscription = Boolean(activeTenant?.subscription?.isLifetime) || license.expiresAt?.startsWith('9999');
+  const remaining = getRemainingDays(license.expiresAt, isLifetimeSubscription);
   const currentTierInfo = TIER_DETAILS[license.tier] || TIER_DETAILS.bazaar || TIER_DETAILS.pro;
   const availableActiveAddonCount = (activeTenant?.subscription?.activeAddons || []).filter(addonId =>
     HABINO_ADDONS.some(addon => addon.id === addonId && addon.status === 'available')
   ).length;
-  const isServerIssuedLicenseKey = /^HAB-[A-F0-9]{48}$/i.test(license.licenseKey);
+  const isServerIssuedLicenseKey = /^HAB-[A-F0-9]{48}$/i.test(license.licenseKey) ||
+    (license.status === 'active' && license.licenseKey.endsWith('-VERIFIED'));
 
   const handleCopyKey = (key: string) => {
     navigator.clipboard.writeText(key);
@@ -123,7 +144,7 @@ export const LicenseManager: React.FC = () => {
 
   const handleGenerateSerial = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin || !licenseTargetTenant) return;
+    if (!canIssueLicenses || !licenseTargetTenant) return;
     setIsActivating(true);
     setActivationMsg(null);
     try {
@@ -142,7 +163,7 @@ export const LicenseManager: React.FC = () => {
 
   const handleGenerateAddonKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin || !licenseTargetTenant) return;
+    if (!canIssueLicenses || !licenseTargetTenant) return;
     const addon = HABINO_ADDONS.find(item => item.id === genAddonId && item.status === 'available');
     if (!addon) {
       setActivationMsg({ type: 'error', text: 'صدور کلید فقط برای افزونه‌های منتشرشده مجاز است.' });
@@ -222,9 +243,9 @@ export const LicenseManager: React.FC = () => {
             {activeTenant?.subscription?.plan === 'enterprise' ? 'سطح ۳: سازمانی' : activeTenant?.subscription?.plan === 'professional' ? 'سطح ۲: کارگاه‌ها' : 'سطح ۱: پایه'}
           </span>
           <span className={`text-xs px-3 py-1.5 rounded-full font-medium ${
-            remaining.isExpired ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+            isSuperAdmin ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : remaining.isExpired ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
           }`}>
-            {remaining.formatted}
+            {isSuperAdmin ? 'فعال — سوپر ادمین (بدون انقضاء)' : remaining.formatted}
           </span>
         </div>
       </div>
@@ -267,7 +288,7 @@ export const LicenseManager: React.FC = () => {
           <span>محیط داده (سوئیچ دمو / کار واقعی)</span>
         </button>
 
-        {isSuperAdmin && (
+        {canIssueLicenses && (
           <button
             onClick={() => setActiveTab('master')}
             className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
@@ -316,7 +337,16 @@ export const LicenseManager: React.FC = () => {
               </div>
               <div className="flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-emerald-400" />
-                <span>اعتبار تا: {new Date(license.expiresAt).toLocaleDateString('fa-IR')}</span>
+                <span>
+                  اعتبار تا:{' '}
+                  {isLifetimeSubscription
+                    ? 'نامحدود (مادام‌العمر)'
+                    : /^1[34]\d{2}[\/-]/.test(license.expiresAt || '')
+                      ? license.expiresAt
+                      : Number.isFinite(Date.parse(license.expiresAt || ''))
+                        ? new Date(license.expiresAt).toLocaleDateString('fa-IR')
+                        : 'نامحدود'}
+                </span>
               </div>
               {availableActiveAddonCount > 0 && (
                 <div className="flex items-center gap-1.5 text-indigo-300 font-semibold bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-800/60">
@@ -703,7 +733,7 @@ export const LicenseManager: React.FC = () => {
       )}
 
       {/* TAB 4: MASTER ADMIN GENERATOR */}
-      {activeTab === 'master' && isSuperAdmin && (
+      {activeTab === 'master' && canIssueLicenses && (
         <div className="rounded-3xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-white to-slate-50 p-6 md:p-8 shadow-sm space-y-6 animate-in fade-in">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -716,7 +746,7 @@ export const LicenseManager: React.FC = () => {
               </div>
             </div>
             <span className="text-[11px] font-bold px-3 py-1 bg-indigo-100 text-indigo-800 rounded-full border border-indigo-200">
-              Super Admin
+              صدور رسمی لایسنس هابینو
             </span>
           </div>
 
@@ -766,7 +796,7 @@ export const LicenseManager: React.FC = () => {
                 }}
                 className="w-full p-2.5 bg-white border border-slate-200 rounded-xl"
               >
-                {availableTenants.map(tenant => (
+                {targetTenants.map(tenant => (
                   <option key={tenant.id} value={tenant.id}>{tenant.name} ({tenant.id})</option>
                 ))}
               </select>
@@ -854,7 +884,7 @@ export const LicenseManager: React.FC = () => {
                   }}
                   className="w-full p-2.5 bg-white border border-slate-200 rounded-xl"
                 >
-                  {availableTenants.map(tenant => (
+                  {targetTenants.map(tenant => (
                     <option key={tenant.id} value={tenant.id}>{tenant.name} ({tenant.id})</option>
                   ))}
                 </select>

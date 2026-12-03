@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
-import { AccountingEntry, Client } from '../types';
+import { AccountingEntry, Client, TafsiliType } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
@@ -30,6 +30,7 @@ import {
   CreditCard,
   ArrowUpRight,
   ArrowDownLeft,
+  ArrowLeftRight,
   FileText,
   TrendingUp,
   TrendingDown,
@@ -56,6 +57,7 @@ import { AccountingVerificationStudio } from './AccountingVerificationStudio';
 import { getClientLedgerSummary } from '../lib/clientLedger';
 import { getEntriesWithRunningBalance } from '../lib/ledgerBalances';
 import { formatDocumentTime } from '../lib/documentTime';
+import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
 
 export const STANDARD_CHART_OF_ACCOUNTS = [
   { code: '10101', title: 'صندوق و موجودی نقد', category: 'دارایی‌های جاری', nature: 'debit' },
@@ -68,8 +70,22 @@ export const STANDARD_CHART_OF_ACCOUNTS = [
   { code: '20102', title: 'اسناد پرداختنی صیادی (چک‌های صادره)', category: 'بدهی‌های جاری', nature: 'credit' },
   { code: '20201', title: 'پیش‌دریافت پروژه‌ها از کارفرمایان', category: 'بدهی‌های جاری', nature: 'credit' },
   { code: '20301', title: 'مالیات و عوارض بر ارزش افزوده پرداختنی', category: 'بدهی‌های جاری', nature: 'credit' },
+  { code: '20402', title: 'سود سهام پرداختنی', category: 'بدهی‌های جاری', nature: 'credit' },
   { code: '30101', title: 'سرمایه شرکا و حقوق صاحبان سهام', category: 'حقوق صاحبان سهام', nature: 'credit' },
+  { code: '30102', title: 'جاری شرکا و سهامداران', category: 'حقوق صاحبان سهام', nature: 'both' },
+  { code: '30103', title: 'حساب تراز افتتاحیه', category: 'حقوق صاحبان سهام', nature: 'both' },
+  { code: '30104', title: 'سرمایه تعهدشده پرداخت‌نشده', category: 'حقوق صاحبان سهام', nature: 'debit' },
+  { code: '30105', title: 'صرف سهام', category: 'حقوق صاحبان سهام', nature: 'credit' },
   { code: '30201', title: 'سود (زیان) انباشته', category: 'حقوق صاحبان سهام', nature: 'credit' },
+  { code: '30301', title: 'مازاد تجدید ارزیابی', category: 'حقوق صاحبان سهام', nature: 'credit' },
+  { code: '30401', title: 'اندوخته قانونی', category: 'حقوق صاحبان سهام', nature: 'credit' },
+  { code: '30402', title: 'اندوخته اختیاری', category: 'حقوق صاحبان سهام', nature: 'credit' },
+  { code: '20601', title: 'زمین', category: 'دارایی‌های غیرجاری', nature: 'debit' },
+  { code: '20602', title: 'ساختمان و بنا', category: 'دارایی‌های غیرجاری', nature: 'debit' },
+  { code: '20603', title: 'ماشین‌آلات و تجهیزات', category: 'دارایی‌های غیرجاری', nature: 'debit' },
+  { code: '20604', title: 'اثاثه و تجهیزات اداری', category: 'دارایی‌های غیرجاری', nature: 'debit' },
+  { code: '20605', title: 'وسایط نقلیه', category: 'دارایی‌های غیرجاری', nature: 'debit' },
+  { code: '21101', title: 'استهلاک انباشته دارایی‌های ثابت', category: 'دارایی‌های غیرجاری', nature: 'credit' },
   { code: '40101', title: 'درآمد فروش کالا و تجهیزات', category: 'درآمدها', nature: 'credit' },
   { code: '40102', title: 'درآمد ارائه خدمات فنی و مهندسی', category: 'درآمدها', nature: 'credit' },
   { code: '50101', title: 'بهای تمام‌شده کالای فروش‌رفته و خدمات ارائه شده', category: 'بهای تمام‌شده', nature: 'debit' },
@@ -79,7 +95,7 @@ export const STANDARD_CHART_OF_ACCOUNTS = [
 ];
 
 export interface LedgerProps {
-  initialSubTab?: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'verification';
+  initialSubTab?: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification';
 }
 
 export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
@@ -89,29 +105,50 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     invoices,
     checks,
     transactions,
+    bankAccounts,
     settings,
-    addAccountingEntries
+    postAccountingEntriesWithTreasurySync,
+    activeTenant,
+    currentUser
   } = useAccounting();
+  const effectiveTenantId = activeTenant?.id && activeTenant.id !== 'all'
+    ? activeTenant.id
+    : currentUser?.tenantId || 'tenant-main';
+  const tenantBankAccounts = useMemo(
+    () => bankAccounts.filter(account => (account.tenantId || 'tenant-main') === effectiveTenantId),
+    [bankAccounts, effectiveTenantId]
+  );
+  const isPlatformAdmin = currentUser?.role === 'super_admin';
 
   // Mode: 'chart' (سرفصل‌های ۳ سطحی), 'journal' (دفتر روزنامه ترتیبی), 'ledger' (دفتر کل حساب‌ها), 'tafsili' (تفصیلی شناور), 'trial' (تراز آزمایشی ۲، ۴، ۶ ستونی), 'contacts' (مرور مخاطبین), 'ocr' (اتوماسیون و OCR اسناد), 'verification' (آزمون خودکار تراز و دفتر کل)
   const [activeTab, setActiveTabState] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification'>(() => {
-    if (initialSubTab) return initialSubTab;
+    if (initialSubTab && (!['ocr', 'verification'].includes(initialSubTab) || isPlatformAdmin)) return initialSubTab;
     const saved = localStorage.getItem('habino_ledger_subtab');
     if (saved && ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'ocr', 'verification'].includes(saved)) {
+      if (['ocr', 'verification'].includes(saved) && !isPlatformAdmin) return 'chart';
       return saved as any;
     }
     return 'chart';
   });
 
   const setActiveTab = (tab: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification') => {
+    if (['ocr', 'verification'].includes(tab) && !isPlatformAdmin) return;
     setActiveTabState(tab);
     localStorage.setItem('habino_ledger_subtab', tab);
   };
+
+  React.useEffect(() => {
+    if (['ocr', 'verification'].includes(activeTab) && !isPlatformAdmin) {
+      setActiveTabState('chart');
+      localStorage.setItem('habino_ledger_subtab', 'chart');
+    }
+  }, [activeTab, isPlatformAdmin]);
   const handlePrintReport = () => {
     const cleanup = () => document.body.classList.remove('habino-ledger-print');
     window.addEventListener('afterprint', cleanup, { once: true });
     document.body.classList.add('habino-ledger-print');
     window.print();
+    window.setTimeout(cleanup, 60_000);
   };
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -133,22 +170,38 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
   const [copiedReminderText, setCopiedReminderText] = useState<boolean>(false);
 
   // Form State for new journal entry
+  const [entryMode, setEntryMode] = useState<'guided' | 'compound'>('guided');
   const [documentNumber, setDocumentNumber] = useState<string>(() => `${100 + accountingEntries.length + 1}`);
   const [date, setDate] = useState<string>(getCurrentJalaliDate);
   const [clientId, setClientId] = useState<string>('');
-  const [rows, setRows] = useState<{ accountCode: string; accountTitle: string; debit: number; credit: number; description: string }[]>([
+  const [journalError, setJournalError] = useState<string | null>(null);
+  const [rows, setRows] = useState<{
+    accountCode: string;
+    accountTitle: string;
+    debit: number;
+    credit: number;
+    description: string;
+    tafsiliCode?: string;
+    tafsiliTitle?: string;
+    tafsiliType?: TafsiliType;
+  }[]>([
     { accountCode: '10102', accountTitle: 'بانک‌ها و حساب‌های جاری', debit: 0, credit: 0, description: '' },
     { accountCode: '40102', accountTitle: 'درآمد ارائه خدمات فنی و مهندسی', debit: 0, credit: 0, description: '' }
   ]);
 
   const validation = validateDocumentEntries(rows);
+  const guidedAmount = rows[0]?.debit || rows[1]?.credit || 0;
+  const guidedDescription = rows[0]?.description || rows[1]?.description || '';
 
-  // Distinct account list present in entries or standard chart
+  // Distinct account list present in standard/custom chart of accounts or entries
   const accountList = useMemo(() => {
     const map = new Map<string, { code: string; title: string }>();
     STANDARD_CHART_OF_ACCOUNTS.forEach(a => map.set(a.code, { code: a.code, title: a.title }));
+    getAllAccountMoeins().forEach(m => {
+      map.set(m.code, { code: m.code, title: m.title });
+    });
     accountingEntries.forEach(e => {
-      if (!map.has(e.accountCode)) {
+      if (e.accountCode && !map.has(e.accountCode)) {
         map.set(e.accountCode, { code: e.accountCode, title: e.accountTitle });
       }
     });
@@ -380,7 +433,18 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     setActiveTab('ledger');
   };
 
+  const getSoftNatureHint = (accountCode: string, side: 'debit' | 'credit'): string | null => {
+    if (side === 'debit' && accountCode.startsWith('401')) {
+      return 'ماهیت عادی حساب‌های درآمد «بستانکار» است؛ ثبت بدهکار معمولاً برای اصلاح یا برگشت درآمد کاربرد دارد.';
+    }
+    if (side === 'credit' && (accountCode.startsWith('501') || accountCode.startsWith('601'))) {
+      return 'ماهیت عادی حساب‌های هزینه و بهای تمام‌شده «بدهکار» است؛ ثبت بستانکار معمولاً برای اصلاح یا برگشت سند است.';
+    }
+    return null;
+  };
+
   const handleRowChange = (index: number, field: string, value: any) => {
+    setJournalError(null);
     const updated = [...rows];
     updated[index] = { ...updated[index], [field]: value };
 
@@ -389,9 +453,185 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       if (standard) {
         updated[index].accountTitle = standard.title;
       }
+      updated[index].tafsiliCode = undefined;
+      updated[index].tafsiliTitle = undefined;
+      updated[index].tafsiliType = undefined;
+    } else if (field === 'debit' && Number(value) > 0) {
+      updated[index].credit = 0;
+    } else if (field === 'credit' && Number(value) > 0) {
+      updated[index].debit = 0;
     }
 
     setRows(updated);
+  };
+
+  const updateGuidedAmount = (rawAmount: number) => {
+    const safeAmount = Math.max(0, Number.isFinite(rawAmount) ? rawAmount : 0);
+    setJournalError(null);
+    setRows(prev => {
+      const debitSide = prev[0] || { accountCode: '10102', accountTitle: 'بانک‌ها و حساب‌های جاری', debit: 0, credit: 0, description: '' };
+      const creditSide = prev[1] || { accountCode: '40102', accountTitle: 'درآمد ارائه خدمات فنی و مهندسی', debit: 0, credit: 0, description: '' };
+      return [
+        { ...debitSide, debit: safeAmount, credit: 0 },
+        { ...creditSide, debit: 0, credit: safeAmount }
+      ];
+    });
+  };
+
+  const updateGuidedDescription = (desc: string) => {
+    setJournalError(null);
+    setRows(prev => {
+      const debitSide = prev[0] || { accountCode: '10102', accountTitle: 'بانک‌ها و حساب‌های جاری', debit: 0, credit: 0, description: '' };
+      const creditSide = prev[1] || { accountCode: '40102', accountTitle: 'درآمد ارائه خدمات فنی و مهندسی', debit: 0, credit: 0, description: '' };
+      return [
+        { ...debitSide, description: desc },
+        { ...creditSide, description: desc }
+      ];
+    });
+  };
+
+  const swapGuidedSides = () => {
+    setJournalError(null);
+    setRows(prev => {
+      if (prev.length < 2) return prev;
+      const amount = prev[0].debit || prev[1].credit || 0;
+      const newDebit = { ...prev[1], debit: amount, credit: 0 };
+      const newCredit = { ...prev[0], debit: 0, credit: amount };
+      return [newDebit, newCredit];
+    });
+  };
+
+  const applyGuidedPreset = (debitCode: string, creditCode: string, presetDescription: string) => {
+    setJournalError(null);
+    const debitAccount = STANDARD_CHART_OF_ACCOUNTS.find(a => a.code === debitCode);
+    const creditAccount = STANDARD_CHART_OF_ACCOUNTS.find(a => a.code === creditCode);
+    if (!debitAccount || !creditAccount) return;
+    const currentAmount = rows[0]?.debit || rows[1]?.credit || 0;
+    const nextDesc = guidedDescription.trim() ? guidedDescription : presetDescription;
+    setRows([
+      {
+        accountCode: debitAccount.code,
+        accountTitle: debitAccount.title,
+        debit: currentAmount,
+        credit: 0,
+        description: nextDesc
+      },
+      {
+        accountCode: creditAccount.code,
+        accountTitle: creditAccount.title,
+        debit: 0,
+        credit: currentAmount,
+        description: nextDesc
+      }
+    ]);
+  };
+
+  const switchEntryMode = (nextMode: 'guided' | 'compound') => {
+    setJournalError(null);
+    if (nextMode === 'guided') {
+      const active = rows.filter(r => r.debit > 0 || r.credit > 0);
+      if (active.length > 2) {
+        setJournalError('این سند بیش از ۲ ردیف فعال دارد و برای حفظ ساختار مرکب باید در حالت چندردیفه ثبت شود.');
+        return;
+      }
+      const firstDebit = rows.find(r => r.debit > 0) || rows[0];
+      const firstCredit = rows.find(r => r.credit > 0 && r !== firstDebit) || rows[1] || {
+        accountCode: '40102', accountTitle: 'درآمد ارائه خدمات فنی و مهندسی', debit: 0, credit: 0, description: ''
+      };
+      const amount = firstDebit.debit || firstCredit.credit || 0;
+      const sharedDesc = firstDebit.description || firstCredit.description || '';
+      setRows([
+        { ...firstDebit, debit: amount, credit: 0, description: sharedDesc },
+        { ...firstCredit, debit: 0, credit: amount, description: sharedDesc }
+      ]);
+    }
+    setEntryMode(nextMode);
+  };
+
+  const autoBalanceRow = (index: number) => {
+    setJournalError(null);
+    const otherDebit = rows.reduce((sum, r, i) => (i === index ? sum : sum + (Number(r.debit) || 0)), 0);
+    const otherCredit = rows.reduce((sum, r, i) => (i === index ? sum : sum + (Number(r.credit) || 0)), 0);
+    const net = otherDebit - otherCredit;
+    const updated = [...rows];
+    if (net > 0.009) {
+      updated[index] = { ...updated[index], debit: 0, credit: Number(net.toFixed(2)) };
+    } else if (net < -0.009) {
+      updated[index] = { ...updated[index], debit: Number(Math.abs(net).toFixed(2)), credit: 0 };
+    }
+    setRows(updated);
+  };
+
+  const renderRowTafsiliControl = (row: (typeof rows)[number], idx: number) => {
+    if (['10101', '10102'].includes(row.accountCode)) {
+      const wantCash = row.accountCode === '10101';
+      const matchingAccounts = tenantBankAccounts.filter(account => {
+        const isCash = account.accountType === 'cash' || (!account.accountType && account.accountCode === '10101');
+        return wantCash ? isCash : !isCash;
+      });
+      return (
+        <select
+          value={row.tafsiliCode || ''}
+          onChange={event => {
+            setJournalError(null);
+            const bank = matchingAccounts.find(item => item.id === event.target.value);
+            const updated = [...rows];
+            updated[idx] = {
+              ...updated[idx],
+              tafsiliCode: bank?.id,
+              tafsiliTitle: bank?.bankName,
+              tafsiliType: bank ? 'bank_fund' : undefined
+            };
+            setRows(updated);
+          }}
+          className="w-full p-2 bg-white border border-blue-200 rounded-lg text-xs"
+        >
+          <option value="">
+            {matchingAccounts.length === 0
+              ? (wantCash ? 'ابتدا یک صندوق در بخش بانک‌ها و صندوق تعریف کنید' : 'ابتدا یک حساب بانکی در بخش بانک‌ها و صندوق تعریف کنید')
+              : (wantCash ? 'انتخاب صندوق مشخص *' : 'انتخاب حساب بانکی مشخص *')}
+          </option>
+          {matchingAccounts.map(account => (
+            <option key={account.id} value={account.id}>
+              {account.bankName}{account.accountNumber ? ` (${account.accountNumber})` : ''} — موجودی: {formatCurrency(account.balance, settings.currency)}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (['30101', '30102'].includes(row.accountCode)) {
+      return (
+        <select
+          value={row.tafsiliCode || ''}
+          onChange={event => {
+            setJournalError(null);
+            const partner = getUnifiedFloatingTafsiliList(clients).find(item =>
+              item.type === 'partner' && item.code === event.target.value &&
+              item.tenantId === effectiveTenantId
+            );
+            const updated = [...rows];
+            updated[idx] = {
+              ...updated[idx],
+              tafsiliCode: partner?.code,
+              tafsiliTitle: partner?.title,
+              tafsiliType: partner ? 'partner' : undefined
+            };
+            setRows(updated);
+          }}
+          className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs"
+        >
+          <option value="">انتخاب شریک یا سهامدار برای تفصیلی</option>
+          {getUnifiedFloatingTafsiliList(clients)
+            .filter(item => item.type === 'partner' && item.isActive !== false && item.tenantId === effectiveTenantId)
+            .map(partner => (
+              <option key={partner.id} value={partner.code}>{partner.code} - {partner.title}</option>
+            ))}
+        </select>
+      );
+    }
+
+    return null;
   };
 
   const handleAddRow = () => {
@@ -405,26 +645,74 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setJournalError(null);
+    const activeRows = rows.filter(row => row.debit > 0 || row.credit > 0);
+    if (activeRows.length < 2) {
+      setJournalError('مبلغ سند باید بزرگ‌تر از صفر باشد تا هر دو طرف سند ثبت شوند.');
+      return;
+    }
+    if (entryMode === 'guided' && rows[0] && rows[1]) {
+      const sameAccount = rows[0].accountCode === rows[1].accountCode;
+      const sameTafsili = (rows[0].tafsiliCode || '') === (rows[1].tafsiliCode || '');
+      if (sameAccount && sameTafsili) {
+        setJournalError('حساب بدهکار و بستانکار نمی‌توانند کاملاً یکسان باشند (در انتقال بین دو بانک، دو حساب متفاوت انتخاب کنید).');
+        return;
+      }
+    }
+    const openingSpecificCodes = new Set(['30101', '30102', '30103', '30201', '20601', '20602', '20603', '20604', '20605', '21101']);
+    const openingSpecificRows = activeRows.filter(row => openingSpecificCodes.has(row.accountCode));
+    if (settings.openingPeriodStatus === 'in_progress' && openingSpecificRows.length > 0) {
+      if (!documentNumber.trim().startsWith('DOC-OPN-')) {
+        setJournalError('شماره سند افتتاحیه باید با DOC-OPN- آغاز شود.');
+        return;
+      }
+      if (openingSpecificRows.some(row => !row.description.trim())) {
+        setJournalError('شرح هر آرتیکل افتتاحیه سرمایه یا دارایی ثابت الزامی است.');
+        return;
+      }
+      if (activeRows.some(row => ['30101', '30102'].includes(row.accountCode) && (!row.tafsiliCode || row.tafsiliType !== 'partner'))) {
+        setJournalError('برای سرمایه و حساب جاری شرکا، تفصیلی نوع «شریک/سهامدار» را انتخاب کنید.');
+        return;
+      }
+    }
+    if (activeRows.some(row => ['10101', '10102'].includes(row.accountCode) && (!row.tafsiliCode || row.tafsiliType !== 'bank_fund'))) {
+      setJournalError('برای ردیف‌های صندوق (۱۰۱۰۱) یا بانک (۱۰۱۰۲)، انتخاب حساب صندوق یا بانکی مشخص الزامی است تا مقصد واریز/برداشت در خزانه مشخص شود.');
+      return;
+    }
+    const requiresCounterparty = activeRows.some(row => row.accountCode?.startsWith('102') || row.accountCode?.startsWith('201'));
+    if (requiresCounterparty && !clientId.trim()) {
+      setJournalError('ثبت سند بدون انتخاب مخاطب مجاز نیست. برای حساب‌های دریافتنی (۱۰۲) و پرداختنی (۲۰۱) انتخاب طرف‌حساب الزامی است.');
+      return;
+    }
     if (!validation.isValid) {
-      alert(`سند ناتراز است! اختلاف بدهکار و بستانکار: ${validation.discrepancy.toLocaleString('fa-IR')} ${settings.currency}`);
+      setJournalError(`سند ناتراز است! اختلاف بدهکار و بستانکار: ${validation.discrepancy.toLocaleString('fa-IR')} ${settings.currency}`);
       return;
     }
 
-    const entriesToAdd = rows
-      .filter(row => row.debit > 0 || row.credit > 0)
-      .map(row => ({
-        documentNumber,
-        date,
-        description: row.description || `سند شماره ${documentNumber}`,
-        accountCode: row.accountCode,
-        accountTitle: row.accountTitle,
-        debit: Number(row.debit) || 0,
-        credit: Number(row.credit) || 0,
-        clientId: clientId || undefined
-      }));
-    await addAccountingEntries(entriesToAdd);
+    const entriesToAdd = activeRows.map(row => ({
+      documentNumber,
+      date,
+      description: row.description || `سند شماره ${documentNumber}`,
+      accountCode: row.accountCode,
+      accountTitle: row.accountTitle,
+      debit: Number(row.debit) || 0,
+      credit: Number(row.credit) || 0,
+      clientId: clientId || undefined,
+      tafsiliCode: row.tafsiliCode,
+      tafsiliTitle: row.tafsiliTitle,
+      tafsiliType: row.tafsiliType
+    }));
+    try {
+      await postAccountingEntriesWithTreasurySync(entriesToAdd);
+    } catch (submitError: any) {
+      setJournalError(submitError?.message || 'خطا در ثبت سند در دفتر کل و خزانه.');
+      return;
+    }
 
     setShowModal(false);
+    setJournalError(null);
+    setEntryMode('guided');
+    setClientId('');
     setDocumentNumber(`${100 + accountingEntries.length + 2}`);
     setRows([
       { accountCode: '10102', accountTitle: 'بانک‌ها و حساب‌های جاری', debit: 0, credit: 0, description: '' },
@@ -450,6 +738,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
           </button>
           <button
             onClick={() => {
+              setJournalError(null);
               setDate(getCurrentJalaliDate());
               setShowModal(true);
             }}
@@ -632,7 +921,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
             <UserCheck className="w-3.5 h-3.5" />
             مرور مخاطبین و مشتریان
           </button>
-          <button
+          {isPlatformAdmin && <button
             onClick={() => setActiveTab('ocr')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'ocr'
@@ -643,8 +932,8 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
           >
             <Receipt className="w-3.5 h-3.5 text-indigo-500" />
             اتوماسیون و OCR اسناد
-          </button>
-          <button
+          </button>}
+          {isPlatformAdmin && <button
             onClick={() => setActiveTab('verification')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'verification'
@@ -655,7 +944,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
           >
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             آزمون خودکار تراز و دفتر کل
-          </button>
+          </button>}
         </div>
 
         {/* Filter controls */}
@@ -709,6 +998,8 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       {/* VIEW: 3-Level Chart of Accounts (سرفصل‌های ۳ سطحی حسابداری) */}
       {activeTab === 'chart' && (
         <ChartOfAccountsView
+          accountingEntries={accountingEntries}
+          currency={settings.currency}
           onSelectMoein={(moeinCode) => {
             setSelectedAccountCode(moeinCode);
             setActiveTab('ledger');
@@ -730,14 +1021,14 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       )}
 
       {/* VIEW: Intelligent Document OCR & Automation Studio (اتوماسیون و اسکن اسناد مالی) */}
-      {activeTab === 'ocr' && (
+      {isPlatformAdmin && activeTab === 'ocr' && (
         <DocumentOcrStudio
           onNavigateToLedger={() => setActiveTab('journal')}
         />
       )}
 
       {/* VIEW: Automated Accounting Verification & Trial Balance Studio (آزمون خودکار تراز و دفتر کل) */}
-      {activeTab === 'verification' && (
+      {isPlatformAdmin && activeTab === 'verification' && (
         <AccountingVerificationStudio
           onBack={() => setActiveTab('ledger')}
         />
@@ -902,7 +1193,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
         <MultiColumnTrialBalanceView
           accountingEntries={accountingEntries}
           currency={settings.currency}
-          tafsiliAccounts={getUnifiedFloatingTafsiliList(clients)}
+          tafsiliAccounts={getUnifiedFloatingTafsiliList(clients, effectiveTenantId, tenantBankAccounts)}
         />
       )}
 
@@ -1354,28 +1645,74 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       {/* Manual Journal Entry Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
+          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
               <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <Scale className="w-5 h-5 text-blue-600" />
                 ثبت سند دوبل حسابداری (دفتر روزنامه و کل)
               </h3>
-              <div className={`text-xs px-3 py-1 rounded-full font-medium ${
-                validation.isValid ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-              }`}>
-                {validation.message}
+              <div className="flex items-center gap-2">
+                <span className={`text-xs font-semibold flex items-center gap-1 ${
+                  validation.isValid ? 'text-emerald-700' : 'text-rose-700'
+                }`}>
+                  {validation.isValid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                  {validation.message}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJournalError(null);
+                    setShowModal(false);
+                  }}
+                  aria-label="بستن"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit">
+                <button
+                  type="button"
+                  onClick={() => switchEntryMode('guided')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    entryMode === 'guided' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  ثبت ساده دوسطری (تراز خودکار)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchEntryMode('compound')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    entryMode === 'compound' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  سند مرکب چندردیفه
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                برای آورده نقدی شرکا می‌توانید مستقیم از «دریافت و پرداخت» یا «سرمایه و حقوق صاحبان سهام» استفاده کنید.
+              </p>
+            </div>
+
+            {journalError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                {journalError}
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">شماره سند مالی</label>
                   <input
                     type="text"
                     value={documentNumber}
                     onChange={e => setDocumentNumber(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border rounded-xl font-mono"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono"
                   />
                 </div>
                 <div>
@@ -1383,11 +1720,15 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                   <CalendarJalaliDateInput value={date} onChange={setDate} />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">طرف‌حساب معین (اختیاری)</label>
+                  <label className="font-semibold text-slate-600 block mb-1">
+                    {rows.some(r => r.accountCode?.startsWith('102') || r.accountCode?.startsWith('201'))
+                      ? 'طرف‌حساب معین (الزامی برای ۱۰۲/۲۰۱) *'
+                      : 'طرف‌حساب معین (اختیاری)'}
+                  </label>
                   <select
                     value={clientId}
                     onChange={e => setClientId(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border rounded-xl"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
                   >
                     <option value="">انتخاب طرف‌حساب...</option>
                     {clients.map(c => (
@@ -1397,26 +1738,103 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 </div>
               </div>
 
-              {/* Rows */}
-              <div className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-slate-700">ردیف‌های آرتیکل سند (بدهکار / بستانکار)</span>
-                  <button
-                    type="button"
-                    onClick={handleAddRow}
-                    className="text-blue-600 hover:underline cursor-pointer font-semibold"
-                  >
-                    + افزودن آرتیکل
-                  </button>
-                </div>
+              {settings.openingPeriodStatus === 'in_progress' && (
+                <p className="text-[11px] text-slate-500">
+                  برای سرمایه و دارایی ثابت در اول دوره، شماره سند را با DOC-OPN- آغاز کنید؛ سرمایه ۳۰۱۰۱ باید تفصیلی شریک داشته باشد.
+                </p>
+              )}
 
-                {rows.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                    <div className="col-span-3">
+              {entryMode === 'guided' ? (
+                <div className="space-y-4">
+                  {/* Quick Operation Templates */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500 me-1">الگوی سریع:</span>
+                    <button
+                      type="button"
+                      onClick={() => applyGuidedPreset('10102', '10101', 'انتقال وجه بین صندوق و بانک')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      انتقال صندوق / بانک
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyGuidedPreset('60102', '10102', 'پرداخت هزینه عملیاتی از بانک')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      ثبت هزینه بانکی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyGuidedPreset('10102', '40102', 'دریافت درآمد خدمات به حساب بانکی')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      دریافت درآمد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyGuidedPreset('20101', '10102', 'تسویه و تعدیل حساب')}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      تسویه حساب
+                    </button>
+                  </div>
+
+                  {/* Shared Amount & Description */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">
+                        مبلغ سند ({settings.currency}) — اعمال خودکار در هر دو طرف *
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="مبلغ را یک‌بار وارد کنید..."
+                        value={guidedAmount || ''}
+                        onChange={e => updateGuidedAmount(Number(e.target.value))}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono tabular-nums text-sm font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">
+                        شرح مشترک سند (اعمال در بدهکار و بستانکار)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="شرح عملیات مالی..."
+                        value={guidedDescription}
+                        onChange={e => updateGuidedDescription(e.target.value)}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Two-sided Cards + Swap Control */}
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700">تعیین دو طرف سند (بستانکار خودکار تراز می‌شود)</span>
+                    <button
+                      type="button"
+                      onClick={swapGuidedSides}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      جابه‌جایی بدهکار و بستانکار
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Debit Card */}
+                    <div className="p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-emerald-800">طرف اول: بدهکار (دریافت‌کننده / افزایش دارایی یا هزینه)</span>
+                        <span className="font-mono tabular-nums font-bold text-emerald-700">
+                          {formatCurrency(rows[0]?.debit || 0, settings.currency)}
+                        </span>
+                      </div>
                       <select
-                        value={row.accountCode}
-                        onChange={e => handleRowChange(idx, 'accountCode', e.target.value)}
-                        className="w-full p-1.5 bg-white border rounded text-xs font-mono"
+                        value={rows[0]?.accountCode || '10102'}
+                        onChange={e => handleRowChange(0, 'accountCode', e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
                       >
                         {STANDARD_CHART_OF_ACCOUNTS.map(a => (
                           <option key={a.code} value={a.code}>
@@ -1424,48 +1842,162 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                           </option>
                         ))}
                       </select>
+                      {rows[0] && renderRowTafsiliControl(rows[0], 0)}
+                      {rows[0] && getSoftNatureHint(rows[0].accountCode, 'debit') && (
+                        <p className="text-[11px] leading-5 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          {getSoftNatureHint(rows[0].accountCode, 'debit')}
+                        </p>
+                      )}
                     </div>
-                    <div className="col-span-3">
-                      <input
-                        type="text"
-                        placeholder="شرح آرتیکل..."
-                        value={row.description}
-                        onChange={e => handleRowChange(idx, 'description', e.target.value)}
-                        className="w-full p-1.5 bg-white border rounded text-xs"
-                      />
+
+                    {/* Credit Card */}
+                    <div className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/40 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-rose-800">طرف دوم: بستانکار (تأمین‌کننده / پرداخت یا درآمد)</span>
+                        <span className="font-mono tabular-nums font-bold text-rose-700">
+                          {formatCurrency(rows[1]?.credit || 0, settings.currency)}
+                        </span>
+                      </div>
+                      <select
+                        value={rows[1]?.accountCode || '40102'}
+                        onChange={e => handleRowChange(1, 'accountCode', e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                      >
+                        {STANDARD_CHART_OF_ACCOUNTS.map(a => (
+                          <option key={a.code} value={a.code}>
+                            {a.code} - {a.title}
+                          </option>
+                        ))}
+                      </select>
+                      {rows[1] && renderRowTafsiliControl(rows[1], 1)}
+                      {rows[1] && getSoftNatureHint(rows[1].accountCode, 'credit') && (
+                        <p className="text-[11px] leading-5 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          {getSoftNatureHint(rows[1].accountCode, 'credit')}
+                        </p>
+                      )}
                     </div>
-                    <div className="col-span-3">
-                      <input
-                        type="number"
-                        placeholder="مبلغ بدهکار"
-                        value={row.debit || ''}
-                        onChange={e => handleRowChange(idx, 'debit', Number(e.target.value))}
-                        className="w-full p-1.5 bg-white border rounded text-xs font-mono"
-                      />
+                  </div>
+
+                  {/* Auto-Generated Double-Entry Preview */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]">
+                    <div className="font-semibold text-slate-600">پیش‌نمایش خودکار آرتیکل‌های سند دوبل:</div>
+                    <div className="flex items-center justify-between gap-2 text-slate-700">
+                      <span>
+                        بدهکار: <strong className="font-mono">{rows[0]?.accountCode}</strong> {rows[0]?.accountTitle}
+                        {rows[0]?.tafsiliTitle ? ` (${rows[0].tafsiliTitle})` : ''}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-emerald-700">
+                        {formatCurrency(rows[0]?.debit || 0, settings.currency)}
+                      </span>
                     </div>
-                    <div className="col-span-2">
-                      <input
-                        type="number"
-                        placeholder="مبلغ بستانکار"
-                        value={row.credit || ''}
-                        onChange={e => handleRowChange(idx, 'credit', Number(e.target.value))}
-                        className="w-full p-1.5 bg-white border rounded text-xs font-mono"
-                      />
+                    <div className="flex items-center justify-between gap-2 text-slate-700">
+                      <span>
+                        بستانکار: <strong className="font-mono">{rows[1]?.accountCode}</strong> {rows[1]?.accountTitle}
+                        {rows[1]?.tafsiliTitle ? ` (${rows[1].tafsiliTitle})` : ''}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-rose-700">
+                        {formatCurrency(rows[1]?.credit || 0, settings.currency)}
+                      </span>
                     </div>
-                    <div className="col-span-1 text-center">
+                  </div>
+                </div>
+              ) : (
+                /* Compound Multi-Row Mode */
+                <div className="space-y-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <span className="font-bold text-slate-700">ردیف‌های آرتیکل سند (حالت مرکب بدهکار / بستانکار)</span>
+                    <div className="flex items-center gap-3">
+                      {!validation.isValid && rows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => autoBalanceRow(rows.length - 1)}
+                          className="text-emerald-700 hover:underline cursor-pointer font-semibold"
+                        >
+                          تکمیل خودکار مانده تراز در آخرین ردیف
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleRemoveRow(idx)}
-                        className="text-rose-500 hover:text-rose-700 p-1 cursor-pointer"
+                        onClick={handleAddRow}
+                        className="text-blue-600 hover:underline cursor-pointer font-semibold"
                       >
-                        ✕
+                        + افزودن آرتیکل
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
 
-              <div className="flex justify-between items-center p-3 bg-slate-100 rounded-xl font-bold">
+                  {rows.map((row, idx) => {
+                    const debitHint = row.debit > 0 ? getSoftNatureHint(row.accountCode, 'debit') : null;
+                    const creditHint = row.credit > 0 ? getSoftNatureHint(row.accountCode, 'credit') : null;
+                    const tafsiliControl = renderRowTafsiliControl(row, idx);
+                    return (
+                      <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                        <div className="col-span-12 sm:col-span-3">
+                          <select
+                            value={row.accountCode}
+                            onChange={e => handleRowChange(idx, 'accountCode', e.target.value)}
+                            className="w-full p-1.5 bg-white border rounded text-xs font-mono"
+                          >
+                            {STANDARD_CHART_OF_ACCOUNTS.map(a => (
+                              <option key={a.code} value={a.code}>
+                                {a.code} - {a.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="col-span-12 sm:col-span-3">
+                          <input
+                            type="text"
+                            placeholder="شرح آرتیکل..."
+                            value={row.description}
+                            onChange={e => handleRowChange(idx, 'description', e.target.value)}
+                            className="w-full p-1.5 bg-white border rounded text-xs"
+                          />
+                        </div>
+                        <div className="col-span-5 sm:col-span-3">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="مبلغ بدهکار"
+                            value={row.debit || ''}
+                            onChange={e => handleRowChange(idx, 'debit', Number(e.target.value))}
+                            className="w-full p-1.5 bg-white border rounded text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div className="col-span-5 sm:col-span-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="مبلغ بستانکار"
+                            value={row.credit || ''}
+                            onChange={e => handleRowChange(idx, 'credit', Number(e.target.value))}
+                            className="w-full p-1.5 bg-white border rounded text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div className="col-span-2 sm:col-span-1 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(idx)}
+                            className="text-rose-500 hover:text-rose-700 p-1 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        {tafsiliControl && <div className="col-span-12">{tafsiliControl}</div>}
+                        {(debitHint || creditHint) && (
+                          <div className="col-span-12 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                            {debitHint || creditHint}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex justify-between items-center p-3 bg-slate-100 rounded-xl font-bold font-mono tabular-nums">
                 <span>جمع بدهکار: {formatCurrency(validation.totalDebit, settings.currency)}</span>
                 <span>جمع بستانکار: {formatCurrency(validation.totalCredit, settings.currency)}</span>
               </div>
@@ -1473,7 +2005,10 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
               <div className="flex justify-end gap-2 pt-3 border-t">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => {
+                    setJournalError(null);
+                    setShowModal(false);
+                  }}
                   className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl cursor-pointer"
                 >
                   انصراف
@@ -1582,9 +2117,8 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 <span>کپی متن پیام</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
+              <a
+                href={(() => {
                   const text = buildClientBalanceReminderMessage(
                     reminderTarget.client,
                     reminderTarget.balance,
@@ -1599,14 +2133,15 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                     formattedPhone = formattedPhone.substring(1);
                   }
                   const encoded = encodeURIComponent(text);
-                  const url = formattedPhone ? `https://wa.me/${formattedPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
-                  window.open(url, '_blank');
-                }}
+                  return formattedPhone ? `https://wa.me/${formattedPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+                })()}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>ارسال در واتساپ</span>
-              </button>
+              </a>
             </div>
           </div>
         </div>

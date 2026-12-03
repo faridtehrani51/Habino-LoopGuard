@@ -8,6 +8,7 @@ import { getProjectFinancialEntries, getProjectFinancialSummary, getProjectMonth
 import { HabinoAccountingKernel } from '../lib/accountingKernel';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { ProjectProgressStatements } from './ProjectProgressStatements';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 export const FinancialProjects: React.FC = () => {
   const { projects, clients, accountingEntries, settings, addProject, updateProject, deleteProject } = useAccounting();
@@ -19,6 +20,7 @@ export const FinancialProjects: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState('');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
   const availableMonths = useMemo(() => {
     const projectIds = new Set(projects.map(project => project.id));
@@ -75,15 +77,19 @@ export const FinancialProjects: React.FC = () => {
     }
   };
 
-  const handleDeleteProject = async (project: Project) => {
-    if (!window.confirm(`پروژه «${project.title}» حذف شود؟ اسناد مالی حفظ می‌شوند اما برچسب این پروژه از آن‌ها برداشته خواهد شد.`)) {
-      return;
-    }
+  const handleDeleteProject = (project: Project) => {
+    setProjectToDelete(project);
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete) return;
     setError('');
     try {
-      await deleteProject(project.id);
+      await deleteProject(projectToDelete.id);
+      setProjectToDelete(null);
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : String(deleteError));
+      setProjectToDelete(null);
     }
   };
 
@@ -236,6 +242,15 @@ export const FinancialProjects: React.FC = () => {
           })}
         </div>
       )}
+      <ConfirmDialog
+        isOpen={Boolean(projectToDelete)}
+        title="تایید حذف پروژه"
+        message={`پروژه «${projectToDelete?.title || ''}» حذف شود؟ اسناد مالی حفظ می‌شوند اما برچسب این پروژه از آن‌ها برداشته خواهد شد.`}
+        confirmText="حذف پروژه"
+        tone="danger"
+        onCancel={() => setProjectToDelete(null)}
+        onConfirm={confirmDeleteProject}
+      />
     </div>
   );
 };

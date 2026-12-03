@@ -337,7 +337,10 @@ export const RoadmapIngestionStudio: React.FC<Props> = ({
     try {
       const res = await fetch('/api/agents/roadmap-ingest/evaluate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-role': 'FOUNDER_ROLE'
+        },
         body: JSON.stringify({
           fileName: uploadedFileName || (selectedPresetId ? `${selectedPresetId}.json` : 'proposed_roadmap.json'),
           fileType: inputFormat,

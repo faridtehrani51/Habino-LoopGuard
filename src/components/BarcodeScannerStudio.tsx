@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { InventoryItem, BarcodeScanRecord } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
@@ -15,6 +16,7 @@ import { BrowserMultiFormatReader, BarcodeFormat } from '@zxing/library';
 import { CompositeBarcodeScanner } from '../lib/scannerStrategy';
 import { parseSayadQrCode, SayadCheckQrData } from '../lib/sayadBarcodeParser';
 import { SayadCheckScannerModal } from './SayadCheckScannerModal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import {
   ScanLine,
   Camera,
@@ -98,6 +100,15 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
 
   // Scan History
   const [scanHistory, setScanHistory] = useState<BarcodeScanRecord[]>(() => getStoredBarcodeScanHistory());
+  const [showClearHistoryConfirm, setShowClearHistoryConfirm] = useState<boolean>(false);
+  const [scannerToast, setScannerToast] = useState<string | null>(null);
+
+  const showScannerToast = (msg: string) => {
+    setScannerToast(msg);
+    setTimeout(() => {
+      setScannerToast(prev => (prev === msg ? null : prev));
+    }, 4000);
+  };
 
   // Camera Scanner States
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
@@ -713,7 +724,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
       notes: `فاکتور سریع ثبت‌شده از طریق اسکن بارکد (${lastScannedCode})`
     });
 
-    alert(`فاکتور فروش جدید با کالای «${matchedItem.name}» با موفقیت ایجاد شد.`);
+    showScannerToast(`فاکتور فروش جدید با کالای «${matchedItem.name}» با موفقیت ایجاد شد.`);
   };
 
   // ----------------------------------------------------
@@ -1568,12 +1579,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                 {scanHistory.length > 0 && (
                   <button
                     id="clear-barcode-history-btn"
-                    onClick={() => {
-                      if (window.confirm('آیا از پاک کردن کل تاریخچه اسکن‌های این نشست اطمینان دارید؟')) {
-                        saveStoredBarcodeScanHistory([]);
-                        setScanHistory([]);
-                      }
-                    }}
+                    onClick={() => setShowClearHistoryConfirm(true)}
                     className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1653,8 +1659,8 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
               {lastScannedCode && (
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(lastScannedCode);
-                    alert('بارکد کپی شد!');
+                    navigator.clipboard?.writeText(lastScannedCode);
+                    showScannerToast('بارکد کپی شد!');
                   }}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
                   title="کپی بارکد"
@@ -1734,8 +1740,8 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                         if (onNavigateToChecks) {
                           onNavigateToChecks(sayadData);
                         } else {
-                          navigator.clipboard.writeText(sayadData.sayadId);
-                          alert(`شناسه صیادی ${sayadData.sayadId} کپی شد. به ماژول چک‌ها مراجعه فرمایید.`);
+                          navigator.clipboard?.writeText(sayadData.sayadId);
+                          showScannerToast(`شناسه صیادی ${sayadData.sayadId} کپی شد. به ماژول چک‌ها مراجعه فرمایید.`);
                         }
                       }}
                       className="w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
@@ -2005,6 +2011,38 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
             }
           }}
         />
+      )}
+
+      <ConfirmDialog
+        isOpen={showClearHistoryConfirm}
+        title="پاک‌سازی تاریخچه اسکن‌ها"
+        message="آیا از پاک کردن کل تاریخچه اسکن‌های این نشست اطمینان دارید؟"
+        tone="danger"
+        confirmText="پاک کردن تاریخچه"
+        onConfirm={() => {
+          saveStoredBarcodeScanHistory([]);
+          setScanHistory([]);
+          setShowClearHistoryConfirm(false);
+          showScannerToast('تاریخچه اسکن‌های این نشست پاک شد.');
+        }}
+        onCancel={() => setShowClearHistoryConfirm(false)}
+      />
+
+      {scannerToast && typeof document !== 'undefined' && createPortal(
+        <div
+          dir="rtl"
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-[110] max-w-md w-[calc(100%-2rem)] px-4 py-3 rounded-2xl border bg-emerald-50 border-emerald-200 text-emerald-800 shadow-xl flex items-center justify-between gap-3 text-xs font-semibold"
+        >
+          <span>{scannerToast}</span>
+          <button
+            type="button"
+            onClick={() => setScannerToast(null)}
+            className="text-emerald-600 hover:text-emerald-800 font-bold px-1.5"
+          >
+            ✕
+          </button>
+        </div>,
+        document.body
       )}
     </div>
   );

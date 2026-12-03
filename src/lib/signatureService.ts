@@ -1,5 +1,4 @@
-import { getSupabaseConfig } from './supabase';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseConfig, getSupabaseClient } from './supabase';
 import { Invoice, InvoiceSignature } from '../types';
 import { offlineOutbox } from './offlineOutboxQueue';
 
@@ -143,7 +142,7 @@ export async function uploadAndRecordSignature(
   const config = getSupabaseConfig();
   if (config.isConfigured && config.url && config.key) {
     try {
-      const supabase = createClient(config.url, config.key);
+      const supabase = getSupabaseClient();
       const filePath = `invoices/${invoiceId}/${fileName}`;
 
       // Upload image to storage

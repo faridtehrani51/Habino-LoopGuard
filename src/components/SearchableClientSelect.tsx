@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { Client } from '../types';
+import { isClientArchived } from '../lib/clientLifecycle';
 import { Search, ChevronDown, Check, User, Building, X } from 'lucide-react';
 
 interface SearchableClientSelectProps {
@@ -11,6 +12,7 @@ interface SearchableClientSelectProps {
   required?: boolean;
   className?: string;
   onQuickAddClient?: (suggestedName?: string) => void;
+  recentClientIds?: string[];
 }
 
 export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
@@ -21,7 +23,8 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
   placeholder = 'جستجو و انتخاب طرف‌حساب...',
   required = false,
   className = '',
-  onQuickAddClient
+  onQuickAddClient,
+  recentClientIds = []
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -42,6 +45,7 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
   }, []);
 
   const filteredClients = clients.filter(c => {
+    if (isClientArchived(c) && c.id !== value) return false;
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     const nameMatch = (c.name || '').toLowerCase().includes(q);
@@ -52,6 +56,13 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
     const emailMatch = (c.email || '').toLowerCase().includes(q);
     return nameMatch || companyMatch || phoneMatch || nationalCodeMatch || economicCodeMatch || emailMatch;
   });
+  const recentClientIdSet = new Set(recentClientIds);
+  const recentClients = search.trim()
+    ? []
+    : filteredClients.filter(client => recentClientIdSet.has(client.id));
+  const otherClients = recentClients.length > 0
+    ? filteredClients.filter(client => !recentClientIdSet.has(client.id))
+    : filteredClients;
 
   const handleSelect = (clientId: string) => {
     onChange(clientId);
@@ -64,6 +75,61 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
     e.stopPropagation();
     onChange('');
     setSearch('');
+  };
+
+  const renderClientOption = (client: Client) => {
+    const isSelected = client.id === value;
+    return (
+      <button
+        key={client.id}
+        type="button"
+        role="option"
+        aria-selected={isSelected}
+        onClick={() => handleSelect(client.id)}
+        className={`w-full flex items-center justify-between p-2.5 rounded-xl text-right cursor-pointer transition-colors ${
+          isSelected
+            ? 'bg-blue-50/80 text-blue-900 font-medium'
+            : 'hover:bg-slate-50 text-slate-700'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 truncate">
+          <div className={`p-1.5 rounded-lg shrink-0 ${
+            client.type === 'corporate' ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-600'
+          }`}>
+            {client.type === 'corporate' ? (
+              <Building className="w-3.5 h-3.5" />
+            ) : (
+              <User className="w-3.5 h-3.5" />
+            )}
+          </div>
+          <div className="truncate text-right">
+            <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              <span>{client.name}</span>
+              {client.companyName && (
+                <span className="text-[10px] text-slate-400 font-normal">
+                  ({client.companyName})
+                </span>
+              )}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+              {client.phone || 'بدون شماره تماس'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 mr-2">
+          {!search.trim() && recentClientIdSet.has(client.id) && (
+            <span className="text-[9px] text-blue-600">اخیر</span>
+          )}
+          <span className={`text-[10px] font-mono font-medium ${
+            (client.balance || 0) > 0 ? 'text-rose-600' : (client.balance || 0) < 0 ? 'text-emerald-600' : 'text-slate-400'
+          }`}>
+            {(client.balance || 0) > 0 ? 'بدهکار' : (client.balance || 0) < 0 ? 'بستانکار' : 'بی‌حساب'}
+          </span>
+          {isSelected && <Check className="w-4 h-4 text-blue-600" />}
+        </div>
+      </button>
+    );
   };
 
   return (
@@ -164,62 +230,21 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
                     }}
                     className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1 cursor-pointer border border-blue-200"
                   >
-                    + تعریف «{search.trim() || 'طرف‌حساب جدید'}» با مانده اول دوره
+                    + تعریف «{search.trim() || 'طرف‌حساب جدید'}»
                   </button>
                 )}
               </div>
             ) : (
-              filteredClients.map(client => {
-                const isSelected = client.id === value;
-                return (
-                  <button
-                    key={client.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onClick={() => handleSelect(client.id)}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-xl text-right cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-blue-50/80 text-blue-900 font-medium'
-                        : 'hover:bg-slate-50 text-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <div className={`p-1.5 rounded-lg shrink-0 ${
-                        client.type === 'corporate' ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-600'
-                      }`}>
-                        {client.type === 'corporate' ? (
-                          <Building className="w-3.5 h-3.5" />
-                        ) : (
-                          <User className="w-3.5 h-3.5" />
-                        )}
-                      </div>
-                      <div className="truncate text-right">
-                        <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                          <span>{client.name}</span>
-                          {client.companyName && (
-                            <span className="text-[10px] text-slate-400 font-normal">
-                              ({client.companyName})
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                          {client.phone || 'بدون شماره تماس'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 mr-2">
-                      <span className={`text-[10px] font-mono font-medium ${
-                        (client.balance || 0) > 0 ? 'text-rose-600' : (client.balance || 0) < 0 ? 'text-emerald-600' : 'text-slate-400'
-                      }`}>
-                        {(client.balance || 0) > 0 ? 'بدهکار' : (client.balance || 0) < 0 ? 'بستانکار' : 'بی‌حساب'}
-                      </span>
-                      {isSelected && <Check className="w-4 h-4 text-blue-600" />}
-                    </div>
-                  </button>
-                );
-              })
+              <>
+                {recentClients.length > 0 && (
+                  <div className="px-2 py-1.5 text-[10px] font-bold text-blue-700">مخاطبان اخیر</div>
+                )}
+                {recentClients.map(renderClientOption)}
+                {recentClients.length > 0 && otherClients.length > 0 && (
+                  <div className="px-2 py-1.5 text-[10px] font-bold text-slate-500">همه طرف‌حساب‌ها</div>
+                )}
+                {otherClients.map(renderClientOption)}
+              </>
             )}
           </div>
         </div>

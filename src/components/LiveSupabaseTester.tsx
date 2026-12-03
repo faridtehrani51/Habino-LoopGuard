@@ -89,7 +89,7 @@ export const LiveSupabaseTester: React.FC = () => {
     setSyncing(true);
     setSyncResult(null);
     try {
-      const result = await syncFromSupabase(isSuperAdmin ? 'all' : activeTenantId);
+      const result = await syncFromSupabase(activeTenantId);
       setSyncResult(result);
       // Rerun test to show updated state
       runLiveTest();

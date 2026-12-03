@@ -31,6 +31,7 @@ export interface SignatureDataPayload {
 interface PhysicalSignatureCanvasProps {
   invoiceNumber: string;
   defaultSignerName?: string;
+  lockSignerName?: boolean;
   defaultSignerRole?: 'vendor' | 'client' | 'representative';
   onSave: (payload: SignatureDataPayload) => Promise<void> | void;
   onCancel: () => void;
@@ -52,6 +53,7 @@ interface Stroke {
 export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = ({
   invoiceNumber,
   defaultSignerName = '',
+  lockSignerName = false,
   defaultSignerRole = 'vendor',
   onSave,
   onCancel,
@@ -412,7 +414,8 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
                 type="text"
                 value={signerName}
                 onChange={(e) => setSignerName(e.target.value)}
-                placeholder="مثال: فرید تهرانی"
+                placeholder="نام و نام خانوادگی امضاکننده"
+                readOnly={lockSignerName}
                 disabled={isSubmitting}
                 className="w-full text-xs font-semibold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-800"
               />

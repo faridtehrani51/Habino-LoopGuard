@@ -9,21 +9,32 @@
  */
 
 import { getSupabaseClient, getSupabaseConfig, testSupabaseDirectConnection } from './supabase';
-import { Invoice, Transaction, Client, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType } from '../types';
+import { Invoice, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
 import { toPostgresDate, fromPostgresDate } from './dateUtils';
 import { HabinoOfflineQueue, OfflineQueueItem } from './offlineQueueEngine';
 import { HabinoAccountingKernel } from './accountingKernel';
+import { resolveAccountCoding } from './chartOfAccountsData';
 import { HabinoConflictResolutionEngine } from './conflictResolutionEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
-import { offlineOutbox } from './offlineOutboxQueue';
+import { isNonRetriableSchemaError, offlineOutbox } from './offlineOutboxQueue';
 import { HabinoAuthEngine } from './authEngine';
 import { isClientOpeningEntry } from './clientLedger';
+import { clearClientDeletedPending } from './clientLifecycle';
 import { getInvoiceAccountingEntries } from './invoiceSync';
 import { fetchAllSupabasePages } from './supabasePagination';
+import { validateOpeningPeriodJournalEntries } from './openingPeriodValidation';
 import {
   createDiagnosticCorrelationId,
   recordDocumentDiagnosticEvent
 } from './documentDiagnostics';
+import {
+  isValidUuid,
+  ensureValidUuid,
+  ensureUuidOrNull,
+  toSafeFiniteNumber,
+  toIsoTimestampOrNow,
+  normalizeAccountingEntryRows
+} from './accountingEntryNormalization';
 
 export interface TableAuditStatus {
   tableName: string;
@@ -179,6 +190,19 @@ export const normalizeSupabaseClientRow = (row: any, tenantId: string): Client =
       row.isBlockedForCredit === true || row.isBlockedForCredit === 'true' ||
       metadata.is_blocked_for_credit === true || metadata.is_blocked_for_credit === 'true' ||
       metadata.isBlockedForCredit === true || metadata.isBlockedForCredit === 'true';
+  const latitude = Number(metadata.lat ?? metadata.latitude ?? metadata.habino_latitude);
+  const longitude = Number(metadata.lng ?? metadata.longitude ?? metadata.habino_longitude);
+
+  const isArchived =
+    row.is_active === false ||
+    row.is_active === 'false' ||
+    row.isActive === false ||
+    row.status === 'inactive' ||
+    row.is_deleted === true ||
+    metadata.habino_is_active === false ||
+    metadata.isActive === false ||
+    metadata.habino_status === 'inactive' ||
+    metadata.status === 'inactive';
 
   const createdAtCandidate = row.created_at || row.createdAt || row.updated_at || metadata?.habino_client_sync_at || new Date().toISOString();
   return {
@@ -187,11 +211,19 @@ export const normalizeSupabaseClientRow = (row: any, tenantId: string): Client =
     name: row.name || 'مشتری نامشخص',
     phone: row.phone || '',
     address: row.address || '',
+    postalCode: row.postal_code || row.postalCode || metadata.postalCode || '',
+    lat: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
+    lng: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
+    latitude: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
+    longitude: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
     nationalCode: row.national_code || row.national_id || row.nationalId || '',
     economicCode: row.economic_code || row.economicCode || '',
     balance: Number(row.balance || 0),
     creditLimit,
     isBlockedForCredit: isBlockedForCredit === true || isBlockedForCredit === 'true',
+    isActive: !isArchived,
+    status: isArchived ? 'inactive' : 'active',
+    ...(row.is_deleted === true || metadata.is_deleted === true ? { is_deleted: true } : {}),
     metadata,
     type: row.type === 'corporate' ? 'corporate' : 'individual',
     notes: row.notes || row.postal_code || row.postalCode,
@@ -200,45 +232,18 @@ export const normalizeSupabaseClientRow = (row: any, tenantId: string): Client =
   };
 };
 
-const isValidUuid = (val?: string | null): boolean => {
-  if (!val || typeof val !== 'string') return false;
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
-};
-
 const sanitizeUuidOrNull = (val?: string | null): string | null => {
   if (!val || typeof val !== 'string') return null;
   const trimmed = val.trim();
   return isValidUuid(trimmed) ? trimmed : null;
 };
 
-/**
- * Return a valid UUID or null for foreign keys, ensuring matching deterministic UUIDs
- */
-const ensureUuidOrNull = (val?: string | null, salt: string = 'habino'): string | null => {
-  if (!val || typeof val !== 'string' || val.trim() === '') return null;
-  return ensureValidUuid(val.trim(), salt);
-};
-
-/**
- * Generate a deterministic UUID from any arbitrary string if not already a valid UUID
- */
-const ensureValidUuid = (id: string, salt: string = 'habino'): string => {
-  if (isValidUuid(id)) return id.trim();
-  const input = `${salt}:${id}`;
-  let hash1 = 0x811c9dc5;
-  let hash2 = 0x55555555;
-  for (let i = 0; i < input.length; i++) {
-    hash1 ^= input.charCodeAt(i);
-    hash1 = (hash1 * 0x01000193) >>> 0;
-    hash2 = (hash2 ^ input.charCodeAt(i)) >>> 0;
-    hash2 = ((hash2 << 5) | (hash2 >>> 27)) >>> 0;
-  }
-  const p1 = (hash1 >>> 0).toString(16).padStart(8, '0');
-  const p2 = ((hash2 & 0xffff) >>> 0).toString(16).padStart(4, '0');
-  const p3 = '4' + (((hash2 >>> 16) & 0x0fff) >>> 0).toString(16).padStart(3, '0');
-  const p4 = '8' + (((hash1 >>> 16) & 0x0fff) >>> 0).toString(16).padStart(3, '0');
-  const p5 = ((hash1 ^ hash2) >>> 0).toString(16).padStart(8, '0') + (((hash1 & 0xffff) ^ (hash2 & 0xffff)) >>> 0).toString(16).padStart(4, '0');
-  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
+const isLocalDevBridgeAllowed = (): boolean => {
+  const isViteDev = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.DEV);
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  return isViteDev || isLocalHost;
 };
 
 async function validateTenantSyncAccess(
@@ -336,6 +341,7 @@ export async function adaptiveUpsert(
   });
 
   let attempts = 0;
+  let occAttempts = 0;
   const maxAttempts = 15;
 
   while (attempts < maxAttempts) {
@@ -348,8 +354,8 @@ export async function adaptiveUpsert(
     const error = res.error;
     const errMsg = String(error?.message || '');
 
-    // ۱. بررسی خطای ستون ناموجود (PGRST204: Could not find the 'xyz' column of 'table' in the schema cache)
-    if (error?.code === 'PGRST204' || errMsg.includes('Could not find the') || errMsg.includes('column of')) {
+    // ۱. بررسی خطای ستون ناموجود (PGRST204 یا کد 42703 PostgreSQL: column "xyz" of relation "table" does not exist)
+    if (error?.code === 'PGRST204' || error?.code === '42703' || errMsg.includes('Could not find the') || errMsg.includes('column of') || errMsg.includes('of relation')) {
       const match = errMsg.match(/Could not find the '([^']+)' column/i) || errMsg.match(/column "?([^"'\s]+)"? of relation/i);
       if (match && match[1]) {
         const missingCol = match[1];
@@ -371,17 +377,21 @@ export async function adaptiveUpsert(
       }
     }
 
-    // ۲. بررسی خطای قید کلید خارجی (Foreign Key Violation - 23503)
-    if (error?.code === '23503') {
-      currentRows = currentRows.map(row => ({
-        ...row,
-        client_id: null,
-        project_id: null,
-        invoice_id: null,
-        installment_id: null,
-        account_id: null
-      }));
-      continue;
+    // ۲. بررسی خطای قید کلید خارجی (Foreign Key Violation - 23503) — فقط ستون‌های کلید خارجی موجود روی رکورد تهی می‌شوند
+    if (error?.code === '23503' || errMsg.includes('23503') || errMsg.toLowerCase().includes('foreign key constraint')) {
+      const nullableFkCols = ['client_id', 'project_id', 'invoice_id', 'installment_id', 'account_id'];
+      let changed = false;
+      currentRows = currentRows.map(row => {
+        const nextRow = { ...row };
+        for (const fkCol of nullableFkCols) {
+          if (fkCol in nextRow && nextRow[fkCol] !== null) {
+            nextRow[fkCol] = null;
+            changed = true;
+          }
+        }
+        return nextRow;
+      });
+      if (changed) continue;
     }
 
     // ۳. بررسی خطای ستون متادیتا (اگر خود ستون metadata وجود نداشته باشد)
@@ -411,6 +421,53 @@ export async function adaptiveUpsert(
           }
         }
       }
+    }
+
+    // ۵. حل خودکار تعارض نسخه خوش‌بینانه (OCC_VERSION_CONFLICT) با ارتقای نسخه و تلاش مجدد
+    if ((error?.code === 'P0001' || errMsg.includes('OCC_VERSION_CONFLICT')) && occAttempts < 2) {
+      occAttempts++;
+      const dbVerMatch = errMsg.match(/Database version is\s+(\d+)/i);
+      const recordIdMatch = errMsg.match(/Record\s*\(([^)]+)\)/i);
+      const conflictId = recordIdMatch?.[1];
+      const parsedDbVer = dbVerMatch ? Number(dbVerMatch[1]) : NaN;
+
+      const versionMap = new Map<string, number>();
+      const rowIds = currentRows.map(r => r?.id).filter(Boolean);
+      if (rowIds.length > 0 && (!Number.isFinite(parsedDbVer) || rowIds.length > 1)) {
+        try {
+          const { data: existingVersions } = await client
+            .from(tableName)
+            .select('id, version')
+            .in('id', rowIds);
+          if (Array.isArray(existingVersions)) {
+            for (const ev of existingVersions) {
+              if (ev?.id) versionMap.set(String(ev.id), Number(ev.version || 1));
+            }
+          }
+        } catch {
+          // fall back to parsedDbVer
+        }
+      }
+
+      currentRows = currentRows.map(row => {
+        const nextRow = { ...row };
+        const rowId = nextRow?.id ? String(nextRow.id) : '';
+        let baseVer = Number(nextRow.version || 0);
+        if (rowId && versionMap.has(rowId)) {
+          baseVer = Math.max(baseVer, versionMap.get(rowId)!);
+        } else if (Number.isFinite(parsedDbVer) && (!conflictId || !rowId || rowId === conflictId)) {
+          baseVer = Math.max(baseVer, parsedDbVer);
+        }
+        const nextVer = baseVer > 0 ? baseVer + 1 : 2;
+        if (!missingSet.has('version')) {
+          nextRow.version = nextVer;
+        }
+        if ('sync_version' in nextRow && !missingSet.has('sync_version')) {
+          nextRow.sync_version = Math.max(Number(nextRow.sync_version || 0) + 1, nextVer);
+        }
+        return nextRow;
+      });
+      continue;
     }
 
     // سایر خطاها
@@ -699,10 +756,15 @@ export class SupabaseSyncEngine {
 
     const client = getSupabaseClient();
     const counts: Record<string, number> = {};
+    const normalizeSyncTenant = (t?: string) =>
+      (!t || t === 'tenant_default' || t === 'default-tenant' || t === 'default_tenant')
+        ? 'tenant-main'
+        : t;
+    const effectiveSyncTenantId = tenantId === 'all' ? 'all' : normalizeSyncTenant(tenantId);
 
     try {
-      const access = await validateTenantSyncAccess(client, tenantId);
-      if (!access.allowed || (tenantId === 'all' && !access.isSuperAdmin)) {
+      const access = await validateTenantSyncAccess(client, effectiveSyncTenantId);
+      if (!access.allowed || (effectiveSyncTenantId === 'all' && !access.isSuperAdmin)) {
         return {
           success: false,
           counts,
@@ -714,7 +776,7 @@ export class SupabaseSyncEngine {
 
       const fetchTenantRows = (tableName: string) => fetchAllSupabasePages((from, to) => {
         let query = client.from(tableName).select('*').order('id', { ascending: true });
-        if (tenantId && tenantId !== 'all') query = query.eq('tenant_id', tenantId);
+        if (effectiveSyncTenantId && effectiveSyncTenantId !== 'all') query = query.eq('tenant_id', effectiveSyncTenantId);
         return query.range(from, to);
       });
       const fetchFailure = (tableName: string, error: { message: string }) => ({
@@ -799,12 +861,39 @@ export class SupabaseSyncEngine {
       // 🌐 RLS Resilient Server Bridge Fallback:
       // If direct browser query returned 0 invoices/clients or encountered RLS errors,
       // request the full tenant snapshot via the secure server-side bridge
-      if (invErr || clErr || (!invRows || invRows.length === 0) || (!clRows || clRows.length === 0)) {
+      if (
+        effectiveSyncTenantId !== 'all' &&
+        (
+          invErr ||
+          clErr ||
+          txErr ||
+          chkErr ||
+          bankError ||
+          installmentError ||
+          projectError ||
+          entryRows === null ||
+          !invRows ||
+          invRows.length === 0 ||
+          !clRows ||
+          clRows.length === 0 ||
+          !chkRows ||
+          chkRows.length === 0 ||
+          entryRows.length === 0
+        )
+      ) {
         try {
+          const bridgeHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+          try {
+            const { data: sessionData } = await client.auth.getSession();
+            const accessToken = sessionData?.session?.access_token;
+            if (accessToken) {
+              bridgeHeaders.Authorization = `Bearer ${accessToken}`;
+            }
+          } catch (_) {}
           const bridgeRes = await fetch('/api/supabase/data/fetch', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId, isSuperAdmin })
+            headers: bridgeHeaders,
+            body: JSON.stringify({ tenantId: effectiveSyncTenantId, isSuperAdmin })
           });
           if (bridgeRes.ok) {
             const bridgeJson = await bridgeRes.json();
@@ -863,6 +952,31 @@ export class SupabaseSyncEngine {
       if (installmentError) return fetchFailure('installments', installmentError);
       if (projectError) return fetchFailure('projects', projectError);
 
+      // Strict tenant scope guard on hydrated cloud rows to prevent cross-tenant leakage
+      const keepActiveTenantRows = <T extends Record<string, any>>(rows: T[] | null | undefined): T[] => {
+        if (!Array.isArray(rows)) return [];
+        if (effectiveSyncTenantId === 'all') return rows;
+        return rows.filter(row => {
+          const rowTenant = row?.tenant_id || row?.tenantId;
+          return !rowTenant || normalizeSyncTenant(String(rowTenant)) === effectiveSyncTenantId;
+        });
+      };
+
+      invRows = keepActiveTenantRows(invRows);
+      txRows = keepActiveTenantRows(txRows);
+      clRows = keepActiveTenantRows(clRows);
+      chkRows = keepActiveTenantRows(chkRows);
+      invItemRows = keepActiveTenantRows(invItemRows);
+      bankRows = keepActiveTenantRows(bankRows);
+      instRows = keepActiveTenantRows(instRows);
+      projRows = keepActiveTenantRows(projRows);
+      if (entryRows !== null) {
+        entryRows = keepActiveTenantRows(entryRows);
+      }
+      if (settingsRows !== null) {
+        settingsRows = keepActiveTenantRows(settingsRows);
+      }
+
       // Normalize settings from cloud schema
       let normalizedSettings: CompanySettings | undefined = undefined;
       if (settingsRows && settingsRows.length > 0) {
@@ -870,8 +984,11 @@ export class SupabaseSyncEngine {
         const meta = typeof row.metadata === 'string' 
           ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })() 
           : (row.metadata || {});
+        const latitude = Number(meta.lat ?? meta.latitude ?? meta.habino_latitude);
+        const longitude = Number(meta.lng ?? meta.longitude ?? meta.habino_longitude);
         normalizedSettings = {
           name: row.name || meta.name || 'شرکت هابینو',
+          ownerName: row.owner_name || row.ownerName || meta.ownerName || '',
           legalName: row.legal_name || row.legalName || meta.legalName || '',
           nationalId: row.national_code || row.nationalId || row.national_id || meta.nationalId || '',
           economicCode: row.economic_code || row.economicCode || meta.economicCode || '',
@@ -880,6 +997,10 @@ export class SupabaseSyncEngine {
           email: row.email || meta.email || '',
           address: row.address || meta.address || '',
           postalCode: row.postal_code || row.postalCode || meta.postalCode || '',
+          lat: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
+          lng: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
+          latitude: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
+          longitude: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
           website: row.website || meta.website || '',
           currency: (row.currency || meta.currency || 'IRT') as CurrencyType,
           defaultTaxRate: Number(row.tax_rate ?? row.default_tax_rate ?? meta.defaultTaxRate ?? 10),
@@ -888,7 +1009,12 @@ export class SupabaseSyncEngine {
           defaultInvoiceTemplate: row.default_template || row.template || meta.defaultInvoiceTemplate || 'professional',
           defaultInvoiceDesign: meta.defaultInvoiceDesign || row.design_config || row.default_invoice_design || undefined,
           openingPeriodStatus: meta.openingPeriodStatus || undefined,
-          guild: row.guild || meta.guild || 'services'
+          allowSupportReadOnlyAccess: meta.allowSupportReadOnlyAccess === true,
+          supportAccessGrantedUntil: typeof meta.supportAccessGrantedUntil === 'string'
+            ? meta.supportAccessGrantedUntil
+            : undefined,
+          guild: row.guild || meta.guild || 'services',
+          ssoConfig: meta.ssoConfig || undefined
         };
       }
 
@@ -957,6 +1083,8 @@ export class SupabaseSyncEngine {
           type: row.type === 'expense' || row.type === 'transfer' ? row.type : 'income',
           purpose: metadata.purpose,
           counterAccountCode: metadata.counterAccountCode,
+          partnerTafsiliCode: metadata.partnerTafsiliCode,
+          partnerTafsiliTitle: metadata.partnerTafsiliTitle,
           expenseAccountCode: metadata.expenseAccountCode || undefined,
           category: row.category || 'عمومی',
           description: row.description || '',
@@ -1108,6 +1236,24 @@ export class SupabaseSyncEngine {
         };
       });
 
+      const refClientLookup = new Map<string, string>();
+      (invRows || []).forEach((r: any) => {
+        const cid = r?.client_id || r?.clientId;
+        if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
+      });
+      (chkRows || []).forEach((r: any) => {
+        const cid = r?.client_id || r?.clientId;
+        if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
+      });
+      (txRows || []).forEach((r: any) => {
+        const cid = r?.client_id || r?.clientId;
+        if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
+      });
+      (instRows || []).forEach((r: any) => {
+        const cid = r?.client_id || r?.clientId;
+        if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
+      });
+
       const normalizedEntries: AccountingEntry[] = [];
       (entryRows || []).forEach((row: any, idx: number) => {
         let debitVal = Number(row.debit ?? row.debit_amount ?? 0);
@@ -1118,6 +1264,7 @@ export class SupabaseSyncEngine {
         // استخراج متادیتا جهت بازیابی reference_id و سایر فیلدهای تکمیلی
         const rowMeta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
         const refId = row.reference_id || row.referenceId || rowMeta.reference_id || rowMeta.referenceId || undefined;
+        let resolvedClientId = row.client_id || row.clientId || rowMeta.client_id || rowMeta.clientId || undefined;
 
         if (debitVal > 0 || creditVal > 0) {
           let accCode = row.account_code || row.accountCode || '';
@@ -1131,20 +1278,36 @@ export class SupabaseSyncEngine {
             }
           }
           if (!accCode) {
-            accCode = debitVal > 0 ? '10101' : '20101';
+            accCode = debitVal > 0 ? '10101' : (resolvedClientId ? '20101' : '40101');
           }
+          if ((accCode.startsWith('102') || accCode.startsWith('201')) && !resolvedClientId && refId) {
+            resolvedClientId = refClientLookup.get(String(refId)) || resolvedClientId;
+          }
+
+          const rowGroupCode = row.group_code || row.groupCode || rowMeta.groupCode || rowMeta.group_code || undefined;
+          const rowKolCode = row.kol_code || row.kolCode || rowMeta.kolCode || rowMeta.kol_code || undefined;
+          const rowMoeinCode = row.moein_code || row.moeinCode || rowMeta.moeinCode || rowMeta.moein_code || accCode;
+          const rowTafsiliCode = row.tafsili_code || row.tafsiliCode || rowMeta.tafsiliCode || rowMeta.tafsili_code || undefined;
+          const rowTafsiliTitle = row.tafsili_title || row.tafsiliTitle || rowMeta.tafsiliTitle || rowMeta.tafsili_title || undefined;
+          const rowTafsiliType = row.tafsili_type || row.tafsiliType || rowMeta.tafsiliType || rowMeta.tafsili_type || undefined;
 
           normalizedEntries.push({
             id: row.id,
-            tenantId: row.tenant_id || tenantId,
+            tenantId: row.tenant_id || effectiveSyncTenantId,
             documentNumber: row.document_number || row.documentNumber || String(idx + 1),
             date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
             description: row.description || 'سند حسابداری هابینو',
             accountCode: accCode,
             accountTitle: accTitle,
+            ...(rowGroupCode ? { groupCode: rowGroupCode } : {}),
+            ...(rowKolCode ? { kolCode: rowKolCode } : {}),
+            ...(rowMoeinCode ? { moeinCode: rowMoeinCode } : {}),
+            ...(rowTafsiliCode ? { tafsiliCode: rowTafsiliCode } : {}),
+            ...(rowTafsiliTitle ? { tafsiliTitle: rowTafsiliTitle } : {}),
+            ...(rowTafsiliType ? { tafsiliType: rowTafsiliType } : {}),
             debit: debitVal,
             credit: creditVal,
-            clientId: row.client_id || row.clientId,
+            clientId: resolvedClientId,
             projectTag: row.project_tag || row.projectTag,
             referenceId: refId,
             created_at: row.created_at || undefined
@@ -1153,6 +1316,9 @@ export class SupabaseSyncEngine {
           // Case B: Double-entry composite row (both debit_account & credit_account)
           const debitTitle = row.debit_account || 'حساب بدهکار';
           const creditTitle = row.credit_account || 'حساب بستانکار';
+          const rowTafsiliCode = row.tafsili_code || row.tafsiliCode || rowMeta.tafsiliCode || rowMeta.tafsili_code || undefined;
+          const rowTafsiliTitle = row.tafsili_title || row.tafsiliTitle || rowMeta.tafsiliTitle || rowMeta.tafsili_title || undefined;
+          const rowTafsiliType = row.tafsili_type || row.tafsiliType || rowMeta.tafsiliType || rowMeta.tafsili_type || undefined;
 
           // 1. Debit Entry
           normalizedEntries.push({
@@ -1163,9 +1329,12 @@ export class SupabaseSyncEngine {
             description: `${row.description || 'سند حسابداری'} (بدهکار)`,
             accountCode: '10101',
             accountTitle: debitTitle,
+            ...(rowTafsiliCode ? { tafsiliCode: rowTafsiliCode } : {}),
+            ...(rowTafsiliTitle ? { tafsiliTitle: rowTafsiliTitle } : {}),
+            ...(rowTafsiliType ? { tafsiliType: rowTafsiliType } : {}),
             debit: amount,
             credit: 0,
-            clientId: row.client_id || row.clientId,
+            clientId: resolvedClientId,
             projectTag: row.project_tag || row.projectTag,
             referenceId: refId,
             created_at: row.created_at || undefined
@@ -1182,7 +1351,7 @@ export class SupabaseSyncEngine {
             accountTitle: creditTitle,
             debit: 0,
             credit: amount,
-            clientId: row.client_id || row.clientId,
+            clientId: resolvedClientId,
             projectTag: row.project_tag || row.projectTag,
             referenceId: refId,
             created_at: row.created_at || undefined
@@ -1588,7 +1757,7 @@ export class SupabaseSyncEngine {
             amount: totalAmount,
             debit_account: debitAmount > 0 ? title : 'سایر حساب‌ها',
             credit_account: creditAmount > 0 ? title : 'سایر حساب‌ها',
-            account_code: e.accountCode || (debitAmount > 0 ? '10101' : '20101'),
+            account_code: e.accountCode || (debitAmount > 0 ? '10101' : (e.clientId ? '20101' : '40101')),
             account_title: title,
             client_id: ensureUuidOrNull(e.clientId, 'client'),
             project_tag: e.projectTag || null,
@@ -1597,9 +1766,17 @@ export class SupabaseSyncEngine {
             metadata: {
               reference_id: e.referenceId || null,
               referenceId: e.referenceId || null,
+              client_id: e.clientId || null,
+              clientId: e.clientId || null,
               referenceType: refType,
               accountTitle: title,
-              accountCode: e.accountCode
+              accountCode: e.accountCode,
+              groupCode: e.groupCode || null,
+              kolCode: e.kolCode || null,
+              moeinCode: e.moeinCode || e.accountCode || null,
+              tafsiliCode: e.tafsiliCode || null,
+              tafsiliTitle: e.tafsiliTitle || null,
+              tafsiliType: e.tafsiliType || null
             }
           };
         });
@@ -1633,23 +1810,38 @@ export class SupabaseSyncEngine {
       // 🌐 RLS Resilient Server Bridge Fallback:
       if (hasErrors) {
         try {
-          const bridgeRes = await fetch('/api/supabase/data/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId, data })
-          });
-          if (bridgeRes.ok) {
-            const bridgeJson = await bridgeRes.json();
-            if (bridgeJson.success && bridgeJson.upserted) {
+          const { data: sessionData, error: sessionError } = await client.auth.getSession();
+          const accessToken = sessionData.session?.access_token;
+          if (sessionError) {
+            errors.serverBridge = `اعتبارسنجی نشست برای پل سرور ناموفق بود: ${sessionError.message}`;
+          } else if (!accessToken) {
+            errors.serverBridge = 'نشست احراز‌شده سوپابیس برای همگام‌سازی امن در دسترس نیست.';
+          } else {
+            const bridgeRes = await fetch('/api/supabase/data/push', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${accessToken}`
+              },
+              body: JSON.stringify({ tenantId, data })
+            });
+            const bridgeJson = await bridgeRes.json().catch(() => null);
+            if (bridgeRes.ok && bridgeJson?.success && bridgeJson.upserted) {
               const bridgeTotal = Object.values(bridgeJson.upserted as Record<string, number>).reduce((a, b) => a + b, 0);
               return {
                 success: true,
-                message: `تعداد ${bridgeTotal} رکورد از طریق پل امن سرور (Server Bridge) با موفقیت در پایگاه ابری ثبت شد.`,
+                message: `تعداد ${bridgeTotal} رکورد از طریق پل امن سرور با موفقیت در پایگاه ابری ثبت شد.`,
                 upserted: bridgeJson.upserted
               };
             }
+            const bridgeDetails = bridgeJson?.errors
+              ? Object.entries(bridgeJson.errors as Record<string, string>).map(([table, message]) => `${table}: ${message}`).join(' - ')
+              : bridgeJson?.message || bridgeJson?.error || `پاسخ سرور (${bridgeRes.status}) ناموفق بود.`;
+            errors.serverBridge = `پل امن سرور نتوانست همه داده‌ها را همگام کند: ${bridgeDetails}`;
           }
-        } catch (_) {}
+        } catch (error) {
+          errors.serverBridge = `ارتباط با پل امن سرور ناموفق بود: ${error instanceof Error ? error.message : 'خطای نامشخص'}`;
+        }
       }
 
       const errorSummary = Object.entries(errors)
@@ -1713,6 +1905,7 @@ export class SupabaseSyncEngine {
       const nowIso = new Date().toISOString();
       const meta = {
         name: settings.name,
+        ownerName: settings.ownerName,
         legalName: settings.legalName,
         nationalId: settings.nationalId,
         economicCode: settings.economicCode,
@@ -1721,6 +1914,10 @@ export class SupabaseSyncEngine {
         email: settings.email,
         address: settings.address,
         postalCode: settings.postalCode,
+        lat: settings.lat ?? settings.latitude,
+        lng: settings.lng ?? settings.longitude,
+        latitude: settings.lat ?? settings.latitude,
+        longitude: settings.lng ?? settings.longitude,
         website: settings.website,
         currency: settings.currency,
         defaultTaxRate: Number(settings.defaultTaxRate ?? 10),
@@ -1729,13 +1926,17 @@ export class SupabaseSyncEngine {
         defaultInvoiceTemplate: settings.defaultInvoiceTemplate,
         defaultInvoiceDesign: settings.defaultInvoiceDesign,
         openingPeriodStatus: settings.openingPeriodStatus,
-        guild: settings.guild
+        allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess === true,
+        supportAccessGrantedUntil: settings.supportAccessGrantedUntil || null,
+        guild: settings.guild,
+        ssoConfig: settings.ssoConfig || undefined
       };
 
       // Tier 1: Try full standardized row (columns matching the latest SQL migration)
       const primaryRow: Record<string, any> = {
         tenant_id: tId,
         name: settings.name || 'شرکت هابینو',
+        owner_name: settings.ownerName || null,
         legal_name: settings.legalName || null,
         economic_code: settings.economicCode || null,
         national_id: settings.nationalId || null,
@@ -1761,7 +1962,7 @@ export class SupabaseSyncEngine {
         updated_at: nowIso
       };
 
-      // بررسی وجود رکورد قبلی برای این مستأجر جهت پیشگیری از خطای duplicate key روی company_settings_tenant_id_key
+      // بررسی وجود رکورد قبلی برای این مستأجر جهت حفظ شناسهٔ یکتا روی company_settings
       let existingId: string | null = null;
       try {
         const { data: existingRow } = await client
@@ -1776,16 +1977,9 @@ export class SupabaseSyncEngine {
 
       if (existingId) {
         primaryRow.id = existingId;
-        const updateRes = await client.from('company_settings').update(primaryRow).eq('tenant_id', tId);
-        if (!updateRes.error) {
-          return {
-            success: true,
-            message: 'تنظیمات کسب‌وکار و فاکتورها با موفقیت در جدول company_settings به‌روزرسانی شد.'
-          };
-        }
       }
 
-      // Tier 1: Robust Adaptive Upsert on company_settings table (automatically falls back columns to metadata if missing)
+      // Tier 1: Robust Adaptive Upsert on company_settings table (automatically falls back missing columns to metadata)
       const res1 = await adaptiveUpsert(client, 'company_settings', [primaryRow], { onConflict: 'tenant_id' });
       if (!res1.error) {
         return { 
@@ -1799,6 +1993,8 @@ export class SupabaseSyncEngine {
         tenant_id: tId,
         ...(existingId ? { id: existingId } : {}),
         name: settings.name || 'شرکت هابینو',
+        owner_name: settings.ownerName || null,
+        legal_name: settings.legalName || null,
         phone: settings.phone || null,
         address: settings.address || null,
         currency: settings.currency || 'IRT',
@@ -1826,6 +2022,32 @@ export class SupabaseSyncEngine {
           message: 'تنظیمات در جدول settings دیتابیس ابری ذخیره گردید.' 
         };
       }
+
+      // Tier 4: Authenticated Server Bridge Fallback (handles RLS or client-side schema blocks)
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        const accessToken = sessionData.session?.access_token;
+        if (accessToken) {
+          const bridgeRes = await fetch('/api/supabase/data/push', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${accessToken}`
+            },
+            body: JSON.stringify({
+              tenantId: tId,
+              data: { settings: { ...settings, tenantId: tId } }
+            })
+          });
+          const bridgeJson = await bridgeRes.json().catch(() => null);
+          if (bridgeRes.ok && bridgeJson?.success) {
+            return {
+              success: true,
+              message: 'تنظیمات کسب‌وکار از طریق پل امن سرور در پایگاه داده ابری ذخیره شد.'
+            };
+          }
+        }
+      } catch (_) {}
 
       // If all tiers failed due to schema mismatch or network, enqueue to offline queue
       if (options.enqueueOnFailure !== false) {
@@ -1935,11 +2157,34 @@ export class SupabaseSyncEngine {
   /**
    * Sync single client directly to Supabase
    */
-  static async syncClient(clientData: Client, tenantId?: string, queuedAt?: number): Promise<boolean> {
+  static async syncClient(clientData: Client, tenantId?: string, queuedAt?: number, throwOnError = false): Promise<boolean> {
     const client = getSupabaseClient();
-    if (!client) return false;
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
     const tId = tenantId || clientData.tenantId || 'tenant-main';
     const safeId = ensureValidUuid(clientData.id, 'client');
+    const trySyncClientBridge = async (payloadClient: Client): Promise<boolean> => {
+      if (typeof fetch !== 'function') return false;
+      let accessToken: string | undefined;
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        accessToken = sessionData?.session?.access_token;
+      } catch {
+        accessToken = undefined;
+      }
+      if (!accessToken && !isLocalDevBridgeAllowed()) return false;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+      return fetch('/api/supabase/data/sync-client', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tenantId: tId, client: payloadClient })
+      }).then(r => r.ok).catch(() => false);
+    };
     return withClientSyncLock(`${tId}:${safeId}`, async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
         const { data: currentRow, error: versionError } = await client
@@ -1950,12 +2195,11 @@ export class SupabaseSyncEngine {
           .maybeSingle();
         if (versionError) {
           console.warn('[SupabaseSyncEngine.syncClient] Version lookup failed; attempting server bridge:', versionError);
-          const bridgeOk = await fetch('/api/supabase/data/sync-client', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId: tId, client: clientData })
-          }).then(r => r.ok).catch(() => false);
+          const bridgeOk = await trySyncClientBridge(clientData);
           if (bridgeOk) return true;
+          if (throwOnError) {
+            throw new Error([versionError.code, versionError.message].filter(Boolean).join(': ') || 'خطا در بررسی نسخه طرف‌حساب');
+          }
           return false;
         }
 
@@ -1986,8 +2230,17 @@ export class SupabaseSyncEngine {
           is_blocked_for_credit: Boolean(creditFields.isBlockedForCredit),
           metadata: {
             ...creditFields.metadata,
+            postalCode: clientData.postalCode || null,
+            lat: clientData.lat ?? clientData.latitude,
+            lng: clientData.lng ?? clientData.longitude,
+            latitude: clientData.lat ?? clientData.latitude,
+            longitude: clientData.lng ?? clientData.longitude,
+            habino_latitude: clientData.lat ?? clientData.latitude,
+            habino_longitude: clientData.lng ?? clientData.longitude,
             habino_credit_limit: creditFields.creditLimit,
             habino_is_blocked_for_credit: Boolean(creditFields.isBlockedForCredit),
+            habino_is_active: clientData.isActive !== false && clientData.status !== 'inactive',
+            habino_status: (clientData.isActive === false || clientData.status === 'inactive') ? 'inactive' : 'active',
             habino_client_sync_at: syncTimestamp
           },
           type: clientData.type || 'individual',
@@ -1997,22 +2250,30 @@ export class SupabaseSyncEngine {
           sync_version: nextVer
         };
         const res = await adaptiveUpsert(client, 'clients', [row]);
-        if (!res.error) return true;
+        if (!res.error) {
+          clearClientDeletedPending(clientData.id, tId);
+          return true;
+        }
 
         // Fallback to secure server bridge if direct upsert fails (e.g. RLS 42501)
-        const bridgeOk = await fetch('/api/supabase/data/sync-client', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tenantId: tId, client: { ...clientData, version: nextVer, sync_version: nextVer } })
-        }).then(r => r.ok).catch(() => false);
-        if (bridgeOk) return true;
+        const bridgeOk = await trySyncClientBridge({ ...clientData, version: nextVer, sync_version: nextVer } as Client);
+        if (bridgeOk) {
+          clearClientDeletedPending(clientData.id, tId);
+          return true;
+        }
 
         const isVersionConflict = res.error.code === 'P0001' ||
           String(res.error.message || '').includes('OCC_VERSION_CONFLICT');
         if (!isVersionConflict || attempt === 2) {
           console.warn('[SupabaseSyncEngine.syncClient] Upsert error:', res.error);
+          if (throwOnError) {
+            throw new Error([res.error.code, res.error.message, res.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی طرف‌حساب');
+          }
           return false;
         }
+      }
+      if (throwOnError) {
+        throw new Error('تعارض نسخه هنگام همگام‌سازی طرف‌حساب رخ داد.');
       }
       return false;
     });
@@ -2021,13 +2282,17 @@ export class SupabaseSyncEngine {
   /**
    * Sync a cash register or bank account, preserving account kind in schemas that support it.
    */
-  static async syncBankAccount(account: BankAccount, tenantId?: string): Promise<boolean> {
+  static async syncBankAccount(account: BankAccount, tenantId?: string, throwOnError = false): Promise<boolean> {
    const client = getSupabaseClient();
-   if (!client) return false;
+   if (!client) {
+     if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+     return false;
+   }
+   const tId = tenantId || account.tenantId || 'tenant-main';
 
    const row = {
      id: ensureValidUuid(account.id, 'bank'),
-     tenant_id: tenantId || account.tenantId || 'tenant-main',
+     tenant_id: tId,
      name: account.bankName || 'حساب',
      bank_name: account.bankName || 'حساب',
      account_number: account.accountNumber || null,
@@ -2038,19 +2303,195 @@ export class SupabaseSyncEngine {
      iban: account.iban || null,
      balance: Number(account.balance) || 0,
      branch_name: account.branch || null,
-     holder_name: account.holderName || null,
+     holder_name: account.holderName || 'دارنده حساب',
      updated_at: new Date().toISOString()
    };
    const result = await adaptiveUpsert(client, 'bank_accounts', [row]);
-   return !result.error;
+   if (!result.error) return true;
+
+   try {
+     const { data: sessionData } = await client.auth.getSession();
+     const accessToken = sessionData?.session?.access_token;
+     if (accessToken && typeof fetch === 'function') {
+       const bridgeRes = await fetch('/api/supabase/data/push', {
+         method: 'POST',
+         headers: {
+           'Content-Type': 'application/json',
+           Authorization: `Bearer ${accessToken}`
+         },
+         body: JSON.stringify({
+           tenantId: tId,
+           data: {
+             bankAccounts: [{
+               ...account,
+               id: row.id,
+               tenantId: tId
+             }]
+           }
+         })
+       });
+       if (bridgeRes.ok) return true;
+     }
+   } catch {
+     // fall through to diagnostic warn & false
+   }
+
+   console.warn('[SyncBankAccount] Failed to synchronize cash/bank account:', result.error);
+   if (throwOnError) {
+     throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی حساب صندوق/بانک');
+   }
+   return false;
+  }
+
+  private static async ensureLocalClientSyncedForTenant(clientId: string | undefined, tenantId: string): Promise<boolean> {
+    if (!clientId || typeof localStorage === 'undefined') return false;
+    try {
+      const raw = localStorage.getItem('habino_clients');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return false;
+      const target = parsed.find((c: any) => c && c.id === clientId && (!c.tenantId || c.tenantId === tenantId));
+      if (!target) return false;
+      return await this.syncClient(target as Client, tenantId);
+    } catch {
+      return false;
+    }
+  }
+
+  static async deleteBankAccount(bankId: string, tenantId?: string): Promise<boolean> {
+    const client = getSupabaseClient();
+    if (!client) return false;
+    const safeId = ensureValidUuid(bankId, 'bank');
+    const query = client.from('bank_accounts').delete().eq('id', safeId);
+    const scopedQuery = tenantId && tenantId !== 'all' ? query.eq('tenant_id', tenantId) : query;
+    const { error } = await scopedQuery;
+    if (error && safeId !== bankId) {
+      const fallback = await client.from('bank_accounts').delete().eq('id', bankId);
+      return !fallback.error;
+    }
+    return !error;
+  }
+
+  static async syncEquityRecord(
+    type: 'equityProfile' | 'equityOwnership' | 'equityEvent',
+    record: EquityCompanyProfile | EquityOwnershipPosition | EquityEvent,
+    tenantId?: string,
+    throwOnError = false
+  ): Promise<boolean> {
+    const client = getSupabaseClient();
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
+    const tId = tenantId || record.tenantId || 'tenant-main';
+    let tableName: string;
+    let row: Record<string, unknown>;
+    let onConflict: string;
+
+    if (type === 'equityProfile') {
+      const profile = record as EquityCompanyProfile;
+      tableName = 'equity_company_profiles';
+      onConflict = 'tenant_id';
+      row = {
+        id: ensureValidUuid(profile.id, 'equity-profile'),
+        tenant_id: tId,
+        legal_form: profile.legalForm,
+        registered_capital: profile.registeredCapital,
+        authorized_shares: profile.authorizedShares ?? null,
+        issued_shares: profile.issuedShares ?? null,
+        nominal_share_value: profile.nominalShareValue ?? null,
+        currency: profile.currency,
+        effective_date: toPostgresDate(profile.effectiveDate),
+        version: profile.version ?? 1,
+        updated_at: profile.updatedAt || new Date().toISOString()
+      };
+    } else if (type === 'equityOwnership') {
+      const position = record as EquityOwnershipPosition;
+      tableName = 'equity_ownership_positions';
+      onConflict = 'tenant_id,owner_tafsili_code,effective_date';
+      row = {
+        id: ensureValidUuid(position.id, 'equity-position'),
+        tenant_id: tId,
+        owner_tafsili_code: position.ownerTafsiliCode,
+        owner_name: position.ownerName,
+        effective_date: toPostgresDate(position.effectiveDate),
+        share_count: position.shareCount ?? null,
+        ownership_percent: position.ownershipPercent,
+        committed_capital: position.committedCapital,
+        paid_capital: position.paidCapital,
+        version: position.version ?? 1,
+        updated_at: position.updatedAt || new Date().toISOString()
+      };
+    } else {
+      const event = record as EquityEvent;
+      tableName = 'equity_events';
+      onConflict = 'id';
+      row = {
+        id: ensureValidUuid(event.id, 'equity-event'),
+        tenant_id: tId,
+        event_type: event.eventType,
+        status: event.status,
+        effective_date: toPostgresDate(event.effectiveDate),
+        payload: event.payload,
+        journal_document_number: event.journalDocumentNumber ?? null,
+        approval_reference: event.approvalReference ?? null,
+        approved_by: event.approvedBy ?? null,
+        approved_at: event.approvedAt ?? null,
+        version: event.version ?? 1,
+        created_at: event.createdAt,
+        updated_at: new Date().toISOString()
+      };
+    }
+
+    const result = await adaptiveUpsert(client, tableName, [row], { onConflict });
+    if (result.error && throwOnError) {
+      throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || `خطا در همگام‌سازی ${tableName}`);
+    }
+    return !result.error;
+  }
+
+  static async syncFixedAsset(asset: FixedAssetRecord, tenantId?: string, throwOnError = false): Promise<boolean> {
+    const client = getSupabaseClient();
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
+    const row = {
+      id: ensureValidUuid(asset.id, 'fixed-asset'),
+      tenant_id: tenantId || asset.tenantId || 'tenant-main',
+      asset_tag: asset.assetTag,
+      title: asset.title,
+      asset_class: asset.assetClass,
+      account_code: asset.accountCode,
+      acquisition_date: toPostgresDate(asset.acquisitionDate),
+      in_service_date: toPostgresDate(asset.inServiceDate),
+      gross_cost: asset.grossCost,
+      accumulated_depreciation: asset.accumulatedDepreciation,
+      residual_value: asset.residualValue,
+      useful_life_months: asset.usefulLifeMonths ?? null,
+      depreciation_method: asset.depreciationMethod,
+      valuation_reference: asset.valuationReference,
+      journal_document_number: asset.journalDocumentNumber,
+      status: asset.status,
+      version: asset.version ?? 1,
+      updated_at: asset.updatedAt || new Date().toISOString()
+    };
+    const result = await adaptiveUpsert(client, 'fixed_assets', [row]);
+    if (result.error && throwOnError) {
+      throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی دارایی ثابت');
+    }
+    return !result.error;
   }
 
   /**
    * Sync single transaction directly to Supabase
    */
-  static async syncTransaction(tx: Transaction, tenantId?: string): Promise<boolean> {
+  static async syncTransaction(tx: Transaction, tenantId?: string, throwOnError = false): Promise<boolean> {
     const client = getSupabaseClient();
-    if (!client) return false;
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
     const tId = tenantId || tx.tenantId || 'tenant-main';
     const safeId = ensureValidUuid(tx.id, 'tx');
 
@@ -2075,6 +2516,8 @@ export class SupabaseSyncEngine {
         ...tx.metadata,
         ...(tx.purpose ? { purpose: tx.purpose } : {}),
         ...(tx.counterAccountCode ? { counterAccountCode: tx.counterAccountCode } : {}),
+        ...(tx.partnerTafsiliCode ? { partnerTafsiliCode: tx.partnerTafsiliCode } : {}),
+        ...(tx.partnerTafsiliTitle ? { partnerTafsiliTitle: tx.partnerTafsiliTitle } : {}),
         ...(tx.expenseAccountCode ? { expenseAccountCode: tx.expenseAccountCode } : {})
       },
       created_at: tx.created_at || new Date().toISOString(),
@@ -2082,6 +2525,9 @@ export class SupabaseSyncEngine {
     };
 
     const res = await adaptiveUpsert(client, 'transactions', [row]);
+    if (res.error && throwOnError) {
+      throw new Error([res.error.code, res.error.message, res.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی تراکنش');
+    }
     return !res.error;
   }
 
@@ -2164,6 +2610,7 @@ export class SupabaseSyncEngine {
     }
 
     const enqueueCheck = (reason?: string): false => {
+      const nonRetriableSchema = isNonRetriableSchemaError(reason);
       recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
         reasonCode: reason || 'CHECK_SYNC_DEFERRED'
       });
@@ -2174,10 +2621,12 @@ export class SupabaseSyncEngine {
         check,
         accountingEntries: checkEntries,
         correlationId
-      }, tId);
-      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, {
-        reasonCode: reason
-      });
+      }, tId, undefined, nonRetriableSchema ? { nonRetriableError: reason } : undefined);
+      if (!nonRetriableSchema) {
+        recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, {
+          reasonCode: reason
+        });
+      }
       return false;
     };
 
@@ -2190,6 +2639,7 @@ export class SupabaseSyncEngine {
       return enqueueCheck('SUPABASE_CLIENT_UNAVAILABLE');
     }
 
+    let alreadyLoggedFailure = false;
     try {
       const { data: sessionData } = await client.auth.getSession();
       if (!sessionData?.session?.user) {
@@ -2215,7 +2665,7 @@ export class SupabaseSyncEngine {
         created_at: entry.created_at || check.created_at || new Date().toISOString()
       }));
 
-      const { data: rpcResult, error: rpcError } = await client.rpc('rpc_register_check_atomic', {
+      let { data: rpcResult, error: rpcError } = await client.rpc('rpc_register_check_atomic', {
         p_check: {
           id: safeId,
           checkNumber: check.checkNumber,
@@ -2242,6 +2692,40 @@ export class SupabaseSyncEngine {
         p_tenant_id: tId
       });
 
+      if (!rpcError && rpcResult?.errorCode === 'CLIENT_TENANT_MISMATCH' && check.clientId) {
+        const clientSynced = await this.ensureLocalClientSyncedForTenant(check.clientId, tId);
+        if (clientSynced) {
+          const retry = await client.rpc('rpc_register_check_atomic', {
+            p_check: {
+              id: safeId,
+              checkNumber: check.checkNumber,
+              sayadNumber: check.sayadNumber || null,
+              bankName: check.bankName,
+              branchName: check.branchName || null,
+              amount: Number(check.amount),
+              issueDate: row.issue_date,
+              dueDate: row.due_date,
+              type: check.type,
+              status: check.status,
+              clientId: ensureUuidOrNull(check.clientId, 'client'),
+              clientName: check.clientName || null,
+              accountNumber: check.accountNumber || null,
+              description: check.description || check.notes || null,
+              invoiceId: check.relatedInvoiceId ? ensureUuidOrNull(check.relatedInvoiceId, 'invoice') : null,
+              metadata: {
+                ...check.metadata,
+                ...(safeBankAccountId ? { bankAccountId: safeBankAccountId } : {})
+              },
+              created_at: check.created_at || new Date().toISOString(),
+            },
+            p_entries: entriesPayload,
+            p_tenant_id: tId
+          });
+          rpcResult = retry.data;
+          rpcError = retry.error;
+        }
+      }
+
       if (!rpcError && rpcResult?.success) {
         recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
         return true;
@@ -2255,10 +2739,13 @@ export class SupabaseSyncEngine {
             rpcError.hint
           ].filter(Boolean).join(' — ')
         : `${rpcResult?.errorCode || 'RPC_REJECTED'}: ${rpcResult?.error || 'ثبت اتمیک چک توسط پایگاه داده رد شد.'}`;
+      alreadyLoggedFailure = true;
       console.error('[SyncCheck] Atomic check registration rejected or unavailable:', reason);
       return enqueueCheck(reason);
     } catch (error) {
-      console.error('[SyncCheck] Atomic check registration failed:', error);
+      if (!alreadyLoggedFailure) {
+        console.error('[SyncCheck] Atomic check registration failed:', error);
+      }
       if (!enqueueOnFailure) throw error;
       return enqueueCheck(error instanceof Error ? error.message : 'خطای نامشخص RPC');
     }
@@ -2267,9 +2754,12 @@ export class SupabaseSyncEngine {
   /**
    * Sync single installment directly to Supabase
    */
-  static async syncInstallment(inst: Installment, tenantId?: string): Promise<boolean> {
+  static async syncInstallment(inst: Installment, tenantId?: string, throwOnError = false): Promise<boolean> {
     const client = getSupabaseClient();
-    if (!client) return false;
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
     const tId = tenantId || inst.tenantId || 'tenant-main';
     const safeId = ensureValidUuid(inst.id, 'inst');
 
@@ -2299,6 +2789,9 @@ export class SupabaseSyncEngine {
     };
 
     const res = await adaptiveUpsert(client, 'installments', [row]);
+    if (res.error && throwOnError) {
+      throw new Error([res.error.code, res.error.message, res.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی قسط');
+    }
     return !res.error;
   }
 
@@ -2338,132 +2831,292 @@ export class SupabaseSyncEngine {
   }
 
   /**
-   * Sync single accounting entry directly to Supabase with referenceId monitoring
+   * Deduplicate and normalize accounting entries into Supabase column schema
+   */
+  static buildAccountingEntryRows(entries: AccountingEntry[], tenantId?: string): Record<string, any>[] {
+    return normalizeAccountingEntryRows(entries, (rowTenant) =>
+      String(tenantId || rowTenant || 'tenant-main')
+    );
+  }
+
+  /**
+   * Sync single accounting entry directly to Supabase with server bridge fallback
    */
   static async syncAccountingEntry(entry: AccountingEntry, tenantId?: string): Promise<boolean> {
-    if (!getSupabaseConfig().isConfigured) {
-      throw new Error('همگام‌سازی دفتر کل انجام نشد؛ اتصال Supabase پیکربندی نشده است.');
-    }
-    const client = getSupabaseClient();
-    const tId = tenantId || entry.tenantId || 'tenant-main';
-    const access = await validateTenantSyncAccess(client, tId);
-    if (!access.allowed) {
-      throw new Error(access.message || 'دسترسی به مستأجر برای همگام‌سازی دفتر کل تأیید نشد.');
-    }
-    const safeId = ensureValidUuid(entry.id, 'entry');
-
-    const debitAmount = Number(entry.debit) || 0;
-    const creditAmount = Number(entry.credit) || 0;
-    const totalAmount = Math.max(debitAmount, creditAmount);
-    const title = entry.accountTitle || (debitAmount > 0 ? 'حساب بدهکار' : 'حساب بستانکار');
-    const refType = entry.documentNumber?.startsWith('DOC-INV') ? 'INVOICE' :
-                    entry.documentNumber?.startsWith('DOC-CHK') ? 'CHECK' :
-                    entry.documentNumber?.startsWith('DOC-OPN') ? 'OPENING' :
-                    entry.documentNumber?.startsWith('DOC-PRJ') ? 'PROJECT' : 'MANUAL';
-
-    const row = {
-      id: safeId,
-      tenant_id: tId,
-      document_number: entry.documentNumber || '1',
-      date: toPostgresDate(entry.date) || new Date().toISOString().split('T')[0],
-      description: entry.description || 'سند حسابداری هابینو',
-      debit: debitAmount,
-      credit: creditAmount,
-      amount: totalAmount,
-      debit_account: debitAmount > 0 ? title : 'سایر حساب‌ها',
-      credit_account: creditAmount > 0 ? title : 'سایر حساب‌ها',
-      account_code: entry.accountCode || (debitAmount > 0 ? '10101' : '20101'),
-      account_title: title,
-      client_id: entry.clientId ? ensureUuidOrNull(entry.clientId, 'client') : null,
-      project_tag: entry.projectTag || null,
-      reference_id: entry.referenceId || null,
-      reference_type: refType,
-      metadata: {
-        reference_id: entry.referenceId || null,
-        referenceId: entry.referenceId || null,
-        referenceType: refType,
-        accountTitle: title,
-        accountCode: entry.accountCode
-      },
-      created_at: entry.created_at || new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    };
-
-    const res = await adaptiveUpsert(client, 'accounting_entries', [row]);
-    if (res.error) {
-      throw new Error(`ارسال سند دفتر کل به Supabase ناموفق بود: ${res.error.message || String(res.error)}`);
-    }
+    await this.syncAccountingEntries([entry], tenantId);
     return true;
   }
 
   /**
-   * Sync batch accounting entries directly to Supabase preserving referenceId
+   * Sync batch accounting entries to Supabase with safeId deduplication, chunking, and authenticated/local-dev server bridge fallback
    */
   static async syncAccountingEntries(entries: AccountingEntry[], tenantId?: string): Promise<void> {
     if (!getSupabaseConfig().isConfigured) {
       throw new Error('همگام‌سازی دفتر کل ناموفق بود؛ اتصال Supabase پیکربندی نشده است.');
     }
-    if (entries.length === 0) return;
+    const normalizedEntries: AccountingEntry[] = Array.isArray(entries)
+      ? entries.filter((e): e is AccountingEntry => Boolean(e && typeof e === 'object'))
+      : Array.isArray((entries as any)?.entries)
+        ? ((entries as any).entries as AccountingEntry[]).filter(e => Boolean(e && typeof e === 'object'))
+        : entries && typeof entries === 'object'
+          ? [entries as AccountingEntry]
+          : [];
+    if (normalizedEntries.length === 0) return;
+
     const client = getSupabaseClient();
     if (!client) {
       throw new Error('همگام‌سازی دفتر کل ناموفق بود؛ کلاینت Supabase در دسترس نیست.');
     }
-    const tId = tenantId || entries[0].tenantId || 'tenant-main';
+    const tId = tenantId || normalizedEntries[0].tenantId || 'tenant-main';
     const access = await validateTenantSyncAccess(client, tId);
     if (!access.allowed) {
       throw new Error(access.message || 'دسترسی نشست Supabase به مستأجر دفترکل تأیید نشد.');
     }
 
-    const rows = entries.map((entry, idx) => {
-      const safeId = ensureValidUuid(entry.id, 'entry');
-      const debitAmount = Number(entry.debit) || 0;
-      const creditAmount = Number(entry.credit) || 0;
-      const totalAmount = Math.max(debitAmount, creditAmount);
-      const title = entry.accountTitle || (debitAmount > 0 ? 'حساب بدهکار' : 'حساب بستانکار');
-      const refType = entry.documentNumber?.startsWith('DOC-INV') ? 'INVOICE' :
-                      entry.documentNumber?.startsWith('DOC-CHK') ? 'CHECK' :
-                      entry.documentNumber?.startsWith('DOC-OPN') ? 'OPENING' :
-                      entry.documentNumber?.startsWith('DOC-PRJ') ? 'PROJECT' : 'MANUAL';
+    const rows = this.buildAccountingEntryRows(normalizedEntries, tId);
+    if (rows.length === 0) return;
 
-      return {
-        id: safeId,
-        tenant_id: tId,
-        document_number: entry.documentNumber || String(idx + 1),
-        date: toPostgresDate(entry.date) || new Date().toISOString().split('T')[0],
-        description: entry.description || 'سند حسابداری هابینو',
-        debit: debitAmount,
-        credit: creditAmount,
-        amount: totalAmount,
-        debit_account: debitAmount > 0 ? title : 'سایر حساب‌ها',
-        credit_account: creditAmount > 0 ? title : 'سایر حساب‌ها',
-        account_code: entry.accountCode || (debitAmount > 0 ? '10101' : '20101'),
-        account_title: title,
-        client_id: entry.clientId ? ensureUuidOrNull(entry.clientId, 'client') : null,
-        project_tag: entry.projectTag || null,
-        reference_id: entry.referenceId || null,
-        reference_type: refType,
-        metadata: {
-          reference_id: entry.referenceId || null,
-          referenceId: entry.referenceId || null,
-          referenceType: refType,
-          accountTitle: title,
-          accountCode: entry.accountCode
-        },
-        created_at: entry.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString()
+    // Best-effort ensure referenced local clients exist in Supabase before batch insert so client_id FK links stay intact
+    const uniqueClientIds = Array.from(
+      new Set(
+        normalizedEntries
+          .map(e => (typeof e.clientId === 'string' ? e.clientId.trim() : ''))
+          .filter(Boolean)
+      )
+    );
+
+    let directError: any = null;
+    for (let i = 0; i < rows.length; i += 200) {
+      const chunk = rows.slice(i, i + 200);
+      const res = await adaptiveUpsert(client, 'accounting_entries', chunk);
+      if (res.error) {
+        directError = res.error;
+        break;
+      }
+    }
+
+    if (!directError) return;
+
+    const directDetails = [
+      directError.message,
+      directError.code && `code: ${directError.code}`,
+      directError.details && `details: ${directError.details}`,
+      directError.hint && `hint: ${directError.hint}`
+    ].filter(Boolean).join(' | ');
+
+    // If direct upsert hit an FK constraint on clients, attempt syncing referenced local clients first
+    if (
+      uniqueClientIds.length > 0 &&
+      (directError?.code === '23503' || directDetails.includes('23503') || directDetails.toLowerCase().includes('foreign key'))
+    ) {
+      await Promise.all(uniqueClientIds.map(cid => this.ensureLocalClientSyncedForTenant(cid, tId).catch(() => false)));
+    }
+
+    // RLS / anon resilient server bridge fallback (works for JWT-authenticated tenants OR loopback local dev testing)
+    let accessToken: string | undefined;
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      accessToken = sessionData?.session?.access_token;
+    } catch {
+      accessToken = undefined;
+    }
+
+    const canCallBridge = typeof fetch === 'function' && Boolean(accessToken || isLocalDevBridgeAllowed());
+    if (canCallBridge) {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json'
+        };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+        const bridgeRes = await fetch('/api/supabase/data/sync-entries', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            tenantId: tId,
+            entries: normalizedEntries.map(e => ({ ...e, tenantId: tId }))
+          })
+        });
+        const bridgeJson = await bridgeRes.json().catch(() => null);
+        if (bridgeRes.ok && bridgeJson?.success) {
+          return;
+        }
+        const bridgeErr = bridgeJson?.error || bridgeJson?.message || `HTTP ${bridgeRes.status}`;
+        const combinedErr = `${directDetails || 'Client upsert error'} | bridge: ${bridgeErr}`;
+        console.error(`[SyncAccountingEntries] Supabase upsert failed: ${combinedErr}`);
+        throw new Error(`ارسال گروه اسناد دفتر کل به Supabase ناموفق بود: ${combinedErr}`);
+      } catch (bridgeEx: any) {
+        if (bridgeEx instanceof Error && bridgeEx.message.startsWith('ارسال گروه اسناد دفتر کل')) {
+          throw bridgeEx;
+        }
+      }
+    }
+
+    if (!accessToken && (directError?.code === '42501' || directDetails.toLowerCase().includes('row-level security'))) {
+      throw new Error('برای ارسال گروه اسناد دفتر کل به Supabase، نشست احراز هویت‌شده Supabase لازم است؛ پس از ورود دوباره خودکار تلاش می‌شود.');
+    }
+
+    console.error(`[SyncAccountingEntries] Supabase upsert failed: ${directDetails || 'خطای نامشخص پایگاه داده'}`);
+    throw new Error(`ارسال گروه اسناد دفتر کل به Supabase ناموفق بود: ${directDetails || 'خطای نامشخص پایگاه داده'}`);
+  }
+
+  /**
+   * Delete purged/orphan accounting entries from Supabase (scoped strictly to tenantId)
+   */
+  static async deleteAccountingEntries(entryIds: string[], tenantId: string): Promise<boolean> {
+    if (!getSupabaseConfig().isConfigured) return false;
+    if (!Array.isArray(entryIds) || entryIds.length === 0) return true;
+    const client = getSupabaseClient();
+    if (!client) return false;
+
+    const tId = tenantId || 'tenant-main';
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed) return false;
+
+    const targetIds = new Set<string>();
+    for (const rawId of entryIds) {
+      if (typeof rawId !== 'string' || !rawId.trim()) continue;
+      const trimmed = rawId.trim();
+      if (isValidUuid(trimmed)) targetIds.add(trimmed);
+      targetIds.add(ensureValidUuid(trimmed, 'entry'));
+    }
+
+    const idList = Array.from(targetIds);
+    if (idList.length === 0) return true;
+
+    let directFailed = false;
+    for (let i = 0; i < idList.length; i += 100) {
+      const chunk = idList.slice(i, i + 100);
+      const delRes = await client
+        .from('accounting_entries')
+        .delete()
+        .eq('tenant_id', tId)
+        .in('id', chunk);
+      if (delRes.error) {
+        directFailed = true;
+        break;
+      }
+    }
+
+    if (!directFailed) return true;
+
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (typeof fetch !== 'function' || (!accessToken && !isLocalDevBridgeAllowed())) return false;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json'
       };
-    });
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+      const bridgeRes = await fetch('/api/supabase/data/delete-entries', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tenantId: tId, entryIds })
+      });
+      const bridgeJson = await bridgeRes.json().catch(() => null);
+      return Boolean(bridgeRes.ok && bridgeJson?.success);
+    } catch {
+      return false;
+    }
+  }
 
-    const res = await adaptiveUpsert(client, 'accounting_entries', rows);
-    if (res.error) {
-      console.error('[SyncAccountingEntries] Supabase upsert failed:', res.error);
-      const errorDetails = [
-        res.error.message,
-        res.error.code && `code: ${res.error.code}`,
-        res.error.details && `details: ${res.error.details}`,
-        res.error.hint && `hint: ${res.error.hint}`
-      ].filter(Boolean).join(' | ');
-      throw new Error(`ارسال گروه اسناد دفتر کل به Supabase ناموفق بود: ${errorDetails || 'خطای نامشخص پایگاه داده'}`);
+  /**
+   * Delete client & its opening entries reliably from Supabase (verifies row removal and uses authenticated server bridge fallback)
+   */
+  static async deleteClientFromSupabase(
+    clientId: string,
+    tenantId: string,
+    removedEntryIds: string[] = []
+  ): Promise<{ ok: boolean; blocked: boolean; error?: string }> {
+    if (!getSupabaseConfig().isConfigured) return { ok: false, blocked: false };
+    const client = getSupabaseClient();
+    if (!client) return { ok: false, blocked: false };
+
+    const tId = tenantId || 'tenant-main';
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed) return { ok: false, blocked: false, error: access.message };
+
+    if (Array.isArray(removedEntryIds) && removedEntryIds.length > 0) {
+      await this.deleteAccountingEntries(removedEntryIds, tId);
+    }
+
+    const trimmed = String(clientId || '').trim();
+    if (!trimmed) return { ok: true, blocked: false };
+    const candidateIds = Array.from(
+      new Set([
+        ...(isValidUuid(trimmed) ? [trimmed] : []),
+        ensureValidUuid(trimmed, 'client')
+      ])
+    );
+
+    const directRes = await client
+      .from('clients')
+      .delete()
+      .eq('tenant_id', tId)
+      .in('id', candidateIds)
+      .select('id');
+
+    const directErrMsg = String(directRes.error?.message || '');
+    const isDirectFkBlocked =
+      directRes.error?.code === '23503' || directErrMsg.toLowerCase().includes('foreign key');
+    if (isDirectFkBlocked) {
+      return {
+        ok: false,
+        blocked: true,
+        error: 'به دلیل وجود اسناد مالی وابسته در پایگاه ابری، حذف فیزیکی مجاز نیست؛ طرف‌حساب را بایگانی کنید.'
+      };
+    }
+
+    if (!directRes.error) {
+      const verifyRemaining = await client
+        .from('clients')
+        .select('id')
+        .eq('tenant_id', tId)
+        .in('id', candidateIds)
+        .limit(1);
+      if (!verifyRemaining.error && (!verifyRemaining.data || verifyRemaining.data.length === 0)) {
+        clearClientDeletedPending(trimmed, tId);
+        return { ok: true, blocked: false };
+      }
+    }
+
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken || typeof fetch !== 'function') {
+        return { ok: false, blocked: false, error: directErrMsg || 'نشست معتبر برای حذف ابری در دسترس نیست.' };
+      }
+
+      const bridgeRes = await fetch('/api/supabase/data/delete-client', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ tenantId: tId, clientId: trimmed, removedEntryIds })
+      });
+      const bridgeJson = await bridgeRes.json().catch(() => null);
+      if (bridgeRes.status === 409 || bridgeJson?.blocked) {
+        return {
+          ok: false,
+          blocked: true,
+          error: bridgeJson?.error || 'حذف فیزیکی طرف‌حساب دارای سابقه مالی مجاز نیست.'
+        };
+      }
+      if (bridgeRes.ok && bridgeJson?.success) {
+        clearClientDeletedPending(trimmed, tId);
+        return { ok: true, blocked: false };
+      }
+      return {
+        ok: false,
+        blocked: false,
+        error: bridgeJson?.error || directErrMsg || 'حذف ابری طرف‌حساب ناموفق بود.'
+      };
+    } catch (err: any) {
+      return { ok: false, blocked: false, error: err?.message || 'خطا در ارتباط با پل حذف ابری طرف‌حساب' };
     }
   }
 
@@ -2495,6 +3148,7 @@ export class SupabaseSyncEngine {
        throw new Error(`سند دفتر کل فاکتور ${invoice.invoiceNumber} برای همگام‌سازی پیدا نشد.`);
      }
      const enqueueInvoice = (invoiceToQueue: Invoice, reasonCode?: string) => {
+       const nonRetriableSchema = isNonRetriableSchemaError(reasonCode);
        if (!enqueueOnFailure) {
          recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
            reasonCode: reasonCode || 'OUTBOX_RETRY_FAILED'
@@ -2506,8 +3160,10 @@ export class SupabaseSyncEngine {
          accountingEntries: invoiceLedgerEntries,
          tenantId: tId,
          correlationId
-       }, tId);
-       recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, { reasonCode });
+       }, tId, undefined, nonRetriableSchema ? { nonRetriableError: reasonCode } : undefined);
+       if (!nonRetriableSchema) {
+         recordDocumentDiagnosticEvent('DOCUMENT_SYNC_QUEUED', tId, 'PENDING', correlationId, { reasonCode });
+       }
      };
 
      if (!getSupabaseConfig().isConfigured) {
@@ -2524,10 +3180,23 @@ export class SupabaseSyncEngine {
     const safeId = ensureValidUuid(invoice.id, 'invoice');
 
     const tryServerBridgeSync = async (invToSync: Invoice): Promise<boolean> => {
+      if (typeof fetch !== 'function') return false;
       try {
+        let accessToken: string | undefined;
+        try {
+          const { data: sessionData } = await client.auth.getSession();
+          accessToken = sessionData?.session?.access_token;
+        } catch {
+          accessToken = undefined;
+        }
+        if (!accessToken && !isLocalDevBridgeAllowed()) return false;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
         const bridgeRes = await fetch('/api/supabase/data/sync-invoice', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ tenantId: tId, invoice: invToSync, accountingEntries: invoiceLedgerEntries })
         });
         if (bridgeRes.ok) {
@@ -2606,6 +3275,7 @@ export class SupabaseSyncEngine {
     const clientName = effectiveInvoice.clientName || 'مشتری نامشخص';
 
     // ۳. تلاش برای ثبت اتمیک از طریق RPC در پایگاه داده (ACID RPC)
+    let alreadyLoggedRpcFailure = false;
     try {
       const entriesPayload = (invoiceLedgerEntries && invoiceLedgerEntries.length > 0)
         ? invoiceLedgerEntries.map(e => ({
@@ -2623,6 +3293,29 @@ export class SupabaseSyncEngine {
             projectTag: e.projectTag || undefined
           }))
         : [];
+
+      // ✅ روندنامی و اعتبارسنجی تراز دوطرفه آرتیکل‌ها قبل از ارسال به RPC
+      const sanitizedEntries = entriesPayload.map(e => ({
+        ...e,
+        debit: Math.round(Number(e.debit || 0) * 100) / 100,
+        credit: Math.round(Number(e.credit || 0) * 100) / 100
+      }));
+      const totalDebit = sanitizedEntries.reduce((s, e) => s + Number(e.debit || 0), 0);
+      const totalCredit = sanitizedEntries.reduce((s, e) => s + Number(e.credit || 0), 0);
+      if (!isProforma && sanitizedEntries.length > 0) {
+        if (Math.abs(totalDebit - totalCredit) > 0.01) {
+          recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+            reasonCode: 'LEDGER_UNBALANCED'
+          });
+          throw new Error(`LEDGER_UNBALANCED: جمع بدهکار (${totalDebit} ریال) و بستانکار (${totalCredit} ریال) برابر نیست.`);
+        }
+        if (totalDebit <= 0) {
+          recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
+            reasonCode: 'LEDGER_EMPTY_DEBIT'
+          });
+          throw new Error('سند دفتر کل فاقد ردیف بدهکار معتبر است.');
+        }
+      }
 
       const rpcInvoicePayload = {
         id: safeId,
@@ -2648,11 +3341,27 @@ export class SupabaseSyncEngine {
         created_at: effectiveInvoice.created_at || new Date().toISOString()
       };
 
-      const { data: rpcRes, error: rpcErr } = await client.rpc('rpc_register_invoice_atomic', {
+      let { data: rpcRes, error: rpcErr } = await client.rpc('rpc_register_invoice_atomic', {
         p_invoice: rpcInvoicePayload,
-        p_entries: entriesPayload,
+        p_entries: sanitizedEntries,
         p_tenant_id: tId
       });
+
+      if (!rpcErr && rpcRes?.errorCode === 'CLIENT_TENANT_MISMATCH' && (effectiveInvoice.clientId || effectiveInvoice.client_id)) {
+        const clientSynced = await this.ensureLocalClientSyncedForTenant(
+          effectiveInvoice.clientId || effectiveInvoice.client_id,
+          tId
+        );
+        if (clientSynced) {
+          const retry = await client.rpc('rpc_register_invoice_atomic', {
+            p_invoice: rpcInvoicePayload,
+            p_entries: sanitizedEntries,
+            p_tenant_id: tId
+          });
+          rpcRes = retry.data;
+          rpcErr = retry.error;
+        }
+      }
 
       if (!rpcErr && rpcRes && rpcRes.success) {
         recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
@@ -2662,16 +3371,18 @@ export class SupabaseSyncEngine {
       if (rpcRes && !rpcRes.success) {
         if (rpcRes.errorCode === 'UNAUTHENTICATED' || rpcRes.errorCode === 'AUTH_TENANT_MISSING') {
           console.warn('[SyncInvoice] Cloud sync deferred (unauthenticated session). Document safely stored in local-first storage & offline outbox:', rpcRes.error);
-          enqueueInvoice(effectiveInvoice, rpcErr.code || 'RPC_UNAVAILABLE');
+          alreadyLoggedRpcFailure = true;
+          enqueueInvoice(effectiveInvoice, rpcRes.errorCode || 'RPC_UNAVAILABLE');
           return false;
         }
 
+        const reason = `${rpcRes.errorCode || 'RPC_EXCEPTION'}: ${rpcRes.error || 'خطای RPC'}`;
+        alreadyLoggedRpcFailure = true;
         console.error('[SyncInvoice] RPC atomic register rejected by DB:', rpcRes.errorCode, rpcRes.error);
         const permanentErrorCodes = [
           'TENANT_MISMATCH',
           'TENANT_OWNERSHIP_VIOLATION',
           'RULE_1_MANDATORY_CONTACT_VIOLATION',
-          'CLIENT_TENANT_MISMATCH',
           'LEDGER_ENTRIES_REQUIRED',
           'LEDGER_UNBALANCED',
           'MISSING_ACCOUNT_CODE',
@@ -2686,21 +3397,25 @@ export class SupabaseSyncEngine {
           recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
             reasonCode: rpcRes.errorCode || 'RPC_REJECTED'
           });
-          enqueueInvoice(effectiveInvoice, `${rpcRes.errorCode}: ${rpcRes.error || 'درخواست توسط پایگاه داده رد شد.'}`);
+          enqueueInvoice(effectiveInvoice, reason);
           return false;
         }
 
-        enqueueInvoice(effectiveInvoice, `${rpcRes.errorCode || 'RPC_EXCEPTION'}: ${rpcRes.error || 'خطای RPC'}`);
+        enqueueInvoice(effectiveInvoice, reason);
         return false;
       }
 
       if (rpcErr) {
+        alreadyLoggedRpcFailure = true;
         console.warn('[SyncInvoice] Atomic invoice RPC unavailable; invoice and ledger queued together:', rpcErr.message);
         enqueueInvoice(effectiveInvoice, `${rpcErr.code || 'RPC_ERROR'}: ${rpcErr.message || 'خطای RPC'}`);
         return false;
       }
     } catch (rpcEx) {
-      console.error('[SyncInvoice] Atomic invoice RPC failed; invoice and ledger queued together:', rpcEx);
+      if (!alreadyLoggedRpcFailure) {
+        console.error('[SyncInvoice] Atomic invoice RPC failed; invoice and ledger queued together:', rpcEx);
+      }
+      if (!enqueueOnFailure) throw rpcEx;
       enqueueInvoice(effectiveInvoice, rpcEx instanceof Error ? rpcEx.message : 'خطای نامشخص RPC');
       return false;
     }
@@ -2719,6 +3434,7 @@ export class SupabaseSyncEngine {
     tenantId?: string,
     options?: {
       chunkSize?: number;
+      entityType?: OfflineQueueItem['entityType'];
       onProgress?: (stats: any) => void;
     }
   ): Promise<{
@@ -2805,6 +3521,7 @@ export class SupabaseSyncEngine {
       {
         chunkSize: options?.chunkSize || 50,
         tenantId,
+        entityType: options?.entityType,
         onProgress: options?.onProgress
       }
     );
@@ -2911,10 +3628,20 @@ export class SupabaseSyncEngine {
 
     const safeId = ensureValidUuid(invoiceId, 'invoice');
 
+    const { data: existing } = await client.from('invoices').select('*').eq('id', safeId).maybeSingle();
+    const versionPatch: Record<string, any> = {};
+    if (existing && 'version' in existing) {
+      versionPatch.version = Number((existing as any).version || 1) + 1;
+    }
+    if (existing && 'sync_version' in existing) {
+      versionPatch.sync_version = Number((existing as any).sync_version || 1) + 1;
+    }
+
     // 1. First attempt: update is_deleted column
     const softRes = await client.from('invoices').update({
       is_deleted: true,
-      deleted_at: nowIso
+      deleted_at: nowIso,
+      ...versionPatch
     }).eq('id', safeId);
 
     if (!softRes.error) {
@@ -2923,10 +3650,10 @@ export class SupabaseSyncEngine {
     }
 
     // 2. Fallback: if is_deleted column does not exist on table, embed in metadata JSONB
-    const { data: existing } = await client.from('invoices').select('metadata').eq('id', safeId).maybeSingle();
-    const updatedMeta = { ...(existing?.metadata || {}), is_deleted: true, deleted_at: nowIso };
+    const updatedMeta = { ...((existing as any)?.metadata || {}), is_deleted: true, deleted_at: nowIso };
     const metaRes = await client.from('invoices').update({
-      metadata: updatedMeta
+      metadata: updatedMeta,
+      ...versionPatch
     }).eq('id', safeId);
 
     if (!metaRes.error) {
@@ -2951,6 +3678,9 @@ export class SupabaseSyncEngine {
       bankAccounts: BankAccount[];
       accountingEntries: AccountingEntry[];
       invoices: Invoice[];
+      transactions?: Transaction[];
+      checks?: Check[];
+      installments?: Installment[];
     },
     tenantId: string
   ): {
@@ -2967,6 +3697,7 @@ export class SupabaseSyncEngine {
       totalOpeningLiabilities: number;
       totalOpeningEquity: number;
       isBalanced: boolean;
+      openingWorkflowErrors: string[];
       details: string[];
     };
   } {
@@ -2975,6 +3706,12 @@ export class SupabaseSyncEngine {
     const invoiceIds = new Set(localState.invoices.map(i => i.id));
     const inventoryIds = new Set(localState.inventory.map(i => i.id));
     const bankIds = new Set(localState.bankAccounts.map(b => b.id));
+    const hasTxCheck = Array.isArray(localState.transactions);
+    const transactionIds = new Set((localState.transactions || []).map(t => t.id));
+    const hasChecksCheck = Array.isArray(localState.checks);
+    const checkIds = new Set((localState.checks || []).map(c => c.id));
+    const hasInstallmentsCheck = Array.isArray(localState.installments);
+    const installmentIds = new Set((localState.installments || []).map(ins => ins.id));
 
     let orphansFound = 0;
     let orphansPurged = 0;
@@ -2983,56 +3720,178 @@ export class SupabaseSyncEngine {
     let inventoryReconciled = 0;
     let banksReconciled = 0;
 
-    // ۱. پاکسازی سندهای یتیم (Orphan Records) از دفتر کل
-    const nonOrphanEntries = localState.accountingEntries.filter(entry => {
-      // اگر سند به طرف‌حسابی اشاره دارد که دیگر وجود ندارد
-      if (entry.clientId && !clientIds.has(entry.clientId)) {
-        orphansFound++;
-        orphansPurged++;
-        details.push(`سند یتیم با شناسه #${entry.documentNumber} مربوط به طرف‌حساب حذف‌شده پاکسازی گردید.`);
-        return false;
-      }
-      // اگر سند فاکتوری است که فاکتور مرجع آن کلاً حذف شده است
-      if (entry.referenceId && entry.documentNumber?.startsWith('DOC-INV-') && !invoiceIds.has(entry.referenceId)) {
-        orphansFound++;
-        orphansPurged++;
-        details.push(`سند فاکتور یتیم با شماره #${entry.documentNumber} فاقد فاکتور مرجع پاکسازی گردید.`);
-        return false;
-      }
-      return true;
+    // ۱. پاکسازی سندهای یتیم (Orphan Records) از دفتر کل به‌صورت تمام‌سند (Whole-Document Atomic)
+    // هیچ‌گاه نباید تنها یک ردیف از سند دوبل حذف شود و آرتیکل مقابل در دفتر کل باقی بماند.
+    const docGroups = new Map<string, AccountingEntry[]>();
+    localState.accountingEntries.forEach(entry => {
+      const docKey = (entry.documentNumber || '').trim() || entry.id;
+      const list = docGroups.get(docKey) || [];
+      list.push(entry);
+      docGroups.set(docKey, list);
     });
 
-    const bankTypes = new Map(localState.bankAccounts.map(account => [
-      account.id,
-      account.accountType || 'bank'
-    ]));
+    const purgedDocKeys = new Set<string>();
+    docGroups.forEach((groupEntries, docKey) => {
+      const hasMissingClient = groupEntries.some(e => e.clientId && !clientIds.has(e.clientId));
+      const hasValidClient = groupEntries.some(e => e.clientId && clientIds.has(e.clientId));
+
+      const isInvoiceOrCogsDoc = docKey.startsWith('DOC-INV-') || docKey.startsWith('DOC-COGS-');
+      const hasMissingInvoice = isInvoiceOrCogsDoc && groupEntries.some(e => e.referenceId && !invoiceIds.has(e.referenceId));
+      const hasValidInvoice = isInvoiceOrCogsDoc && groupEntries.some(e => e.referenceId && invoiceIds.has(e.referenceId));
+
+      const isTxDoc = docKey.startsWith('DOC-TX-');
+      const hasMissingTx = hasTxCheck && isTxDoc && groupEntries.some(e => e.referenceId && !transactionIds.has(e.referenceId));
+      const hasValidTx = isTxDoc && groupEntries.some(e => e.referenceId && transactionIds.has(e.referenceId));
+
+      const isCheckDoc = docKey.startsWith('DOC-CHK');
+      const hasMissingCheck = hasChecksCheck && isCheckDoc && groupEntries.some(e => e.referenceId && !checkIds.has(e.referenceId));
+      const hasValidCheck = isCheckDoc && groupEntries.some(e => e.referenceId && checkIds.has(e.referenceId));
+
+      const isInstDoc = docKey.startsWith('DOC-INST-');
+      const hasMissingInst = hasInstallmentsCheck && isInstDoc && groupEntries.some(e =>
+        e.referenceId && !installmentIds.has(e.referenceId) && !invoiceIds.has(e.referenceId)
+      );
+      const hasValidInst = isInstDoc && groupEntries.some(e =>
+        e.referenceId && (installmentIds.has(e.referenceId) || invoiceIds.has(e.referenceId))
+      );
+
+      const isOpeningInvDoc = docKey.startsWith('DOC-OPN-INV-');
+      const hasMissingInvOpening = isOpeningInvDoc && groupEntries.some(e => e.referenceId && !inventoryIds.has(e.referenceId));
+      const hasValidInvOpening = isOpeningInvDoc && groupEntries.some(e => e.referenceId && inventoryIds.has(e.referenceId));
+
+      const isOpeningBankDoc = docKey.startsWith('DOC-OPN-BNK-');
+      const hasMissingBankOpening = isOpeningBankDoc && groupEntries.some(e => e.referenceId && !bankIds.has(e.referenceId));
+      const hasValidBankOpening = isOpeningBankDoc && groupEntries.some(e => e.referenceId && bankIds.has(e.referenceId));
+
+      const shouldPurgeWholeDoc =
+        (hasMissingClient && !hasValidClient) ||
+        (hasMissingInvoice && !hasValidInvoice) ||
+        (hasMissingTx && !hasValidTx) ||
+        (hasMissingCheck && !hasValidCheck) ||
+        (hasMissingInst && !hasValidInst) ||
+        (hasMissingInvOpening && !hasValidInvOpening) ||
+        (hasMissingBankOpening && !hasValidBankOpening);
+
+      if (shouldPurgeWholeDoc) {
+        purgedDocKeys.add(docKey);
+        orphansFound += groupEntries.length;
+        orphansPurged += groupEntries.length;
+        details.push(
+          hasMissingInvoice
+            ? `سند فاکتور یتیم با شماره #${docKey} فاقد فاکتور مرجع به‌صورت کامل (${groupEntries.length} آرتیکل) پاکسازی گردید.`
+            : `سند یتیم با شماره #${docKey} فاقد رکورد مرجع معتبر به‌صورت کامل (${groupEntries.length} آرتیکل) پاکسازی گردید.`
+        );
+      }
+    });
+
+    const nonOrphanEntries = localState.accountingEntries.filter(entry => {
+      const docKey = (entry.documentNumber || '').trim() || entry.id;
+      return !purgedDocKeys.has(docKey);
+    });
+
+    const bankById = new Map(localState.bankAccounts.map(account => [account.id, account]));
     const reconciledEntries: AccountingEntry[] = nonOrphanEntries.map(entry => {
-      if (
-        entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
-        entry.accountCode === '10101' &&
-        entry.referenceId &&
-        bankTypes.get(entry.referenceId) === 'bank'
-      ) {
-        details.push(`مانده افتتاحیه بانکی «${entry.description}» از حساب صندوق به حساب بانک منتقل شد.`);
-        return {
-          ...entry,
-          accountCode: '10102',
-          accountTitle: 'بانک‌ها و حساب‌های جاری ریالی',
-          description: entry.description.replace('موجودی نقد و بانک اول دوره', 'موجودی بانک اول دوره')
-        };
+      if (entry.documentNumber?.startsWith('DOC-OPN-BNK-') && entry.referenceId) {
+        const linkedBank = bankById.get(entry.referenceId);
+        if (linkedBank && (entry.accountCode?.startsWith('101') || (Number(entry.debit) || 0) > 0)) {
+          const expectedCode = linkedBank.accountCode || (linkedBank.accountType === 'cash' ? '10101' : '10102');
+          const expectedBankTafsiliTitle = linkedBank.accountType === 'cash'
+            ? `صندوق: ${linkedBank.bankName}`
+            : `بانک ${linkedBank.bankName}${linkedBank.accountNumber ? ` (${linkedBank.accountNumber})` : ''}`;
+          let updatedEntry = entry;
+          if (entry.accountCode === '10101' && (linkedBank.accountType || 'bank') === 'bank') {
+            details.push(`مانده افتتاحیه بانکی «${entry.description}» از حساب صندوق به حساب ${expectedCode} منتقل شد.`);
+            updatedEntry = {
+              ...updatedEntry,
+              accountCode: expectedCode,
+              accountTitle: linkedBank.accountTitle || 'بانک‌ها و حساب‌های جاری ریالی',
+              description: entry.description.replace('موجودی نقد و بانک اول دوره', 'موجودی بانک اول دوره')
+            };
+          }
+          if (!updatedEntry.tafsiliCode || updatedEntry.tafsiliType !== 'bank_fund') {
+            updatedEntry = {
+              ...updatedEntry,
+              groupCode: updatedEntry.groupCode || '1',
+              kolCode: updatedEntry.kolCode || '10',
+              moeinCode: updatedEntry.moeinCode || updatedEntry.accountCode,
+              tafsiliCode: linkedBank.id,
+              tafsiliTitle: updatedEntry.tafsiliTitle || expectedBankTafsiliTitle,
+              tafsiliType: 'bank_fund'
+            };
+          }
+          return updatedEntry;
+        }
       }
       return entry;
     });
 
-    // ۲. تطبیق اسناد افتتاحیه طرف‌حساب‌ها (Clients Opening Balances)
+    // ۲. تطبیق اسناد افتتاحیه طرف‌حساب‌ها (Clients Opening Balances: تجاری ۱۰۲۰۱/۲۰۱۰۱ یا جاری شرکا ۳۰۱۰۲)
     for (const client of localState.clients) {
-      const balance = Number(client.balance) || 0;
-      if (balance === 0) continue;
-
+      const openingSource = client.metadata?.openingSource as ClientOpeningSource | undefined;
+      const isPartnerCurrent = openingSource?.mode === 'partner_current';
       const existingOpening = reconciledEntries.filter(
         entry => isClientOpeningEntry(entry, client.id, client.name)
       );
 
+      if (isPartnerCurrent) {
+        const partnerAmount = Math.round((Number(openingSource?.amount) || 0) * 100) / 100;
+        if (Math.abs(partnerAmount) <= 0.01 && existingOpening.length === 0) continue;
+
+        const existingDocNums = new Set(
+          existingOpening.map(e => (e.documentNumber || '').trim()).filter(Boolean)
+        );
+        const existingGroupEntries = reconciledEntries.filter(entry =>
+          isClientOpeningEntry(entry, client.id, client.name) ||
+          (
+            entry.documentNumber &&
+            existingDocNums.has(entry.documentNumber.trim()) &&
+            (!entry.referenceId || entry.referenceId === client.id) &&
+            (!entry.clientId || entry.clientId === client.id)
+          )
+        );
+        const groupDebit = existingGroupEntries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+        const groupCredit = existingGroupEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+        const isExistingGroupBalanced = Math.abs(groupDebit - groupCredit) <= 0.01;
+        const partnerLine = existingOpening.find(entry => entry.accountCode === '30102');
+        const existingPartnerAmount = existingOpening
+          .filter(entry => entry.accountCode === '30102')
+          .reduce((total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0), 0);
+
+        if (
+          existingOpening.length !== 2 ||
+          !isExistingGroupBalanced ||
+          existingDocNums.size !== 1 ||
+          !partnerLine ||
+          partnerLine.tafsiliCode !== openingSource?.partnerTafsiliCode ||
+          partnerLine.tafsiliType !== 'partner' ||
+          Math.abs(existingPartnerAmount - partnerAmount) > 0.01
+        ) {
+          const idsToRemove = new Set(existingGroupEntries.map(e => e.id));
+          for (let index = reconciledEntries.length - 1; index >= 0; index--) {
+            if (idsToRemove.has(reconciledEntries[index].id)) {
+              reconciledEntries.splice(index, 1);
+            }
+          }
+          if (Math.abs(partnerAmount) > 0.01 && openingSource?.partnerTafsiliCode && openingSource?.partnerTafsiliTitle) {
+            const opening = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(
+              client,
+              tenantId,
+              { ...openingSource, amount: partnerAmount }
+            );
+            reconciledEntries.push(...opening);
+            if (existingOpening.length === 0) {
+              missingOpeningEntriesCreated += opening.length;
+            }
+          }
+          clientsReconciled++;
+          details.push(
+            `سند افتتاحیه جاری شریک برای «${client.name}» (${openingSource?.partnerTafsiliTitle || ''}) تطبیق داده شد.`
+          );
+        }
+        continue;
+      }
+
+      const balance = Number(client.balance) || 0;
       const postOpeningBalance = reconciledEntries
         .filter(entry =>
           entry.clientId === client.id &&
@@ -3043,7 +3902,24 @@ export class SupabaseSyncEngine {
           (total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
           0
         );
-      const openingBalance = balance - postOpeningBalance;
+      const openingBalance = Math.round((balance - postOpeningBalance) * 100) / 100;
+      if (Math.abs(openingBalance) <= 0.01 && existingOpening.length === 0) continue;
+
+      const existingDocNums = new Set(
+        existingOpening.map(e => (e.documentNumber || '').trim()).filter(Boolean)
+      );
+      const existingGroupEntries = reconciledEntries.filter(entry =>
+        isClientOpeningEntry(entry, client.id, client.name) ||
+        (
+          entry.documentNumber &&
+          existingDocNums.has(entry.documentNumber.trim()) &&
+          (!entry.referenceId || entry.referenceId === client.id) &&
+          (!entry.clientId || entry.clientId === client.id)
+        )
+      );
+      const groupDebit = existingGroupEntries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const groupCredit = existingGroupEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      const isExistingGroupBalanced = Math.abs(groupDebit - groupCredit) <= 0.01;
       const existingOpeningBalance = existingOpening
         .filter(entry => entry.accountCode === '10201' || entry.accountCode === '20101')
         .reduce(
@@ -3053,16 +3929,18 @@ export class SupabaseSyncEngine {
 
       if (
         existingOpening.length !== 2 ||
+        !isExistingGroupBalanced ||
+        existingDocNums.size !== 1 ||
         Math.abs(existingOpeningBalance - openingBalance) > 0.01
       ) {
+        const idsToRemove = new Set(existingGroupEntries.map(e => e.id));
         for (let index = reconciledEntries.length - 1; index >= 0; index--) {
-          const entry = reconciledEntries[index];
-          if (isClientOpeningEntry(entry, client.id, client.name)) {
+          if (idsToRemove.has(reconciledEntries[index].id)) {
             reconciledEntries.splice(index, 1);
           }
         }
 
-        if (openingBalance !== 0) {
+        if (Math.abs(openingBalance) > 0.01) {
           const opening = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(
             { ...client, balance: openingBalance },
             tenantId
@@ -3079,6 +3957,34 @@ export class SupabaseSyncEngine {
             ? `سند افتتاحیه متوازن برای طرف‌حساب «${client.name}» (مانده اول دوره: ${openingBalance.toLocaleString('fa-IR')}) تولید شد.`
             : `سند افتتاحیه طرف‌حساب «${client.name}» با جداسازی گردش‌های بعدی از مانده جاری اصلاح شد.`
         );
+      } else {
+        // Backfill missing 3-level coding & tafsili metadata on existing commercial opening entries
+        for (let idx = 0; idx < reconciledEntries.length; idx++) {
+          const entry = reconciledEntries[idx];
+          if (!isClientOpeningEntry(entry, client.id, client.name)) continue;
+          const coding = resolveAccountCoding(entry.accountCode);
+          const needsBackfill =
+            !entry.groupCode ||
+            !entry.kolCode ||
+            !entry.moeinCode ||
+            ((entry.accountCode === '10201' || entry.accountCode === '20101') &&
+              (!entry.tafsiliCode || !entry.tafsiliType || !entry.tafsiliTitle));
+          if (needsBackfill) {
+            reconciledEntries[idx] = {
+              ...entry,
+              groupCode: entry.groupCode || coding.group?.code,
+              kolCode: entry.kolCode || coding.kol?.code,
+              moeinCode: entry.moeinCode || entry.accountCode,
+              ...((entry.accountCode === '10201' || entry.accountCode === '20101')
+                ? {
+                    tafsiliCode: entry.tafsiliCode || client.id,
+                    tafsiliTitle: entry.tafsiliTitle || client.name,
+                    tafsiliType: entry.tafsiliType || (entry.accountCode === '10201' ? 'client' : 'supplier')
+                  }
+                : {})
+            };
+          }
+        }
       }
     }
 
@@ -3086,11 +3992,33 @@ export class SupabaseSyncEngine {
     for (const item of localState.inventory) {
       const stock = Number(item.stock) || 0;
       const buyPrice = Number(item.buyPrice) || 0;
-      if (stock <= 0 || buyPrice <= 0) continue;
-
+      const expectedDocNum = `DOC-OPN-INV-${item.id.substring(0, 8).toUpperCase()}`;
       const existingOpening = reconciledEntries.filter(
-        e => e.referenceId === item.id && e.documentNumber?.startsWith('DOC-OPN-INV')
+        e => (e.referenceId === item.id && e.documentNumber?.startsWith('DOC-OPN-INV')) ||
+          e.documentNumber === expectedDocNum
       );
+      const groupDebit = existingOpening.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const groupCredit = existingOpening.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      const isBrokenOpening = existingOpening.length > 0 &&
+        (existingOpening.length !== 2 || Math.abs(groupDebit - groupCredit) > 0.01);
+
+      if (isBrokenOpening) {
+        const brokenIds = new Set(existingOpening.map(e => e.id));
+        for (let index = reconciledEntries.length - 1; index >= 0; index--) {
+          if (brokenIds.has(reconciledEntries[index].id)) {
+            reconciledEntries.splice(index, 1);
+          }
+        }
+        if (stock > 0 && buyPrice > 0) {
+          const opening = HabinoAccountingKernel.createDoubleEntryForInventoryOpeningBalance(item, tenantId);
+          reconciledEntries.push(...opening);
+        }
+        inventoryReconciled++;
+        details.push(`سند افتتاحیه ناقص انبار برای کالای «${item.name}» به صورت متوازن بازسازی گردید.`);
+        continue;
+      }
+
+      if (stock <= 0 || buyPrice <= 0) continue;
 
       if (existingOpening.length === 0) {
         const opening = HabinoAccountingKernel.createDoubleEntryForInventoryOpeningBalance(item, tenantId);
@@ -3104,11 +4032,33 @@ export class SupabaseSyncEngine {
     // ۴. تطبیق اسناد افتتاحیه حساب‌های بانکی و صندوق (Bank Accounts Opening Balances)
     for (const bank of localState.bankAccounts) {
       const balance = Number(bank.balance) || 0;
-      if (balance <= 0) continue;
-
+      const expectedDocNum = `DOC-OPN-BNK-${bank.id.substring(0, 8).toUpperCase()}`;
       const existingOpening = reconciledEntries.filter(
-        e => e.referenceId === bank.id && e.documentNumber?.startsWith('DOC-OPN-BNK')
+        e => (e.referenceId === bank.id && e.documentNumber?.startsWith('DOC-OPN-BNK')) ||
+          e.documentNumber === expectedDocNum
       );
+      const groupDebit = existingOpening.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const groupCredit = existingOpening.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      const isBrokenOpening = existingOpening.length > 0 &&
+        (existingOpening.length !== 2 || Math.abs(groupDebit - groupCredit) > 0.01);
+
+      if (isBrokenOpening) {
+        const brokenIds = new Set(existingOpening.map(e => e.id));
+        for (let index = reconciledEntries.length - 1; index >= 0; index--) {
+          if (brokenIds.has(reconciledEntries[index].id)) {
+            reconciledEntries.splice(index, 1);
+          }
+        }
+        if (balance > 0) {
+          const opening = HabinoAccountingKernel.createDoubleEntryForBankAccountOpeningBalance(bank, tenantId);
+          reconciledEntries.push(...opening);
+        }
+        banksReconciled++;
+        details.push(`سند افتتاحیه ناقص نقد و بانک برای «${bank.bankName}» به صورت متوازن بازسازی گردید.`);
+        continue;
+      }
+
+      if (balance <= 0) continue;
 
       if (existingOpening.length === 0) {
         const opening = HabinoAccountingKernel.createDoubleEntryForBankAccountOpeningBalance(bank, tenantId);
@@ -3126,10 +4076,12 @@ export class SupabaseSyncEngine {
       bankAccounts: localState.bankAccounts,
       entries: reconciledEntries
     });
+    const openingWorkflowErrors = validateOpeningPeriodJournalEntries(reconciledEntries);
 
     details.push(
       `وضعیت تراز افتتاحیه: ${summary.isBalanced ? 'کاملاً متوازن (تراز)' : 'دارای ناترازی'} | مجموع دارایی‌ها: ${summary.totalAssets.toLocaleString('fa-IR')} | بدهی‌ها: ${summary.totalPayables.toLocaleString('fa-IR')} | سرمایه اولیه: ${summary.totalEquity.toLocaleString('fa-IR')}`
     );
+    details.push(...openingWorkflowErrors);
 
     return {
       reconciledEntries,
@@ -3145,8 +4097,255 @@ export class SupabaseSyncEngine {
         totalOpeningLiabilities: summary.totalPayables,
         totalOpeningEquity: summary.totalEquity,
         isBalanced: summary.isBalanced,
+        openingWorkflowErrors,
         details
       }
+    };
+  }
+
+  /**
+   * 🛡️ موتور خودترمیمی و پاکسازی ساختار دفتر کل (بدون تولید سند ساختگی)
+   * - رفع مقادیر نامعتبر مانده اشخاص
+   * - حذف تمام‌سند اسناد ناقص RULE_1_MANDATORY_CONTACT و اسناد یتیم
+   * - بازسازی اسناد افتتاحیه متوازن و حذف ته‌مانده‌های تک‌ردیفه DOC-OPN-*
+   * - گزارش دقیق شماره اسناد ناتراز باقی‌مانده در صورت وجود مغایرت واقعی
+   */
+  static selfHealTenantLedger(
+    localState: {
+      clients: Client[];
+      inventory: InventoryItem[];
+      bankAccounts: BankAccount[];
+      accountingEntries: AccountingEntry[];
+      invoices: Invoice[];
+      transactions?: Transaction[];
+      checks?: Check[];
+      installments?: Installment[];
+    },
+    tenantId: string
+  ): {
+    nextEntries: AccountingEntry[];
+    nextClients: Client[];
+    removedEntryIds: string[];
+    repairedOrphans: number;
+    repairedClients: number;
+    repairedLedger: boolean;
+    remainingDiscrepancy: number;
+    remainingUnbalancedDocs: Array<{ documentNumber: string; discrepancy: number; debit: number; credit: number }>;
+    message: string;
+  } {
+    let repairedClients = 0;
+    const nextClients = localState.clients.map(client => {
+      const numericBalance = Number(client.balance);
+      if (typeof client.balance !== 'number' || !Number.isFinite(numericBalance)) {
+        repairedClients++;
+        return { ...client, balance: 0 };
+      }
+      return client;
+    });
+
+    // ۱. بازیابی خودکار شناسه طرف‌حساب برای اسناد ۱۰۲/۲۰۱ قابل استخراج از مرجع یا شماره سند
+    const invoiceById = new Map<string, Invoice>();
+    const invoiceByNumber = new Map<string, Invoice>();
+    localState.invoices.forEach(inv => {
+      if (inv?.id) invoiceById.set(String(inv.id), inv);
+      if (inv?.invoiceNumber) invoiceByNumber.set(String(inv.invoiceNumber).trim(), inv);
+    });
+    const checkById = new Map<string, Check>();
+    const checkByNumber = new Map<string, Check>();
+    (localState.checks || []).forEach(chk => {
+      if (chk?.id) checkById.set(String(chk.id), chk);
+      if (chk?.checkNumber) checkByNumber.set(String(chk.checkNumber).trim(), chk);
+    });
+    const txById = new Map<string, Transaction>();
+    (localState.transactions || []).forEach(tx => {
+      if (tx?.id) txById.set(String(tx.id), tx);
+    });
+    const instById = new Map<string, Installment>();
+    (localState.installments || []).forEach(inst => {
+      if (inst?.id) instById.set(String(inst.id), inst);
+    });
+    const clientIdSet = new Set(nextClients.map(c => c.id));
+
+    let recoveredRule1Count = 0;
+    const recoveredEntries = localState.accountingEntries.map(entry => {
+      const anyEntry = entry as AccountingEntry & { ruleCode?: string; partyId?: string; client_id?: string };
+      const existingParty = anyEntry.clientId || anyEntry.partyId || anyEntry.client_id;
+      const hasValidParty = Boolean(existingParty && String(existingParty).trim() !== '' && existingParty !== 'null' && existingParty !== 'undefined');
+      const requiresParty = entry.accountCode?.startsWith('102') || entry.accountCode?.startsWith('201') || anyEntry.ruleCode === 'RULE_1_MANDATORY_CONTACT';
+      if (!requiresParty || hasValidParty) return entry;
+
+      let recoveredCid: string | undefined;
+      if (entry.referenceId) {
+        const ref = String(entry.referenceId);
+        recoveredCid =
+          invoiceById.get(ref)?.clientId ||
+          checkById.get(ref)?.clientId ||
+          txById.get(ref)?.clientId ||
+          instById.get(ref)?.clientId ||
+          (clientIdSet.has(ref) ? ref : undefined);
+      }
+      const docNum = String(entry.documentNumber || '').trim();
+      if (!recoveredCid && docNum.startsWith('DOC-INV-')) {
+        const invNum = docNum.slice('DOC-INV-'.length).trim();
+        recoveredCid = invoiceByNumber.get(invNum)?.clientId;
+      }
+      if (!recoveredCid && docNum.startsWith('DOC-CHK-')) {
+        const chkNum = docNum.slice('DOC-CHK-'.length).trim();
+        recoveredCid = checkByNumber.get(chkNum)?.clientId;
+      }
+      if (!recoveredCid && docNum.startsWith('DOC-OPN-')) {
+        const suffix = docNum.slice('DOC-OPN-'.length).trim();
+        if (clientIdSet.has(suffix)) {
+          recoveredCid = suffix;
+        } else if (suffix.length >= 6) {
+          const prefixMatches = nextClients.filter(c => c.id.toUpperCase().startsWith(suffix.toUpperCase()));
+          if (prefixMatches.length === 1) {
+            recoveredCid = prefixMatches[0].id;
+          }
+        }
+      }
+
+      if (recoveredCid && String(recoveredCid).trim() !== '' && recoveredCid !== 'null') {
+        recoveredRule1Count++;
+        return { ...entry, clientId: recoveredCid };
+      }
+      return entry;
+    });
+
+    // ۲. حذف تمام‌سند اسناد تست/نامعتبر فاقد طرف حساب (شامل ۱۰۲xx، ۲۰۱xx و اسناد تست مرجع)
+    const invalidDocNumbers = new Set<string>();
+    const invalidEntryIds = new Set<string>();
+    const isUnrecoverableRule1Entry = (entry: AccountingEntry): boolean => {
+      const anyEntry = entry as AccountingEntry & { ruleCode?: string; partyId?: string; client_id?: string };
+      const docNum = String(entry.documentNumber || '').trim();
+      if (entry.id.startsWith('entry-ref-audit-') || docNum.startsWith('DOC-AUDIT-REF-')) {
+        return true;
+      }
+      const requiresParty =
+        anyEntry.ruleCode === 'RULE_1_MANDATORY_CONTACT' ||
+        entry.accountCode?.startsWith('102') ||
+        entry.accountCode?.startsWith('201');
+      if (!requiresParty) return false;
+      const party = anyEntry.clientId || anyEntry.partyId || anyEntry.client_id;
+      return !party || String(party).trim() === '' || party === 'null' || party === 'undefined';
+    };
+
+    recoveredEntries.forEach(entry => {
+      if (isUnrecoverableRule1Entry(entry)) {
+        invalidEntryIds.add(entry.id);
+        const docNum = String(entry.documentNumber || '').trim();
+        if (docNum) invalidDocNumbers.add(docNum);
+      }
+    });
+
+    let purgedRule1Count = 0;
+    const preCleanedEntries = recoveredEntries.filter(entry => {
+      const docNum = String(entry.documentNumber || '').trim();
+      const shouldDrop = invalidEntryIds.has(entry.id) || Boolean(docNum && invalidDocNumbers.has(docNum));
+      if (shouldDrop) purgedRule1Count++;
+      return !shouldDrop;
+    });
+
+    const reconciliation = this.reconcileLedgerAndOpeningBalances(
+      {
+        clients: nextClients,
+        inventory: localState.inventory,
+        bankAccounts: localState.bankAccounts,
+        accountingEntries: preCleanedEntries,
+        invoices: localState.invoices,
+        transactions: localState.transactions,
+        checks: localState.checks,
+        installments: localState.installments
+      },
+      tenantId
+    );
+
+    // پاکسازی ته‌مانده‌های افتتاحیه تک‌ردیفه و ناتراز (DOC-OPN-*) که مرجع آنها حذف شده یا ناقص مانده‌اند
+    const docGroups = new Map<string, AccountingEntry[]>();
+    reconciliation.reconciledEntries.forEach(entry => {
+      const docKey = String(entry.documentNumber || entry.id || '').trim();
+      const list = docGroups.get(docKey) || [];
+      list.push(entry);
+      docGroups.set(docKey, list);
+    });
+
+    const brokenOpeningDocs = new Set<string>();
+    let purgedBrokenOpeningRows = 0;
+    docGroups.forEach((group, docKey) => {
+      if (!docKey.startsWith('DOC-OPN')) return;
+      const sumDebit = group.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const sumCredit = group.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      if (Math.abs(sumDebit - sumCredit) > 0.01) {
+        brokenOpeningDocs.add(docKey);
+        purgedBrokenOpeningRows += group.length;
+      }
+    });
+
+    const nextEntries = reconciliation.reconciledEntries.filter(entry => {
+      const docKey = String(entry.documentNumber || entry.id || '').trim();
+      return !brokenOpeningDocs.has(docKey);
+    });
+
+    const nextEntryIdSet = new Set(nextEntries.map(e => e.id));
+    const removedEntryIds = localState.accountingEntries
+      .filter(entry => !nextEntryIdSet.has(entry.id))
+      .map(entry => entry.id);
+
+    const finalDocGroups = new Map<string, { debit: number; credit: number }>();
+    let totalDebit = 0;
+    let totalCredit = 0;
+    nextEntries.forEach(entry => {
+      const debit = Number(entry.debit) || 0;
+      const credit = Number(entry.credit) || 0;
+      totalDebit += debit;
+      totalCredit += credit;
+      const docKey = String(entry.documentNumber || entry.id || 'NO-DOC').trim();
+      const prev = finalDocGroups.get(docKey) || { debit: 0, credit: 0 };
+      prev.debit += debit;
+      prev.credit += credit;
+      finalDocGroups.set(docKey, prev);
+    });
+
+    const remainingUnbalancedDocs: Array<{ documentNumber: string; discrepancy: number; debit: number; credit: number }> = [];
+    finalDocGroups.forEach((totals, documentNumber) => {
+      const diff = Math.abs(totals.debit - totals.credit);
+      if (diff > 0.01) {
+        remainingUnbalancedDocs.push({
+          documentNumber,
+          discrepancy: Math.round(diff * 100) / 100,
+          debit: totals.debit,
+          credit: totals.credit
+        });
+      }
+    });
+
+    const remainingDiscrepancy = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
+    const repairedOrphans = reconciliation.report.orphansPurged + purgedRule1Count + purgedBrokenOpeningRows;
+    const repairedLedger = remainingDiscrepancy <= 0.01 && remainingUnbalancedDocs.length === 0;
+
+    let message: string;
+    if (repairedLedger) {
+      message = repairedOrphans > 0 || recoveredRule1Count > 0 || reconciliation.report.clientsReconciled > 0 || reconciliation.report.inventoryReconciled > 0 || reconciliation.report.banksReconciled > 0 || repairedClients > 0
+        ? `خودترمیمی با موفقیت انجام شد: ${repairedOrphans} رکورد ناقص/یتیم پاکسازی، ${recoveredRule1Count} سند ۱۰۲/۲۰۱ به طرف‌حساب متصل و اسناد افتتاحیه بازسازی شدند؛ دفتر کل اکنون ۱۰۰٪ تراز است.`
+        : 'تمامی اسناد دفتر کل و حساب‌های اشخاص کاملاً تراز و سالم هستند.';
+    } else {
+      const docsList = remainingUnbalancedDocs
+        .slice(0, 5)
+        .map(d => `#${d.documentNumber} (اختلاف: ${d.discrepancy.toLocaleString('fa-IR')})`)
+        .join('، ');
+      message = `پاکسازی اسناد یتیم و افتتاحیه انجام شد، اما ${remainingUnbalancedDocs.length} سند عملیاتی همچنان ناتراز است (${docsList}) با انحراف کل ${remainingDiscrepancy.toLocaleString('fa-IR')}. لطفاً اسناد مذکور را بازبینی یا با سند اصلاحی متوازن کنید.`;
+    }
+
+    return {
+      nextEntries,
+      nextClients,
+      removedEntryIds,
+      repairedOrphans,
+      repairedClients,
+      repairedLedger,
+      remainingDiscrepancy,
+      remainingUnbalancedDocs,
+      message
     };
   }
 
@@ -3184,6 +4383,7 @@ export class SupabaseSyncEngine {
       accountTitle: 'حساب‌های دریافتنی تجاری',
       debit: 25000000,
       credit: 0,
+      clientId: 'cli-audit-ref-integrity',
       referenceId: testRefInvoiceId,
       created_at: new Date().toISOString()
     };
@@ -3195,12 +4395,12 @@ export class SupabaseSyncEngine {
     let detailsFa = '';
 
     if (isLive && client) {
+      const safeEntryUuid = ensureValidUuid(testEntryId, 'entry');
       try {
         // ۱. سینک رکورد آزمایشی به سوپابیس
         await this.syncAccountingEntries([testEntry], tenantId);
 
         // ۲. استعلام بلافاصله رکورد ثبت‌شده برای بررسی وجود دقیق reference_id
-        const safeEntryUuid = ensureValidUuid(testEntryId, 'entry');
         const { data: readBack, error: readErr } = await client
           .from('accounting_entries')
           .select('id, reference_id, reference_type, metadata, document_number')
@@ -3225,21 +4425,29 @@ export class SupabaseSyncEngine {
             ? `تایید کامل (Full Direct Column): فیلد reference_id دقیقاً برابر با ${testRefInvoiceId} در ستون فیزیکی جدول accounting_entries ذخیره و بازخوانی شد.`
             : `تایید از طریق متادیتا (Metadata Encapsulated): فیلد reference_id در آبجکت JSONB سند با موفقیت تثبیت شده است.`;
         }
-
-        // ۳. پاکسازی رکورد تستی
+      } catch (e: any) {
+        passed = false;
+        detailsFa = `خطای استثنا در پایش سینک لجر: ${e.message}`;
+      } finally {
+        // ۳. پاکسازی قطعی رکورد تستی (حتی در صورت بروز خطا یا محدودیت RLS)
         try {
           const { error: cleanupError } = await client
             .from('accounting_entries')
             .delete()
             .eq('id', safeEntryUuid)
             .eq('tenant_id', tenantId);
-          if (cleanupError) isCleanedUp = false;
+          if (cleanupError) {
+            const bridgeCleaned = await this.deleteAccountingEntries([testEntryId], tenantId);
+            if (!bridgeCleaned) isCleanedUp = false;
+          }
         } catch {
-          isCleanedUp = false;
+          try {
+            const bridgeCleaned = await this.deleteAccountingEntries([testEntryId], tenantId);
+            if (!bridgeCleaned) isCleanedUp = false;
+          } catch {
+            isCleanedUp = false;
+          }
         }
-      } catch (e: any) {
-        passed = false;
-        detailsFa = `خطای استثنا در پایش سینک لجر: ${e.message}`;
       }
     } else {
       // شبیه‌سازی دقیق نگاشت و حفظ reference_id در ساختار لجر محلی/کش

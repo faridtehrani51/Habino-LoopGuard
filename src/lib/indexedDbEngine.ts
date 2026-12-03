@@ -5,7 +5,7 @@
  */
 
 const DB_NAME = 'habino_indexed_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export const INDEXED_DB_STORES = [
   'invoices',
@@ -18,6 +18,10 @@ export const INDEXED_DB_STORES = [
   'projects',
   'accountingEntries',
   'companySettings',
+  'equityCompanyProfiles',
+  'equityOwnershipPositions',
+  'equityEvents',
+  'fixedAssets',
   'outboxItems'
 ] as const;
 

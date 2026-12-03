@@ -90,6 +90,7 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   // معین‌های کل ۱۵: پیش‌پرداخت‌ها
   { code: '10401', kolCode: '15', groupCode: '1', title: 'پیش‌پرداخت پروژه‌ها و قراردادها', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'پیش‌پرداخت‌های ارسالی به پیمانکاران و تأمین‌کنندگان' },
   { code: '10402', kolCode: '15', groupCode: '1', title: 'پیش‌پرداخت اجاره و بیمه', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'حق بیمه و اجاره‌بهای پرداخت‌شده قبل از موعد' },
+  { code: '10403', kolCode: '15', groupCode: '1', title: 'مساعده و وام پرداختی به پرسنل', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'مساعده‌ها و وام‌های دریافتنی از کارکنان' },
 
   // معین‌های کل ۳۰: حساب‌ها و اسناد پرداختنی تجاری
   { code: '20101', kolCode: '30', groupCode: '3', title: 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بدهی تجاری بابت خرید کالا و خدمات' },
@@ -105,13 +106,29 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
 
   // معین‌های کل ۳۴: حقوق پرداختنی
   { code: '20401', kolCode: '34', groupCode: '3', title: 'حقوق و دستمزد پرداختنی پرسنل', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'خالص قابل پرداخت به کارمندان در پایان ماه' },
+  { code: '20402', kolCode: '34', groupCode: '3', title: 'سود سهام پرداختنی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سود سهام مصوب و پرداخت‌نشده به صاحبان سهام' },
+  { code: '20403', kolCode: '34', groupCode: '3', title: 'سایر کسورات پرسنلی و اقساط وام پرداختنی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سایر کسورات کسرشده از حقوق پرسنل جهت واریز به مراجع یا صندوق وام' },
   { code: '20501', kolCode: '35', groupCode: '3', title: 'بهره تحقق‌نیافته فروش اقساطی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بهره فروش اقساطی تا زمان وصول و تحقق درآمد' },
   { code: '20502', kolCode: '35', groupCode: '3', title: 'کارمزد خدمات تحقق‌نیافته اقساط', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کارمزد خدمات تقسیط تا زمان وصول و تحقق درآمد' },
 
   // معین‌های کل ۵۰ و ۵۱ و ۵۳: حقوق صاحبان سهام
   { code: '30101', kolCode: '50', groupCode: '5', title: 'سرمایه شرکا و حقوق صاحبان سهام', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سرمایه ثبتی شرکت و تراز افتتاحیه' },
   { code: '30102', kolCode: '51', groupCode: '5', title: 'جاری شرکا و سهامداران', nature: 'both', isFloatingTafsiliAllowed: true, isSystem: true, description: 'حساب فی‌مابین شرکا و کسب‌وکار' },
+  { code: '30103', kolCode: '50', groupCode: '5', title: 'حساب تراز افتتاحیه', nature: 'both', isFloatingTafsiliAllowed: false, isSystem: true, description: 'حساب موقت تراز مانده‌های افتتاحیه؛ آورده واقعی شرکا نیست' },
+  { code: '30104', kolCode: '50', groupCode: '5', title: 'سرمایه تعهدشده پرداخت‌نشده', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بخش تعهدشده سرمایه که هنوز وصول نشده است' },
+  { code: '30105', kolCode: '50', groupCode: '5', title: 'صرف سهام', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'مازاد بهای انتشار سهام بر ارزش اسمی مصوب' },
   { code: '30201', kolCode: '53', groupCode: '5', title: 'سود (زیان) انباشته سیستم', nature: 'credit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'سود یا زیان تجمیعی سیستم در پایان ادوار' },
+  { code: '30301', kolCode: '52', groupCode: '5', title: 'مازاد تجدید ارزیابی', nature: 'credit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'مازاد تجدید ارزیابی دارایی‌های واجد شرایط طبق استاندارد مربوط' },
+  { code: '30401', kolCode: '52', groupCode: '5', title: 'اندوخته قانونی', nature: 'credit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'اندوخته قانونی مصوب از سود قابل تقسیم، طبق قانون لازم‌الاجرا' },
+  { code: '30402', kolCode: '52', groupCode: '5', title: 'اندوخته اختیاری', nature: 'credit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'اندوخته اختیاری طبق مصوبه صاحبان سرمایه' },
+
+  // معین‌های کل ۲۰ و ۲۱: دارایی‌های ثابت و استهلاک انباشته
+  { code: '20601', kolCode: '20', groupCode: '2', title: 'زمین', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'زمین تحت کنترل واحد تجاری' },
+  { code: '20602', kolCode: '20', groupCode: '2', title: 'ساختمان و بنا', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'ساختمان و بهسازی‌های سرمایه‌ای' },
+  { code: '20603', kolCode: '20', groupCode: '2', title: 'ماشین‌آلات و تجهیزات', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'ماشین‌آلات و تجهیزات عملیاتی' },
+  { code: '20604', kolCode: '20', groupCode: '2', title: 'اثاثه و تجهیزات اداری', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'اثاثه و تجهیزات اداری تحت کنترل واحد تجاری' },
+  { code: '20605', kolCode: '20', groupCode: '2', title: 'وسایط نقلیه', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'وسایط نقلیه تحت کنترل واحد تجاری' },
+  { code: '21101', kolCode: '21', groupCode: '2', title: 'استهلاک انباشته دارایی‌های ثابت', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'حساب کاهنده بهای تمام‌شده دارایی‌های ثابت مشهود' },
 
   // معین‌های کل ۶۰ و ۶۱: درآمدها
   { code: '40101', kolCode: '60', groupCode: '6', title: 'درآمد فروش کالا و تجهیزات', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'فروش قطعی کالا در فاکتورهای فروش' },

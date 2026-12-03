@@ -16,6 +16,8 @@ export interface SystemAuditEvent {
   id: string;
   tenantId: string | null;
   actorId: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
   actorRole: string;
   action: string;
   resourceType: string | null;
@@ -25,6 +27,185 @@ export interface SystemAuditEvent {
   reasonCode: string | null;
   eventSource: 'application' | 'database';
   createdAt: string;
+}
+
+export type AuditCategoryFilter = 'all' | 'security' | 'financial' | 'settings_users' | 'platform_sync';
+
+export interface PaginatedAuditEventsParams {
+  tenantId: string;
+  page?: number;
+  pageSize?: number;
+  category?: AuditCategoryFilter;
+  outcome?: string;
+  days?: string;
+  search?: string;
+}
+
+export interface PaginatedAuditEventsResult {
+  events: SystemAuditEvent[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+const AUDIT_ACTION_LABELS_FA: Record<string, string> = {
+  APP_LOGIN: 'ورود موفق به سامانه',
+  USER_LOGIN: 'ورود موفق کاربر',
+  APP_LOGOUT: 'خروج از سامانه',
+  USER_LOGOUT: 'خروج کاربر',
+  LOGIN_FAILED: 'تلاش ناموفق برای ورود',
+  PASSWORD_CHANGED: 'تغییر رمز عبور حساب',
+  QUICK_ROLE_SWITCH: 'تغییر سریع نقش آزمایشی',
+  TENANT_SWITCHED: 'تغییر فضای کاری مستأجر',
+  TENANT_SWITCH: 'تغییر فضای کاری مستأجر',
+  SETTINGS_UPDATED: 'به‌روزرسانی تنظیمات و مشخصات کسب‌وکار',
+  SUPPORT_ACCESS_GRANTED: 'فعال‌سازی مجوز دسترسی موقت پشتیبانی',
+  SUPPORT_ACCESS_REVOKED: 'لغو مجوز دسترسی پشتیبانی',
+  USER_CREATED: 'دعوت و ثبت کاربر جدید در سازمان',
+  USER_UPDATED: 'تغییر وضعیت یا نقش کاربر سازمان',
+  USER_DELETED: 'حذف کاربر از سازمان',
+  INVOICE_CREATED: 'ثبت فاکتور جدید',
+  INVOICE_UPDATED: 'ویرایش فاکتور',
+  INVOICE_DELETED: 'حذف فاکتور',
+  CHECK_CREATED: 'ثبت چک صیادی',
+  CHECK_STATUS_CHANGED: 'تغییر وضعیت چک صیادی',
+  TRANSACTION_CREATED: 'ثبت تراکنش مالی',
+  INSTALLMENT_CREATED: 'ایجاد برنامه اقساط',
+  LEDGER_ENTRY_CREATED: 'ثبت سند دفتر کل',
+  INVENTORY_UPDATED: 'تغییر اطلاعات یا موجودی کالا/خدمت',
+  PAYROLL_RECORDED: 'ثبت محاسبه حقوق و دستمزد',
+  AUDIT_LOG_READ: 'مشاهده گزارش ممیزی امنیتی',
+  SUPPORT_NOTE_CREATED: 'ثبت یادداشت پشتیبانی',
+  PLATFORM_LICENSE_ISSUED: 'صدور یا تمدید لایسنس پلتفرم',
+  PLATFORM_ADDON_LICENSE_ISSUED: 'صدور لایسنس افزونه',
+  TENANT_ACCOUNT_UPDATED: 'ویرایش حساب مستأجر توسط ادمین',
+  TENANT_TRIAL_EXTENDED: 'تمدید دوره آزمایشی مستأجر',
+  PLATFORM_IMPERSONATION_STARTED: 'شروع مشاهده فقط‌خواندنی پشتیبانی',
+  PLATFORM_IMPERSONATION_ENDED: 'پایان مشاهده فقط‌خواندنی پشتیبانی',
+  TENANT_FACTORY_RESET_REQUESTED: 'درخواست بازنشانی کارخانه مستأجر',
+  TENANT_FACTORY_RESET_COMPLETED: 'اجرای بازنشانی کارخانه مستأجر',
+  TENANT_BACKUP_EXPORTED: 'دریافت نسخه پشتیبان کامل',
+  SUPABASE_PULL_REQUESTED: 'درخواست دریافت اطلاعات از ابر',
+  SUPABASE_PULL_COMPLETED: 'دریافت موفق اطلاعات از ابر',
+  SUPABASE_PULL_FAILED: 'خطا در دریافت اطلاعات از ابر',
+  SUPABASE_PUSH_REQUESTED: 'درخواست ارسال اطلاعات به ابر',
+  SUPABASE_PUSH_COMPLETED: 'ارسال موفق اطلاعات به ابر',
+  SUPABASE_PUSH_FAILED: 'خطا در ارسال اطلاعات به ابر',
+  SUPER_ADMIN_ROLE_CHANGED: 'تغییر نقش اپراتور پلتفرم',
+  CROSS_MODULE_DRIFT_DETECTED: 'کشف مغایرت تراز عرضی بین ماژول‌ها',
+  CLIENT_RUNTIME_ERROR: 'خطای اجرایی کلاینت'
+};
+
+const AUDIT_ROLE_LABELS_FA: Record<string, string> = {
+  super_admin: 'سوپرادمین پلتفرم',
+  hubino_support: 'کارشناس پشتیبانی هابینو',
+  tenant_owner: 'مدیر و مالک کسب‌وکار',
+  tenant_accountant: 'حسابدار ارشد',
+  tenant_cashier: 'صندوقدار و فروش',
+  tenant_inventory: 'مسئول انبار',
+  tenant_auditor: 'حسابرس و ناظر مالی',
+  authenticated: 'کاربر احراز‌شده'
+};
+
+const AUDIT_RESOURCE_LABELS_FA: Record<string, string> = {
+  session: 'نشست کاربری',
+  settings: 'تنظیمات کسب‌وکار',
+  support_consent: 'مجوز دسترسی پشتیبانی',
+  user: 'کاربر سازمان',
+  tenant: 'فضای کاری مستأجر',
+  invoice: 'فاکتور',
+  check: 'چک صیادی',
+  transaction: 'تراکنش مالی',
+  installment: 'قسط',
+  ledger: 'سند حسابداری',
+  inventory: 'انبار و کالا',
+  payroll: 'حقوق و دستمزد',
+  system_audit_events: 'گزارش ممیزی',
+  platform_support_note: 'پرونده پشتیبانی'
+};
+
+export const getAuditActionLabelFa = (action: string): string =>
+  AUDIT_ACTION_LABELS_FA[action] || action;
+
+export const getAuditRoleLabelFa = (role: string): string =>
+  AUDIT_ROLE_LABELS_FA[role] || role;
+
+export const getAuditResourceLabelFa = (resourceType?: string | null): string =>
+  (resourceType && AUDIT_RESOURCE_LABELS_FA[resourceType]) || resourceType || '—';
+
+export const getAuditOutcomeLabelFa = (outcome: SystemAuditOutcome): string =>
+  ({ succeeded: 'موفق', failed: 'ناموفق', started: 'شروع‌شده', observed: 'مشاهده‌شده' }[outcome] || outcome);
+
+export interface InfraFailureSummary {
+  action: string;
+  reasonCode: string | null;
+  eventCount: number;
+  affectedTenantCount: number;
+  lastOccurredAt: string;
+}
+
+const READABLE_AUDIT_SESSION_ERROR =
+  'نشست امنیتی مدیریت هنوز فعال نشده یا زمان آن به پایان رسیده است؛ لطفاً از دکمه «ورود / تغییر حساب» دوباره با ایمیل و رمز عبور خود وارد شوید.';
+
+export async function listInfraFailureSummary(): Promise<InfraFailureSummary[]> {
+  const config = getSupabaseConfig();
+  if (!config.isConfigured) throw new Error('اتصال ابری برای رصد خطاهای زیرساختی پیکربندی نشده است.');
+
+  const client = getSupabaseClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.access_token) {
+    throw new Error(READABLE_AUDIT_SESSION_ERROR);
+  }
+  const { data: userData, error: userError } = await client.auth.getUser();
+  if (userError) {
+    if (/auth session missing|jwt|expired|invalid token/i.test(userError.message || '')) {
+      throw new Error(READABLE_AUDIT_SESSION_ERROR);
+    }
+    throw new Error(`اعتبارسنجی نشست رصد زیرساخت ناموفق بود: ${userError.message}`);
+  }
+  const role = userData.user?.app_metadata?.role;
+  if (!userData.user || (role !== 'super_admin' && role !== 'hubino_support')) {
+    throw new Error('برای مشاهدهٔ خطاهای زیرساخت، نشست معتبر پلتفرمی لازم است.');
+  }
+
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await client
+    .from('system_audit_events')
+    .select('action, reason_code, tenant_id, created_at, outcome')
+    .gte('created_at', cutoff)
+    .or('outcome.eq.failed,action.in.(CLIENT_RUNTIME_ERROR,INVOICE_SYNC_FAILED,SUPABASE_PULL_FAILED,SUPABASE_PUSH_FAILED,CROSS_MODULE_DRIFT_DETECTED)')
+    .order('created_at', { ascending: false })
+    .limit(5000);
+  if (error) throw new Error(`بارگذاری رصد خطاهای زیرساخت ناموفق بود: ${error.message}`);
+
+  type AggregatedInfraFailure = InfraFailureSummary & { affectedTenants: Set<string> };
+  const groups = new Map<string, AggregatedInfraFailure>();
+  (data || []).forEach(row => {
+    const key = `${row.action}:${row.reason_code || ''}`;
+    const group = groups.get(key);
+    if (group) {
+      group.eventCount += 1;
+      if (row.tenant_id) group.affectedTenants.add(row.tenant_id);
+      if (row.created_at > group.lastOccurredAt) group.lastOccurredAt = row.created_at;
+    } else {
+      groups.set(key, {
+        action: row.action,
+        reasonCode: row.reason_code,
+        eventCount: 1,
+        affectedTenantCount: 0,
+        lastOccurredAt: row.created_at,
+        affectedTenants: new Set(row.tenant_id ? [row.tenant_id] : [])
+      });
+    }
+  });
+
+  return [...groups.values()]
+    .map(group => {
+      const { affectedTenants, ...summary } = group;
+      return { ...summary, affectedTenantCount: affectedTenants.size };
+    })
+    .sort((left, right) => right.eventCount - left.eventCount);
 }
 
 export async function recordSystemAuditEvent(event: SystemAuditEventInput): Promise<void> {
@@ -67,6 +248,49 @@ export async function recordSystemAuditEvent(event: SystemAuditEventInput): Prom
   }
 }
 
+export async function listPaginatedAuditEvents(
+  params: PaginatedAuditEventsParams
+): Promise<PaginatedAuditEventsResult> {
+  const config = getSupabaseConfig();
+  if (!config.isConfigured) {
+    throw new Error('اتصال ابری برای گزارش ممیزی پیکربندی نشده است.');
+  }
+
+  const client = getSupabaseClient();
+  const { data: sessionData, error: sessionError } = await client.auth.getSession();
+  if (sessionError || !sessionData.session?.access_token) {
+    throw new Error(READABLE_AUDIT_SESSION_ERROR);
+  }
+
+  const searchParams = new URLSearchParams({
+    tenantId: params.tenantId,
+    page: String(params.page || 1),
+    pageSize: String(params.pageSize || 50),
+    category: params.category || 'all',
+    outcome: params.outcome || 'all',
+    days: params.days || '30'
+  });
+  if (params.search?.trim()) {
+    searchParams.set('search', params.search.trim());
+  }
+
+  const response = await fetch(`/api/system-audit/events?${searchParams.toString()}`, {
+    headers: { Authorization: `Bearer ${sessionData.session.access_token}` }
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.success !== true || !Array.isArray(payload.events)) {
+    throw new Error(payload?.error || 'بارگذاری لاگ‌های ممیزی ناموفق بود.');
+  }
+
+  return {
+    events: payload.events as SystemAuditEvent[],
+    totalCount: Number(payload.totalCount || 0),
+    page: Number(payload.page || 1),
+    pageSize: Number(payload.pageSize || 50),
+    totalPages: Number(payload.totalPages || 1)
+  };
+}
+
 export async function listSystemAuditEvents(tenantId: string): Promise<SystemAuditEvent[]> {
   const config = getSupabaseConfig();
   if (!config.isConfigured) {
@@ -74,45 +298,62 @@ export async function listSystemAuditEvents(tenantId: string): Promise<SystemAud
   }
 
   const client = getSupabaseClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.access_token) {
+    throw new Error(READABLE_AUDIT_SESSION_ERROR);
+  }
   const { data: userData, error: userError } = await client.auth.getUser();
-  if (userError) throw new Error(`اعتبارسنجی نشست گزارش ممیزی ناموفق بود: ${userError.message}`);
+  if (userError) {
+    if (/auth session missing|jwt|expired|invalid token/i.test(userError.message || '')) {
+      throw new Error(READABLE_AUDIT_SESSION_ERROR);
+    }
+    throw new Error(`اعتبارسنجی نشست گزارش ممیزی ناموفق بود: ${userError.message}`);
+  }
   const role = userData.user?.app_metadata?.role;
-  if (!userData.user || !['super_admin', 'hubino_support'].includes(role)) {
-    throw new Error('برای مشاهده گزارش ممیزی، نشست معتبر پلتفرمی لازم است.');
+  if (!userData.user || !['super_admin', 'hubino_support', 'tenant_owner', 'tenant_auditor'].includes(role)) {
+    throw new Error('برای مشاهده گزارش ممیزی، نشست معتبر لازم است.');
   }
 
-  await recordSystemAuditEvent({
-    action: 'AUDIT_LOG_READ',
-    tenantId,
-    resourceType: 'system_audit_events',
-    outcome: 'observed'
-  });
+  try {
+    const result = await listPaginatedAuditEvents({ tenantId, page: 1, pageSize: 100 });
+    return result.events;
+  } catch (apiError) {
+    if (!['super_admin', 'hubino_support'].includes(role)) {
+      throw apiError;
+    }
+    await recordSystemAuditEvent({
+      action: 'AUDIT_LOG_READ',
+      tenantId,
+      resourceType: 'system_audit_events',
+      outcome: 'observed'
+    });
 
-  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  let query = client
-    .from('system_audit_events')
-    .select('id, tenant_id, actor_id, actor_role, action, resource_type, resource_id, correlation_id, outcome, reason_code, event_source, created_at')
-    .gte('created_at', cutoff)
-    .order('created_at', { ascending: false })
-    .limit(200);
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    let query = client
+      .from('system_audit_events')
+      .select('id, tenant_id, actor_id, actor_role, action, resource_type, resource_id, correlation_id, outcome, reason_code, event_source, created_at')
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: false })
+      .limit(200);
 
-  if (tenantId) query = query.eq('tenant_id', tenantId);
+    if (tenantId) query = query.eq('tenant_id', tenantId);
 
-  const { data, error } = await query;
-  if (error) throw new Error(`بارگذاری گزارش ممیزی ناموفق بود: ${error.message}`);
+    const { data, error } = await query;
+    if (error) throw new Error(`بارگذاری گزارش ممیزی ناموفق بود: ${error.message}`);
 
-  return (data || []).map((row: any) => ({
-    id: row.id,
-    tenantId: row.tenant_id,
-    actorId: row.actor_id,
-    actorRole: row.actor_role,
-    action: row.action,
-    resourceType: row.resource_type,
-    resourceId: row.resource_id,
-    correlationId: row.correlation_id,
-    outcome: row.outcome,
-    reasonCode: row.reason_code,
-    eventSource: row.event_source,
-    createdAt: row.created_at
-  }));
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      tenantId: row.tenant_id,
+      actorId: row.actor_id,
+      actorRole: row.actor_role,
+      action: row.action,
+      resourceType: row.resource_type,
+      resourceId: row.resource_id,
+      correlationId: row.correlation_id,
+      outcome: row.outcome,
+      reasonCode: row.reason_code,
+      eventSource: row.event_source,
+      createdAt: row.created_at
+    }));
+  }
 }

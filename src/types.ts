@@ -7,6 +7,11 @@ export interface Client {
   phone?: string;
   email?: string;
   address?: string;
+  postalCode?: string;
+  lat?: number;
+  lng?: number;
+  latitude?: number;
+  longitude?: number;
   nationalCode?: string;
   economicCode?: string;
   companyName?: string;
@@ -21,6 +26,13 @@ export interface Client {
   metadata?: Record<string, any>; // JSONB guild/custom metadata
   created_at?: string;
   createdAt?: string;
+}
+
+export interface ClientOpeningSource {
+  mode: 'commercial' | 'partner_current';
+  partnerTafsiliCode?: string;
+  partnerTafsiliTitle?: string;
+  amount?: number;
 }
 
 export interface InventoryItem {
@@ -123,6 +135,8 @@ export interface Invoice {
   totalDebt?: number; // جمع کل بدهی طرف‌حساب با احتساب مانده این فاکتور
   notes?: string;
   terms?: string;
+  paymentMethod?: 'cash' | 'bank' | 'credit' | 'check';
+  bankAccountId?: string;
   projectId?: string;
   designConfig?: InvoiceDesignConfig;
   metadata?: Record<string, any>; // JSONB guild-specific document metadata
@@ -167,7 +181,7 @@ export interface InvoiceSignature {
 }
 
 export type CheckType = 'receivable' | 'payable';
-export type CheckStatus = 'pending' | 'cleared' | 'bounced' | 'cancelled';
+export type CheckStatus = 'pending' | 'cleared' | 'endorsed' | 'bounced' | 'cancelled';
 
 export interface Check {
   id: string;
@@ -215,6 +229,8 @@ export interface Transaction {
   category: string;
   purpose?: TransactionPurpose;
   counterAccountCode?: string;
+  partnerTafsiliCode?: string;
+  partnerTafsiliTitle?: string;
   expenseAccountCode?: string;
   amount: number;
   description: string;
@@ -268,6 +284,13 @@ export interface BankAccount {
   balance: number;
   branch?: string;
   holderName: string;
+  isDefault?: boolean;
+}
+
+export interface BankOpeningSource {
+  mode: 'opening_balance' | 'partner_capital' | 'partner_current';
+  partnerTafsiliCode?: string;
+  partnerTafsiliTitle?: string;
 }
 
 export interface Project {
@@ -284,6 +307,7 @@ export interface Project {
   totalExpense?: number;
   netProfit?: number;
   description?: string;
+  coordinates?: { lat: number; lng: number };
   laborDays?: ProjectLaborDaysRecord[];
   progressStatements?: ProjectProgressStatement[];
   metadata?: Record<string, any>;
@@ -606,8 +630,90 @@ export interface AccountingEntry {
   version?: number;
 }
 
+export type EquityLegalForm = 'joint_stock' | 'limited_liability' | 'general_partnership' | 'other';
+export type EquityEventType =
+  | 'opening'
+  | 'partner_admission'
+  | 'partner_exit'
+  | 'share_transfer'
+  | 'capital_increase'
+  | 'capital_decrease'
+  | 'profit_appropriation'
+  | 'dividend_declaration'
+  | 'dividend_payment'
+  | 'owner_current_account';
+export type EquityEventStatus = 'draft' | 'approved' | 'posted' | 'voided';
+
+export interface EquityCompanyProfile {
+  id: string;
+  tenantId: string;
+  legalForm: EquityLegalForm;
+  registeredCapital: number;
+  authorizedShares?: number;
+  issuedShares?: number;
+  nominalShareValue?: number;
+  currency: CurrencyType;
+  effectiveDate: string;
+  version?: number;
+  updatedAt?: string;
+}
+
+export interface EquityOwnershipPosition {
+  id: string;
+  tenantId: string;
+  ownerTafsiliCode: string;
+  ownerName: string;
+  effectiveDate: string;
+  shareCount?: number;
+  ownershipPercent: number;
+  committedCapital: number;
+  paidCapital: number;
+  version?: number;
+  updatedAt?: string;
+}
+
+export interface EquityEvent {
+  id: string;
+  tenantId: string;
+  eventType: EquityEventType;
+  status: EquityEventStatus;
+  effectiveDate: string;
+  payload: Record<string, unknown>;
+  journalDocumentNumber?: string;
+  approvalReference?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  createdAt: string;
+  version?: number;
+}
+
+export type FixedAssetClass = 'land' | 'building' | 'machinery' | 'equipment' | 'furniture' | 'vehicle' | 'other';
+export type DepreciationMethod = 'none' | 'straight_line' | 'declining_balance' | 'units_of_production';
+
+export interface FixedAssetRecord {
+  id: string;
+  tenantId: string;
+  assetTag: string;
+  title: string;
+  assetClass: FixedAssetClass;
+  accountCode: string;
+  acquisitionDate: string;
+  inServiceDate: string;
+  grossCost: number;
+  accumulatedDepreciation: number;
+  residualValue: number;
+  usefulLifeMonths?: number;
+  depreciationMethod: DepreciationMethod;
+  valuationReference: string;
+  journalDocumentNumber: string;
+  status: 'active' | 'disposed';
+  version?: number;
+  updatedAt?: string;
+}
+
 export interface CompanySettings {
   name: string;
+  ownerName?: string;
   legalName?: string;
   nationalId?: string;
   economicCode?: string;
@@ -616,6 +722,10 @@ export interface CompanySettings {
   email?: string;
   address: string;
   postalCode?: string;
+  lat?: number;
+  lng?: number;
+  latitude?: number;
+  longitude?: number;
   website?: string;
   logoUrl?: string;
   stampUrl?: string;
@@ -627,6 +737,9 @@ export interface CompanySettings {
   defaultInvoiceTemplate?: InvoiceTemplate;
   defaultInvoiceDesign?: InvoiceDesignConfig;
   openingPeriodStatus?: 'in_progress' | 'completed';
+  openingPeriodStandardVersion?: number;
+  allowSupportReadOnlyAccess?: boolean;
+  supportAccessGrantedUntil?: string;
   ssoConfig?: SSODisketteConfig;
   guild?: string; // Tenant business guild e.g. services, consumables, installation, gold, it, general
   guildType?: string; // Guild type strategy alias
@@ -924,6 +1037,9 @@ export interface SSODisketteConfig {
   workshopName: string; // نام کارگاه
   employerName: string; // نام کارفرما / مدیرعامل
   workshopAddress: string;
+  postalCode?: string;
+  latitude?: number;
+  longitude?: number;
   subContractCode: string; // ردیف پیمان (معمولاً ۰۰۰ برای کارگاه عادی)
   insuranceBranch: string; // نام یا کد شعبه تأمین اجتماعی
   employerRate: number; // درصد حق بیمه سهم کارفرما (معمولاً ۲۰٪ - متغیر بر حسب سال یا کارگاه)
@@ -1033,6 +1149,7 @@ export interface AddonItem {
 export type GuildType = 'services' | 'technology' | 'contracting' | 'commercial';
 
 export interface TenantMetadata {
+  legalName?: string;
   economicCode?: string;
   nationalId?: string;
   registrationNumber?: string;
@@ -1044,6 +1161,8 @@ export interface TenantMetadata {
   themeColor?: string;
   mowadianClientId?: string;
   autoDoubleEntryEnabled?: boolean;
+  allowSupportReadOnlyAccess?: boolean;
+  supportAccessGrantedUntil?: string;
 }
 
 export interface Tenant {
@@ -1065,6 +1184,8 @@ export interface Tenant {
   };
 }
 
+export type AdminTier = 'founder' | 'support' | 'billing' | 'sre';
+
 export interface AppUser {
   id: string;
   tenantId: string;
@@ -1072,6 +1193,7 @@ export interface AppUser {
   phone: string;
   fullName: string;
   role: UserRole;
+  adminTier?: AdminTier;
   permissions: UserPermission[];
   status: 'active' | 'disabled';
   avatarUrl?: string;
@@ -1090,6 +1212,21 @@ export interface UserAuditLog {
   resource: string;
   details: string;
   ipAddress?: string;
+}
+
+export interface SystemAuditLog {
+  id: string;
+  timestamp: string;
+  actorId: string | null;
+  actorRole: string;
+  action: string;
+  tenantId: string | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  correlationId: string | null;
+  outcome: 'succeeded' | 'failed' | 'started' | 'observed';
+  reasonCode: string | null;
+  eventSource: 'application' | 'database';
 }
 
 // Strategy Pattern for Business Guilds

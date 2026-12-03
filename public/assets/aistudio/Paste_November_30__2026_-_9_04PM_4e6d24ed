@@ -1,0 +1,855 @@
+[
+  {
+    "id": "err-1796060026536-wu2a",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۴۶",
+    "isoTime": "2026-11-30T17:33:46.535Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796060026275-lh3e",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۴۶",
+    "isoTime": "2026-11-30T17:33:46.275Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796060014873-v5in",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۴",
+    "isoTime": "2026-11-30T17:33:34.873Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796060014463-ain2",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۴",
+    "isoTime": "2026-11-30T17:33:34.463Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796060014457-g0b0",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۴",
+    "isoTime": "2026-11-30T17:33:34.456Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796060014454-2q5v",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۴",
+    "isoTime": "2026-11-30T17:33:34.453Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796060013971-mqjy",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۳",
+    "isoTime": "2026-11-30T17:33:33.971Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796060013582-a2uy",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۳",
+    "isoTime": "2026-11-30T17:33:33.582Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796060013578-am1i",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۳",
+    "isoTime": "2026-11-30T17:33:33.577Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796060013574-cyvu",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۳۳",
+    "isoTime": "2026-11-30T17:33:33.574Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796060005436-lced",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۲۵",
+    "isoTime": "2026-11-30T17:33:25.436Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:4 (2.120.0) 2026-11-30T17:33:25.436Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796060005102-qck9",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۲۵",
+    "isoTime": "2026-11-30T17:33:25.102Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:33:25.102Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796060004226-v8rf",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۲۴",
+    "isoTime": "2026-11-30T17:33:24.226Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:33:24.226Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796060004072-5lwf",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۲۴",
+    "isoTime": "2026-11-30T17:33:24.072Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:33:24.071Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059989782-94im",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۰۹",
+    "isoTime": "2026-11-30T17:33:09.781Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059989738-7l80",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۳:۰۹",
+    "isoTime": "2026-11-30T17:33:09.738Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059978563-xc0l",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۸",
+    "isoTime": "2026-11-30T17:32:58.562Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059977934-d92t",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.934Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059977931-8hdq",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.930Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059977928-aafo",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.927Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059977609-f639",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.609Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059977184-p30n",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.183Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059977180-5scc",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.180Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059977177-501d",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۵۷",
+    "isoTime": "2026-11-30T17:32:57.177Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059969069-k8nj",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۴۹",
+    "isoTime": "2026-11-30T17:32:49.068Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:4 (2.120.0) 2026-11-30T17:32:49.068Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059968871-tm1k",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۴۸",
+    "isoTime": "2026-11-30T17:32:48.871Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:32:48.871Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059968311-yaux",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۴۸",
+    "isoTime": "2026-11-30T17:32:48.311Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:32:48.311Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059967880-5xjb",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۴۷",
+    "isoTime": "2026-11-30T17:32:47.880Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:32:47.880Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059952639-als2",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۳۲",
+    "isoTime": "2026-11-30T17:32:32.639Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059952616-r50j",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۳۲",
+    "isoTime": "2026-11-30T17:32:32.616Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059940702-0x8n",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۲۰",
+    "isoTime": "2026-11-30T17:32:20.702Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059940291-u57z",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۲۰",
+    "isoTime": "2026-11-30T17:32:20.291Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059940287-fw7w",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۲۰",
+    "isoTime": "2026-11-30T17:32:20.287Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059940284-3il5",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۲۰",
+    "isoTime": "2026-11-30T17:32:20.284Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059939950-vfds",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۱۹",
+    "isoTime": "2026-11-30T17:32:19.950Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059939501-cqci",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۱۹",
+    "isoTime": "2026-11-30T17:32:19.500Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059939496-m4nk",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۱۹",
+    "isoTime": "2026-11-30T17:32:19.496Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059939493-g0f8",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۱۹",
+    "isoTime": "2026-11-30T17:32:19.493Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059922115-wjg0",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۰۲",
+    "isoTime": "2026-11-30T17:32:02.114Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:4 (2.120.0) 2026-11-30T17:32:02.114Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059921947-cu2u",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۰۱",
+    "isoTime": "2026-11-30T17:32:01.947Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:32:01.947Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059921120-9dsy",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۰۱",
+    "isoTime": "2026-11-30T17:32:01.120Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:32:01.119Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059920988-tls2",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۲:۰۰",
+    "isoTime": "2026-11-30T17:32:00.987Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:32:00.987Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059916273-c7ee",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۵۶",
+    "isoTime": "2026-11-30T17:31:56.273Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059915793-hwug",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۵۵",
+    "isoTime": "2026-11-30T17:31:55.793Z",
+    "level": "warn",
+    "message": "[OfflineQueue OCC] رد ویرایش قدیمی: نسخه ورودی (1) قدیمی‌تر از نسخه در صف (2) است.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059903801-mhy1",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۳",
+    "isoTime": "2026-11-30T17:31:43.801Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059903399-92jo",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۳",
+    "isoTime": "2026-11-30T17:31:43.399Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059903395-k6lt",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۳",
+    "isoTime": "2026-11-30T17:31:43.394Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059903392-vi3q",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۳",
+    "isoTime": "2026-11-30T17:31:43.391Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059903387-vknu",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۳",
+    "isoTime": "2026-11-30T17:31:43.387Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Batch transaction rolled back:",
+    "source": "console.warn",
+    "details": [
+      "شبیه‌سازی خطای قطعی ارتباط با سوپابیس در میانه تراکنش"
+    ]
+  },
+  {
+    "id": "err-1796059902447-i7uw",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۲",
+    "isoTime": "2026-11-30T17:31:42.447Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Delete failed. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید."
+    ]
+  },
+  {
+    "id": "err-1796059902440-rj9c",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۲",
+    "isoTime": "2026-11-30T17:31:42.440Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "مبلغ سند نامعتبر است."
+    ]
+  },
+  {
+    "id": "err-1796059902437-r5vg",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۱:۴۲",
+    "isoTime": "2026-11-30T17:31:42.437Z",
+    "level": "warn",
+    "message": "[AtomicTransactionWrapper] Transaction aborted. Rolling back:",
+    "source": "console.warn",
+    "details": [
+      "ثبت سند بدون انتخاب مخاطب مجاز نیست."
+    ]
+  },
+  {
+    "id": "err-1796059839385-rfry",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۰:۳۹",
+    "isoTime": "2026-11-30T17:30:39.385Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:4 (2.120.0) 2026-11-30T17:30:39.385Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059833393-spof",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۰:۳۳",
+    "isoTime": "2026-11-30T17:30:33.392Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:30:33.392Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059828232-rvhz",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۰:۲۸",
+    "isoTime": "2026-11-30T17:30:28.232Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:30:28.232Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059827115-qjif",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۰:۲۷",
+    "isoTime": "2026-11-30T17:30:27.115Z",
+    "level": "warn",
+    "message": "[Auto-Sync] Invoice realtime subscription status: CHANNEL_ERROR",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059823090-81ml",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۱:۰۰:۲۳",
+    "isoTime": "2026-11-30T17:30:23.090Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:30:23.089Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059715830-xw5x",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۵",
+    "isoTime": "2026-11-30T17:28:35.830Z",
+    "level": "error",
+    "message": "Uncaught error in component tree: useAccounting must be used within an AccountingProvider {\"componentStack\":\"\\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:122:38)\\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-1757667...",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696706:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696706:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:1"
+      },
+      {
+        "componentStack": "\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:122:38)\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/siraflowStore.tsx:417:36)\n    at AccountingProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696354:151:38)\n    at ErrorBoundary (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/co... [TRUNCATED]"
+      }
+    ]
+  },
+  {
+    "id": "err-1796059715828-lvwi",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۵",
+    "isoTime": "2026-11-30T17:28:35.828Z",
+    "level": "error",
+    "message": "useAccounting must be used within an AccountingProvider\n\nThe above error occurred in the <MainLayout> component.\n\nReact will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary.",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696706:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696706:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx?t=1796059696706:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:1"
+      },
+      "The above error occurred in the <MainLayout> component.",
+      "React will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary."
+    ]
+  },
+  {
+    "id": "err-1796059713097-ees5",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۳",
+    "isoTime": "2026-11-30T17:28:33.096Z",
+    "level": "error",
+    "message": "Uncaught error in component tree: useAccounting must be used within an AccountingProvider {\"componentStack\":\"\\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:122:38)\\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west...",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https"
+      },
+      {
+        "componentStack": "\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:122:38)\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/siraflowStore.tsx:417:36)\n    at AccountingProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696354:151:38)\n    at ErrorBoundary (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/components/ErrorBo... [TRUNCATED]"
+      }
+    ]
+  },
+  {
+    "id": "err-1796059713093-kabr",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۳",
+    "isoTime": "2026-11-30T17:28:33.092Z",
+    "level": "error",
+    "message": "useAccounting must be used within an AccountingProvider\n\nThe above error occurred in the <MainLayout> component.\n\nReact will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary.",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https"
+      },
+      "The above error occurred in the <MainLayout> component.",
+      "React will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary."
+    ]
+  },
+  {
+    "id": "err-1796059711615-8cf4",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۱",
+    "isoTime": "2026-11-30T17:28:31.614Z",
+    "level": "error",
+    "message": "Uncaught error in component tree: useAccounting must be used within an AccountingProvider {\"componentStack\":\"\\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:122:38)\\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west...",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https"
+      },
+      {
+        "componentStack": "\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:122:38)\n    at SiraFlowProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/siraflowStore.tsx:417:36)\n    at AccountingProvider (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx?t=1796059696354:151:38)\n    at ErrorBoundary (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/components/ErrorBo... [TRUNCATED]"
+      }
+    ]
+  },
+  {
+    "id": "err-1796059711611-f3xo",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۸:۳۱",
+    "isoTime": "2026-11-30T17:28:31.610Z",
+    "level": "error",
+    "message": "useAccounting must be used within an AccountingProvider\n\nThe above error occurred in the <MainLayout> component.\n\nReact will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary.",
+    "source": "console.error",
+    "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:4398:19)\n    at updateFunctionComponent (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:5769:16)\n    at beginWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:6385:20)\n    at runWithFiberInDEV (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:942:66)\n    at performUnitOfWork (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9142:92)\n    at workLoopSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9038:37)\n    at renderRootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:9022:6)",
+    "details": [
+      {
+        "name": "Error",
+        "message": "useAccounting must be used within an AccountingProvider",
+        "stack": "Error: useAccounting must be used within an AccountingProvider\n    at useAccounting (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4942:9)\n    at MainLayout (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/App.tsx:146:79)\n    at Object.react_stack_bottom_frame (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/node_modules/.vite/deps/react-dom_client.js?v=71e0d740:14133:12)\n    at renderWithHooks (https"
+      },
+      "The above error occurred in the <MainLayout> component.",
+      "React will try to recreate this component tree from scratch using the error boundary you provided, ErrorBoundary."
+    ]
+  },
+  {
+    "id": "err-1796059646639-o356",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۷:۲۶",
+    "isoTime": "2026-11-30T17:27:26.639Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:27:26.639Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059646260-trg7",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۷:۲۶",
+    "isoTime": "2026-11-30T17:27:26.260Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:27:26.260Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059645317-80rl",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۷:۲۵",
+    "isoTime": "2026-11-30T17:27:25.316Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:27:25.316Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059416275-zpf2",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۳:۳۶",
+    "isoTime": "2026-11-30T17:23:36.275Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:4 (2.120.0) 2026-11-30T17:23:36.275Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059415970-jdmj",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۳:۳۵",
+    "isoTime": "2026-11-30T17:23:35.969Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:23:35.969Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059415469-0df9",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۳:۳۵",
+    "isoTime": "2026-11-30T17:23:35.468Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:23:35.468Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059415072-gpdb",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۳:۳۵",
+    "isoTime": "2026-11-30T17:23:35.072Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:23:35.072Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059336952-hub2",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۲:۱۶",
+    "isoTime": "2026-11-30T17:22:16.952Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:22:16.952Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059336619-6wgz",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۲:۱۶",
+    "isoTime": "2026-11-30T17:22:16.619Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:22:16.619Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796059336064-ps8s",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۵۲:۱۶",
+    "isoTime": "2026-11-30T17:22:16.064Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:22:16.063Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796058210182-4ld1",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۳۳:۳۰",
+    "isoTime": "2026-11-30T17:03:30.181Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T17:03:30.181Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796058210032-txro",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۳۳:۳۰",
+    "isoTime": "2026-11-30T17:03:30.031Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T17:03:30.031Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796058209457-jpeq",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۳۳:۲۹",
+    "isoTime": "2026-11-30T17:03:29.456Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T17:03:29.456Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796057985178-m2gm",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۲۹:۴۵",
+    "isoTime": "2026-11-30T16:59:45.178Z",
+    "level": "warn",
+    "message": "[AutoBoot] Reset status server probe warning:",
+    "source": "console.warn",
+    "details": [
+      {
+        "name": "TypeError",
+        "message": "Failed to fetch",
+        "stack": "TypeError: Failed to fetch\n    at fetch (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/_aistudio-iframe.js?v=29045eb3:148:14)\n    at async performAutoBootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4004:29)"
+      }
+    ]
+  },
+  {
+    "id": "err-1796057934088-59cw",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۲۸:۵۴",
+    "isoTime": "2026-11-30T16:58:54.087Z",
+    "level": "warn",
+    "message": "[AutoBoot] Reset status server probe warning:",
+    "source": "console.warn",
+    "details": [
+      {
+        "name": "TypeError",
+        "message": "Failed to fetch",
+        "stack": "TypeError: Failed to fetch\n    at fetch (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/_aistudio-iframe.js?v=29045eb3:148:14)\n    at async performAutoBootSync (https://ais-dev-t3ebc2t4cozlmca2gujpvq-17576678319.europe-west1.run.app/src/lib/store.tsx:4004:29)"
+      }
+    ]
+  },
+  {
+    "id": "err-1796057772550-6m9o",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۲۶:۱۲",
+    "isoTime": "2026-11-30T16:56:12.549Z",
+    "level": "warn",
+    "message": "[Auto-Sync] Invoice realtime subscription status: CHANNEL_ERROR",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796056583154-oz17",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۰۶:۲۳",
+    "isoTime": "2026-11-30T16:36:23.154Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T16:36:23.154Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796056583084-rum9",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۰۶:۲۳",
+    "isoTime": "2026-11-30T16:36:23.084Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T16:36:23.084Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796056582288-xl8n",
+    "timestamp": "۱۴۰۵/۹/۹ ۲۰:۰۶:۲۲",
+    "isoTime": "2026-11-30T16:36:22.288Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T16:36:22.288Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796055515179-dkvz",
+    "timestamp": "۱۴۰۵/۹/۹ ۱۹:۴۸:۳۵",
+    "isoTime": "2026-11-30T16:18:35.179Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:3 (2.120.0) 2026-11-30T16:18:35.179Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796055515130-9sd8",
+    "timestamp": "۱۴۰۵/۹/۹ ۱۹:۴۸:۳۵",
+    "isoTime": "2026-11-30T16:18:35.129Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:2 (2.120.0) 2026-11-30T16:18:35.129Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  },
+  {
+    "id": "err-1796055514448-mh7k",
+    "timestamp": "۱۴۰۵/۹/۹ ۱۹:۴۸:۳۴",
+    "isoTime": "2026-11-30T16:18:34.447Z",
+    "level": "warn",
+    "message": "GoTrueClient@sb-idstkiqwlcelswwiblmm-auth-token:1 (2.120.0) 2026-11-30T16:18:34.447Z Multiple GoTrueClient instances detected in the same browser context. It is not an error, but this should be avoided as it may produce undefined behavior when used concurrently under the same storage key.",
+    "source": "console.warn"
+  }
+]

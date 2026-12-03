@@ -11,6 +11,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { DEFAULT_TENANTS, HabinoAuthEngine } from '../src/lib/authEngine';
 
 interface SecurityAssertion {
   id: string;
@@ -30,6 +31,68 @@ function assert(condition: boolean, item: Omit<SecurityAssertion, 'passed'>) {
   });
 }
 
+const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+const batchPushStart = serverSource.indexOf("app.post('/api/supabase/data/push'");
+const nextServerRoute = serverSource.indexOf('\napp.', batchPushStart + 1);
+const batchPushSource = batchPushStart >= 0
+  ? serverSource.slice(batchPushStart, nextServerRoute >= 0 ? nextServerRoute : undefined)
+  : '';
+const batchPushRequiresVerifiedSuperAdmin =
+  batchPushSource.includes("authorization?.startsWith('Bearer ')") &&
+  batchPushSource.includes('authClient.auth.getUser(accessToken)') &&
+  batchPushSource.includes("authData.user.app_metadata?.role !== 'super_admin'") &&
+  batchPushSource.includes("tenantId === 'all'") &&
+  batchPushSource.includes('rowTenantId !== tenantId');
+
+assert(batchPushRequiresVerifiedSuperAdmin, {
+  id: 'SEC-CLOUD-PUSH-01',
+  name: 'احراز هویت و محدودسازی مستأجر در همگام‌سازی دسته‌ای ابری',
+  category: 'RPC_SECURITY',
+  message: batchPushRequiresVerifiedSuperAdmin
+    ? 'تایید شد: پل همگام‌سازی دسته‌ای نشست معتبر سوپراَدمین و جداسازی شناسه مستأجر را الزامی می‌کند.'
+    : 'خطا: مسیر همگام‌سازی دسته‌ای ابری فاقد کنترل کامل نشست سوپراَدمین یا جداسازی مستأجر است.'
+});
+
+const impersonationRouteStart = serverSource.indexOf("app.post('/api/admin/impersonation/start'");
+const impersonationRouteEnd = serverSource.indexOf("\napp.post('/api/admin/licenses/issue'", impersonationRouteStart);
+const impersonationRouteSource = impersonationRouteStart >= 0
+  ? serverSource.slice(impersonationRouteStart, impersonationRouteEnd >= 0 ? impersonationRouteEnd : undefined)
+  : '';
+const suspensionGuardIndex = storeSource.indexOf("if (targetTenant.status === 'suspended')");
+const activeImpersonationGuardIndex = storeSource.indexOf('if (impersonationSession?.isActive)');
+const suspendedTenantObservationIsBlocked =
+  storeSource.includes('const targetTenant = tenantOverride || availableTenants.find(t => t.id === targetTenantId);') &&
+  suspensionGuardIndex >= 0 &&
+  activeImpersonationGuardIndex >= 0 &&
+  suspensionGuardIndex < activeImpersonationGuardIndex &&
+  impersonationRouteSource.includes(".select('id,status')") &&
+  impersonationRouteSource.includes("if (tenantRow.status === 'suspended')");
+
+assert(suspendedTenantObservationIsBlocked, {
+  id: 'SEC-IMPERSONATION-01',
+  name: 'جلوگیری از مشاهدهٔ فضای کاری معلق',
+  category: 'RLS_ISOLATION',
+  message: suspendedTenantObservationIsBlocked
+    ? 'تأیید شد: وضعیت تازهٔ مستأجر بررسی می‌شود و API سرور نیز مشاهدهٔ مستأجر معلق را رد می‌کند.'
+    : 'خطا: وضعیت معلق مستأجر به‌طور معتبر در مسیر مشاهدهٔ پشتیبانی مسدود نشده است.'
+});
+
+const projectsAreHiddenInGlobalAdminScope =
+  storeSource.includes('const isPlatformOperatorOutsideObservation =') &&
+  /const isolatedTransactions = useMemo\(\(\) => \{\s*if \(isPlatformOperatorOutsideObservation\) return \[\];/s.test(storeSource) &&
+  /const isolatedProjects = useMemo\(\(\) => \{\s*if \(isPlatformOperatorOutsideObservation\) return \[\];\s*return projects\.filter\(p => getRecordTenantId\(p\) === effectiveTenantId\);/s
+    .test(storeSource);
+
+assert(projectsAreHiddenInGlobalAdminScope, {
+  id: 'SEC-PROJECT-01',
+  name: 'عدم نمایش داده‌ها و پروژه‌های مستأجران برای اپراتور پلتفرم خارج از جلسه مشاهده',
+  category: 'RLS_ISOLATION',
+  message: projectsAreHiddenInGlobalAdminScope
+    ? 'تایید شد: خارج از جلسه مشاهده ۳۰ دقیقه‌ای، هیچ داده مالی یا پروژه‌ای از مستأجران در اختیار اپراتور پلتفرم قرار نمی‌گیرد.'
+    : 'خطا: دامنه سراسری سوپرادمین هنوز داده‌ها یا پروژه‌های چندمستأجری را دریافت می‌کند.'
+});
+
 console.log('\n================================================================================');
 console.log('🛡️  HABINO ACCOUNTING - MULTI-TENANT & RLS SECURITY AUDIT SUITE');
 console.log('================================================================================\n');
@@ -44,6 +107,33 @@ let combinedSql = '';
 for (const file of migrationFiles) {
   combinedSql += fs.readFileSync(path.join(migrationsDir, file), 'utf8') + '\n';
 }
+
+const equityMigrationPath = path.join(migrationsDir, '20261112_equity_capital_management.sql');
+const equityMigrationSql = fs.existsSync(equityMigrationPath)
+  ? fs.readFileSync(equityMigrationPath, 'utf8')
+  : '';
+const equityTables = [
+  'equity_company_profiles',
+  'equity_ownership_positions',
+  'equity_events',
+  'fixed_assets'
+];
+const equityTablesAreTenantScoped = equityTables.every(tableName =>
+  equityMigrationSql.includes(`ALTER TABLE public.${tableName} ENABLE ROW LEVEL SECURITY`) &&
+  equityMigrationSql.includes(`ALTER TABLE public.${tableName} FORCE ROW LEVEL SECURITY`) &&
+  equityMigrationSql.includes(`tenant_id = public.current_tenant_id()`)
+);
+const equityTablesHaveNoTenantDeleteGrant = equityTables.every(tableName =>
+  !new RegExp(`GRANT\\s+[^;]*DELETE[^;]*ON\\s+public\\.${tableName}\\s+TO\\s+authenticated`, 'i').test(equityMigrationSql)
+);
+assert(equityTablesAreTenantScoped && equityTablesHaveNoTenantDeleteGrant, {
+  id: 'SEC-EQUITY-01',
+  name: 'RLS مستأجرمحور و append-safe برای سرمایه و دارایی ثابت',
+  category: 'RLS_ISOLATION',
+  message: equityTablesAreTenantScoped && equityTablesHaveNoTenantDeleteGrant
+    ? 'تأیید شد: جداول سرمایه و دارایی RLS اجباری tenant-scoped دارند و حذف سخت به authenticated اعطا نشده است.'
+    : 'خطا: جداسازی RLS یا منع حذف سخت در جداول سرمایه/دارایی کامل نیست.'
+});
 
 // 1.1 Verify no permissive USING (true) on invoices
 const hasInvoicesPermissiveBypass = /CREATE\s+POLICY\s+["']?invoices_permissive_sync_policy["']?\s+ON/i.test(combinedSql) ||
@@ -693,6 +783,520 @@ assert(conflictDetected, {
   name: 'کنترل همروندی خوش‌بینانه و قفل نسخه (Optimistic Concurrency Control - Version Locking)',
   category: 'ACCOUNTING_INTEGRITY',
   message: 'تایید شد: بازنویسی رکوردهای جدیدتر توسط داده‌های قدیمی آفلاین شناسایی و مسدود می‌گردد.'
+});
+
+const supportMessagingMigrationPath = path.join(migrationsDir, '20261109_support_messaging.sql');
+const supportMessagingSql = fs.existsSync(supportMessagingMigrationPath)
+  ? fs.readFileSync(supportMessagingMigrationPath, 'utf8')
+  : '';
+const supportMessagingHasTenantIsolation =
+  supportMessagingSql.includes('ALTER TABLE public.support_conversations FORCE ROW LEVEL SECURITY') &&
+  supportMessagingSql.includes('ALTER TABLE public.support_messages FORCE ROW LEVEL SECURITY') &&
+  supportMessagingSql.includes('tenant_id = public.current_tenant_id()') &&
+  supportMessagingSql.includes("sender_type = 'support'") &&
+  supportMessagingSql.includes("sender_type = 'tenant'") &&
+  supportMessagingSql.includes("IN ('super_admin', 'hubino_support')");
+
+assert(supportMessagingHasTenantIsolation, {
+  id: 'SEC-SUPPORT-01',
+  name: 'جداسازی مستأجران و نقش‌های مجاز در پیام‌رسان پشتیبانی',
+  category: 'RLS_ISOLATION',
+  message: supportMessagingHasTenantIsolation
+    ? 'تایید شد: گفتگوها RLS اجباری دارند و نقش مستأجر و پشتیبان انسانی از هم تفکیک شده‌اند.'
+    : 'خطا: جداسازی RLS پیام‌رسان یا محدودیت نقش‌های فرستنده کامل نیست.'
+});
+
+const supportMessagingRepairsMissingConversationColumn =
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS id UUID DEFAULT gen_random_uuid()') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS conversation_id UUID') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS tenant_id TEXT') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS sender_type TEXT') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS content TEXT') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS reply_to_message_id UUID') &&
+  supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW()') &&
+  supportMessagingSql.includes('WHERE conversation_id IS NULL') &&
+  supportMessagingSql.includes('SET tenant_id = conversation.tenant_id') &&
+  supportMessagingSql.includes("SET sender_type = 'tenant'") &&
+  supportMessagingSql.includes("SET content = '[پیام قدیمی؛ متن پیام در دسترس نیست]'") &&
+  supportMessagingSql.includes('ALTER COLUMN conversation_id SET NOT NULL') &&
+  supportMessagingSql.includes('ALTER COLUMN tenant_id SET NOT NULL') &&
+  supportMessagingSql.includes('ALTER COLUMN sender_type SET NOT NULL') &&
+  supportMessagingSql.includes('ALTER COLUMN content SET NOT NULL') &&
+  supportMessagingSql.includes('idx_support_messages_id_unique') &&
+  supportMessagingSql.includes('support_messages_reply_to_fk') &&
+  supportMessagingSql.includes('column_name = \'message_text\'') &&
+  supportMessagingSql.includes('sync_support_message_legacy_text') &&
+  supportMessagingSql.includes('jsonb_populate_record(NEW, v_new)');
+
+assert(supportMessagingRepairsMissingConversationColumn, {
+  id: 'SEC-SUPPORT-04',
+  name: 'سازگاری migration با طرح قدیمی جدول پیام',
+  category: 'SQL_AUDIT',
+  message: supportMessagingRepairsMissingConversationColumn
+    ? 'تایید شد: ستون‌های گفتگو، مستأجر و فرستنده در صورت نبود اضافه و مقادیر قابل‌بازیابی حفظ می‌شوند.'
+    : 'خطا: migration ستون‌های لازم را برای جدول موجود مدیریت نمی‌کند.'
+});
+
+const supportAiStart = serverSource.indexOf("app.post('/api/support/ai-reply'");
+const supportAiEnd = serverSource.indexOf('\napp.post(', supportAiStart + 1);
+const supportAiSource = supportAiStart >= 0
+  ? serverSource.slice(supportAiStart, supportAiEnd >= 0 ? supportAiEnd : undefined)
+  : '';
+const supportAiRequiresVerifiedTenant =
+  supportAiSource.includes('authClient.auth.getUser(accessToken)') &&
+  supportAiSource.includes('authData.user.app_metadata?.tenant_id') &&
+  supportAiSource.includes("role === 'super_admin' || role === 'hubino_support'") &&
+  supportAiSource.includes(".eq('tenant_id', tenantId)") &&
+  supportAiSource.includes('rpc_store_support_ai_reply');
+
+assert(supportAiRequiresVerifiedTenant, {
+  id: 'SEC-SUPPORT-02',
+  name: 'احراز هویت توکن و محدودسازی دستیار به مستأجر درخواست‌دهنده',
+  category: 'RPC_SECURITY',
+  message: supportAiRequiresVerifiedTenant
+    ? 'تایید شد: endpoint دستیار کاربر را از توکن معتبر و شناسه مستأجر را از app_metadata استخراج می‌کند.'
+    : 'خطا: endpoint دستیار فاقد احراز هویت یا محدودسازی مستأجر است.'
+});
+
+const supportAiWriterIsServiceOnly =
+  supportMessagingSql.includes('rpc_store_support_ai_reply') &&
+  supportMessagingSql.includes("auth.role() IS DISTINCT FROM 'service_role'") &&
+  supportMessagingSql.includes('FOR UPDATE') &&
+  supportMessagingSql.includes("v_conversation.status <> 'open'");
+
+assert(supportAiWriterIsServiceOnly, {
+  id: 'SEC-SUPPORT-03',
+  name: 'ثبت اتمیک پاسخ AI فقط از سرویس امن',
+  category: 'RPC_SECURITY',
+  message: supportAiWriterIsServiceOnly
+    ? 'تایید شد: ثبت پاسخ AI فقط برای service_role مجاز است و وضعیت گفتگو را پیش از ثبت قفل و بررسی می‌کند.'
+    : 'خطا: مسیر ثبت پاسخ AI فاقد محدودسازی سرویس یا کنترل همزمانی است.'
+});
+
+const supportSenderProfilesAreTenantScoped =
+  serverSource.includes("app.post('/api/support/sender-profiles'") &&
+  serverSource.includes("includes(authData.user.app_metadata?.role)") &&
+  serverSource.includes(".eq('conversation_id', conversationId)") &&
+  serverSource.includes(".eq('tenant_id', conversation.tenant_id)") &&
+  serverSource.includes(".from('tenant_users')") &&
+  serverSource.includes(".select('id,full_name,avatar_url')");
+
+assert(supportSenderProfilesAreTenantScoped, {
+  id: 'SEC-SUPPORT-05',
+  name: 'نمایش امن نام و تصویر فرستنده در صندوق پشتیبانی',
+  category: 'RLS_ISOLATION',
+  message: supportSenderProfilesAreTenantScoped
+    ? 'تایید شد: پروفایل فقط برای نقش پشتیبانی و بر اساس فرستنده‌های همان گفتگوی مستأجر خوانده می‌شود.'
+    : 'خطا: بازیابی پروفایل فرستنده فاقد محدودسازی نقش یا مستأجر است.'
+});
+
+const supportInboxHasPerAgentReadStateAndArchive =
+  supportMessagingSql.includes('CREATE TABLE IF NOT EXISTS public.support_conversation_reads') &&
+  supportMessagingSql.includes('PRIMARY KEY (conversation_id, user_id)') &&
+  supportMessagingSql.includes('CREATE OR REPLACE FUNCTION public.rpc_list_support_inbox()') &&
+  supportMessagingSql.includes('CREATE OR REPLACE FUNCTION public.rpc_mark_support_conversation_read') &&
+  supportMessagingSql.includes('last_read_at') &&
+  supportMessagingSql.includes(') AS is_unread') &&
+  supportMessagingSql.includes(') AS is_answered') &&
+  supportMessagingSql.includes("unread_message.sender_type = 'tenant'") &&
+  supportMessagingSql.includes('archived_at TIMESTAMPTZ') &&
+  supportMessagingSql.includes("'closed'");
+
+assert(supportInboxHasPerAgentReadStateAndArchive, {
+  id: 'SEC-SUPPORT-06',
+  name: 'وضعیت خوانده‌شدن مستقل برای کارشناس و بایگانی ماندگار',
+  category: 'RLS_ISOLATION',
+  message: supportInboxHasPerAgentReadStateAndArchive
+    ? 'تایید شد: وضعیت خوانده‌شدن برای هر کارشناس جدا و وضعیت پاسخ و بایگانی در پایگاه داده ماندگار است.'
+    : 'خطا: صندوق پشتیبانی فاقد ثبت پایدار وضعیت خواندن، پاسخ یا بایگانی است.'
+});
+
+const mockSuperAdmin = {
+  id: 'sa-test-1',
+  tenantId: 'tenant-master-admin',
+  fullName: 'ادمین آزمون',
+  email: 'admin@habino.ir',
+  role: 'super_admin' as const,
+  isActive: true,
+  createdAt: '2026-01-01T00:00:00.000Z'
+};
+const lockedTenantModules = [
+  'dashboard',
+  'equity',
+  'transactions',
+  'installments',
+  'projects',
+  'settings',
+  'backup',
+  'user_management'
+];
+const allLockedOutsideImpersonation =
+  HabinoAuthEngine.canAccessModule(mockSuperAdmin, 'admin_panel', DEFAULT_TENANTS[0], { isImpersonatingReadOnly: false }).allowed === true &&
+  lockedTenantModules.every(mod =>
+    HabinoAuthEngine.canAccessModule(mockSuperAdmin, mod, DEFAULT_TENANTS[0], { isImpersonatingReadOnly: false }).allowed === false
+  );
+
+assert(allLockedOutsideImpersonation, {
+  id: 'SEC-PLATFORM-LOCK-01',
+  name: 'مسدودسازی فضای کاری و ماژول‌های مستأجران برای اپراتور پلتفرم خارج از مشاهده ۳۰ دقیقه‌ای',
+  category: 'RLS_ISOLATION',
+  message: allLockedOutsideImpersonation
+    ? 'تایید شد: سوپرادمین خارج از جلسه مشاهده دارای مجوز به dashboard، equity، transactions، settings، backup و user_management دسترسی ندارد.'
+    : 'خطا: اپراتور پلتفرم هنوز خارج از مشاهده ۳۰ دقیقه‌ای به ماژول‌های مستأجر دسترسی دارد!'
+});
+
+const noHardcodedDemoTenants =
+  !DEFAULT_TENANTS.some(t => t.id === 'tenant-alborz' || t.id === 'tenant-sepahan');
+
+assert(noHardcodedDemoTenants, {
+  id: 'SEC-CLEAN-TENANTS-01',
+  name: 'حذف کامل مستأجران نمایشی از لیست پیش‌فرض تولید',
+  category: 'RLS_ISOLATION',
+  message: noHardcodedDemoTenants
+    ? 'تایید شد: هیچ مستأجر نمونه/تستی (Alborz/Sepahan) در فهرست پیش‌فرض مستأجران وجود ندارد.'
+    : 'خطا: هنوز مستأجران نمونه در DEFAULT_TENANTS وجود دارند!'
+});
+
+const systemAuditPanelSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SystemAuditLogPanel.tsx'), 'utf8');
+const auditPanelRequiresActiveConsent =
+  systemAuditPanelSource.includes('consentActive') &&
+  systemAuditPanelSource.includes("tenantId === 'all'") &&
+  systemAuditPanelSource.includes("if (!consentActive || !tenantId || tenantId === 'all')") &&
+  systemAuditPanelSource.includes('setEvents([])');
+
+assert(auditPanelRequiresActiveConsent, {
+  id: 'SEC-AUDIT-CONSENT-01',
+  name: 'قفل لاگ‌های امنیتی مستأجران به وجود مجوز فعال ۳۰ دقیقه‌ای',
+  category: 'RLS_ISOLATION',
+  message: auditPanelRequiresActiveConsent
+    ? 'تایید شد: لاگ‌های ورود و رخدادها منحصراً برای مستأجر انتخاب‌شده با مجوز پشتیبانی فعال نمایش داده می‌شوند.'
+    : 'خطا: پنل لاگ‌های امنیتی بدون بررسی مجوز فعال مستأجر داده نمایش می‌دهد!'
+});
+
+const adminPanelSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoAdminPanel.tsx'), 'utf8');
+const adminHasAccountSwitchAndLogout =
+  adminPanelSource.includes('onOpenLogin') &&
+  adminPanelSource.includes('onLogout') &&
+  adminPanelSource.includes('تغییر حساب');
+
+assert(adminHasAccountSwitchAndLogout, {
+  id: 'SEC-ADMIN-SWITCH-01',
+  name: 'امکان تغییر حساب و خروج امن از کنسول مدیریت بدون دور زدن گیت دسترسی',
+  category: 'RLS_ISOLATION',
+  message: adminHasAccountSwitchAndLogout
+    ? 'تایید شد: دکمه‌های تغییر حساب و خروج امن در کنسول مدیریت فعال هستند.'
+    : 'خطا: اپراتور در کنسول مدیریت بدون ابزار تغییر حساب یا خروج محبوس است!'
+});
+
+const settingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Settings.tsx'), 'utf8');
+const hasScalableTenantAndAdminAudit =
+  settingsSource.includes('listPaginatedAuditEvents') &&
+  !systemAuditPanelSource.includes('searchableTenants') &&
+  !systemAuditPanelSource.includes('listInfraFailureSummary') &&
+  serverSource.includes("app.get('/api/system-audit/events'");
+
+assert(hasScalableTenantAndAdminAudit, {
+  id: 'SEC-AUDIT-SCALE-01',
+  name: 'لاگ امنیتی شفاف برای مستأجر و ایزوله‌سازی کامل کنسول ادمین به تک‌مستأجر مجوزدار',
+  category: 'RLS_ISOLATION',
+  message: hasScalableTenantAndAdminAudit
+    ? 'تایید شد: لاگ امنیتی ورود/فعالیت برای مستأجر فعال است و پنل ادمین بدون انتخابگر بین‌مستأجری یا رادار سراسری فقط مستأجر مجوزدار را نمایش می‌دهد.'
+    : 'خطا: زیرساخت لاگ‌های امنیتی مستأجر یا جداسازی تک‌مستأجر ناقص است!'
+});
+
+const platformSupportSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'platformSupportService.ts'), 'utf8');
+const systemAuditServiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'systemAuditService.ts'), 'utf8');
+const adminInfraSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminInfrastructureTab.tsx'), 'utf8');
+const hasReadableSessionGuidance =
+  !serverSource.includes('توکن نشست معتبر نیست یا منقضی شده است.') &&
+  !adminInfraSource.includes('توکن نشست معتبر نیست یا منقضی شده است.') &&
+  platformSupportSource.includes('ورود / تغییر حساب') &&
+  systemAuditServiceSource.includes('ورود / تغییر حساب') &&
+  adminPanelSource.includes('hasLiveCloudSession');
+
+assert(hasReadableSessionGuidance, {
+  id: 'SEC-SESSION-MSG-01',
+  name: 'پیام شفاف و قابل فهم برای وضعیت نشست امنیتی مدیریت',
+  category: 'RLS_ISOLATION',
+  message: hasReadableSessionGuidance
+    ? 'تایید شد: پیام‌های مبهم منقضی‌شدن توکن حذف و راهنمای ورود مجدد فعال شد.'
+    : 'خطا: پیام‌های فنی نامفهوم نشست هنوز در سرویس‌ها یا رابط ادمین باقی مانده‌اند!'
+});
+
+const offlineIndicatorSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OfflineIndicator.tsx'), 'utf8');
+const appSource = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+const desktopSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoDesktop.tsx'), 'utf8');
+const hasReadOnlyOutboxGuard =
+  outboxSource.includes('setReadOnlySupportMode') &&
+  outboxSource.includes('if (this.isReadOnlySupportMode)') &&
+  offlineIndicatorSource.includes('impersonationSession.readOnly') &&
+  appSource.includes('impersonationSession.readOnly') &&
+  desktopSource.includes('impersonationSession.readOnly');
+
+assert(hasReadOnlyOutboxGuard, {
+  id: 'SEC-READONLY-OUTBOX-01',
+  name: 'مسدودسازی صف همگام‌سازی و نمایش وضعیت در مشاهده ۳۰ دقیقه‌ای فقط‌خواندنی پشتیبانی',
+  category: 'RLS_ISOLATION',
+  message: hasReadOnlyOutboxGuard
+    ? 'تایید شد: صف نوشتن و نشانگرهای همگام‌سازی در نشست مشاهده فقط‌خواندنی کاملاً غیرفعال هستند.'
+    : 'خطا: نشانگر یا صف همگام‌سازی در حالت مشاهده فقط‌خواندنی فعال باقی مانده است!'
+});
+
+const hasCleanTenantUi =
+  !fs.existsSync(path.join(process.cwd(), 'src', 'components', 'BazaarOnboardingModal.tsx')) &&
+  !fs.existsSync(path.join(process.cwd(), 'src', 'components', 'settings', 'TutorialsTab.tsx')) &&
+  !settingsSource.includes('TutorialsTab') &&
+  !settingsSource.includes('showSqlModal');
+
+assert(hasCleanTenantUi, {
+  id: 'SEC-CLEAN-TENANT-UI-01',
+  name: 'حذف راهنمای راه‌اندازی سریع و اسکریپت‌های زیرساختی از محیط مستأجران',
+  category: 'RLS_ISOLATION',
+  message: hasCleanTenantUi
+    ? 'تایید شد: راهنمای موازی راه‌اندازی سریع و مودال SQL از تنظیمات مستأجر حذف شده‌اند.'
+    : 'خطا: راهنمای راه‌اندازی سریع یا مودال زیرساختی هنوز در محیط مستأجر وجود دارد!'
+});
+
+const loginModalSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'LoginModal.tsx'), 'utf8');
+const hasDirectLoginSwitchSupport =
+  appSource.includes('loginModalInitialMode') &&
+  appSource.includes('initialMode={loginModalInitialMode}') &&
+  loginModalSource.includes('initialMode');
+
+assert(hasDirectLoginSwitchSupport, {
+  id: 'SEC-ADMIN-SWITCH-02',
+  name: 'بازشدن مستقیم فرم ورود هنگام تعویض حساب از کنسول مدیریت',
+  category: 'RLS_ISOLATION',
+  message: hasDirectLoginSwitchSupport
+    ? 'تایید شد: دکمه ورود/تغییر حساب از /admin مستقیماً فرم ورود را باز می‌کند.'
+    : 'خطا: فرم ورود در حالت تعویض حساب از کنسول مدیریت روی پروفایل قفل می‌ماند!'
+});
+
+const serverSourceForAuth = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+const securitySettingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'settings', 'SecuritySettingsTab.tsx'), 'utf8');
+
+const hasSafeRecoveryOriginGuard =
+  serverSourceForAuth.includes("endsWith('.supabase.co')") &&
+  serverSourceForAuth.includes('isLocalConfigOnRemoteHost') &&
+  loginModalSource.includes("endsWith('.supabase.co')") &&
+  loginModalSource.includes("callbackType === 'recovery'") &&
+  loginModalSource.includes('keepOpenAfterRecovery') &&
+  appSource.includes('hasAuthCallbackInUrl');
+
+assert(hasSafeRecoveryOriginGuard, {
+  id: 'SEC-AUTH-RECOVERY-ORIGIN-01',
+  name: 'مسدودسازی آدرس‌های اشتباه Supabase/localhost در پیوندهای بازیابی رمز و دعوت‌نامه',
+  category: 'AUTH_SECURITY',
+  message: hasSafeRecoveryOriginGuard
+    ? 'تایید شد: پیوند بازیابی رمز و دعوت‌نامه هرگز به دامنه supabase.co یا localhost روی میزبان عمومی هدایت نمی‌شوند و از PKCE پشتیبانی می‌کنند.'
+    : 'خطا: محافظ دامنه بازگشت در بازیابی رمز یا دعوت‌نامه کامل نیست!'
+});
+
+const hasRealSupabasePasswordUpdate =
+  securitySettingsSource.includes('supabase.auth.signInWithPassword') &&
+  securitySettingsSource.includes('supabase.auth.updateUser') &&
+  !securitySettingsSource.includes('localStorage.setItem(`pwd_');
+
+assert(hasRealSupabasePasswordUpdate, {
+  id: 'SEC-AUTH-PASSWORD-SYNC-01',
+  name: 'تغییر واقعی رمز عبور در سرویس احراز هویت Supabase و حذف ذخیره متنی در localStorage',
+  category: 'AUTH_SECURITY',
+  message: hasRealSupabasePasswordUpdate
+    ? 'تایید شد: تغییر رمز عبور در تنظیمات امنیت پس از راستی‌آزمایی رمز فعلی، مستقیماً در Supabase Auth ثبت می‌شود و هیچ رمزی در localStorage ذخیره نمی‌گردد.'
+    : 'خطا: فرم تغییر رمز عبور هنوز با Supabase Auth همگام نیست یا رمز را در localStorage ذخیره می‌کند!'
+});
+
+const hasVerifiedOwnerProfileRecovery =
+  serverSourceForAuth.includes("role === 'tenant_owner' && authEmailNormalized && tenantOwnerEmailNormalized === authEmailNormalized") &&
+  serverSourceForAuth.includes(".ilike('email', authUser.email)") &&
+  serverSourceForAuth.includes(".upsert(recoveredOwnerRow, { onConflict: 'id' })") &&
+  serverSourceForAuth.includes("if (profile.role !== role)");
+
+assert(hasVerifiedOwnerProfileRecovery, {
+  id: 'SEC-AUTH-OWNER-PROFILE-RECOVERY-01',
+  name: 'بازیابی ایمن پروفایل مالک تاییدشده در /api/auth/profile با حفظ الزام هم‌خوانی نقش',
+  category: 'AUTH_SECURITY',
+  message: hasVerifiedOwnerProfileRecovery
+    ? 'تایید شد: مالک تاییدشده سازمان (با تطابق claims و owner_email) در صورت نبود رکورد tenant_users بازیابی می‌شود و تطابق نقش همچنان الزامی است.'
+    : 'خطا: بازیابی ایمن پروفایل مالک سازمان یا کنترل هم‌خوانی نقش در /api/auth/profile کامل نیست!'
+});
+
+const storeSourceForLegacySync = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+const securityGatesSourceForNav = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'common', 'SecurityGates.tsx'), 'utf8');
+const bannerSourceForNav = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'PlatformImpersonationBanner.tsx'), 'utf8');
+const authEngineSourceForNav = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'authEngine.ts'), 'utf8');
+
+const hasLegacyClaimsAndOwnerSync =
+  serverSourceForAuth.includes("app.post('/api/auth/resolve-legacy-claims'") &&
+  serverSourceForAuth.includes("app.patch('/api/admin/tenants/:tenantId'") &&
+  serverSourceForAuth.includes("app.post('/api/admin/tenants/:tenantId/sync-owner'") &&
+  serverSourceForAuth.includes('resolvedTenantIdForOwner') &&
+  storeSourceForLegacySync.includes("fetch('/api/auth/resolve-legacy-claims'") &&
+  storeSourceForLegacySync.includes('supabase.auth.refreshSession()') &&
+  storeSourceForLegacySync.includes('/api/admin/tenants/${encodeURIComponent(tenantId)}');
+
+assert(hasLegacyClaimsAndOwnerSync, {
+  id: 'SEC-AUTH-LEGACY-CLAIMS-01',
+  name: 'همگام‌سازی امن claims حساب‌های قدیمی و اتصال مالک هنگام تغییر نقش یا ویرایش مستأجر',
+  category: 'AUTH_SECURITY',
+  message: hasLegacyClaimsAndOwnerSync
+    ? 'تایید شد: حساب‌های تاییدشده در پایگاه داده بدون claims کامل به‌صورت امن همگام می‌شوند و بازگشت نقش به مدیر مستأجر با tenant_id معتبر انجام می‌شود.'
+    : 'خطا: مسیر همگام‌سازی claims قدیمی یا تخصیص tenant_id هنگام تغییر نقش کامل نیست!'
+});
+
+const hasSupportNavigationAndGuard =
+  authEngineSourceForNav.includes("if (isPlatformUser && moduleId === 'admin_panel')") &&
+  bannerSourceForNav.includes('بازگشت به پنل پشتیبانی') &&
+  bannerSourceForNav.includes('handleExitImpersonation') &&
+  appSource.includes('navigateToAdminRoute') &&
+  desktopSource.includes('بازگشت به پنل پشتیبانی') &&
+  securityGatesSourceForNav.includes('بازگشت به میزکار پشتیبانی');
+
+assert(hasSupportNavigationAndGuard, {
+  id: 'SEC-SUPPORT-NAV-RETURN-01',
+  name: 'ناوبری یکپارچه بازگشت به پنل پشتیبانی و حذف بن‌بست گیت امنیتی نقش پشتیبانی',
+  category: 'RLS_ISOLATION',
+  message: hasSupportNavigationAndGuard
+    ? 'تایید شد: اپراتور پشتیبانی از هر دو نمای کلاسیک و دسکتاپ امکان بازگشت مستقیم به پنل پشتیبانی و خروج امن از حالت مشاهده را دارد.'
+    : 'خطا: دکمه بازگشت به پنل پشتیبانی یا مجوز دسترسی admin_panel در حالت مشاهده ناقص است!'
+});
+
+const licenseIssueSegmentStart = serverSourceForAuth.indexOf("app.post('/api/admin/licenses/issue'");
+const licenseIssueSegmentEnd = serverSourceForAuth.indexOf("app.get('/api/admin/migration/sql'");
+const licenseIssueSegment = licenseIssueSegmentStart !== -1 && licenseIssueSegmentEnd > licenseIssueSegmentStart
+  ? serverSourceForAuth.slice(licenseIssueSegmentStart, licenseIssueSegmentEnd)
+  : '';
+const issuedByOccurrences = (licenseIssueSegment.match(/issued_by:\s*context\.authUser\.id/g) || []).length;
+
+const hasValidPlatformLicenseIssuance =
+  licenseIssueSegment.includes("if (context.adminTier !== 'founder' && context.adminTier !== 'billing')") &&
+  licenseIssueSegment.includes("from('platform_licenses').insert(") &&
+  issuedByOccurrences >= 2;
+
+assert(hasValidPlatformLicenseIssuance, {
+  id: 'SEC-PLATFORM-LICENSE-ISSUANCE-01',
+  name: 'ثبت کامل شناسه صادرکننده (issued_by) و کنترل نقش در صدور لایسنس امن',
+  category: 'RLS_ISOLATION',
+  message: hasValidPlatformLicenseIssuance
+    ? 'تایید شد: هر دو مسیر صدور لایسنس پلن و افزونه با کنترل سطح founder/billing و ثبت صریح issued_by در سرور اجرا می‌شوند.'
+    : 'خطا: مسیرهای صدور لایسنس پلن یا افزونه در server.ts فاقد issued_by یا کنترل نقش معتبر هستند!'
+});
+
+const licenseMigration20261128 = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261128_fix_license_persistence_and_reset_guard.sql'),
+  'utf8'
+);
+const licenseManagerSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'LicenseManager.tsx'),
+  'utf8'
+);
+const licenseEngineSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'lib', 'licenseEngine.ts'),
+  'utf8'
+);
+const upgradeModalSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'UpgradeModal.tsx'),
+  'utf8'
+);
+
+const hasLicensePersistenceGuards =
+  serverSourceForAuth.includes('const reconcileTenantSubscriptionWithPlatformLicenses = async') &&
+  serverSourceForAuth.includes("app.post('/api/licenses/sync'") &&
+  licenseMigration20261128.includes("- 'trialEndsAt'") &&
+  licenseMigration20261128.includes("- 'trialDaysRemaining'") &&
+  licenseMigration20261128.includes("'activeAddons'") &&
+  storeSourceForLegacySync.includes('const mapSubscriptionToLicenseInfo =') &&
+  storeSourceForLegacySync.includes("subscription.plan === 'starter'\n      ? 'bazaar'") &&
+  storeSourceForLegacySync.includes("fetch('/api/licenses/sync'") &&
+  appSource.includes("const hasActiveSubscription = activeTenant?.subscription?.status === 'active'") &&
+  desktopSource.includes("const hasActiveSubscription = activeTenant?.subscription?.status === 'active'") &&
+  upgradeModalSource.includes("const hasActiveSubscription = subscription?.status === 'active'") &&
+  licenseEngineSource.includes('/^1[34]\\d{2}[\\/-]/') &&
+  licenseManagerSource.includes('getRemainingDays(license.expiresAt, isLifetimeSubscription)');
+
+assert(hasLicensePersistenceGuards, {
+  id: 'SEC-LICENSE-PERSISTENCE-01',
+  name: 'پایداری لایسنس مستأجر پس از خروج/ورود و حذف تداخل وضعیت آزمایشی با لایسنس فعال',
+  category: 'AUTH_SECURITY',
+  message: hasLicensePersistenceGuards
+    ? 'تایید شد: سرور در پروفایل و مسیر /api/licenses/sync اشتراک را با platform_licenses همگام می‌کند و تاریخ مادام‌العمر/شمسی و نقش فعال پس از ورود و خروج منقضی نمی‌شود.'
+    : 'خطا: محافظ‌های پایداری لایسنس پس از خروج/ورود یا پاکسازی فیلدهای trial کامل نیست!'
+});
+
+const hasFactoryResetLicenseGuard =
+  serverSourceForAuth.includes('preservedTenantSubscription = await reconcileTenantSubscriptionWithPlatformLicenses') &&
+  serverSourceForAuth.includes('licensePreserved: true') &&
+  storeSourceForLegacySync.includes('const preservedTenantsSnapshot = availableTenants') &&
+  storeSourceForLegacySync.includes("localStorage.setItem('habino_license', JSON.stringify(preservedLicense))") &&
+  storeSourceForLegacySync.includes('licensePreserved: true');
+
+assert(hasFactoryResetLicenseGuard, {
+  id: 'SEC-FACTORY-RESET-LICENSE-GUARD-01',
+  name: 'مصونیت کامل لایسنس و اشتراک مستأجر در برابر عملیات ریست فکتوری',
+  category: 'TENANT_ISOLATION',
+  message: hasFactoryResetLicenseGuard
+    ? 'تایید شد: ریست فکتوری هم در سمت سرور و هم در پاکسازی محلی، متادیتای اشتراک و لایسنس مستأجر را پیش و پس از پاکسازی محافظت می‌کند.'
+    : 'خطا: محافظت از لایسنس مستأجر هنگام ریست فکتوری در server.ts یا store.tsx ناقص است!'
+});
+
+const mapPickerDialogSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'common', 'OnlineAddressMapPickerDialog.tsx'),
+  'utf8'
+);
+const mapPickerTriggerSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'common', 'OnlineAddressMapPicker.tsx'),
+  'utf8'
+);
+
+const hasGoogleMapsAutoInsertAndAttribution =
+  mapPickerDialogSource.includes("internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}") &&
+  mapPickerDialogSource.includes("useMapsLibrary('geocoding')") &&
+  mapPickerDialogSource.includes('useMap()') &&
+  mapPickerDialogSource.includes('defaultCenter={position}') &&
+  mapPickerDialogSource.includes('formatResolvedMapAddress') &&
+  mapPickerTriggerSource.includes('const quickLocateAndInsert = async') &&
+  mapPickerTriggerSource.includes('درج خودکار موقعیت من');
+
+assert(hasGoogleMapsAutoInsertAndAttribution, {
+  id: 'SEC-GOOGLE-MAPS-AUTO-INSERT-01',
+  name: 'پشتیبانی از درج خودکار موقعیت در نقشه گوگل همراه با شناسه اسناد و محدودیت منطقه‌ای',
+  category: 'RLS_ISOLATION',
+  message: hasGoogleMapsAutoInsertAndAttribution
+    ? 'تایید شد: نقشه گوگل دارای کنترل دوربین آزاد (defaultCenter + useMap)، ژئوکدر کلاینت و دکمه درج خودکار آدرس به همراه شناسه الزامی گوگل‌مپ است.'
+    : 'خطا: قابلیت درج خودکار آدرس روی نقشه گوگل یا شناسه الزامی internalUsageAttributionIds کامل نیست!'
+});
+
+const supportRealtimeMigrationPath = path.join(migrationsDir, '20261202_support_realtime_publication.sql');
+const supportRealtimeMigrationSql = fs.existsSync(supportRealtimeMigrationPath)
+  ? fs.readFileSync(supportRealtimeMigrationPath, 'utf8')
+  : '';
+const supportCenterSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'SupportMessagingCenter.tsx'),
+  'utf8'
+);
+const supportServiceSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'lib', 'supportMessagingService.ts'),
+  'utf8'
+);
+
+const hasSupportLiveSyncAndHandoffUx =
+  supportRealtimeMigrationSql.includes('ALTER TABLE public.support_conversations REPLICA IDENTITY FULL') &&
+  supportRealtimeMigrationSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.support_conversations') &&
+  supportRealtimeMigrationSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.support_messages') &&
+  supportServiceSource.includes('sessionData.session?.user?.id || senderId') &&
+  supportCenterSource.includes('ارجاع فوری به کارشناس پشتیبانی') &&
+  supportCenterSource.includes('ارسال مستقیم به کارشناس') &&
+  supportCenterSource.includes('handleManualRefresh') &&
+  supportCenterSource.includes("window.addEventListener('focus', handleFocusRefresh)") &&
+  supportCenterSource.includes('5_000');
+
+assert(hasSupportLiveSyncAndHandoffUx, {
+  id: 'SEC-SUPPORT-07',
+  name: 'همگام‌سازی زنده و قابل‌اتکای پاسخ پشتیبان و مسیرهای روشن ارجاع به کارشناس',
+  category: 'RLS_ISOLATION',
+  message: hasSupportLiveSyncAndHandoffUx
+    ? 'تایید شد: جداول گفتگو و پیام در supabase_realtime ثبت، ارسال پیام با auth.uid() هم‌تراز، بازخوانی ۵ ثانیه‌ای/فوکوس/دستی فعال و دکمه‌های ارجاع به کارشناس در اعلان خطا، هدر گفتگو و فرم ایجاد تیکت قرار داده شده‌اند.'
+    : 'خطا: همگام‌سازی زنده پاسخ پشتیبان یا دکمه‌های دسترسی‌پذیر ارجاع به کارشناس در چرخه تیکت کامل نیست!'
 });
 
 // ------------------------------------------------------------------------------

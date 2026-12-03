@@ -1,4 +1,5 @@
-import { FloatingTafsiliAccount, TafsiliType, Client, AccountingEntry } from '../types';
+import { FloatingTafsiliAccount, TafsiliType, Client, AccountingEntry, BankAccount, Transaction, Check } from '../types';
+import { CLIENT_CONTROL_ACCOUNT_CODES, getClientLedgerSummary } from './clientLedger';
 
 const LOCAL_STORAGE_TAFSILI_KEY = 'habino_floating_tafsili_accounts_v1';
 
@@ -52,26 +53,38 @@ export const TAFSILI_TYPE_LABELS: Record<TafsiliType, { label: string; badgeColo
   partner: { label: 'شریک / سهامدار', badgeColor: 'text-purple-700 bg-purple-50 border-purple-200', iconBg: 'bg-purple-500' },
   personnel: { label: 'پرسنل و کارمند', badgeColor: 'text-teal-700 bg-teal-50 border-teal-200', iconBg: 'bg-teal-500' },
   cost_center: { label: 'مرکز هزینه / پروژه', badgeColor: 'text-rose-700 bg-rose-50 border-rose-200', iconBg: 'bg-rose-500' },
-  bank_fund: { label: 'صندوق / تنخواه', badgeColor: 'text-emerald-700 bg-emerald-50 border-emerald-200', iconBg: 'bg-emerald-500' },
+  bank_fund: { label: 'بانک / صندوق / تنخواه', badgeColor: 'text-emerald-700 bg-emerald-50 border-emerald-200', iconBg: 'bg-emerald-500' },
   other: { label: 'متفرقه و سایر', badgeColor: 'text-slate-700 bg-slate-50 border-slate-200', iconBg: 'bg-slate-500' },
 };
 
 /**
  * دریافت لیست تفصیلی‌های شناور مستقل ذخیره‌شده
  */
-export function getSavedFloatingTafsili(): FloatingTafsiliAccount[] {
-  if (typeof window === 'undefined') return DEFAULT_FLOATING_TAFSILI;
+const getActiveTenantId = (): string => {
+  if (typeof localStorage === 'undefined') return 'tenant-main';
+  const tenantId = localStorage.getItem('habino_active_tenant_id');
+  return tenantId && tenantId !== 'all' ? tenantId : 'tenant-main';
+};
+
+export function getSavedFloatingTafsili(tenantId = getActiveTenantId()): FloatingTafsiliAccount[] {
+  if (typeof localStorage === 'undefined') {
+    return tenantId === 'tenant-main'
+      ? DEFAULT_FLOATING_TAFSILI.map(account => ({ ...account, tenantId }))
+      : [];
+  }
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_TAFSILI_KEY);
     if (!raw) {
-      localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify(DEFAULT_FLOATING_TAFSILI));
-      return DEFAULT_FLOATING_TAFSILI;
+      localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify([]));
+      return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_FLOATING_TAFSILI;
+    return Array.isArray(parsed)
+      ? parsed.filter((account: FloatingTafsiliAccount) => account.tenantId === tenantId)
+      : [];
   } catch (err) {
     console.error('Error reading floating tafsili accounts:', err);
-    return DEFAULT_FLOATING_TAFSILI;
+    return [];
   }
 }
 
@@ -79,23 +92,51 @@ export function getSavedFloatingTafsili(): FloatingTafsiliAccount[] {
  * تولید خودکار لیست تجمیعی تفصیلی‌های شناور
  * (شامل تفصیلی‌های اختصاصی + تبدیل خودکار مشتریان/تأمین‌کنندگان به تفصیلی سطح ۴ با کد اختصاصی)
  */
-export function getUnifiedFloatingTafsiliList(clients: Client[] = []): FloatingTafsiliAccount[] {
-  const saved = getSavedFloatingTafsili();
+const buildStableClientTafsiliCode = (clientId: string, usedCodes: Set<string>): string => {
+  let hash = 0;
+  for (let i = 0; i < clientId.length; i += 1) {
+    hash = (hash * 31 + clientId.charCodeAt(i)) % 90000;
+  }
+  let candidate = 4100 + hash;
+  while (usedCodes.has(String(candidate))) {
+    candidate += 1;
+  }
+  usedCodes.add(String(candidate));
+  return String(candidate);
+};
+
+const buildStableBankTafsiliCode = (bankId: string, usedCodes: Set<string>): string => {
+  let hash = 0;
+  for (let i = 0; i < bankId.length; i += 1) {
+    hash = (hash * 31 + bankId.charCodeAt(i)) % 40000;
+  }
+  let candidate = 5100 + hash;
+  while (usedCodes.has(String(candidate))) {
+    candidate += 1;
+  }
+  usedCodes.add(String(candidate));
+  return String(candidate);
+};
+
+export function getUnifiedFloatingTafsiliList(
+  clients: Client[] = [],
+  tenantId = getActiveTenantId(),
+  bankAccounts: BankAccount[] = []
+): FloatingTafsiliAccount[] {
+  const saved = getSavedFloatingTafsili(tenantId);
   const result: FloatingTafsiliAccount[] = [...saved];
+  const usedCodes = new Set(result.map(item => item.code));
 
-  // کد شروع برای مشتریان: از ۴۱۰۰ به بعد
-  let nextClientCode = 4100;
-
-  clients.forEach((client, idx) => {
+  clients.filter(client => (client.tenantId || 'tenant-main') === tenantId).forEach(client => {
     // اگر قبلاً با شناسه clientId ثبت شده باشد، اضافه نشود
     const existingIndex = result.findIndex(t => t.entityId === client.id || t.id === `client-${client.id}`);
     if (existingIndex === -1) {
-      const assignedCode = (nextClientCode + idx).toString();
+      const assignedCode = buildStableClientTafsiliCode(client.id, usedCodes);
       result.push({
         id: `client-${client.id}`,
         code: assignedCode,
         title: client.name || 'طرف‌حساب بدون نام',
-        type: client.type === 'corporate' ? 'client' : 'client',
+        type: 'client',
         entityId: client.id,
         phone: client.phone,
         nationalCode: client.nationalCode,
@@ -103,7 +144,34 @@ export function getUnifiedFloatingTafsiliList(clients: Client[] = []): FloatingT
         address: client.address,
         notes: client.notes,
         isActive: true,
+        tenantId,
         created_at: client.created_at || new Date().toISOString()
+      });
+    }
+  });
+
+  bankAccounts.filter(bank => (bank.tenantId || 'tenant-main') === tenantId).forEach(bank => {
+    const existingIndex = result.findIndex(t => t.entityId === bank.id || t.id === `bank-${bank.id}`);
+    if (existingIndex === -1) {
+      const assignedCode = buildStableBankTafsiliCode(bank.id, usedCodes);
+      const bankTitle = bank.accountType === 'cash'
+        ? `صندوق: ${bank.bankName}`
+        : `بانک ${bank.bankName}${bank.accountNumber ? ` (${bank.accountNumber})` : ''}`;
+      const details = [
+        bank.holderName ? `دارنده حساب: ${bank.holderName}` : '',
+        bank.accountNumber ? `شماره حساب: ${bank.accountNumber}` : '',
+        bank.iban ? `شبا: ${bank.iban}` : ''
+      ].filter(Boolean).join(' | ');
+      result.push({
+        id: `bank-${bank.id}`,
+        code: assignedCode,
+        title: bankTitle,
+        type: 'bank_fund',
+        entityId: bank.id,
+        notes: details || undefined,
+        isActive: true,
+        tenantId,
+        created_at: new Date().toISOString()
       });
     }
   });
@@ -119,11 +187,11 @@ export function saveFloatingTafsili(account: Omit<FloatingTafsiliAccount, 'id' |
   message: string;
   account?: FloatingTafsiliAccount;
 } {
-  if (!account.code || !account.title || !account.type) {
+  if (!account.code || !account.title || !account.type || !account.tenantId || account.tenantId === 'all') {
     return { success: false, message: 'کد تفصیلی، عنوان و نوع حساب الزامی است.' };
   }
 
-  const existing = getSavedFloatingTafsili();
+  const existing = getSavedFloatingTafsili(account.tenantId);
   if (existing.some(t => t.code === account.code)) {
     return { success: false, message: `کد تفصیلی ${account.code} قبلاً اختصاص داده شده است.` };
   }
@@ -186,18 +254,100 @@ export interface FloatingTafsiliStatement {
  */
 export function calculateFloatingTafsiliStatement(
   tafsili: FloatingTafsiliAccount,
-  entries: AccountingEntry[]
+  entries: AccountingEntry[],
+  transactions: Transaction[] = [],
+  checks: Check[] = []
 ): FloatingTafsiliStatement {
-  // فیلتر کردن رکوردهای سند مرتبط با این تفصیلی شناور
-  const matchedEntries = entries.filter(e => {
-    if (e.tafsiliCode && e.tafsiliCode === tafsili.code) return true;
-    if (tafsili.entityId && e.clientId === tafsili.entityId) return true;
-    if (e.clientId === tafsili.id || e.referenceId === tafsili.id) return true;
-    return false;
-  });
+  const scopedEntries = tafsili.tenantId && tafsili.tenantId !== 'all'
+    ? entries.filter(e => !e.tenantId || e.tenantId === tafsili.tenantId)
+    : entries;
+  const isCommercialParty = (tafsili.type === 'client' || tafsili.type === 'supplier') && Boolean(tafsili.entityId);
+  const isBankFundAccount = tafsili.type === 'bank_fund' && Boolean(tafsili.entityId);
 
-  // مرتب‌سازی بر اساس تاریخ و شناسه
-  matchedEntries.sort((a, b) => (a.date > b.date ? 1 : -1));
+  let matchedEntries: AccountingEntry[];
+  if (isCommercialParty && tafsili.entityId) {
+    // استفاده از موتور مرجع کاردکس اشخاص (Single Source of Truth) + آرتیکل‌های دستی دارای کد تفصیلی روی معین‌های کنترل
+    const clientSummary = getClientLedgerSummary(scopedEntries, tafsili.entityId, tafsili.title, tafsili.tenantId);
+    const seenIds = new Set(clientSummary.entries.map(e => e.id));
+    const extraControlEntries = scopedEntries.filter(
+      e =>
+        !seenIds.has(e.id) &&
+        e.tafsiliCode === tafsili.code &&
+        CLIENT_CONTROL_ACCOUNT_CODES.has(e.accountCode)
+    );
+    matchedEntries = [...clientSummary.entries, ...extraControlEntries];
+  } else if (isBankFundAccount && tafsili.entityId) {
+    const bankId = tafsili.entityId;
+    const tenantTxList = transactions.filter(
+      tx => !tafsili.tenantId || tafsili.tenantId === 'all' || (tx.tenantId || 'tenant-main') === tafsili.tenantId
+    );
+    const tenantCheckList = checks.filter(
+      chk => !tafsili.tenantId || tafsili.tenantId === 'all' || (chk.tenantId || 'tenant-main') === tafsili.tenantId
+    );
+    const txById = new Map(tenantTxList.map(tx => [tx.id, tx]));
+    const checkIdsForBank = new Set(
+      tenantCheckList
+        .filter(chk => (chk.bankAccountId || chk.metadata?.bankAccountId) === bankId)
+        .map(chk => chk.id)
+    );
+    const invoiceTxIdsForBank = new Set(
+      tenantTxList
+        .filter(tx => tx.cashAccountId === bankId && Boolean(tx.relatedInvoiceId))
+        .map(tx => tx.relatedInvoiceId as string)
+    );
+
+    matchedEntries = scopedEntries.filter(e => {
+      if (e.tafsiliCode && (e.tafsiliCode === tafsili.code || e.tafsiliCode === bankId)) return true;
+      if (e.referenceId === tafsili.id) return true;
+      if (e.documentNumber?.startsWith('DOC-OPN-BNK-') && e.referenceId === bankId && e.accountCode?.startsWith('101')) {
+        return true;
+      }
+      if (!e.accountCode?.startsWith('101')) return false;
+
+      if (e.referenceId && checkIdsForBank.has(e.referenceId) && (
+        e.documentNumber?.startsWith('DOC-CHK-CLR-') ||
+        e.documentNumber?.startsWith('DOC-CHK-RETURN-CLR-')
+      )) {
+        return true;
+      }
+
+      if (e.documentNumber?.startsWith('DOC-INV-') && e.referenceId && invoiceTxIdsForBank.has(e.referenceId)) {
+        return true;
+      }
+
+      const linkedTx =
+        (e.referenceId ? txById.get(e.referenceId) : undefined) ||
+        tenantTxList.find(tx => e.documentNumber === `DOC-TX-${tx.id.slice(0, 8)}`);
+
+      if (!linkedTx) return false;
+
+      if (linkedTx.type === 'transfer') {
+        const isSource = linkedTx.cashAccountId === bankId;
+        const isDestination = linkedTx.destinationAccountId === bankId;
+        if (isSource && isDestination) return true;
+        if (isSource) return Number(e.credit) > 0;
+        if (isDestination) return Number(e.debit) > 0;
+        return false;
+      }
+
+      return linkedTx.cashAccountId === bankId;
+    });
+  } else {
+    // برای شرکا، مراکز هزینه، صندوق‌ها و تنخواه فقط بر اساس کد تفصیلی واقعی یا referenceId (بدون آلودگی با clientId فاکتورها)
+    matchedEntries = scopedEntries.filter(e => {
+      if (e.tafsiliCode && e.tafsiliCode === tafsili.code) return true;
+      if (e.referenceId === tafsili.id) return true;
+      return false;
+    });
+  }
+
+  // مرتب‌سازی: اسناد افتتاحیه در ابتدا و سپس بر اساس تاریخ و زمان ثبت
+  matchedEntries.sort((a, b) => {
+    const aOpen = a.documentNumber?.startsWith('DOC-OPN') ? 0 : 1;
+    const bOpen = b.documentNumber?.startsWith('DOC-OPN') ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    return (a.date || '').localeCompare(b.date || '');
+  });
 
   let running = 0;
   const entriesWithRunning: (AccountingEntry & { runningBalance: number })[] = [];

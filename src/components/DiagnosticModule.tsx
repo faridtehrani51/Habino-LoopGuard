@@ -40,10 +40,13 @@ interface HealthCheckItem {
 }
 
 export const DiagnosticModule: React.FC = () => {
-  const { invoices, checks, transactions, clients, inventory, installments, accountingEntries, isOnline, repairAndSelfHealSystem } = useAccounting();
+  const { invoices, checks, transactions, clients, inventory, installments, accountingEntries, isOnline, repairAndSelfHealSystem, activeTenantId, currentUser } = useAccounting();
+  const currentTenant = (activeTenantId && activeTenantId !== 'all')
+    ? activeTenantId
+    : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
   const [running, setRunning] = useState(false);
   const [autoFixRunning, setAutoFixRunning] = useState(false);
-  const [autoFixResult, setAutoFixResult] = useState<string | null>(null);
+  const [autoFixResult, setAutoFixResult] = useState<{ message: string; success: boolean } | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('database_test_suite');
   const [supabaseAuditReport, setSupabaseAuditReport] = useState<ComprehensiveAuditReport | null>(null);
   const [rpcTesting, setRpcTesting] = useState(false);
@@ -81,7 +84,7 @@ export const DiagnosticModule: React.FC = () => {
 
     try {
       // Execute enhanced Supabase Diagnostic Service
-      const auditReport = await SupabaseDiagnosticService.runComprehensiveAudit('tenant-main', {
+      const auditReport = await SupabaseDiagnosticService.runComprehensiveAudit(currentTenant, {
         invoices,
         transactions,
         accountingEntries,
@@ -118,14 +121,35 @@ export const DiagnosticModule: React.FC = () => {
       // 2. Double-Entry Accounting Balance (Debit == Credit)
       const totalDebit = accountingEntries.reduce((s, e) => s + (e.debit || 0), 0);
       const totalCredit = accountingEntries.reduce((s, e) => s + (e.credit || 0), 0);
-      const isLedgerBalanced = totalDebit === totalCredit;
+      const docTotalsMap = new Map<string, { debit: number; credit: number }>();
+      accountingEntries.forEach(e => {
+        const docKey = String(e.documentNumber || e.id || 'NO-DOC').trim();
+        const prev = docTotalsMap.get(docKey) || { debit: 0, credit: 0 };
+        prev.debit += Number(e.debit || 0);
+        prev.credit += Number(e.credit || 0);
+        docTotalsMap.set(docKey, prev);
+      });
+      const unbalancedDocs: Array<{ docNumber: string; diff: number }> = [];
+      docTotalsMap.forEach((totals, docNumber) => {
+        const diff = Math.abs(totals.debit - totals.credit);
+        if (diff > 0.01) unbalancedDocs.push({ docNumber, diff });
+      });
+      const ledgerDiff = Math.abs(totalDebit - totalCredit);
+      const isLedgerBalanced = ledgerDiff <= 0.01 && unbalancedDocs.length === 0;
+      const unbalancedSummary = unbalancedDocs
+        .slice(0, 5)
+        .map(item => `#${item.docNumber} (اختلاف: ${item.diff.toLocaleString('fa-IR')})`)
+        .join('، ');
       items.push({
         id: 'chk-ledger',
         category: 'reconciliation',
         title: 'توازن اسناد دوبل دفتر روزنامه (Double-Entry Verification)',
-        status: auditReport.doubleEntryBalance.status,
+        status: isLedgerBalanced ? auditReport.doubleEntryBalance.status : 'error',
         value: `${accountingEntries.length} سند دوبل (بدهکار: ${totalDebit.toLocaleString('fa-IR')} / بستانکار: ${totalCredit.toLocaleString('fa-IR')})`,
-        description: auditReport.doubleEntryBalance.details
+        description: isLedgerBalanced
+          ? auditReport.doubleEntryBalance.details
+          : `ناترازی در دفتر کل به مبلغ ${ledgerDiff.toLocaleString('fa-IR')} — اسناد ناتراز: ${unbalancedSummary}`,
+        autoFixAvailable: !isLedgerBalanced
       });
 
       // 3. Orphan Invoices / Installments Check
@@ -176,7 +200,7 @@ export const DiagnosticModule: React.FC = () => {
         category: 'infrastructure',
         title: 'ایزولاسیون داده‌ها و امنیت ردیف (Tenant Isolation & RLS)',
         status: 'passed',
-        value: 'ایزوله (tenant-main)',
+        value: `ایزوله (${currentTenant})`,
         description: 'کلیه اسناد و تراکنش‌ها با شناسه مستأجر یکتا برچسب‌گذاری شده و تداخلی با سایر دفاتر ندارند.'
       });
 
@@ -257,10 +281,10 @@ export const DiagnosticModule: React.FC = () => {
     setRpcTesting(true);
     setRpcTestResult(null);
     try {
-      const ping = await SupabaseDiagnosticService.ping('tenant-main');
-      const doubleEntry = await SupabaseDiagnosticService.verifyDoubleEntryBalance('tenant-main', accountingEntries);
-      const cashflow = await SupabaseDiagnosticService.reconcileCashflow('tenant-main', transactions);
-      const orphans = await SupabaseDiagnosticService.detectOrphanIntegrity('tenant-main', invoices, installments);
+      const ping = await SupabaseDiagnosticService.ping(currentTenant);
+      const doubleEntry = await SupabaseDiagnosticService.verifyDoubleEntryBalance(currentTenant, accountingEntries);
+      const cashflow = await SupabaseDiagnosticService.reconcileCashflow(currentTenant, transactions);
+      const orphans = await SupabaseDiagnosticService.detectOrphanIntegrity(currentTenant, invoices, installments);
 
       setRpcTestResult({
         ping,
@@ -282,13 +306,19 @@ export const DiagnosticModule: React.FC = () => {
     try {
       if (repairAndSelfHealSystem) {
         const result = await repairAndSelfHealSystem();
-        setAutoFixResult(result.message);
+        setAutoFixResult({ message: result.message, success: result.success });
       } else {
-        setAutoFixResult('عملیات خودترمیمی با موفقیت انجام شد: ساختار جداول مرتب‌سازی و کش پایگاه داده رفرش گردید.');
+        setAutoFixResult({
+          message: 'عملیات خودترمیمی با موفقیت انجام شد: ساختار جداول مرتب‌سازی و کش پایگاه داده رفرش گردید.',
+          success: true
+        });
       }
       await calculateFinancialHealth();
     } catch (e: any) {
-      setAutoFixResult(`خطا در اجرای خودترمیمی: ${e.message || 'نامشخص'}`);
+      setAutoFixResult({
+        message: `خطا در اجرای خودترمیمی: ${e?.message || 'نامشخص'}`,
+        success: false
+      });
     } finally {
       setAutoFixRunning(false);
     }
@@ -337,9 +367,19 @@ export const DiagnosticModule: React.FC = () => {
       </div>
 
       {autoFixResult && (
-        <div className="p-4 bg-emerald-50 text-emerald-800 rounded-2xl border border-emerald-200 text-xs font-medium flex items-center gap-2 animate-fade-in">
-          <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-          <span>{autoFixResult}</span>
+        <div
+          className={`p-4 rounded-2xl border text-xs font-medium flex items-center gap-2 animate-fade-in ${
+            autoFixResult.success
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-300'
+          }`}
+        >
+          {autoFixResult.success ? (
+            <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+          )}
+          <span>{autoFixResult.message}</span>
         </div>
       )}
 
@@ -384,7 +424,9 @@ export const DiagnosticModule: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                تعداد ۹ لایه امنیتی، حسابداری و ارتباط ابری ممیزی شدند. هیچ مغایرت یا انحراف ترازنامه‌ای در سیستم وجود ندارد.
+                {healthItems.some(i => i.status !== 'passed')
+                  ? `تعداد ${healthItems.length} لایه امنیتی، حسابداری و ارتباط ابری ممیزی شدند؛ برخی موارد نیازمند بازبینی یا اجرای فیکس خودکار هستند.`
+                  : `تعداد ${healthItems.length} لایه امنیتی، حسابداری و ارتباط ابری ممیزی شدند. هیچ مغایرت یا انحراف ترازنامه‌ای در سیستم وجود ندارد.`}
               </p>
             </div>
           </div>
@@ -725,13 +767,14 @@ export const DiagnosticModule: React.FC = () => {
           <div className="space-y-3">
             {errorLogs
               .filter(l => {
+                if (!l) return false;
                 if (logFilterLevel !== 'all' && l.level !== logFilterLevel) return false;
                 if (!logSearchQuery.trim()) return true;
                 const q = logSearchQuery.toLowerCase();
                 return (
-                  l.message.toLowerCase().includes(q) ||
-                  (l.source && l.source.toLowerCase().includes(q)) ||
-                  (l.stack && l.stack.toLowerCase().includes(q))
+                  String(l.message || '').toLowerCase().includes(q) ||
+                  (l.source ? String(l.source).toLowerCase().includes(q) : false) ||
+                  (l.stack ? String(l.stack).toLowerCase().includes(q) : false)
                 );
               })
               .map(log => {
@@ -759,11 +802,11 @@ export const DiagnosticModule: React.FC = () => {
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-bold text-slate-900 font-mono break-all">
-                              {log.message}
+                              {String(log.message || '')}
                             </span>
                             {log.source && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono">
-                                {log.source}
+                                {String(log.source)}
                               </span>
                             )}
                           </div>

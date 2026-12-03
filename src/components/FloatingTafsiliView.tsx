@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useAccounting } from '../lib/store';
 import {
   FloatingTafsiliAccount,
   TafsiliType,
@@ -49,8 +50,12 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   currency,
   onNavigateToEntry
 }) => {
+  const { activeTenant, currentUser, bankAccounts, transactions, checks } = useAccounting();
+  const tenantId = activeTenant?.id && activeTenant.id !== 'all'
+    ? activeTenant.id
+    : currentUser?.tenantId || 'tenant-main';
   const [tafsiliList, setTafsiliList] = useState<FloatingTafsiliAccount[]>(() =>
-    getUnifiedFloatingTafsiliList(clients)
+    getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts)
   );
 
   // Search & Filters
@@ -72,21 +77,21 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   const [selectedStatement, setSelectedStatement] = useState<FloatingTafsiliStatement | null>(null);
   const [copiedText, setCopiedText] = useState(false);
 
-  // Re-sync with clients when clients list changes
+  // Re-sync with clients and bank accounts when list changes
   React.useEffect(() => {
-    setTafsiliList(getUnifiedFloatingTafsiliList(clients));
-  }, [clients]);
+    setTafsiliList(getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts));
+  }, [clients, bankAccounts, tenantId]);
 
   // Compute calculated balance for each tafsili
   const tafsiliWithBalances = useMemo(() => {
     return tafsiliList.map(t => {
-      const stmt = calculateFloatingTafsiliStatement(t, accountingEntries);
+      const stmt = calculateFloatingTafsiliStatement(t, accountingEntries, transactions, checks);
       return {
         ...t,
         statement: stmt
       };
     });
-  }, [tafsiliList, accountingEntries]);
+  }, [tafsiliList, accountingEntries, transactions, checks]);
 
   // Filter and Sort
   const filteredTafsili = useMemo(() => {
@@ -145,11 +150,12 @@ export const FloatingTafsiliView: React.FC<Props> = ({
       phone: newPhone.trim() || undefined,
       nationalCode: newNationalCode.trim() || undefined,
       notes: newNotes.trim() || undefined,
-      isActive: true
+      isActive: true,
+      tenantId
     });
 
     if (res.success) {
-      setTafsiliList(getUnifiedFloatingTafsiliList(clients));
+      setTafsiliList(getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts));
       setShowAddModal(false);
     } else {
       setModalFeedback({ msg: res.message, isError: true });
@@ -157,7 +163,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   };
 
   const handleOpenStatement = (account: FloatingTafsiliAccount) => {
-    const stmt = calculateFloatingTafsiliStatement(account, accountingEntries);
+    const stmt = calculateFloatingTafsiliStatement(account, accountingEntries, transactions, checks);
     setSelectedStatement(stmt);
     setCopiedText(false);
   };
@@ -182,6 +188,14 @@ export const FloatingTafsiliView: React.FC<Props> = ({
     setTimeout(() => setCopiedText(false), 2500);
   };
 
+  const handlePrintList = () => {
+    const cleanup = () => document.body.classList.remove('habino-ledger-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-ledger-print');
+    window.print();
+    window.setTimeout(cleanup, 60_000);
+  };
+
   // Summary counters
   const totalDebtors = tafsiliWithBalances.filter(t => t.statement.status === 'debtor');
   const totalCreditors = tafsiliWithBalances.filter(t => t.statement.status === 'creditor');
@@ -191,7 +205,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {/* Top Header */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="no-print bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center border border-purple-100">
             <Users className="w-5 h-5" />
@@ -219,7 +233,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
             تعریف شریک / مرکز هزینه
           </button>
           <button
-            onClick={() => window.print()}
+            onClick={handlePrintList}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
@@ -229,7 +243,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
       </div>
 
       {/* Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+      <div className="no-print grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
           <div>
             <p className="text-[11px] text-slate-500 font-medium">کل تفصیلی‌های شناور</p>
@@ -283,7 +297,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="no-print bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-1">
           <div className="relative flex-1 max-w-sm">
             <input
@@ -307,7 +321,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
             <option value="supplier">تأمین‌کنندگان</option>
             <option value="personnel">پرسنل و کارمندان</option>
             <option value="cost_center">مراکز هزینه و پروژه‌ها</option>
-            <option value="bank_fund">صندوق‌ها و تنخواه‌ها</option>
+            <option value="bank_fund">بانک‌ها، صندوق‌ها و تنخواه‌ها</option>
             <option value="other">متفرقه</option>
           </select>
 
@@ -340,7 +354,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
                 <th className="p-3 text-left w-36">گردش بدهکار</th>
                 <th className="p-3 text-left w-36">گردش بستانکار</th>
                 <th className="p-3 text-left w-40">مانده خالص در دفاتر</th>
-                <th className="p-3 text-center w-28">عملیات</th>
+                <th className="no-print p-3 text-center w-28">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -396,7 +410,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
                         <span className="text-slate-400 font-sans font-normal text-[11px]">تسویه (صفر)</span>
                       )}
                     </td>
-                    <td className="p-3 text-center">
+                    <td className="no-print p-3 text-center">
                       <button
                         onClick={() => handleOpenStatement(item)}
                         className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1 mx-auto cursor-pointer"

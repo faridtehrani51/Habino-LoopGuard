@@ -202,7 +202,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
       id: 'mock-preview-inv',
       invoiceNumber: '1042',
       clientId: firstClient?.id || 'c1',
-      clientName: firstClient?.name || 'مهندس فرید تهرانی',
+      clientName: firstClient?.name || 'مشتری نمونه',
       type: 'sale',
       status: 'paid',
       template: selectedTemplate,

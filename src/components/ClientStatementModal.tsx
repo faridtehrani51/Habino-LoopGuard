@@ -173,7 +173,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
     }
   };
 
-  const handleSendWhatsApp = () => {
+  const whatsappShareUrl = useMemo(() => {
     const rawPhone = (client.phone || '').replace(/[^0-9+]/g, '');
     let formattedPhone = rawPhone;
     if (formattedPhone.startsWith('09')) {
@@ -182,9 +182,8 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
       formattedPhone = formattedPhone.substring(1);
     }
     const encoded = encodeURIComponent(reminderMessage);
-    const url = formattedPhone ? `https://wa.me/${formattedPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
-    window.open(url, '_blank');
-  };
+    return formattedPhone ? `https://wa.me/${formattedPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  }, [client.phone, reminderMessage]);
 
   const handleExportCsv = () => {
     exportClientStatementToCsv(client, statementRows, settings.name || 'مجموعه اقتصادی');
@@ -622,14 +621,15 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                 <Copy className="w-3.5 h-3.5" />
                 <span>کپی متن پیام</span>
               </button>
-              <button
-                type="button"
-                onClick={handleSendWhatsApp}
+              <a
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>ارسال مستقیم واتساپ</span>
-              </button>
+              </a>
             </div>
           </div>
         </div>

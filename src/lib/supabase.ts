@@ -107,8 +107,18 @@ const createOfflineProxy = (): any => {
   return new Proxy({}, handler);
 };
 
-let activeClient: SupabaseClient<any, 'public', any> | null = null;
-let lastClientSignature: string = '';
+interface HabinoSupabaseSingletonState {
+  activeClient: SupabaseClient<any, 'public', any> | null;
+  lastClientSignature: string;
+}
+
+const getSingletonState = (): HabinoSupabaseSingletonState => {
+  const g = globalThis as typeof globalThis & { __habinoSupabaseSingleton?: HabinoSupabaseSingletonState };
+  if (!g.__habinoSupabaseSingleton) {
+    g.__habinoSupabaseSingleton = { activeClient: null, lastClientSignature: '' };
+  }
+  return g.__habinoSupabaseSingleton;
+};
 
 export const getSupabaseClient = (): SupabaseClient<any, 'public', any> => {
   const config = getSupabaseConfig();
@@ -116,18 +126,19 @@ export const getSupabaseClient = (): SupabaseClient<any, 'public', any> => {
     return createOfflineProxy();
   }
 
+  const state = getSingletonState();
   const currentSignature = `${config.url}::${config.key}`;
-  if (!activeClient || lastClientSignature !== currentSignature) {
-    activeClient = createClient(config.url, config.key, {
+  if (!state.activeClient || state.lastClientSignature !== currentSignature) {
+    state.activeClient = createClient(config.url, config.key, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true
       }
     });
-    lastClientSignature = currentSignature;
+    state.lastClientSignature = currentSignature;
   }
-  return activeClient;
+  return state.activeClient;
 };
 
 /**
@@ -183,8 +194,9 @@ export const setSupabaseCredentials = (
   }
 
   // Invalidate cached client and refresh state
-  activeClient = null;
-  lastClientSignature = '';
+  const state = getSingletonState();
+  state.activeClient = null;
+  state.lastClientSignature = '';
   const newConfig = getSupabaseConfig();
   isSupabaseConfigured = newConfig.isConfigured;
 
@@ -210,12 +222,19 @@ export const syncSupabaseConfigWithServer = async (): Promise<SupabaseConfigStat
     if (res.ok) {
       const data = await res.json();
       if (data.isConfigured && data.url && data.key) {
-        runtimeServerConfig = { url: data.url, key: data.key };
-        activeClient = null;
-        lastClientSignature = '';
+        const nextUrl = normalizeSupabaseUrl(data.url);
+        const nextKey = String(data.key).trim().replace(/['"]/g, '');
+        const nextSignature = `${nextUrl}::${nextKey}`;
+        const state = getSingletonState();
+        const signatureChanged = nextSignature !== state.lastClientSignature;
+        runtimeServerConfig = { url: nextUrl, key: nextKey };
+        if (signatureChanged) {
+          state.activeClient = null;
+          state.lastClientSignature = '';
+        }
         const updated = getSupabaseConfig();
         isSupabaseConfigured = updated.isConfigured;
-        if (typeof window !== 'undefined') {
+        if (signatureChanged && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('habino_supabase_config_changed', { detail: updated }));
         }
         return updated;

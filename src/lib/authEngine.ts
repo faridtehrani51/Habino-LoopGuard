@@ -45,6 +45,16 @@ export const PLATFORM_ONLY_MODULES = new Set([
   'tenant_isolation'
 ]);
 
+const PLATFORM_FINANCIAL_MODULES = new Set([
+  'dashboard', 'invoices', 'checks', 'banks', 'ledger', 'payroll', 'inventory', 'clients', 'reports',
+  'equity', 'transactions', 'installments', 'projects', 'settings', 'backup', 'user_management',
+  'hub', 'license', 'analytics', 'barcode_scanner', 'did_protocol'
+]);
+const ISOLATED_ENGINEERING_MODULES = new Set([
+  'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa',
+  'accounting_verification', 'stress_test', 'tenant_isolation'
+]);
+
 export const FUTURE_RELEASE_MODULES = new Set([
   'agents_studio',
   'basket_optimization',
@@ -98,6 +108,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
       'projects',
       'payroll',
       'ledger',
+      'equity',
       'reports',
       'settings',
       'user_management',
@@ -129,6 +140,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
       'did_protocol',
       'payroll',
       'ledger',
+      'equity',
       'reports',
       'user_management',
       'license',
@@ -264,6 +276,21 @@ export const HABINO_ADDONS: AddonItem[] = [
     problemFa: 'فقدان بستر بصری برای مانیتورینگ و مدیریت ارتباطات متقابل ایجنت‌های هوش مصنوعی مستقل در شرکت‌ها.',
     solutionFa: 'داشبورد گرافیکی اتصال ایجنت‌ها با مانیتورینگ بلادرنگ جریان پیام‌ها و تصمیمات.',
     revenueModelFa: 'اشتراک ماهیانه سازمانی بر اساس تعداد ایجنت و حجم وظایف پردازش‌شده.'
+  },
+  {
+    id: 'addon_geo_mapping',
+    title: 'افزونه نقشه آنلاین، موقعیت‌یاب و لینک مسیریابی مشتری',
+    category: 'operational',
+    status: 'available',
+    billingType: 'yearly',
+    priceToman: 590000,
+    badge: 'پخش، پروژه و ارسال کالا',
+    unlocksModules: ['geo_mapping'],
+    description: 'انتخاب آدرس روی نقشه، ثبت مختصات و دسترسی به لینک مسیریابی مشتری.',
+    roadmapPhase: 'فاز عملیاتی',
+    problemFa: 'ثبت دستی و نادقیق نشانی و دشواری یافتن مسیر مشتریان و محل پروژه‌ها.',
+    solutionFa: 'جستجوی مکانی، انتخاب مختصات و لینک مسیریابی در فرم‌های آدرس‌محور.',
+    revenueModelFa: 'اشتراک سالانه ۵۹۰,۰۰۰ تومان.'
   }
 ];
 
@@ -301,82 +328,6 @@ export const DEFAULT_TENANTS: Tenant[] = [
       customFields: {
         slaLevel: 'Tier-4 Gold Enterprise',
         backupFrequency: 'Daily-Automated'
-      }
-    },
-    stats: {
-      usersCount: 1,
-      invoicesCount: 0,
-      balance: 0
-    }
-  },
-  {
-    id: 'tenant-alborz',
-    name: 'شرکت تجارت و بازرگانی نوین البرز',
-    slug: 'alborz-tech',
-    guildType: 'commercial',
-    ownerEmail: 'moradi@alborz-trade.ir',
-    ownerName: 'مهندس علیرضا مرادی',
-    status: 'active',
-    createdAt: '1402/08/20',
-    subscription: {
-      plan: 'professional',
-      planNameFa: 'پکیج حرفه‌ای (در حال رشد)',
-      status: 'active',
-      maxUsers: 5,
-      expiresAt: '1403/12/29',
-      isLifetime: false,
-      serialKey: 'HABINO-PRO-1403-ALBORZ-TRADE'
-    },
-    metadata: {
-      economicCode: '411876543210',
-      nationalId: '14009876543',
-      registrationNumber: '432198',
-      guildCategory: 'تجهیزات شبکه و خدمات پشتیبانی سازمانی',
-      themeColor: '#059669',
-      mowadianClientId: 'ALBORZ-MOWADIAN-CLIENT-002',
-      autoDoubleEntryEnabled: true,
-      customFields: {
-        warehouseCount: 2,
-        posTerminalId: 'POS-88991122'
-      }
-    },
-    stats: {
-      usersCount: 1,
-      invoicesCount: 0,
-      balance: 0
-    }
-  },
-  {
-    id: 'tenant-sepahan',
-    name: 'شرکت مهندسی و پیمانکاری سپاهان طرح',
-    slug: 'sepahan-contracting',
-    guildType: 'services',
-    ownerEmail: 'info@sepahan-contracting.ir',
-    ownerName: 'مهندس محمدرضا شفیعی',
-    ownerPhone: '۰۳۱-۳۳۳۳۴۴۵۵',
-    status: 'active',
-    createdAt: '1403/02/10',
-    subscription: {
-      plan: 'starter',
-      planNameFa: 'پکیج پایه (اصناف و پیمانکاری)',
-      status: 'active',
-      maxUsers: 5,
-      expiresAt: '1404/02/10',
-      isLifetime: false,
-      serialKey: 'HABINO-START-1403-SEPAHAN-BASIC'
-    },
-    metadata: {
-      economicCode: '411223344556',
-      nationalId: '14007788990',
-      registrationNumber: '654321',
-      guildCategory: 'پیمانکاری عمرانی و تأسیسات',
-      address: 'اصفهان، شهرک صنعتی محمودآباد، بلوار کارگر، پلاک ۱۱۰',
-      themeColor: '#d97706',
-      mowadianClientId: 'SEPAHAN-MOWADIAN-CLIENT-003',
-      autoDoubleEntryEnabled: false,
-      customFields: {
-        activeContractCount: 1,
-        tenderEscrowSupported: false
       }
     },
     stats: {
@@ -455,15 +406,15 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
 
 export const ROLE_DETAILS_FA: Record<UserRole, { title: string; badgeColor: string; description: string; tierLevel: 'platform' | 'tenant_admin' | 'tenant_staff' }> = {
   super_admin: {
-    title: 'ادمین ارشد هابینو (Super Admin)',
+    title: 'بنیان‌گذار و سوپرادمین کل (Founder / Super Admin)',
     badgeColor: 'bg-purple-100 text-purple-800 border-purple-300',
-    description: 'سطح ۱ پلتفرم: دسترسی فراگیر به کل سیستم، جابجایی نامحدود بین تمام مستأجران و مدیریت لایسنس‌ها.',
+    description: 'حاکمیت کل پلتفرم: مدیریت و عزل‌ونصب اپراتورها، تعلیق مستأجران، آزمایشگاه مهندسی و پروتکل ممیزی‌شدهٔ Break-Glass.',
     tierLevel: 'platform'
   },
   hubino_support: {
-    title: 'پشتیبان فنی هابینو (Hubino Support)',
+    title: 'اپراتور عملیات و پشتیبان مستأجران (Hubino Operator / Support)',
     badgeColor: 'bg-teal-100 text-teal-800 border-teal-300',
-    description: 'سطح ۱ پلتفرم: عیب‌یابی سیستم، بررسی لاگ‌های خطا و وضعیت سرور بدون دسترسی به ارقام محرمانه مالی مشتریان.',
+    description: 'تفکیک‌شده با سطح دسترسی (support / billing / sre): پشتیبانی مستأجران با مشاهدهٔ فقط‌خواندنی ۳۰دقیقه‌ای، لایسنس یا پایش زیرساخت بدون دسترسی مالی.',
     tierLevel: 'platform'
   },
   tenant_owner: {
@@ -732,27 +683,47 @@ export class HabinoAuthEngine {
   public static canAccessModule(
     user: AppUser | null,
     moduleId: string,
-    tenant?: Tenant
+    tenant?: Tenant,
+    options?: { isImpersonatingReadOnly?: boolean }
   ): { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType } {
     if (!user) {
       return { allowed: false, reasonFa: 'جهت دسترسی به این بخش ابتدا وارد حساب کاربری خود شوید.', gateType: 'role' };
     }
 
-    // LEVEL 1: Super Admin has unrestricted access everywhere
-    if (user.role === 'super_admin') {
+    const isPlatformUser = user.role === 'super_admin' || user.role === 'hubino_support';
+    const adminTier = user.adminTier || (user.role === 'super_admin' ? 'founder' : 'support');
+    const isReadOnlyImpersonation = options?.isImpersonatingReadOnly === true;
+    if (isPlatformUser && PLATFORM_FINANCIAL_MODULES.has(moduleId) && !isReadOnlyImpersonation) {
+      return {
+        allowed: false,
+        reasonFa: 'اپراتور پلتفرم بدون جلسه مشاهده مستأجر به داده‌های مالی دسترسی ندارد.',
+        gateType: 'role'
+      };
+    }
+
+    if (
+      ISOLATED_ENGINEERING_MODULES.has(moduleId) &&
+      !(isPlatformUser && adminTier === 'founder' && !isReadOnlyImpersonation)
+    ) {
+      return {
+        allowed: false,
+        reasonFa: 'ابزارهای مهندسی فقط از آزمایشگاه اختصاصی بنیان‌گذار در دسترس هستند.',
+        gateType: 'platform'
+      };
+    }
+
+    if (isPlatformUser && moduleId === 'admin_panel') {
       return { allowed: true };
     }
 
-    // LEVEL 1: Platform Support has technical/diagnostic access only
-    if (user.role === 'hubino_support') {
-      if (moduleId !== 'admin_panel') {
-        return {
-          allowed: false,
-          reasonFa: 'پشتیبان فنی هابینو فقط به پنل پشتیبانی محدود دسترسی دارد.',
-          gateType: 'role'
-        };
-      }
-      return { allowed: true };
+    if (isPlatformUser && !isReadOnlyImpersonation) {
+      if (ISOLATED_ENGINEERING_MODULES.has(moduleId) && adminTier === 'founder') return { allowed: true };
+      if (adminTier === 'billing' && moduleId === 'license') return { allowed: true };
+      return {
+        allowed: false,
+        reasonFa: 'خارج از جلسه مشاهده ۳۰ دقیقه‌ای دارای مجوز، دسترسی اپراتور پلتفرم به فضای کاری و تنظیمات مستأجران مسدود است. از کنسول مدیریت، مستأجر دارای مجوز را با دکمه «مشاهده» باز کنید.',
+        gateType: 'platform'
+      };
     }
 
     // Platform admin console is strictly protected for platform admins
@@ -888,9 +859,17 @@ export class HabinoAuthEngine {
    */
   public static canMutateData(
     user: AppUser | null,
-    action: 'create' | 'update' | 'delete'
+    action: 'create' | 'update' | 'delete',
+    options?: { isImpersonatingReadOnly?: boolean }
   ): { allowed: boolean; reasonFa?: string } {
     if (!user) return { allowed: false, reasonFa: 'کاربر ناشناس' };
+
+    if (options?.isImpersonatingReadOnly === true) {
+      return {
+        allowed: false,
+        reasonFa: 'در حالت مشاهده پشتیبانی فقط‌خواندنی، امکان تغییر یا ثبت اسناد مالی وجود ندارد.'
+      };
+    }
     
     if (user.role === 'super_admin' || user.role === 'tenant_owner') {
       return { allowed: true };
@@ -937,7 +916,20 @@ export class HabinoAuthEngine {
     if (typeof window === 'undefined') return DEFAULT_TENANTS;
     try {
       const saved = localStorage.getItem('habino_tenants');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.filter(
+            (t: Tenant) =>
+              !(t.id === 'tenant-alborz' && t.ownerEmail === 'moradi@alborz-trade.ir') &&
+              !(t.id === 'tenant-sepahan' && t.ownerEmail === 'info@sepahan-contracting.ir')
+          );
+          if (filtered.length !== parsed.length) {
+            this.saveTenants(filtered.length > 0 ? filtered : DEFAULT_TENANTS);
+          }
+          return filtered.length > 0 ? filtered : DEFAULT_TENANTS;
+        }
+      }
     } catch (e) {
       console.error('Error loading tenants:', e);
     }

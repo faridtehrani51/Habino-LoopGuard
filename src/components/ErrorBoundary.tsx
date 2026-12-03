@@ -23,12 +23,14 @@ export class ErrorBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error in component tree:', error, errorInfo);
 
-    // Auto-heal dynamic chunk / module fetch failures caused by deployment updates or server restarts
-    if (
-      typeof window !== 'undefined' &&
-      (error?.message?.includes('Failed to fetch dynamically imported module') ||
-        error?.message?.includes('Importing a module script failed'))
-    ) {
+    const errMsg = String(error?.message || error || '');
+    const isChunkError =
+      errMsg.includes('Failed to fetch dynamically imported module') ||
+      errMsg.includes('Importing a module script failed') ||
+      errMsg.includes('error loading dynamically imported module') ||
+      errMsg.includes('ChunkLoadError') ||
+      errMsg.includes('Loading chunk');
+    if (typeof window !== 'undefined' && isChunkError) {
       const reloadKey = 'habino_chunk_err_reload';
       const count = Number(sessionStorage.getItem(reloadKey) || 0);
       if (count < 2) {

@@ -20,7 +20,7 @@ export interface StoreSnapshotInput {
  */
 export function createBackupSnapshot(data: StoreSnapshotInput, tenantId: string = 'tenant-main'): BackupSnapshot {
   const now = new Date();
-  const backupId = `hab-bk-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${Date.now().toString().slice(-6)}`;
+  const backupId = `hab-bk-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   return {
     version: '1.0.0',
@@ -173,7 +173,7 @@ export interface CloudBackupRecord {
  */
 export async function saveBackupToSupabase(
   snapshot: BackupSnapshot,
-  tenantId: string = 'tenant-main'
+  tenantId: string
 ): Promise<{ success: boolean; message: string; backupId?: string }> {
   try {
     const config = getSupabaseConfig();
@@ -201,11 +201,9 @@ export async function saveBackupToSupabase(
       created_at: new Date().toISOString()
     };
 
-    const { data, error } = await client
+    const { error } = await client
       .from('backups')
-      .upsert([payload], { onConflict: 'tenant_id,backup_id' })
-      .select('id, backup_id, created_at')
-      .single();
+      .insert(payload);
 
     if (error) {
       console.error('Error uploading backup to Supabase:', error);
@@ -233,7 +231,7 @@ export async function saveBackupToSupabase(
  * Fetch available cloud backups from Supabase
  */
 export async function fetchCloudBackups(
-  tenantId: string = 'tenant-main'
+  tenantId: string
 ): Promise<{ success: boolean; backups: CloudBackupRecord[]; message?: string }> {
   try {
     const config = getSupabaseConfig();
@@ -287,7 +285,7 @@ export async function fetchCloudBackups(
  */
 export async function fetchSingleCloudBackupSnapshot(
   backupId: string,
-  tenantId: string = 'tenant-main'
+  tenantId: string
 ): Promise<{ success: boolean; snapshot?: BackupSnapshot; message?: string }> {
   try {
     const client = getSupabaseClient();
@@ -335,7 +333,7 @@ export async function fetchSingleCloudBackupSnapshot(
  */
 export async function deleteCloudBackupFromSupabase(
   backupId: string,
-  tenantId: string = 'tenant-main'
+  tenantId: string
 ): Promise<{ success: boolean; message: string }> {
   try {
     const client = getSupabaseClient();
@@ -367,4 +365,3 @@ export async function deleteCloudBackupFromSupabase(
     };
   }
 }
-

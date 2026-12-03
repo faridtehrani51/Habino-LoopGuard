@@ -173,7 +173,7 @@ export function calculateEmployeePayrollSlip(
   const insuredGrossSalary = Math.min(rawInsuredSalary, maxInsuredForPeriod);
 
   // محاسبه بر اساس تنظیمات متغیر و پویای کارگاه (سهم کارگر، سهم کارفرما، بیمه بیکاری و مشاغل سخت)
-  const storedConfig = getStoredSSOConfig();
+  const storedConfig = getStoredSSOConfig(employee.tenantId);
   const effectiveEmployeeRate = typeof input.ssoRates?.employeeRate === 'number'
     ? input.ssoRates.employeeRate
     : (typeof storedConfig?.employeeRate === 'number' ? storedConfig.employeeRate : 7);
@@ -237,7 +237,12 @@ export function calculateEmployeePayrollSlip(
   // ----------------------------------------------------
   // Deductions & Net Payout (کسورات و خالص پرداختی)
   // ----------------------------------------------------
-  const totalDeductions = employeeInsurance7Percent + incomeTax + advancePaymentDeduction + otherDeductions;
+  const statutoryDeductions = employeeInsurance7Percent + incomeTax;
+  const maxVoluntaryDeductions = Math.max(0, grossSalary - statutoryDeductions);
+  const appliedAdvanceDeduction = Math.min(advancePaymentDeduction, maxVoluntaryDeductions);
+  const remainingVoluntaryCapacity = Math.max(0, maxVoluntaryDeductions - appliedAdvanceDeduction);
+  const appliedOtherDeductions = Math.min(otherDeductions, remainingVoluntaryCapacity);
+  const totalDeductions = statutoryDeductions + appliedAdvanceDeduction + appliedOtherDeductions;
   const netPayable = Math.max(0, grossSalary - totalDeductions);
 
   return {
@@ -274,8 +279,8 @@ export function calculateEmployeePayrollSlip(
     taxableSalary,
     taxExemptionAmount: IRAN_LABOR_LAW_RATES.MONTHLY_TAX_EXEMPTION_CEILING,
     incomeTax,
-    advancePaymentDeduction,
-    otherDeductions,
+    advancePaymentDeduction: appliedAdvanceDeduction,
+    otherDeductions: appliedOtherDeductions,
     totalDeductions,
     netPayable,
     status: 'draft',
@@ -322,18 +327,24 @@ export function generatePayrollAccountingEntries(
   voucherNumber: string,
   dateStr: string
 ): AccountingEntry[] {
+  if (!period || typeof period.year !== 'number' || typeof period.month !== 'number') {
+    throw new Error('دوره حقوق و دستمزد نامعتبر است: سال و ماه باید مشخص باشند.');
+  }
+  if (!slips || slips.length === 0) {
+    throw new Error('هیچ فیش پرداختی برای تولید سند حسابداری حقوق وجود ندارد.');
+  }
   const totals = calculatePeriodTotals(slips);
   const totalAdvanceDeductions = slips.reduce((sum, s) => sum + s.advancePaymentDeduction, 0);
   const totalOtherDeductions = slips.reduce((sum, s) => sum + s.otherDeductions, 0);
 
   // Journal Entries Specification:
-  // بدهکار: ۸۰۱ - هزینه حقوق و دستمزد ناخالص پرسنل
-  // بدهکار: ۸۰۲ - هزینه بیمه سهم کارفرما و بیمه بیکاری (۲۳٪)
-  // بستانکار: ۴۰۱ - سازمان تأمین اجتماعی پرداختنی (۳۰٪ بیمه)
-  // بستانکار: ۴۰۲ - مالیات بر درآمد حقوق پرداختنی (ماده ۸۴)
-  // بستانکار: ۴۰۳ - حقوق و دستمزد پرداختنی پرسنل (خالص)
-  // در صورت وجود مساعده: بستانکار: ۱۰۵ - حساب‌های دریافتنی / مساعده پرسنلی
-  // در صورت وجود سایر کسورات: بستانکار: ۴۰۴ - سایر کسورات پرداختنی (وام و...)
+  // ساختار استاندارد ۵رقمی هابینو:
+  // بدهکار: 60101 - هزینه‌های حقوق و دستمزد پرسنلی (شامل ناخالص حقوق و ۲۳٪ بیمه کارفرما)
+  // بستانکار: 20302 - بیمه پرداختنی تأمین اجتماعی (۳۰٪ بیمه)
+  // بستانکار: 20303 - مالیات بر حقوق پرداختنی (ماده ۸۴)
+  // بستانکار: 20401 - حقوق و دستمزد پرداختنی پرسنل (خالص)
+  // در صورت وجود مساعده: بستانکار: 10403 - مساعده و وام پرداختی به پرسنل
+  // در صورت وجود سایر کسورات: بستانکار: 20403 - سایر کسورات پرسنلی و اقساط وام پرداختنی
 
   const entries: {
     accountCode: string;
@@ -343,29 +354,29 @@ export function generatePayrollAccountingEntries(
     description: string;
   }[] = [
     {
-      accountCode: '801',
-      accountTitle: 'هزینه حقوق، دستمزد و مزایای پرسنل',
+      accountCode: '60101',
+      accountTitle: 'هزینه‌های حقوق و دستمزد پرسنلی',
       debit: totals.totalGrossSalary,
       credit: 0,
       description: `ثبت ناخالص هزینه حقوق و دستمزد دوره ${period.monthName} ${period.year} (${slips.length} پرسنل)`
     },
     {
-      accountCode: '802',
-      accountTitle: 'هزینه بیمه سهم کارفرما و بیمه بیکاری (۲۳٪)',
+      accountCode: '60101',
+      accountTitle: 'هزینه‌های حقوق و دستمزد پرسنلی',
       debit: totals.totalEmployerInsurance23Percent,
       credit: 0,
       description: `هزینه بیمه تأمین اجتماعی سهم کارفرما (۲۰٪) و بیکاری (۳٪) دوره ${period.monthName} ${period.year}`
     },
     {
-      accountCode: '401',
-      accountTitle: 'سازمان تأمین اجتماعی پرداختنی (۳۰٪)',
+      accountCode: '20302',
+      accountTitle: 'بیمه پرداختنی تأمین اجتماعی (۳۰٪)',
       debit: 0,
       credit: totals.totalSocialSecurityInsurance30Percent,
       description: `حق بیمه تأمین اجتماعی پرداختنی (۷٪ سهم پرسنل + ۲۳٪ سهم کارفرما) دوره ${period.monthName} ${period.year}`
     },
     {
-      accountCode: '402',
-      accountTitle: 'مالیات حقوق پرداختنی (سازمان امور مالیاتی)',
+      accountCode: '20303',
+      accountTitle: 'مالیات بر حقوق پرداختنی (ماده ۸۴)',
       debit: 0,
       credit: totals.totalPayrollTax,
       description: `مالیات تکلیفی بر درآمد حقوق پرسنل (ماده ۸۴ ق.م.م) دوره ${period.monthName} ${period.year}`
@@ -374,8 +385,8 @@ export function generatePayrollAccountingEntries(
 
   if (totalAdvanceDeductions > 0) {
     entries.push({
-      accountCode: '105',
-      accountTitle: 'حساب‌های دریافتنی / مساعده پرسنلی',
+      accountCode: '10403',
+      accountTitle: 'مساعده و وام پرداختی به پرسنل',
       debit: 0,
       credit: totalAdvanceDeductions,
       description: `مستهلک‌سازی مساعده‌های پرداختی پرسنل در دوره ${period.monthName} ${period.year}`
@@ -384,8 +395,8 @@ export function generatePayrollAccountingEntries(
 
   if (totalOtherDeductions > 0) {
     entries.push({
-      accountCode: '404',
-      accountTitle: 'سایر کسورات پرسنل و اقساط وام',
+      accountCode: '20403',
+      accountTitle: 'سایر کسورات پرسنلی و اقساط وام پرداختنی',
       debit: 0,
       credit: totalOtherDeductions,
       description: `کسورات متفرقه و وام پرسنل در دوره ${period.monthName} ${period.year}`
@@ -393,7 +404,7 @@ export function generatePayrollAccountingEntries(
   }
 
   entries.push({
-    accountCode: '403',
+    accountCode: '20401',
     accountTitle: 'حقوق و دستمزد پرداختنی پرسنل',
     debit: 0,
     credit: totals.totalNetSalary,
@@ -409,6 +420,7 @@ export function generatePayrollAccountingEntries(
     debit: entry.debit,
     credit: entry.credit,
     description: entry.description,
+    tenantId: period.tenantId,
     created_at: new Date().toISOString()
   }));
 }
@@ -423,6 +435,12 @@ export function generateSSODisketteFiles(
   period: PayrollPeriod,
   slips: PayrollSlip[]
 ) {
+  if (!period || typeof period.year !== 'number' || typeof period.month !== 'number') {
+    throw new Error('دوره حقوق و دستمزد نامعتبر است: سال و ماه باید مشخص باشند.');
+  }
+  if (!slips || slips.length === 0) {
+    throw new Error('هیچ فیش پرداختی برای تولید دیسکت تأمین اجتماعی وجود ندارد.');
+  }
   const totals = calculatePeriodTotals(slips);
   const formattedYear2Digits = String(period.year % 100).padStart(2, '0');
   const formattedMonth2Digits = String(period.month).padStart(2, '0');

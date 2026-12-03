@@ -21,35 +21,57 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Copy,
-  Check,
-  Code,
   RefreshCw,
   Lock,
-  BookOpen,
   FileText,
-  Sparkles
+  Sparkles,
+  CreditCard,
+  MessageSquare,
+  User
 } from 'lucide-react';
 import { getRemainingDays, TIER_DETAILS } from '../lib/licenseEngine';
 import { downloadBackupJson } from '../lib/backupEngine';
 import { getStoredSSOConfig, saveStoredSSOConfig } from '../lib/payrollEngine';
 import { InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
-import { TutorialsTab } from './settings/TutorialsTab';
+import { TenantPosDeviceSurvey } from './PosDeviceSurvey';
+import SupportMessagingCenter from './SupportMessagingCenter';
+import { collectSanitizedDiagnosticsBundle, formatDiagnosticBundleForSupport } from '../lib/clientDiagnosticsBundle';
+import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
+import {
+  AuditCategoryFilter,
+  SystemAuditEvent,
+  getAuditActionLabelFa,
+  getAuditOutcomeLabelFa,
+  getAuditResourceLabelFa,
+  getAuditRoleLabelFa,
+  listPaginatedAuditEvents
+} from '../lib/systemAuditService';
+import { toPersianDigits } from '../lib/currencyUtils';
 
 export interface SettingsProps {
   onClose?: () => void;
 }
 
 export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
-  const { settings, updateSettings, setCurrency, license, triggerManualBackup, isSupabaseLive, activeTenant } = useAccounting();
+  const { settings, updateSettings, license, triggerManualBackup, isSupabaseLive, activeTenant, activeTenantId, currentUser, auditLogs } = useAccounting();
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const [isUpdatingSupportAccess, setIsUpdatingSupportAccess] = useState(false);
+  const [supportAccessFeedback, setSupportAccessFeedback] = useState<string | null>(null);
+  const [diagnosticReportFeedback, setDiagnosticReportFeedback] = useState<string | null>(null);
+  const [isPreparingDiagnosticReport, setIsPreparingDiagnosticReport] = useState(false);
 
   const isDirtyRef = useRef(false);
+  const isEmployerManuallyOverriddenRef = useRef(false);
   const [name, setName] = useState(settings.name);
+  const [ownerName, setOwnerName] = useState(settings.ownerName || '');
   const [legalName, setLegalName] = useState(settings.legalName || '');
   const [phone, setPhone] = useState(settings.phone);
   const [economicCode, setEconomicCode] = useState(settings.economicCode || '');
   const [address, setAddress] = useState(settings.address);
+  const [postalCode, setPostalCode] = useState(settings.postalCode || '');
+  const [latitude, setLatitude] = useState<number | undefined>(settings.lat ?? settings.latitude);
+  const [longitude, setLongitude] = useState<number | undefined>(settings.lng ?? settings.longitude);
   const [currency, setCurr] = useState<CurrencyType>(settings.currency);
   const [enableVat, setEnableVat] = useState<boolean>(
     settings.defaultInvoiceDesign?.showTaxColumn ?? (settings.defaultTaxRate > 0)
@@ -57,41 +79,148 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   const [defaultTaxRate, setDefaultTaxRate] = useState<number>(settings.defaultTaxRate || 10);
   const [invoiceNote, setInvoiceNote] = useState(settings.invoiceNote || '');
   const [invoiceTerms, setInvoiceTerms] = useState(settings.invoiceTerms || '');
+  const isPlaceholderEmployerName = (value?: string) => {
+    const trimmed = (value || '').trim();
+    return !trimmed || trimmed === 'مهندس حسام طهرانی';
+  };
+
+  const resolveSyncedSsoConfig = (
+    baseSso: SSODisketteConfig,
+    resolvedOwnerName: string
+  ): SSODisketteConfig => {
+    const trimmedOwner = resolvedOwnerName.trim();
+    const shouldSync =
+      isPlaceholderEmployerName(baseSso.employerName) ||
+      (!isEmployerManuallyOverriddenRef.current && Boolean(trimmedOwner));
+    return {
+      ...baseSso,
+      employerName: shouldSync ? trimmedOwner : baseSso.employerName
+    };
+  };
+
   const [ssoConfig, setSsoConfig] = useState<SSODisketteConfig>(() => {
-    return settings.ssoConfig || getStoredSSOConfig();
+    const base = settings.ssoConfig || getStoredSSOConfig(activeTenantId);
+    return resolveSyncedSsoConfig(base, settings.ownerName || '');
   });
+
+  // Reset dirty flag on tenant switch
+  useEffect(() => {
+    isDirtyRef.current = false;
+    isEmployerManuallyOverriddenRef.current = false;
+  }, [activeTenantId]);
 
   // همگام‌سازی بلادرنگ فیلدهای فرم با تنظیمات پایدار ذخیره‌شده (در صورت عدم تغییر دستی توسط کاربر)
   useEffect(() => {
     if (!isDirtyRef.current) {
+      const nextOwnerName = settings.ownerName || '';
       setName(settings.name || 'شرکت هابینو');
+      setOwnerName(nextOwnerName);
       setLegalName(settings.legalName || '');
       setPhone(settings.phone || '');
       setEconomicCode(settings.economicCode || '');
       setAddress(settings.address || '');
+      setPostalCode(settings.postalCode || '');
+      setLatitude(settings.lat ?? settings.latitude);
+      setLongitude(settings.lng ?? settings.longitude);
       setCurr(settings.currency || 'IRT');
       setEnableVat(settings.defaultInvoiceDesign?.showTaxColumn ?? (settings.defaultTaxRate > 0));
       setDefaultTaxRate(settings.defaultTaxRate || 10);
       setInvoiceNote(settings.invoiceNote || '');
       setInvoiceTerms(settings.invoiceTerms || '');
-      if (settings.ssoConfig) {
-        setSsoConfig(settings.ssoConfig);
-      } else {
-        setSsoConfig(getStoredSSOConfig());
-      }
+      const baseSso = settings.ssoConfig || getStoredSSOConfig(activeTenantId);
+      setSsoConfig(resolveSyncedSsoConfig(baseSso, nextOwnerName));
     }
-  }, [settings]);
+  }, [settings, activeTenantId]);
 
   // UI state for Save operations
-  const [activeTab, setActiveTab] = useState<'business' | 'invoices' | 'security' | 'tutorials'>('business');
+  const [activeTab, setActiveTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
+  const [tenantAuditEvents, setTenantAuditEvents] = useState<SystemAuditEvent[]>([]);
+  const [tenantAuditLoading, setTenantAuditLoading] = useState(false);
+  const [tenantAuditPage, setTenantAuditPage] = useState(1);
+  const [tenantAuditTotalPages, setTenantAuditTotalPages] = useState(1);
+  const [tenantAuditTotalCount, setTenantAuditTotalCount] = useState(0);
+  const [tenantAuditCategory, setTenantAuditCategory] = useState<AuditCategoryFilter>('all');
+  const [tenantAuditSearch, setTenantAuditSearch] = useState('');
+  const [tenantAuditDays, setTenantAuditDays] = useState<'7' | '30' | '90' | 'all'>('30');
+  const [tenantAuditRefreshKey, setTenantAuditRefreshKey] = useState(0);
+
+  useEffect(() => {
+    setTenantAuditPage(1);
+  }, [activeTenantId, tenantAuditCategory, tenantAuditDays, tenantAuditSearch]);
+
+  useEffect(() => {
+    if (activeTab !== 'audit') return;
+    const tId = activeTenantId && activeTenantId !== 'all' ? activeTenantId : currentUser?.tenantId;
+    if (!tId) return;
+    let cancelled = false;
+    setTenantAuditLoading(true);
+    listPaginatedAuditEvents({
+      tenantId: tId,
+      page: tenantAuditPage,
+      pageSize: 30,
+      category: tenantAuditCategory,
+      days: tenantAuditDays,
+      search: tenantAuditSearch
+    })
+      .then(res => {
+        if (!cancelled) {
+          setTenantAuditEvents(res.events);
+          setTenantAuditTotalCount(res.totalCount);
+          setTenantAuditTotalPages(res.totalPages);
+          setTenantAuditLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          const q = tenantAuditSearch.trim().toLowerCase();
+          const localRows: SystemAuditEvent[] = auditLogs
+            .filter(log => log.tenantId === tId)
+            .slice()
+            .reverse()
+            .filter(log => !q || [log.userFullName, log.action, log.resource, log.details].some(v => v?.toLowerCase().includes(q)))
+            .map(log => ({
+              id: log.id,
+              tenantId: log.tenantId,
+              actorId: log.userId,
+              actorName: log.userFullName,
+              actorEmail: null,
+              actorRole: 'tenant_owner',
+              action: log.action,
+              resourceType: log.resource,
+              resourceId: log.details,
+              correlationId: null,
+              outcome: 'succeeded' as const,
+              reasonCode: null,
+              eventSource: 'application' as const,
+              createdAt: log.timestamp
+            }));
+          setTenantAuditEvents(localRows);
+          setTenantAuditTotalCount(localRows.length);
+          setTenantAuditTotalPages(1);
+          setTenantAuditLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, activeTenantId, currentUser?.tenantId, tenantAuditPage, tenantAuditCategory, tenantAuditDays, tenantAuditSearch, tenantAuditRefreshKey, auditLogs]);
+
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingInvoices, setIsSavingInvoices] = useState(false);
   const [invoiceSaveSuccess, setInvoiceSaveSuccess] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState('');
   const [showDesignModal, setShowDesignModal] = useState(false);
-  const [showSqlModal, setShowSqlModal] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
+  const [themePreference, setThemePreference] = useState<'auto' | 'light' | 'dark'>(() => {
+    const stored = localStorage.getItem('habino_desktop_theme');
+    return stored === 'dark' || stored === 'light' || stored === 'auto' ? stored : 'auto';
+  });
+
+  const handleThemePreferenceChange = (preference: 'auto' | 'light' | 'dark') => {
+    setThemePreference(preference);
+    localStorage.setItem('habino_desktop_theme', preference);
+    window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
+  };
 
   const handleSaveInvoiceSettingsOnly = async () => {
     setIsSavingInvoices(true);
@@ -113,7 +242,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
       isDirtyRef.current = false;
 
       // Force guaranteed direct write to local storage caches as secondary resilience
-      const tId = activeTenant?.id || 'tenant-main';
+      const tId = activeTenantId && activeTenantId !== 'all'
+        ? activeTenantId
+        : currentUser?.tenantId || 'tenant-main';
       try {
         const existingRaw = localStorage.getItem(`habino_settings_${tId}`) || localStorage.getItem('habino_settings');
         const existingObj = existingRaw ? JSON.parse(existingRaw) : {};
@@ -151,130 +282,42 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     signatureSignerTitle: 'مهر و امضای مجاز صادرکننده'
   };
 
-  const sqlScript = `-- ==============================================================================
--- اسکریپت جامع هابینو حسابداری برای سوپابیس (Supabase Production Schema)
--- استانداردسازی کامل تنظیمات کسب‌وکار، شرایط تسویه، طراحی فاکتور و ماژول‌های حسابداری
--- ==============================================================================
+  const supportAccessActive = settings.allowSupportReadOnlyAccess === true &&
+    !!settings.supportAccessGrantedUntil &&
+    new Date(settings.supportAccessGrantedUntil).getTime() > Date.now();
 
--- ۱. جدول تنظیمات شرکت، هویت سازمانی، شرایط تسویه و طراحی فاکتورها
-CREATE TABLE IF NOT EXISTS public.company_settings (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id VARCHAR(100) NOT NULL UNIQUE DEFAULT 'tenant-main',
-    name VARCHAR(255) NOT NULL DEFAULT 'شرکت هابینو',
-    legal_name VARCHAR(255),
-    economic_code VARCHAR(50),
-    national_id VARCHAR(50),
-    registration_number VARCHAR(50),
-    phone VARCHAR(50),
-    email VARCHAR(255),
-    address TEXT,
-    postal_code VARCHAR(50),
-    website VARCHAR(255),
-    currency VARCHAR(10) DEFAULT 'IRT',
-    tax_rate NUMERIC(5, 2) DEFAULT 10.00,
-    default_tax_rate NUMERIC(5, 2) DEFAULT 10.00,
-    invoice_note TEXT,
-    invoice_terms TEXT,
-    default_template VARCHAR(50) DEFAULT 'professional',
-    logo_url TEXT,
-    stamp_url TEXT,
-    signature_url TEXT,
-    guild VARCHAR(50) DEFAULT 'services',
-    metadata JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- افزودن ستون‌های جدید در صورت وجود نسخه قدیمی‌تر جدول
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS legal_name VARCHAR(255);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS economic_code VARCHAR(50);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS national_id VARCHAR(50);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS registration_number VARCHAR(50);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS phone VARCHAR(50);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS email VARCHAR(255);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS address TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS postal_code VARCHAR(50);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS website VARCHAR(255);
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS currency VARCHAR(10) DEFAULT 'IRT';
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 10.00;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS default_tax_rate NUMERIC(5, 2) DEFAULT 10.00;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS invoice_note TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS invoice_terms TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS default_template VARCHAR(50) DEFAULT 'professional';
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS logo_url TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS stamp_url TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS signature_url TEXT;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS guild VARCHAR(50) DEFAULT 'services';
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
-ALTER TABLE public.company_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
-
--- فعال‌سازی دسترسی امن (RLS)
-ALTER TABLE public.company_settings ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "company_settings_permissive_access" ON public.company_settings;
-CREATE POLICY "company_settings_permissive_access" ON public.company_settings FOR ALL USING (true) WITH CHECK (true);
-
--- ۲. جدول اسناد دفتر روزنامه و اسناد دوبل حسابداری (Double-Entry Ledger)
-CREATE TABLE IF NOT EXISTS public.accounting_entries (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id VARCHAR(100) NOT NULL DEFAULT 'tenant-main',
-    entry_number VARCHAR(50) NOT NULL,
-    date VARCHAR(20) NOT NULL,
-    description TEXT NOT NULL,
-    status VARCHAR(20) DEFAULT 'approved',
-    rows JSONB NOT NULL DEFAULT '[]'::jsonb,
-    total_debit NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    total_credit NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.accounting_entries ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "accounting_entries_access" ON public.accounting_entries;
-CREATE POLICY "accounting_entries_access" ON public.accounting_entries FOR ALL USING (true) WITH CHECK (true);
-
--- ۳. جدول فاکتورهای رسمی و پیش‌فاکتورها
-CREATE TABLE IF NOT EXISTS public.invoices (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id VARCHAR(100) NOT NULL DEFAULT 'tenant-main',
-    invoice_number VARCHAR(50) NOT NULL,
-    client_id VARCHAR(100) NOT NULL,
-    client_name VARCHAR(255) NOT NULL,
-    type VARCHAR(50) NOT NULL DEFAULT 'sale',
-    status VARCHAR(50) NOT NULL DEFAULT 'pending',
-    template VARCHAR(50) DEFAULT 'professional',
-    date VARCHAR(20) NOT NULL,
-    due_date VARCHAR(20),
-    items JSONB NOT NULL DEFAULT '[]'::jsonb,
-    subtotal NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    total_discount NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    total_tax NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    grand_total NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    amount_paid NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    remaining_amount NUMERIC(18, 2) NOT NULL DEFAULT 0,
-    previous_balance NUMERIC(18, 2) DEFAULT 0,
-    total_debt NUMERIC(18, 2) DEFAULT 0,
-    notes TEXT,
-    terms TEXT,
-    design_config JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS terms TEXT;
-ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS notes TEXT;
-ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS design_config JSONB DEFAULT '{}'::jsonb;
-ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "invoices_access" ON public.invoices;
-CREATE POLICY "invoices_access" ON public.invoices FOR ALL USING (true) WITH CHECK (true);
-
--- ایندکس‌های تسریع کوئری و تفکیک مستأجرین
-CREATE INDEX IF NOT EXISTS idx_company_settings_tenant ON public.company_settings(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_invoices_tenant ON public.invoices(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_entries(tenant_id);
-`;
+  const handleSupportAccessChange = async (enable: boolean) => {
+    if (currentUser?.role !== 'tenant_owner' || isUpdatingSupportAccess) return;
+    setIsUpdatingSupportAccess(true);
+    setSupportAccessFeedback(null);
+    try {
+      const result = await updateSettings({
+        allowSupportReadOnlyAccess: enable,
+        supportAccessGrantedUntil: enable
+          ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+          : undefined
+      });
+      if (!result.success) throw new Error(result.message);
+      if (!result.savedInCloud) {
+        throw new Error('مجوز فقط در این دستگاه ذخیره شد؛ برای ثبت امن رضایت پشتیبانی، اتصال ابری را بررسی و دوباره تلاش کنید.');
+      }
+      setSupportAccessFeedback(enable
+        ? 'دسترسی فقط‌خواندنی پشتیبانی برای ۲۴ ساعت فعال شد.'
+        : 'دسترسی پشتیبانی لغو شد.');
+    } catch (error) {
+      setSupportAccessFeedback(error instanceof Error ? error.message : 'به‌روزرسانی دسترسی پشتیبانی ناموفق بود.');
+    } finally {
+      setIsUpdatingSupportAccess(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!ownerName.trim()) {
+      setSaveStatus('error');
+      setSaveMessage('نام صاحب کسب‌وکار را در پروفایل همین مستأجر وارد کنید.');
+      return;
+    }
     setIsSaving(true);
     setSaveStatus('idle');
 
@@ -284,33 +327,42 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
         showTaxColumn: enableVat
       };
 
+      const syncedSsoConfig = resolveSyncedSsoConfig(ssoConfig, ownerName.trim());
+      setSsoConfig(syncedSsoConfig);
+
       const result = await updateSettings({
         name: name.trim() || 'شرکت هابینو',
+        ownerName: ownerName.trim(),
         legalName: legalName.trim(),
         phone: phone.trim(),
         economicCode: economicCode.trim(),
         address: address.trim(),
+        postalCode: postalCode.trim() || undefined,
+        lat: latitude,
+        lng: longitude,
+        latitude,
+        longitude,
         currency,
         defaultTaxRate: enableVat ? (Number(defaultTaxRate) || 10) : 0,
         defaultInvoiceDesign: updatedDesign,
         invoiceNote: invoiceNote.trim(),
         invoiceTerms: invoiceTerms.trim(),
-        ssoConfig: ssoConfig
+        ssoConfig: syncedSsoConfig
       });
 
-      saveStoredSSOConfig(ssoConfig);
+      isDirtyRef.current = false;
+      saveStoredSSOConfig(syncedSsoConfig, activeTenantId);
 
-      setCurrency(currency);
       setSaveStatus('success');
-      setSaveMessage(result?.message || 'تنظیمات با موفقیت در پایگاه داده ذخیره شد.');
+      setSaveMessage(result?.message || 'تنظیمات با موفقیت ذخیره شد.');
 
-      // Close the form after confirming save in database as explicitly requested
+      // Close the form after confirming save as explicitly requested
       setTimeout(() => {
+        setIsSaving(false);
         if (onClose) {
           onClose();
         } else {
           setSaveStatus('idle');
-          setIsSaving(false);
         }
       }, 950);
     } catch (err: any) {
@@ -318,12 +370,6 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
       setSaveMessage(`خطا در ذخیره‌سازی: ${err.message || 'مشکل ناشناخته'}`);
       setIsSaving(false);
     }
-  };
-
-  const handleCopySql = () => {
-    navigator.clipboard.writeText(sqlScript);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2500);
   };
 
   const handleQuickBackup = () => {
@@ -346,17 +392,6 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Supabase SQL Script Viewer Button */}
-          <button
-            type="button"
-            onClick={() => setShowSqlModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer border border-slate-300"
-            title="مشاهده کدهای SQL سوپابیس برای بارگذاری در دیتابیس"
-          >
-            <Code className="w-3.5 h-3.5 text-blue-600" />
-            <span>کدهای SQL سوپابیس</span>
-          </button>
-
           {/* Explicit Close Button */}
           {onClose && (
             <button
@@ -444,6 +479,42 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
         </div>
       </div>
 
+      <section className="rounded-3xl border border-[#bde5de] bg-white p-5 shadow-2xs">
+        <div className="flex items-start gap-3">
+          <div className="rounded-2xl bg-[#f1eafa] p-2.5 text-[#76539b]">
+            <Palette className="h-5 w-5" />
+          </div>
+          <div className="flex-1">
+            <h3 className="text-sm font-bold text-slate-800">حالت نمایش نرم‌افزار</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              در حالت خودکار، ساعت سیستم و ترجیح روشن/تاریک سیستم‌عامل یا مرورگر برای انتخاب حالت استفاده می‌شود.
+            </p>
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {([
+                ['auto', 'خودکار (سیستم)', 'هماهنگ با ساعت و تنظیمات دستگاه'],
+                ['light', 'همیشه روز', 'نمای روشن دستی'],
+                ['dark', 'همیشه شب', 'نمای تاریک دستی']
+              ] as const).map(([value, title, description]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => handleThemePreferenceChange(value)}
+                  className={`rounded-2xl border p-3 text-right transition-colors ${
+                    themePreference === value
+                      ? 'border-[#76539b] bg-[#f1eafa] text-[#60417f] ring-2 ring-[#d9c9e8]'
+                      : 'border-[#bde5de] bg-[#f8fcfb] text-slate-600 hover:border-[#2aa99d]'
+                  }`}
+                  aria-pressed={themePreference === value}
+                >
+                  <span className="block text-xs font-bold">{title}</span>
+                  <span className="mt-1 block text-[10px]">{description}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Settings Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto no-scrollbar">
         <button
@@ -485,23 +556,289 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
           <span>امنیت و تنظیم کلمه عبور</span>
         </button>
 
+        {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('pos_survey')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'pos_survey'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>اطلاعات پوز بانکی</span>
+          </button>
+        )}
+
+        {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('support')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'support'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>پشتیبانی و گفت‌وگو</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => setActiveTab('tutorials')}
+          onClick={() => setActiveTab('audit')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'tutorials'
-              ? 'bg-blue-600 text-white shadow-xs'
+            activeTab === 'audit'
+              ? 'bg-indigo-600 text-white shadow-xs'
               : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
           }`}
         >
-          <BookOpen className="w-4 h-4" />
-          <span>مرکز آموزش و پایگاه دانش</span>
+          <ShieldCheck className="w-4 h-4" />
+          <span>لاگ‌های امنیتی و فعالیت</span>
         </button>
       </div>
 
-      {activeTab === 'security' && <SecuritySettingsTab />}
+      {activeTab === 'security' && (
+        <div className="space-y-4">
+          {currentUser?.role === 'tenant_owner' && (
+            <section className="rounded-2xl border border-sky-200 bg-sky-50 p-4" dir="rtl">
+              <h3 className="font-bold text-sky-950">دسترسی موقت پشتیبانی هابینو</h3>
+              <p className="mt-1 text-xs leading-6 text-sky-900">
+                با فعال‌سازی، کارشناس پشتیبانی تا ۲۴ ساعت امکان مشاهدهٔ فقط‌خواندنی فضای کاری را خواهد داشت. این مجوز هر زمان قابل لغو است.
+              </p>
+              {supportAccessFeedback && <p role="status" className="mt-2 text-xs font-semibold text-sky-900">{supportAccessFeedback}</p>}
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${supportAccessActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
+                  {supportAccessActive ? `مجاز تا ${new Date(settings.supportAccessGrantedUntil!).toLocaleString('fa-IR')}` : 'غیرفعال'}
+                </span>
+                <button
+                  type="button"
+                  disabled={isUpdatingSupportAccess}
+                  onClick={() => void handleSupportAccessChange(!supportAccessActive)}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${supportAccessActive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-sky-700 hover:bg-sky-800'}`}
+                >
+                  {isUpdatingSupportAccess ? 'در حال ذخیره...' : supportAccessActive ? 'لغو مجوز' : 'فعال‌سازی ۲۴ ساعته'}
+                </button>
+              </div>
+            </section>
+          )}
+          <SecuritySettingsTab />
+        </div>
+      )}
 
-      {activeTab === 'tutorials' && <TutorialsTab />}
+      {activeTab === 'pos_survey' && !isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+        <TenantPosDeviceSurvey tenantId={activeTenant.id} tenantName={activeTenant.name} />
+      )}
+
+      {activeTab === 'support' && !isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+        <div className="space-y-4">
+          <section className="rounded-2xl border border-slate-200 bg-white p-4" dir="rtl">
+            <h3 className="font-bold text-slate-900">گزارش فنی بدون داده مالی</h3>
+            <p className="mt-1 text-xs leading-6 text-slate-600">فقط اطلاعات فنی و وضعیت صف آفلاین تهیه می‌شود؛ محتوای سند، مبالغ و اطلاعات طرف‌حساب‌ها در گزارش قرار نمی‌گیرد.</p>
+            {diagnosticReportFeedback && <p role="status" className="mt-2 text-xs text-slate-700">{diagnosticReportFeedback}</p>}
+            <button
+              type="button"
+              disabled={isPreparingDiagnosticReport}
+              onClick={async () => {
+                setIsPreparingDiagnosticReport(true);
+                setDiagnosticReportFeedback(null);
+                try {
+                  const bundle = await collectSanitizedDiagnosticsBundle(activeTenant.id);
+                  const report = formatDiagnosticBundleForSupport(bundle);
+                  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const anchor = document.createElement('a');
+                  anchor.href = url;
+                  anchor.download = `habino-diagnostics-${Date.now()}.json`;
+                  anchor.click();
+                  URL.revokeObjectURL(url);
+                  await navigator.clipboard?.writeText(report);
+                  setDiagnosticReportFeedback('گزارش JSON بارگیری شد و خلاصهٔ فارسی در صورت پشتیبانی مرورگر کپی شد.');
+                } catch (error) {
+                  setDiagnosticReportFeedback(error instanceof Error ? error.message : 'تهیهٔ گزارش فنی ناموفق بود.');
+                } finally {
+                  setIsPreparingDiagnosticReport(false);
+                }
+              }}
+              className="mt-3 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              {isPreparingDiagnosticReport ? 'در حال تهیه گزارش...' : 'کپی/دانلود گزارش فنی بدون داده مالی'}
+            </button>
+          </section>
+          <SupportMessagingCenter mode="tenant" />
+        </div>
+      )}
+
+      {/* Tenant Security & Activity Audit Logs */}
+      {activeTab === 'audit' && (
+        <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-indigo-600" />
+                لاگ‌های امنیتی ورود و رخدادهای فضای کاری
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                گزارش شفاف «چه کسی، با چه نقشی، چه زمانی و چه تغییری» در این مستأجر ثبت کرده است (ورود/خروج، مجوز پشتیبانی، تنظیمات، کاربران و اسناد).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTenantAuditRefreshKey(k => k + 1)}
+                disabled={tenantAuditLoading}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${tenantAuditLoading ? 'animate-spin' : ''}`} />
+                <span>تازه‌سازی</span>
+              </button>
+              <button
+                type="button"
+                disabled={tenantAuditEvents.length === 0}
+                onClick={() => {
+                  const payload = tenantAuditEvents.map(ev => ({
+                    timestamp: ev.createdAt,
+                    actorName: ev.actorName,
+                    actorEmail: ev.actorEmail,
+                    actorRole: ev.actorRole,
+                    action: ev.action,
+                    actionFa: getAuditActionLabelFa(ev.action),
+                    resource: ev.resourceType,
+                    resourceId: ev.resourceId,
+                    outcome: ev.outcome
+                  }));
+                  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `habino-security-audit-${activeTenant.id}-${Date.now()}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>خروجی JSON</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+            <input
+              type="text"
+              value={tenantAuditSearch}
+              onChange={e => setTenantAuditSearch(e.target.value)}
+              placeholder="جستجو: نام کاربر، ایمیل، عملیات یا شناسه..."
+              className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+            />
+            <select
+              value={tenantAuditCategory}
+              onChange={e => setTenantAuditCategory(e.target.value as AuditCategoryFilter)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+            >
+              <option value="all">همه دسته‌ها</option>
+              <option value="security">ورود و امنیت</option>
+              <option value="settings_users">تنظیمات و کاربران</option>
+              <option value="financial">اسناد و عملیات مالی</option>
+            </select>
+            <select
+              value={tenantAuditDays}
+              onChange={e => setTenantAuditDays(e.target.value as '7' | '30' | '90' | 'all')}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+            >
+              <option value="7">۷ روز اخیر</option>
+              <option value="30">۳۰ روز اخیر</option>
+              <option value="90">۹۰ روز اخیر</option>
+              <option value="all">کل آرشیو</option>
+            </select>
+          </div>
+
+          {tenantAuditLoading ? (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-10 text-center text-xs text-slate-500">
+              در حال دریافت لاگ‌های امنیتی و فعالیت...
+            </div>
+          ) : tenantAuditEvents.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+              هنوز ثبت امنیتی یا فعالیتی برای این فیلتر یافت نشده است.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+              <table className="w-full min-w-[740px] text-right text-xs">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="p-3">زمان</th>
+                    <th className="p-3">کاربر عامل و نقش (چه کسی)</th>
+                    <th className="p-3">عملیات (چه کاری)</th>
+                    <th className="p-3">بخش / جزئیات</th>
+                    <th className="p-3">وضعیت</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tenantAuditEvents.map(ev => (
+                    <tr key={ev.id} className="border-t border-slate-100 align-top">
+                      <td className="whitespace-nowrap p-3 font-mono text-slate-600">
+                        {new Date(ev.createdAt).toLocaleString('fa-IR')}
+                      </td>
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">
+                          {ev.actorName || ev.actorEmail || ev.actorId || 'کاربر سازمان'}
+                        </div>
+                        {ev.actorEmail && (
+                          <div className="mt-0.5 font-mono text-[10px] text-slate-500 dir-ltr text-right">{ev.actorEmail}</div>
+                        )}
+                        <div className="mt-0.5 text-[11px] font-semibold text-indigo-700">{getAuditRoleLabelFa(ev.actorRole)}</div>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">{getAuditActionLabelFa(ev.action)}</div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-400">{ev.action}</div>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-semibold text-slate-700">{getAuditResourceLabelFa(ev.resourceType)}</div>
+                        <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">{ev.resourceId || '—'}</div>
+                      </td>
+                      <td className="p-3">
+                        <span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                          ev.outcome === 'failed'
+                            ? 'bg-rose-100 text-rose-800'
+                            : ev.outcome === 'succeeded'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {getAuditOutcomeLabelFa(ev.outcome)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-3 text-[11px] text-slate-500">
+                <span>
+                  صفحه {toPersianDigits(tenantAuditPage)} از {toPersianDigits(tenantAuditTotalPages)} · مجموع {toPersianDigits(tenantAuditTotalCount)} رخداد برای «{activeTenant.name}»
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={tenantAuditPage <= 1 || tenantAuditLoading}
+                    onClick={() => setTenantAuditPage(p => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 font-bold text-slate-700 disabled:opacity-40"
+                  >
+                    قبلی
+                  </button>
+                  <button
+                    type="button"
+                    disabled={tenantAuditPage >= tenantAuditTotalPages || tenantAuditLoading}
+                    onClick={() => setTenantAuditPage(p => Math.min(tenantAuditTotalPages, p + 1))}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 font-bold text-slate-700 disabled:opacity-40"
+                  >
+                    بعدی
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Invoices Tab */}
       {activeTab === 'invoices' && (
@@ -730,7 +1067,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 type="text"
                 required
                 value={name}
-                onChange={e => setName(e.target.value)}
+                onChange={e => {
+                  isDirtyRef.current = true;
+                  setName(e.target.value);
+                }}
                 placeholder="مثال: شرکت خدمات فنی و مهندسی هابینو"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs"
               />
@@ -743,10 +1083,40 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
               <input
                 type="text"
                 value={legalName}
-                onChange={e => setLegalName(e.target.value)}
+                onChange={e => {
+                  isDirtyRef.current = true;
+                  setLegalName(e.target.value);
+                }}
                 placeholder="مثال: شرکت توسعه تجارت هابینو با مسئولیت محدود"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs"
               />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1.5 flex items-center gap-1.5">
+                <User className="w-4 h-4 text-slate-400" />
+                نام صاحب کسب‌وکار / مستأجر
+              </label>
+              <input
+                type="text"
+                required
+                value={ownerName}
+                onChange={e => {
+                  const nextOwner = e.target.value;
+                  isDirtyRef.current = true;
+                  setOwnerName(nextOwner);
+                  if (!isEmployerManuallyOverriddenRef.current) {
+                    setSsoConfig(prev => ({ ...prev, employerName: nextOwner }));
+                  }
+                }}
+                placeholder="نام ثبت‌شده در پروفایل این مستأجر"
+                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                این نام برای صاحب حساب بانکی، کارفرمای تأمین اجتماعی و امضاکننده اسناد همین مستأجر استفاده می‌شود.
+              </p>
             </div>
           </div>
 
@@ -760,7 +1130,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 type="text"
                 required
                 value={phone}
-                onChange={e => setPhone(e.target.value)}
+                onChange={e => {
+                  isDirtyRef.current = true;
+                  setPhone(e.target.value);
+                }}
                 placeholder="مثال: ۰۲۱-۸۸۸۸۸۸۸۸"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs dir-ltr text-right"
               />
@@ -773,7 +1146,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
               <input
                 type="text"
                 value={economicCode}
-                onChange={e => setEconomicCode(e.target.value)}
+                onChange={e => {
+                  isDirtyRef.current = true;
+                  setEconomicCode(e.target.value);
+                }}
                 placeholder="مثال: ۴۱۱۳۴۵۶۷۸۹"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs dir-ltr text-right"
               />
@@ -788,9 +1164,35 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
             <textarea
               rows={2}
               value={address}
-              onChange={e => setAddress(e.target.value)}
+              onChange={e => {
+                isDirtyRef.current = true;
+                setAddress(e.target.value);
+              }}
               placeholder="تهران، خیابان ولیعصر، برج فناوری..."
               className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs"
+            />
+            <OnlineAddressMapPicker
+              value={address}
+              postalCode={postalCode}
+              lat={latitude}
+              lng={longitude}
+              onSelectAddress={payload => {
+                isDirtyRef.current = true;
+                setAddress(payload.address);
+                setPostalCode(payload.postalCode || '');
+                setLatitude(payload.lat);
+                setLongitude(payload.lng);
+              }}
+            />
+            <input
+              type="text"
+              value={postalCode}
+              onChange={event => {
+                isDirtyRef.current = true;
+                setPostalCode(event.target.value);
+              }}
+              placeholder="کد پستی (اختیاری)"
+              className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs focus:bg-white"
             />
           </div>
 
@@ -826,7 +1228,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
               </label>
               <select
                 value={currency}
-                onChange={e => setCurr(e.target.value as CurrencyType)}
+                onChange={e => {
+                  isDirtyRef.current = true;
+                  setCurr(e.target.value as CurrencyType);
+                }}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-xs"
               >
                 <option value="IRT">تومان (IRT) - واحد متداول کسب‌وکار</option>
@@ -846,7 +1251,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                   <input
                     type="checkbox"
                     checked={enableVat}
-                    onChange={e => setEnableVat(e.target.checked)}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setEnableVat(e.target.checked);
+                    }}
                     className="sr-only peer"
                   />
                   <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
@@ -859,7 +1267,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                   max="100"
                   disabled={!enableVat}
                   value={enableVat ? defaultTaxRate : 0}
-                  onChange={e => setDefaultTaxRate(Number(e.target.value))}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setDefaultTaxRate(Number(e.target.value));
+                  }}
                   placeholder="۱۰"
                   className={`w-full p-2.5 border rounded-xl font-mono text-xs ${
                     enableVat ? 'bg-slate-50 border-slate-200' : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -926,7 +1337,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <textarea
                   rows={3}
                   value={invoiceNote}
-                  onChange={e => setInvoiceNote(e.target.value)}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setInvoiceNote(e.target.value);
+                  }}
                   placeholder="مثال: از حسن انتخاب و اعتماد شما سپاسگزاریم. کلیه مبالغ به صورت خالص درج شده‌اند."
                   className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs leading-relaxed resize-y focus:border-blue-500 focus:outline-hidden"
                 />
@@ -937,7 +1351,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                   <label className="font-semibold text-slate-700 block text-xs">شرایط تسویه و مهلت پرداخت</label>
                   <button
                     type="button"
-                    onClick={() => setInvoiceTerms('مهلت تسویه حساب حداکثر ۱۰ روز پس از صدور صورت‌حساب می‌باشد.')}
+                    onClick={() => {
+                      isDirtyRef.current = true;
+                      setInvoiceTerms('مهلت تسویه حساب حداکثر ۱۰ روز پس از صدور صورت‌حساب می‌باشد.');
+                    }}
                     className="text-[10px] text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
                   >
                     نمونه پیش‌فرض
@@ -946,7 +1363,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <textarea
                   rows={3}
                   value={invoiceTerms}
-                  onChange={e => setInvoiceTerms(e.target.value)}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setInvoiceTerms(e.target.value);
+                  }}
                   placeholder="مثال: مهلت تسویه تا ۷ روز کاری پس از تاریخ صدور می‌باشد."
                   className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs leading-relaxed resize-y focus:border-blue-500 focus:outline-hidden"
                 />
@@ -974,6 +1394,7 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <button
                   type="button"
                   onClick={() => {
+                    isDirtyRef.current = true;
                     setSsoConfig({
                       ...ssoConfig,
                       employeeRate: 7,
@@ -990,6 +1411,7 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <button
                   type="button"
                   onClick={() => {
+                    isDirtyRef.current = true;
                     setSsoConfig({
                       ...ssoConfig,
                       employeeRate: 7,
@@ -1006,6 +1428,7 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <button
                   type="button"
                   onClick={() => {
+                    isDirtyRef.current = true;
                     setSsoConfig({
                       ...ssoConfig,
                       employeeRate: 7,
@@ -1028,7 +1451,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <input
                   type="text"
                   value={ssoConfig.workshopCode}
-                  onChange={e => setSsoConfig({ ...ssoConfig, workshopCode: e.target.value })}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setSsoConfig({ ...ssoConfig, workshopCode: e.target.value });
+                  }}
                   placeholder="0184920481"
                   className="w-full p-2 bg-white border border-slate-300 rounded-xl font-mono text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
@@ -1039,7 +1465,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <input
                   type="text"
                   value={ssoConfig.subContractCode}
-                  onChange={e => setSsoConfig({ ...ssoConfig, subContractCode: e.target.value })}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setSsoConfig({ ...ssoConfig, subContractCode: e.target.value });
+                  }}
                   placeholder="000"
                   className="w-full p-2 bg-white border border-slate-300 rounded-xl font-mono text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
@@ -1050,7 +1479,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <input
                   type="text"
                   value={ssoConfig.insuranceBranch}
-                  onChange={e => setSsoConfig({ ...ssoConfig, insuranceBranch: e.target.value })}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setSsoConfig({ ...ssoConfig, insuranceBranch: e.target.value });
+                  }}
                   placeholder="شعبه ۱۱ تهران"
                   className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
@@ -1061,8 +1493,17 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <input
                   type="text"
                   value={ssoConfig.employerName}
-                  onChange={e => setSsoConfig({ ...ssoConfig, employerName: e.target.value })}
-                  placeholder="مهندس حسام طهرانی"
+                  onChange={e => {
+                    const nextEmployer = e.target.value;
+                    isDirtyRef.current = true;
+                    const normalizedEmployer = nextEmployer.trim();
+                    isEmployerManuallyOverriddenRef.current =
+                      Boolean(normalizedEmployer) &&
+                      !isPlaceholderEmployerName(normalizedEmployer) &&
+                      normalizedEmployer !== ownerName.trim();
+                    setSsoConfig({ ...ssoConfig, employerName: nextEmployer });
+                  }}
+                  placeholder="نام کارفرما (دریافت خودکار از نام صاحب کسب‌وکار)"
                   className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
               </div>
@@ -1079,7 +1520,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                     min="0"
                     max="100"
                     value={ssoConfig.employeeRate ?? 7}
-                    onChange={e => setSsoConfig({ ...ssoConfig, employeeRate: parseFloat(e.target.value) || 0 })}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setSsoConfig({ ...ssoConfig, employeeRate: parseFloat(e.target.value) || 0 });
+                    }}
                     className="w-full p-1.5 pr-2 pl-6 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs font-bold text-slate-800"
                   />
                   <span className="absolute left-2 top-1.5 text-[10px] text-slate-400">٪</span>
@@ -1096,7 +1540,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                     min="0"
                     max="100"
                     value={ssoConfig.employerRate ?? 20}
-                    onChange={e => setSsoConfig({ ...ssoConfig, employerRate: parseFloat(e.target.value) || 0 })}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setSsoConfig({ ...ssoConfig, employerRate: parseFloat(e.target.value) || 0 });
+                    }}
                     className="w-full p-1.5 pr-2 pl-6 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs font-bold text-slate-800"
                   />
                   <span className="absolute left-2 top-1.5 text-[10px] text-slate-400">٪</span>
@@ -1113,7 +1560,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                     min="0"
                     max="100"
                     value={ssoConfig.unemploymentRate ?? 3}
-                    onChange={e => setSsoConfig({ ...ssoConfig, unemploymentRate: parseFloat(e.target.value) || 0 })}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setSsoConfig({ ...ssoConfig, unemploymentRate: parseFloat(e.target.value) || 0 });
+                    }}
                     className="w-full p-1.5 pr-2 pl-6 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs font-bold text-slate-800"
                   />
                   <span className="absolute left-2 top-1.5 text-[10px] text-slate-400">٪</span>
@@ -1130,7 +1580,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                     min="0"
                     max="100"
                     value={ssoConfig.extraHardLaborRate ?? 0}
-                    onChange={e => setSsoConfig({ ...ssoConfig, extraHardLaborRate: parseFloat(e.target.value) || 0 })}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setSsoConfig({ ...ssoConfig, extraHardLaborRate: parseFloat(e.target.value) || 0 });
+                    }}
                     className="w-full p-1.5 pr-2 pl-6 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs font-bold text-slate-800"
                   />
                   <span className="absolute left-2 top-1.5 text-[10px] text-slate-400">٪</span>
@@ -1154,7 +1607,10 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
                 <input
                   type="checkbox"
                   checked={ssoConfig.isExemptWorkshop5Persons ?? false}
-                  onChange={e => setSsoConfig({ ...ssoConfig, isExemptWorkshop5Persons: e.target.checked })}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setSsoConfig({ ...ssoConfig, isExemptWorkshop5Persons: e.target.checked });
+                  }}
                   className="rounded text-emerald-600 focus:ring-emerald-500"
                 />
                 <span className="text-[11px] font-semibold text-slate-700">معافیت حق بیمه تا ۵ نفر کارگر</span>
@@ -1199,60 +1655,6 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_tenant ON public.accounting_en
           </div>
         </form>
       </div>
-      )}
-
-      {/* Supabase SQL Migration Viewer Modal */}
-      {showSqlModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-2xl overflow-hidden shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between p-4 border-b border-slate-200 bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Code className="w-5 h-5 text-blue-600" />
-                <h3 className="font-bold text-slate-800 text-sm">اسکریپت SQL سوپابیس برای جدول تنظیمات (company_settings)</h3>
-              </div>
-              <button
-                onClick={() => setShowSqlModal(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                این اسکریپت SQL جدول <code className="bg-slate-100 px-1.5 py-0.5 rounded text-blue-600 font-mono">company_settings</code> را با تمامی فیلدهای مورد نیاز و سیاست‌های دسترسی امن (RLS) در پایگاه داده سوپابیس شما ایجاد و هماهنگ می‌سازد.
-              </p>
-
-              <div className="relative">
-                <pre className="p-3 bg-slate-900 text-emerald-300 rounded-xl text-[11px] font-mono overflow-x-auto max-h-64 dir-ltr leading-5">
-                  {sqlScript}
-                </pre>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="absolute top-2 right-2 flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-                >
-                  {copiedSql ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedSql ? 'کپی شد!' : 'کپی اسکریپت'}</span>
-                </button>
-              </div>
-
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800">
-                <strong>نحوه استفاده در سوپابیس:</strong> وارد کنسول Supabase شده، به منوی <strong>SQL Editor</strong> بروید، کد بالا را Paste کرده و دکمه <strong>Run</strong> را بزنید.
-              </div>
-            </div>
-
-            <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowSqlModal(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                متوجه شدم
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Invoice Template Design Modal */}

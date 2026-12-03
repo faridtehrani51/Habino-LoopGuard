@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { useSiraFlow } from '../lib/siraflowStore';
 import { formatCurrency } from '../lib/currencyUtils';
@@ -40,6 +41,8 @@ import {
 import { HabinoDistributedLockManager } from '../lib/distributedLockEngine';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
+import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 export const Projects: React.FC = () => {
   const {
@@ -99,6 +102,35 @@ export const Projects: React.FC = () => {
   const [closeProfitDate, setCloseProfitDate] = useState<string>(getCurrentJalaliDate);
   const [closeProfitError, setCloseProfitError] = useState<string>('');
   const [closeProfitSuccess, setCloseProfitSuccess] = useState<string>('');
+  const [pendingLockConfirm, setPendingLockConfirm] = useState<{
+    kind: 'advance' | 'closeProfit';
+    project: Project;
+    occupant: string;
+  } | null>(null);
+  const [projectToast, setProjectToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const showProjectToast = (text: string, isError = false) => {
+    setProjectToast({ text, isError });
+    setTimeout(() => {
+      setProjectToast(prev => (prev?.text === text ? null : prev));
+    }, 5000);
+  };
+
+  const applyOpenAdvanceModal = (p: Project) => {
+    setAdvanceModalProject(p);
+    setAdvanceDate(getCurrentJalaliDate());
+    setAdvanceAmount(0);
+    setAdvanceDescription(`پیش‌پرداخت پروژه ${p.title}`);
+    setAdvanceError('');
+    setAdvanceSuccess('');
+  };
+
+  const applyOpenCloseProfitModal = (p: Project) => {
+    setCloseProfitModalProject(p);
+    setCloseProfitDate(getCurrentJalaliDate());
+    setCloseProfitError('');
+    setCloseProfitSuccess('');
+  };
 
   const openAdvanceModal = async (p: Project) => {
     const tId = 'tenant-main';
@@ -111,19 +143,15 @@ export const Projects: React.FC = () => {
     });
 
     if (!lockRes.acquired && lockRes.conflictUser) {
-      const occupant = lockRes.conflictUser;
-      const proceed = window.confirm(
-        `هشدار همزمانی: عملیات مالی روی این پروژه در حال حاضر توسط «${occupant}» در تب دیگری باز است.\n\nآیا مایل به ادامه هستید؟`
-      );
-      if (!proceed) return;
+      setPendingLockConfirm({
+        kind: 'advance',
+        project: p,
+        occupant: lockRes.conflictUser
+      });
+      return;
     }
 
-    setAdvanceModalProject(p);
-    setAdvanceDate(getCurrentJalaliDate());
-    setAdvanceAmount(0);
-    setAdvanceDescription(`پیش‌پرداخت پروژه ${p.title}`);
-    setAdvanceError('');
-    setAdvanceSuccess('');
+    applyOpenAdvanceModal(p);
   };
 
   const closeAdvanceModal = async () => {
@@ -147,17 +175,15 @@ export const Projects: React.FC = () => {
     });
 
     if (!lockRes.acquired && lockRes.conflictUser) {
-      const occupant = lockRes.conflictUser;
-      const proceed = window.confirm(
-        `هشدار همزمانی: بستن سود این پروژه توسط «${occupant}» در حال بررسی است.\n\nآیا مطمئنید می‌خواهید ادامه دهید؟`
-      );
-      if (!proceed) return;
+      setPendingLockConfirm({
+        kind: 'closeProfit',
+        project: p,
+        occupant: lockRes.conflictUser
+      });
+      return;
     }
 
-    setCloseProfitModalProject(p);
-    setCloseProfitDate(getCurrentJalaliDate());
-    setCloseProfitError('');
-    setCloseProfitSuccess('');
+    applyOpenCloseProfitModal(p);
   };
 
   const closeCloseProfitModal = async () => {
@@ -215,7 +241,7 @@ export const Projects: React.FC = () => {
 
   // New RFP Dynamic Form State
   const [rfpTitle, setRfpTitle] = useState('');
-  const [rfpClientName, setRfpClientName] = useState('مهندس فرید تهرانی');
+  const [rfpClientName, setRfpClientName] = useState(settings.ownerName || '');
   const [rfpCategory, setRfpCategory] = useState('تأسیسات، برق و ابزار دقیق');
   const [customGuildMode, setCustomGuildMode] = useState(false);
   const [selectedGuildFilter, setSelectedGuildFilter] = useState<string>('all');
@@ -223,6 +249,8 @@ export const Projects: React.FC = () => {
   const [rfpBrand, setRfpBrand] = useState('Schneider Electric');
   const [rfpModel, setRfpModel] = useState('Acti9 iC60N');
   const [rfpLocation, setRfpLocation] = useState('تهران، شهرک صنعتی شمس‌آباد');
+  const [rfpLocationLatitude, setRfpLocationLatitude] = useState<number | undefined>();
+  const [rfpLocationLongitude, setRfpLocationLongitude] = useState<number | undefined>();
   const [rfpDuration, setRfpDuration] = useState<number>(30);
   const [rfpEstimatedBudget, setRfpEstimatedBudget] = useState<number>(145000000);
   const [rfpScope, setRfpScope] = useState('تأمین و سیم‌کشی تابلوهای توزیع برق اضطراری');
@@ -230,6 +258,8 @@ export const Projects: React.FC = () => {
   // Fix Ticket inputs
   const [fixBudget, setFixBudget] = useState(65000000);
   const [fixLocation, setFixLocation] = useState('تهران، خیابان سهروردی');
+  const [fixLocationLatitude, setFixLocationLatitude] = useState<number | undefined>();
+  const [fixLocationLongitude, setFixLocationLongitude] = useState<number | undefined>();
   const [fixScope, setFixScope] = useState('بازسازی کامل ویترین فروشگاه به متراژ ۴۵ متر مربع');
 
   // Submit New Dynamic RFP
@@ -249,6 +279,11 @@ export const Projects: React.FC = () => {
         brand: rfpBrand,
         model: rfpModel,
         location: rfpLocation,
+        locationLatitude: rfpLocationLatitude,
+        locationLongitude: rfpLocationLongitude,
+        locationCoordinates: rfpLocationLatitude !== undefined && rfpLocationLongitude !== undefined
+          ? { lat: rfpLocationLatitude, lng: rfpLocationLongitude }
+          : undefined,
         durationDays: Number(rfpDuration),
         estimatedBudget: Number(rfpEstimatedBudget),
         scope: rfpScope
@@ -821,7 +856,7 @@ export const Projects: React.FC = () => {
                           ...res
                         });
                       } catch (e: any) {
-                        alert('خطا در راستی‌آزمایی: ' + e.message);
+                        showProjectToast('خطا در راستی‌آزمایی: ' + e.message, true);
                       }
                     }}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
@@ -1200,6 +1235,17 @@ export const Projects: React.FC = () => {
                       placeholder="تهران، شهرک صنعتی..."
                       className="w-full p-2 bg-white border rounded-xl"
                     />
+                    <OnlineAddressMapPicker
+                      value={rfpLocation}
+                      lat={rfpLocationLatitude}
+                      lng={rfpLocationLongitude}
+                      label="محل اجرای پروژه"
+                      onSelectAddress={payload => {
+                        setRfpLocation(payload.address);
+                        setRfpLocationLatitude(payload.lat);
+                        setRfpLocationLongitude(payload.lng);
+                      }}
+                    />
                   </div>
 
                   <div>
@@ -1279,6 +1325,17 @@ export const Projects: React.FC = () => {
                   onChange={e => setFixLocation(e.target.value)}
                   className="w-full p-2.5 bg-slate-50 border rounded-xl"
                 />
+                <OnlineAddressMapPicker
+                  value={fixLocation}
+                  lat={fixLocationLatitude}
+                  lng={fixLocationLongitude}
+                  label="محل اجرای پروژه"
+                  onSelectAddress={payload => {
+                    setFixLocation(payload.address);
+                    setFixLocationLatitude(payload.lat);
+                    setFixLocationLongitude(payload.lng);
+                  }}
+                />
               </div>
 
               <div>
@@ -1315,6 +1372,11 @@ export const Projects: React.FC = () => {
                 onClick={async () => {
                   await resolveTicket(fixTicketModal.rfpId, fixTicketModal.ticketId, {
                     location: fixLocation,
+                    locationLatitude: fixLocationLatitude,
+                    locationLongitude: fixLocationLongitude,
+                    locationCoordinates: fixLocationLatitude !== undefined && fixLocationLongitude !== undefined
+                      ? { lat: fixLocationLatitude, lng: fixLocationLongitude }
+                      : undefined,
                     estimatedBudget: fixBudget,
                     scope: fixScope
                   });
@@ -1354,7 +1416,9 @@ export const Projects: React.FC = () => {
                   className="w-full p-2.5 bg-slate-50 border rounded-xl"
                 >
                   <option value="">انتخاب کارفرما...</option>
-                  {clients.map(c => (
+                  {clients
+                    .filter(c => c.id === classicClientId || !(c.isActive === false || c.is_deleted || c.status === 'inactive' || c.metadata?.habino_is_active === false))
+                    .map(c => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
@@ -1673,6 +1737,52 @@ export const Projects: React.FC = () => {
           </div>
         );
       })()}
+
+      <ConfirmDialog
+        isOpen={pendingLockConfirm !== null}
+        title="هشدار همزمانی عملیات پروژه"
+        message={
+          pendingLockConfirm?.kind === 'advance'
+            ? `عملیات مالی روی پروژه «${pendingLockConfirm.project.title}» در حال حاضر توسط «${pendingLockConfirm.occupant}» در تب دیگری باز است. آیا مایل به ادامه هستید؟`
+            : pendingLockConfirm
+              ? `بستن سود پروژه «${pendingLockConfirm.project.title}» توسط «${pendingLockConfirm.occupant}» در حال بررسی است. آیا مطمئنید می‌خواهید ادامه دهید؟`
+              : ''
+        }
+        tone="warning"
+        confirmText="ادامه عملیات"
+        onConfirm={() => {
+          if (!pendingLockConfirm) return;
+          const { kind, project } = pendingLockConfirm;
+          setPendingLockConfirm(null);
+          if (kind === 'advance') {
+            applyOpenAdvanceModal(project);
+          } else {
+            applyOpenCloseProfitModal(project);
+          }
+        }}
+        onCancel={() => setPendingLockConfirm(null)}
+      />
+
+      {projectToast && typeof document !== 'undefined' && createPortal(
+        <div
+          dir="rtl"
+          className={`fixed top-5 left-1/2 -translate-x-1/2 z-[110] max-w-md w-[calc(100%-2rem)] px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 text-xs font-medium ${
+            projectToast.isError
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <span>{projectToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setProjectToast(null)}
+            className="text-slate-400 hover:text-slate-600 font-bold px-1.5"
+          >
+            ✕
+          </button>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

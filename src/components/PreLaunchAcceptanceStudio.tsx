@@ -24,6 +24,7 @@ import {
   saveLocalUatScenarioSnapshot
 } from '../lib/humanUatRepository';
 import { QaDocumentationPdfModal } from './QaDocumentationPdfModal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -73,7 +74,10 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
     accountingEntries,
     projects,
     activeTenantId,
-    activeTenant
+    effectiveTenantId,
+    activeTenant,
+    currentUser,
+    repairAndSelfHealSystem
   } = useAccounting();
 
   // Tab State: dashboard | automated_ai | human_uat | audit_certificate
@@ -105,6 +109,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
   const [humanStatusFilter, setHumanStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [expandedScenarioId, setExpandedScenarioId] = useState<string | null>(null);
+  const [showResetLocalConfirm, setShowResetLocalConfirm] = useState<boolean>(false);
 
   // Active Tester Form Editing
   const [editingScenarioId, setEditingScenarioId] = useState<string | null>(null);
@@ -163,14 +168,73 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
     return () => { cancelled = true; };
   }, [activeTenantId]);
 
-  // اجرای خودکار آزمون هوش مصنوعی در بارگذاری اولیه
+  const [healingLedger, setHealingLedger] = useState<boolean>(false);
+  const [ledgerHealFeedback, setLedgerHealFeedback] = useState<{ message: string; success: boolean } | null>(null);
+
+  const ledgerFingerprint = useMemo(() => {
+    let debitSum = 0;
+    let creditSum = 0;
+    for (const entry of accountingEntries) {
+      debitSum += Number(entry?.debit || 0);
+      creditSum += Number(entry?.credit || 0);
+    }
+    return [
+      effectiveTenantId,
+      invoices.length,
+      clients.length,
+      checks.length,
+      transactions.length,
+      installments.length,
+      bankAccounts.length,
+      inventory.length,
+      projects.length,
+      accountingEntries.length,
+      debitSum,
+      creditSum
+    ].join(':');
+  }, [
+    effectiveTenantId,
+    invoices.length,
+    clients.length,
+    checks.length,
+    transactions.length,
+    installments.length,
+    bankAccounts.length,
+    inventory.length,
+    projects.length,
+    accountingEntries
+  ]);
+
+  // اجرای خودکار آزمون هوش مصنوعی در بارگذاری اولیه و پس از هر تغییر یا خودترمیمی دفتر کل
   useEffect(() => {
     handleRunAiAudit();
-  }, [invoices.length, checks.length, accountingEntries.length]);
+  }, [ledgerFingerprint]);
+
+  const handleTriggerLedgerSelfHeal = async () => {
+    if (!repairAndSelfHealSystem) return;
+    setHealingLedger(true);
+    setLedgerHealFeedback(null);
+    try {
+      const result = await repairAndSelfHealSystem();
+      setLedgerHealFeedback({ message: result.message, success: result.success });
+      await handleRunAiAudit();
+    } catch (err) {
+      setLedgerHealFeedback({
+        message: err instanceof Error ? err.message : 'اجرای خودترمیمی دفتر کل با خطا مواجه شد.',
+        success: false
+      });
+    } finally {
+      setHealingLedger(false);
+    }
+  };
 
   const handleRunAiAudit = async () => {
     setAiRunning(true);
     try {
+      const resolvedAuditTenantId =
+        !effectiveTenantId || effectiveTenantId === 'all' || effectiveTenantId === 'tenant_default' || effectiveTenantId === 'default-tenant' || effectiveTenantId === 'default_tenant'
+          ? 'tenant-main'
+          : effectiveTenantId;
       const auditResult = await PreLaunchAcceptanceEngine.runFullAiAutomatedAudit({
         invoices,
         clients,
@@ -181,7 +245,7 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
         inventory,
         accountingEntries,
         projects,
-        activeTenantId: activeTenantId || 'tenant_default'
+        activeTenantId: resolvedAuditTenantId
       });
 
       setAiTests(auditResult.tests);
@@ -260,17 +324,19 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
   };
 
   // بازنشانی همه سناریوهای انسانی
+  const executeResetHumanScenarios = () => {
+    const resetList = INITIAL_HUMAN_UAT_SCENARIOS;
+    saveLocalUatScenarioSnapshot(activeTenantId, resetList);
+    setHumanScenarios(resetList);
+    setHumanUatHistoryCount(0);
+    setHumanUatRecentHistory([]);
+    setHumanUatStorageError(null);
+    setShowResetLocalConfirm(false);
+  };
+
   const handleResetHumanScenarios = () => {
-    if (
-      humanUatStorageMode === 'local' &&
-      window.confirm('فقط نتایج محلی این مرورگر پاک شود؟ سابقه ابری (در صورت وجود) حذف نمی‌شود.')
-    ) {
-      const resetList = INITIAL_HUMAN_UAT_SCENARIOS;
-      saveLocalUatScenarioSnapshot(activeTenantId, resetList);
-      setHumanScenarios(resetList);
-      setHumanUatHistoryCount(0);
-      setHumanUatRecentHistory([]);
-      setHumanUatStorageError(null);
+    if (humanUatStorageMode === 'local') {
+      setShowResetLocalConfirm(true);
     }
   };
 
@@ -1218,9 +1284,32 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
                 </div>
 
                 {test.diagnosticAdvice && (
-                  <div className="bg-amber-50 p-2.5 rounded-xl border border-amber-200/70 text-amber-800 text-xs flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>راهکار اصلاحی: {test.diagnosticAdvice}</span>
+                  <div className="bg-amber-50 p-2.5 rounded-xl border border-amber-200/70 text-amber-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>راهکار اصلاحی: {test.diagnosticAdvice}</span>
+                    </div>
+                    {(test.id === 'ai-rule-9-balance' || test.id === 'ai-rule-1') && test.status === 'failed' && repairAndSelfHealSystem && (
+                      <button
+                        type="button"
+                        onClick={handleTriggerLedgerSelfHeal}
+                        disabled={healingLedger}
+                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {healingLedger ? 'در حال خودترمیمی...' : 'اجرای خودترمیمی دفتر کل'}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {(test.id === 'ai-rule-9-balance' || test.id === 'ai-rule-1') && ledgerHealFeedback && (
+                  <div
+                    className={`p-2.5 rounded-xl border text-xs ${
+                      ledgerHealFeedback.success
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    {ledgerHealFeedback.message}
                   </div>
                 )}
               </div>
@@ -2006,6 +2095,16 @@ export const PreLaunchAcceptanceStudio: React.FC = () => {
         aiSignatureHash={aiSignatureHash}
         activeTenant={activeTenant}
         activeTenantId={activeTenantId}
+      />
+
+      <ConfirmDialog
+        isOpen={showResetLocalConfirm}
+        title="پاک‌سازی نتایج محلی مرورگر"
+        message="فقط نتایج محلی این مرورگر پاک شود؟ سابقه ابری (در صورت وجود) حذف نمی‌شود."
+        tone="warning"
+        confirmText="پاک کردن نتایج محلی"
+        onConfirm={executeResetHumanScenarios}
+        onCancel={() => setShowResetLocalConfirm(false)}
       />
     </div>
   );

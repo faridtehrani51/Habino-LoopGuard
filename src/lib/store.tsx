@@ -4,9 +4,13 @@ import {
   Check,
   Transaction,
   Client,
+  ClientOpeningSource,
   InventoryItem,
   Installment,
   BankAccount,
+  BankOpeningSource,
+  EquityCompanyProfile,
+  EquityOwnershipPosition,
   Project,
   AccountingEntry,
   CompanySettings,
@@ -16,6 +20,7 @@ import {
   LicenseTier,
   BackupSnapshot,
   AppUser,
+  AdminTier,
   Tenant,
   UserRole,
   UserPermission,
@@ -42,6 +47,10 @@ import {
 } from './bazaarBillingEngine';
 import { HabinoAccountingKernel } from './accountingKernel';
 import {
+  clearClientDeletedPending,
+  markClientDeletedPending
+} from './clientLifecycle';
+import {
   HabinoAtomicTransactionWrapper,
   BatchInvoiceSettlementItem,
   BatchSettlementResult,
@@ -58,7 +67,8 @@ import {
   ROLE_DEFAULT_PERMISSIONS,
   PLAN_LIMITS,
   HABINO_ADDONS,
-  RegisterTenantInput
+  RegisterTenantInput,
+  ROLE_DETAILS_FA
 } from './authEngine';
 import { HabinoIndexedDbEngine, IndexedDbStorageStats } from './indexedDbEngine';
 import { clearStoredPayrollDataForTenant } from './payrollEngine';
@@ -69,6 +79,22 @@ import {
   recordDocumentDiagnosticEvent
 } from './documentDiagnostics';
 import { recordSystemAuditEvent } from './systemAuditService';
+import { startPlatformImpersonation } from './platformSupportService';
+import { evaluateSilentCrossModuleWatchdog } from './crossModuleWatchdog';
+import { getUnifiedFloatingTafsiliList } from './floatingTafsiliEngine';
+import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions } from './equityRepository';
+import { getCurrentJalaliDate } from './dateUtils';
+
+export interface ImpersonationSession {
+  isActive: boolean;
+  targetTenantId: string | null;
+  homeTenantId: string | null;
+  startedAt: string | null;
+  expiresAt: string | null;
+  readOnly: boolean;
+  reason?: string;
+}
+import { SystemAuditLog } from '../types';
 import { getAllAccountMoeins } from './chartOfAccountsData';
 import {
   hasFinancialRecordsNotSafelyOlderThan,
@@ -81,8 +107,51 @@ import {
   recoverLocalInventoryFromSnapshot,
   recoverLocalRowsFromSnapshot,
   resolveInvoiceTenantId,
-  removeRowsForTenant
+  removeRowsForTenant,
+  getTenantResetAt,
+  isNewerThanTenantReset
 } from './invoiceSync';
+
+// Helper to get tenantId from row (supports both camelCase and snake_case)
+export const getRowTenantId = (row: { tenantId?: string; tenant_id?: string }): string =>
+  row.tenantId || row.tenant_id || 'tenant-main';
+
+// Session-scoped warning deduplication: track which (collection, tenant) pairs have been warned
+export const _syncWarningLogged = new Set<string>();
+
+export function logSyncWarningOnce(
+  tenant: string,
+  collection: string,
+  message: string
+): void {
+  const key = `${tenant}::${collection}`;
+  if (_syncWarningLogged.has(key)) {
+    // Subsequent occurrences: use debug to avoid console spam
+    console.debug(`[SupabaseSync] ${message} (suppressed duplicate)`);
+    return;
+  }
+  _syncWarningLogged.add(key);
+  console.info(`[SupabaseSync] ${message}`);
+}
+
+// Clear warning key when non-empty cloud data is received (allows re-warning if cloud becomes empty again)
+export function clearSyncWarningKey(tenant: string, collection: string): void {
+  const key = `${tenant}::${collection}`;
+  _syncWarningLogged.delete(key);
+}
+
+// Check if array has any items belonging to the specific tenant AND newer than tenant reset
+export function hasLocalDataForTenant<T extends { tenantId?: string; tenant_id?: string }>(
+  localData: T[],
+  tenant: string
+): boolean {
+  if (tenant === 'all') return localData.length > 0;
+  return localData.some(item => {
+    const rowTenantId = getRowTenantId(item);
+    if (rowTenantId !== tenant) return false;
+    return isNewerThanTenantReset(item as any, tenant);
+  });
+}
 
 const normalizeInstallment = (item: Installment): Installment => {
   const amount = Number(item.amount) || 0;
@@ -120,6 +189,8 @@ interface AccountingContextType {
   settings: CompanySettings;
   license: LicenseInfo;
   activeTenantId: string;
+  effectiveTenantId: string;
+  impersonationSession: ImpersonationSession | null;
   isOnline: boolean;
 
   // Multi-Tenant & RBAC State
@@ -128,12 +199,14 @@ interface AccountingContextType {
   availableTenants: Tenant[];
   tenantUsers: AppUser[];
   auditLogs: UserAuditLog[];
+  systemAuditLogs: SystemAuditLog[];
   isAuthenticated: boolean;
   login: (identifier: string, password?: string) => Promise<{ success: boolean; user?: AppUser; message: string }>;
   loginAsPredefined: (roleOrKey: string) => Promise<AppUser>;
   registerTenant: (input: RegisterTenantInput) => Promise<{ success: boolean; message: string; tenant?: Tenant; user?: AppUser }>;
   logout: () => Promise<void>;
-  switchTenant: (tenantId: string) => Promise<{ success: boolean; message: string }>;
+  switchTenant: (tenantId: string, reason?: string, tenantOverride?: Tenant) => Promise<{ success: boolean; message: string }>;
+  exitImpersonation: () => Promise<void>;
   updatePlatformTenantAccount: (
     tenantId: string,
     updates: Pick<Tenant, 'name' | 'ownerName' | 'ownerEmail' | 'ownerPhone' | 'guildType' | 'status'>
@@ -143,12 +216,13 @@ interface AccountingContextType {
   updateTenantUser: (id: string, updates: Partial<AppUser>) => Promise<void>;
   deleteTenantUser: (id: string) => Promise<void>;
   hasPermission: (permission: UserPermission) => boolean;
-  canAccessModule: (moduleId: string) => { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType };
+  canAccessModule: (moduleId: string, options?: { isImpersonatingReadOnly?: boolean }) => { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType };
   canMutateData: (action: 'create' | 'update' | 'delete') => { allowed: boolean; reasonFa?: string };
   upgradeTenantSubscription: (plan: SubscriptionPlanType, serialKey?: string) => Promise<{ success: boolean; message: string }>;
   extendTenantTrial: (tenantId: string, days: number) => Promise<{ success: boolean; message: string }>;
   activateAddon: (addonId: string, serialKey?: string, targetTenantId?: string) => Promise<{ success: boolean; message: string }>;
   hasAddon: (addonId: string) => boolean;
+  recordImmutableAuditEvent: (event: Omit<SystemAuditLog, 'id' | 'timestamp'>) => void;
   
   // Actions
   addInvoice: (invoice: Omit<Invoice, 'id'>) => Promise<Invoice>;
@@ -163,8 +237,8 @@ interface AccountingContextType {
   addTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<Transaction>;
   deleteTransaction: (id: string) => Promise<void>;
   
-  addClient: (client: Omit<Client, 'id'>) => Promise<Client>;
-  updateClient: (id: string, client: Partial<Client>, openingBalanceUpdate?: boolean) => Promise<void>;
+  addClient: (client: Omit<Client, 'id'>, openingSource?: ClientOpeningSource) => Promise<Client>;
+  updateClient: (id: string, client: Partial<Client>, openingBalanceUpdate?: boolean, openingSource?: ClientOpeningSource) => Promise<void>;
   deleteClient: (id: string) => Promise<void>;
   
   addInventoryItem: (item: Omit<InventoryItem, 'id'>) => Promise<InventoryItem>;
@@ -175,8 +249,13 @@ interface AccountingContextType {
   createInstallmentPlan: (input: CreateInstallmentPlanInput) => Promise<Installment[]>;
   recordInstallmentPayment: (input: RecordInstallmentPaymentInput) => Promise<Transaction>;
   
-  addBankAccount: (account: Omit<BankAccount, 'id'>) => Promise<BankAccount>;
-  updateBankAccount: (id: string, account: Partial<BankAccount>) => Promise<void>;
+  addBankAccount: (account: Omit<BankAccount, 'id'>, openingSource?: BankOpeningSource) => Promise<BankAccount>;
+  updateBankAccount: (
+    id: string,
+    account: Partial<BankAccount>,
+    openingSource?: BankOpeningSource,
+    openingBalanceUpdate?: boolean
+  ) => Promise<void>;
   deleteBankAccount: (id: string) => Promise<void>;
   
   addProject: (project: Omit<Project, 'id'>) => Promise<Project>;
@@ -189,6 +268,7 @@ interface AccountingContextType {
   
   addAccountingEntry: (entry: Omit<AccountingEntry, 'id'>) => Promise<AccountingEntry>;
   addAccountingEntries: (entries: Omit<AccountingEntry, 'id'>[]) => Promise<AccountingEntry[]>;
+  postAccountingEntriesWithTreasurySync: (entries: Omit<AccountingEntry, 'id'>[]) => Promise<AccountingEntry[]>;
   updateSettings: (settings: Partial<CompanySettings>) => Promise<{ success: boolean; message: string; savedInCloud: boolean }>;
   setCurrency: (currency: CurrencyType) => void;
   
@@ -282,6 +362,42 @@ const defaultLicense: LicenseInfo = {
   aiSynapseEnabled: true,
   offlineSyncEnabled: true,
   features: TIER_DETAILS.enterprise.features
+};
+
+const mapSubscriptionToLicenseInfo = (
+  subscription: TenantSubscription,
+  holderName: string,
+  prev?: LicenseInfo
+): LicenseInfo => {
+  const isTrialSub = subscription.status === 'trial';
+  const mappedTier: LicenseTier = isTrialSub
+    ? 'trial'
+    : subscription.plan === 'starter'
+      ? 'bazaar'
+      : subscription.plan === 'professional'
+        ? 'pro'
+        : 'enterprise';
+  const planInfo = PLAN_LIMITS[subscription.plan] || PLAN_LIMITS.starter;
+  const resolvedExpiresAt = isTrialSub
+    ? (subscription.trialEndsAt || subscription.expiresAt || '9999-12-31T23:59:59.999Z')
+    : subscription.isLifetime
+      ? '9999-12-31T23:59:59.999Z'
+      : (subscription.expiresAt || '9999-12-31T23:59:59.999Z');
+
+  return {
+    ...(prev || defaultLicense),
+    tier: mappedTier,
+    licenseKey: subscription.serialKey || `HABINO-${subscription.plan.toUpperCase()}-VERIFIED`,
+    holderName: holderName || prev?.holderName || 'کاربر هابینو',
+    activatedAt: prev?.activatedAt || new Date().toISOString(),
+    status: subscription.status,
+    expiresAt: resolvedExpiresAt,
+    maxInvoices: prev?.maxInvoices ?? 999999,
+    maxUsers: subscription.maxUsers || planInfo.maxUsers,
+    aiSynapseEnabled: false,
+    offlineSyncEnabled: true,
+    features: planInfo.allowedModules
+  };
 };
 
 export const AccountingContext = createContext<AccountingContextType | undefined>(undefined);
@@ -505,12 +621,31 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     return HabinoAuthEngine.loadAuditLogs();
   });
 
+  const [systemAuditLogs, setSystemAuditLogs] = useState<SystemAuditLog[]>(() => {
+    try {
+      const saved = localStorage.getItem('habino_system_audit_logs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.warn('Error parsing system audit logs:', e);
+    }
+    return [];
+  });
+
   const [activeTenantId, setActiveTenantId] = useState<string>(() => {
     const saved = localStorage.getItem('habino_active_tenant_id');
     if (saved) return saved;
     const cur = HabinoAuthEngine.loadCurrentUser();
     return cur ? cur.tenantId : 'tenant-main';
   });
+  const resolveTenantId = (tenantId: string = activeTenantId): string => {
+    if (tenantId && tenantId !== 'all') return tenantId;
+    if (currentUser?.tenantId && currentUser.tenantId !== 'all') return currentUser.tenantId;
+    return 'tenant-main';
+  };
+  const [impersonationSession, setImpersonationSession] = useState<ImpersonationSession | null>(null);
 
   const activeTenant = availableTenants.find(t => t.id === activeTenantId) || availableTenants[0];
   const [isOnline] = useState<boolean>(getIsSupabaseConfigured());
@@ -523,6 +658,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     return {
       ...defaultSettings,
       name: tenant.name,
+      ownerName: tenant.ownerName || '',
+      legalName: tenant.metadata?.legalName || '',
       phone: tenant.ownerPhone || defaultSettings.phone,
       address: tenant.metadata?.address || defaultSettings.address,
       economicCode: tenant.metadata?.economicCode || '',
@@ -549,6 +686,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           ...tenantDefaults,
           ...parsed,
           name: resolvedName,
+          ownerName: parsed.ownerName !== undefined ? parsed.ownerName : tenantDefaults.ownerName,
+          legalName: parsed.legalName !== undefined ? parsed.legalName : tenantDefaults.legalName,
           economicCode: parsed.economicCode !== undefined ? parsed.economicCode : tenantDefaults.economicCode,
           nationalId: parsed.nationalId !== undefined ? parsed.nationalId : tenantDefaults.nationalId,
           phone: parsed.phone !== undefined ? parsed.phone : tenantDefaults.phone,
@@ -595,7 +734,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       return cur ? cur.tenantId : 'tenant-main';
     })();
     const initialTenants = HabinoAuthEngine.loadTenants();
-    return loadTenantSettings(initialTenantId, initialTenants);
+    return loadTenantSettings(resolveTenantId(initialTenantId), initialTenants);
   });
 
   const [license, setLicense] = useState<LicenseInfo>(() => {
@@ -606,9 +745,35 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const [isLocalHydrationComplete, setIsLocalHydrationComplete] = useState(false);
   // Synchronize settings whenever activeTenantId changes
   useEffect(() => {
-    const tenantSpecific = loadTenantSettings(activeTenantId, availableTenants);
+    const tenantSpecific = loadTenantSettings(resolveTenantId(), availableTenants);
     setSettings(tenantSpecific);
-  }, [activeTenantId]);
+  }, [activeTenantId, currentUser?.tenantId]);
+
+  useEffect(() => {
+    if (!impersonationSession?.isActive || !impersonationSession.expiresAt) return;
+
+    const remaining = new Date(impersonationSession.expiresAt).getTime() - Date.now();
+    const timer = window.setTimeout(() => {
+      setActiveTenantId(impersonationSession.homeTenantId || currentUser?.tenantId || 'tenant-main');
+      setImpersonationSession(null);
+      void recordSystemAuditEvent({
+        action: 'PLATFORM_IMPERSONATION_ENDED',
+        tenantId: impersonationSession.targetTenantId,
+        resourceType: 'tenant',
+        resourceId: impersonationSession.targetTenantId,
+        reasonCode: 'SESSION_EXPIRED',
+        outcome: 'succeeded'
+      });
+    }, Math.max(0, remaining));
+
+    return () => window.clearTimeout(timer);
+  }, [impersonationSession, currentUser?.tenantId]);
+
+  useEffect(() => {
+    offlineOutbox.setReadOnlySupportMode(
+      Boolean(impersonationSession?.isActive && impersonationSession.readOnly)
+    );
+  }, [impersonationSession?.isActive, impersonationSession?.readOnly]);
 
   // Sync to local storage with tenant-scoped isolation
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_invoices', JSON.stringify(invoices)); }, [invoices, isLocalHydrationComplete]);
@@ -621,24 +786,26 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_projects', JSON.stringify(projects)); }, [projects, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_entries', JSON.stringify(accountingEntries)); }, [accountingEntries, isLocalHydrationComplete]);
   useEffect(() => {
-    if (activeTenantId && activeTenantId !== 'all') {
+    const settingsTenantId = resolveTenantId();
+    if (isLocalHydrationComplete && settingsTenantId) {
       try {
-        localStorage.setItem(`habino_settings_${activeTenantId}`, JSON.stringify(settings));
-        if (activeTenantId === 'tenant-main') {
+        localStorage.setItem(`habino_settings_${settingsTenantId}`, JSON.stringify(settings));
+        if (settingsTenantId === 'tenant-main') {
           localStorage.setItem('habino_settings', JSON.stringify(settings));
         }
       } catch (e) {
         console.warn('Failed to cache tenant settings:', e);
       }
     }
-  }, [settings, activeTenantId]);
+  }, [settings, activeTenantId, currentUser?.tenantId, isLocalHydrationComplete]);
   useEffect(() => { localStorage.setItem('habino_license', JSON.stringify(license)); }, [license]);
   useEffect(() => { localStorage.setItem('habino_active_tenant_id', activeTenantId); }, [activeTenantId]);
   useEffect(() => { HabinoAuthEngine.saveTenants(availableTenants); }, [availableTenants]);
   useEffect(() => { HabinoAuthEngine.saveUsers(tenantUsers); }, [tenantUsers]);
+  useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_system_audit_logs', JSON.stringify(systemAuditLogs)); }, [systemAuditLogs, isLocalHydrationComplete]);
 
   // رفرنس وضعیت مالی هماهنگ برای حفظ پیوستگی و حذف اثر Stale Closure در تراکنش‌های متوالی
-  const performAutoBootSyncRef = useRef<((t?: string) => Promise<void>) | null>(null);
+  const performAutoBootSyncRef = useRef<((t?: string, options?: { readOnly?: boolean }) => Promise<void>) | null>(null);
   const financialStateRef = useRef({
     invoices,
     accountingEntries,
@@ -690,61 +857,62 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     async function hydrateFromIndexedDBIfEmpty() {
       try {
         const snapshot = await HabinoIndexedDbEngine.loadFullSnapshot();
+        const hydrationTenantId = resolveTenantId(activeTenantId);
         const isTenantPnLPurged =
-          localStorage.getItem(`habino_pnl_purged_for_testing_v2_${activeTenantId}`) === 'true' ||
-          (activeTenantId === 'tenant-main' &&
+          localStorage.getItem(`habino_pnl_purged_for_testing_v2_${hydrationTenantId}`) === 'true' ||
+          (hydrationTenantId === 'tenant-main' &&
             localStorage.getItem('habino_pnl_purged_for_testing_v2') === 'true');
         const snapshotTransactions = isTenantPnLPurged
-          ? retainDataAfterPnLPurge(snapshot.transactions || [], activeTenantId)
+          ? retainDataAfterPnLPurge(snapshot.transactions || [], hydrationTenantId)
           : snapshot.transactions || [];
         const snapshotProjects = isTenantPnLPurged
-          ? retainDataAfterPnLPurge(snapshot.projects || [], activeTenantId)
+          ? retainDataAfterPnLPurge(snapshot.projects || [], hydrationTenantId)
           : snapshot.projects || [];
 
         const recoveredInvoices = recoverLocalRowsFromSnapshot(
           invoices,
-          filterRowsForTenant(snapshot.invoices || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.invoices || [], hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredTransactions = recoverLocalRowsFromSnapshot(
           transactions,
-          filterRowsForTenant(snapshotTransactions, activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshotTransactions, hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredClients = recoverLocalRowsFromSnapshot(
           clients,
-          filterRowsForTenant(snapshot.clients || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.clients || [], hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredChecks = recoverLocalRowsFromSnapshot(
           checks,
-          filterRowsForTenant(snapshot.checks || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.checks || [], hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredInventory = recoverLocalInventoryFromSnapshot(
           inventory,
-          filterRowsForTenant(snapshot.inventory || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.inventory || [], hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredBanks = recoverLocalRowsFromSnapshot(
           bankAccounts,
-          filterRowsForTenant(snapshot.bankAccounts || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.bankAccounts || [], hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredInstallments = recoverLocalRowsFromSnapshot(
           installments,
-          filterRowsForTenant(snapshot.installments || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.installments || [], hydrationTenantId),
+          hydrationTenantId
         ).map(normalizeInstallment);
         const recoveredProjects = recoverLocalRowsFromSnapshot(
           projects,
-          filterRowsForTenant(snapshotProjects, activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshotProjects, hydrationTenantId),
+          hydrationTenantId
         );
         const recoveredEntries = recoverLocalRowsFromSnapshot(
           accountingEntries,
-          filterRowsForTenant(snapshot.accountingEntries || [], activeTenantId),
-          activeTenantId
+          filterRowsForTenant(snapshot.accountingEntries || [], hydrationTenantId),
+          hydrationTenantId
         );
 
         if (recoveredInvoices !== invoices) setInvoices(recoveredInvoices);
@@ -757,7 +925,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         if (recoveredProjects !== projects) setProjects(recoveredProjects);
         if (recoveredEntries !== accountingEntries) setAccountingEntries(recoveredEntries);
 
-        if (snapshot.settings && activeTenantId === 'tenant-main') {
+        const settingsTenantId = resolveTenantId();
+        const hasLocalSettings =
+          localStorage.getItem(`habino_settings_${settingsTenantId}`) !== null ||
+          (settingsTenantId === 'tenant-main' && localStorage.getItem('habino_settings') !== null);
+        if (snapshot.settings && settingsTenantId === 'tenant-main' && !hasLocalSettings) {
           setSettings(prev => ({ ...prev, ...snapshot.settings }));
         }
       } catch (err) {
@@ -772,12 +944,29 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   // همگام‌سازی خودکار و اتمیک میان لایسنس سراسری و اشتراک چندمستأجری
   // جلوگیری از ناهماهنگی دوگانه وضعیت (Dual-License State Desynchronization Guard)
   useEffect(() => {
-    if (!activeTenant) return;
+    if (!activeTenant || !currentUser) return;
+    if (currentUser.role === 'super_admin' || currentUser.role === 'hubino_support') return;
 
     const currentSub = activeTenant.subscription;
-    const isLicenseActive = license.status === 'active' && license.tier !== 'trial';
+    if (currentSub) {
+      const expected = mapSubscriptionToLicenseInfo(
+        currentSub,
+        currentUser.fullName || activeTenant.ownerName || 'کاربر هابینو',
+        license
+      );
+      if (
+        license.status !== expected.status ||
+        license.tier !== expected.tier ||
+        license.expiresAt !== expected.expiresAt ||
+        license.maxUsers !== expected.maxUsers
+      ) {
+        setLicense(expected);
+      }
+      return;
+    }
 
-    if (isLicenseActive && (!currentSub || currentSub.plan === 'starter')) {
+    const isLicenseActive = license.status === 'active' && license.tier !== 'trial';
+    if (isLicenseActive) {
       let targetPlan: SubscriptionPlanType = 'starter';
       let targetPlanName = 'پکیج پایه';
       let maxUsers = 2;
@@ -797,19 +986,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }
 
       const syncedSub: TenantSubscription = {
-        ...(currentSub || {
-          plan: targetPlan,
-          planNameFa: targetPlanName,
-          status: 'active',
-          maxUsers,
-          expiresAt: license.expiresAt || '1406/12/29'
-        }),
         plan: targetPlan,
         planNameFa: targetPlanName,
         status: 'active',
         maxUsers,
-        expiresAt: license.expiresAt || '1406/12/29',
-        activeAddons: currentSub?.activeAddons || []
+        expiresAt: license.expiresAt || '9999-12-31T23:59:59.999Z',
+        activeAddons: []
       };
 
       const updatedTenant: Tenant = {
@@ -821,18 +1003,21 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       setAvailableTenants(updatedTenants);
       HabinoAuthEngine.saveTenants(updatedTenants);
     }
-  }, [license.status, license.tier, activeTenant?.id]);
+  }, [license.status, license.tier, license.expiresAt, activeTenant?.id, activeTenant?.subscription, currentUser?.id, currentUser?.role]);
 
   // Auth & RBAC Actions
   const login = async (identifier: string, password?: string): Promise<{ success: boolean; user?: AppUser; message: string }> => {
-    const cleanId = identifier.trim().toLowerCase();
+    const cleanId = identifier
+      .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+      .trim()
+      .toLowerCase();
     const authConfig = await syncSupabaseConfigWithServer();
     let foundUser = tenantUsers.find(
       u => u.email.toLowerCase() === cleanId || u.phone === cleanId || u.id === cleanId
     );
 
     if (authConfig.isConfigured) {
-      const email = foundUser?.email || (cleanId.includes('@') ? cleanId : '');
+      const email = cleanId.includes('@') ? cleanId : (foundUser?.email || '');
       if (!email) {
         return {
           success: false,
@@ -854,8 +1039,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         };
       }
 
-      const authUser = signInData.user;
-      const roleValue = authUser.app_metadata?.role;
+      let authUser = signInData.user;
+      let activeSession = signInData.session;
       const supportedRoles: UserRole[] = [
         'super_admin',
         'hubino_support',
@@ -865,6 +1050,45 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         'tenant_inventory',
         'tenant_auditor'
       ];
+      const tenantScopedRoles = new Set([
+        'tenant_owner',
+        'tenant_accountant',
+        'tenant_cashier',
+        'tenant_inventory',
+        'tenant_auditor'
+      ]);
+      const currentRole = authUser.app_metadata?.role;
+      const needsLegacyClaimSync =
+        !supportedRoles.includes(currentRole as UserRole) ||
+        (tenantScopedRoles.has(String(currentRole)) &&
+          (!authUser.app_metadata?.tenant_id || authUser.app_metadata?.tenant_id === 'all'));
+
+      if (needsLegacyClaimSync) {
+        const syncResponse = await fetch('/api/auth/resolve-legacy-claims', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${activeSession.access_token}` }
+        });
+        const syncData = await syncResponse.json().catch(() => null);
+        if (!syncResponse.ok || syncData?.success !== true) {
+          await supabase.auth.signOut();
+          return {
+            success: false,
+            message: syncData?.error || 'نقش یا شناسه مستأجر در claims امن حساب تنظیم نشده است؛ مدیر سامانه باید حساب را به مستأجر متصل کند.'
+          };
+        }
+        const { data: refreshedData, error: refreshError } = await supabase.auth.refreshSession();
+        if (refreshError || !refreshedData.user || !refreshedData.session) {
+          await supabase.auth.signOut();
+          return {
+            success: false,
+            message: 'به‌روزرسانی نشست امن پس از همگام‌سازی حساب ناموفق بود؛ لطفاً دوباره وارد شوید.'
+          };
+        }
+        authUser = refreshedData.user;
+        activeSession = refreshedData.session;
+      }
+
+      const roleValue = authUser.app_metadata?.role;
       if (!supportedRoles.includes(roleValue as UserRole)) {
         await supabase.auth.signOut();
         return {
@@ -875,6 +1099,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       const role = roleValue as UserRole;
 
       if (role === 'super_admin' || role === 'hubino_support') {
+        const configuredTier = (['founder', 'support', 'billing', 'sre'] as const).find(
+          tier => tier === authUser.app_metadata?.admin_tier
+        );
+        const adminTier: AdminTier = role === 'super_admin'
+          ? 'founder'
+          : (configuredTier === 'billing' || configuredTier === 'sre' ? configuredTier : 'support');
         const platformTemplate = [...tenantUsers, ...DEFAULT_USERS].find(
           user => user.email.toLowerCase() === (authUser.email || email).toLowerCase() && user.role === role
         );
@@ -886,13 +1116,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           phone: platformTemplate?.phone || authUser.user_metadata?.phone || '',
           fullName: platformTemplate?.fullName || authUser.user_metadata?.full_name || authUser.email || email,
           role,
+          adminTier,
           permissions: ROLE_DEFAULT_PERMISSIONS[role],
           status: 'active',
           createdAt: platformTemplate?.createdAt || new Date().toISOString()
         };
+        setLicense(defaultLicense);
       } else {
         const profileResponse = await fetch('/api/auth/profile', {
-          headers: { Authorization: `Bearer ${signInData.session.access_token}` }
+          headers: { Authorization: `Bearer ${activeSession.access_token}` }
         });
         const profileData = await profileResponse.json().catch(() => null);
         if (!profileResponse.ok || profileData?.success !== true) {
@@ -921,7 +1153,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           };
         }
 
-        if (!remoteTenant.subscription) {
+        if (!remoteTenant.subscription || remoteTenant.subscription.status === 'trial') {
           const cachedTenant = availableTenants.find(tenant => tenant.id === remoteTenant.id);
           const cachedLicenseKey = cachedTenant?.subscription?.serialKey ||
             (activeTenantId === remoteTenant.id && license.status === 'active' ? license.licenseKey : '');
@@ -943,9 +1175,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
                   planNameFa: restoredPlanInfo.planNameFa,
                   status: 'active',
                   maxUsers: restoredPlanInfo.maxUsers,
-                  expiresAt: restoredLicense.expires_at || '9999-12-31T23:59:59.999Z',
+                  expiresAt: restoredLicense.is_lifetime
+                    ? '9999-12-31T23:59:59.999Z'
+                    : (restoredLicense.expires_at || '9999-12-31T23:59:59.999Z'),
                   serialKey: cachedLicenseKey,
-                  isLifetime: Boolean(restoredLicense.is_lifetime)
+                  isLifetime: Boolean(restoredLicense.is_lifetime),
+                  activeAddons: remoteTenant.subscription?.activeAddons || cachedTenant?.subscription?.activeAddons
                 }
               };
             } else {
@@ -963,21 +1198,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         HabinoAuthEngine.saveUsers(updatedUsers);
 
         if (remoteTenant.subscription) {
-          const subscription = remoteTenant.subscription;
-          const mappedTier: LicenseTier =
-            subscription.plan === 'starter' ? 'trial' :
-            subscription.plan === 'professional' ? 'pro' : 'enterprise';
-          const planInfo = PLAN_LIMITS[subscription.plan];
-          setLicense(prev => ({
-            ...prev,
-            tier: mappedTier,
-            licenseKey: subscription.serialKey || `HABINO-${subscription.plan.toUpperCase()}-VERIFIED`,
-            status: subscription.status,
-            expiresAt: subscription.trialEndsAt || subscription.expiresAt,
-            maxUsers: subscription.maxUsers || planInfo.maxUsers,
-            aiSynapseEnabled: false,
-            features: planInfo.allowedModules
-          }));
+          setLicense(prev => mapSubscriptionToLicenseInfo(
+            remoteTenant.subscription!,
+            remoteUser.fullName || remoteTenant.ownerName || 'کاربر هابینو',
+            prev
+          ));
         }
       }
     } else {
@@ -1030,6 +1255,19 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       tenantId: foundUser.tenantId,
       resourceType: 'session',
       outcome: 'succeeded'
+    });
+
+    recordImmutableAuditEvent({
+      action: 'USER_LOGIN',
+      actorId: foundUser.id,
+      actorRole: foundUser.role,
+      tenantId: foundUser.tenantId,
+      resourceType: 'session',
+      resourceId: foundUser.id,
+      correlationId: null,
+      outcome: 'succeeded',
+      reasonCode: `role=${foundUser.role}`,
+      eventSource: 'application'
     });
 
     // 🔄 پایش فوری وضعیت ریست فکتوری و همگام‌سازی ابری پس از ورود موفق کاربر
@@ -1086,26 +1324,24 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const logout = async (): Promise<void> => {
-if (currentUser) {
-  await recordSystemAuditEvent({
-    action: 'APP_LOGOUT',
-    tenantId: currentUser.tenantId,
-    resourceType: 'session',
-    outcome: 'succeeded'
-  });
-}
-if (getIsSupabaseConfigured()) {
-  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-  if (sessionError) throw new Error(`بررسی نشست احراز هویت ناموفق بود: ${sessionError.message}`);
+    if (currentUser) {
+      await recordSystemAuditEvent({
+        action: 'APP_LOGOUT',
+        tenantId: currentUser.tenantId,
+        resourceType: 'session',
+        outcome: 'succeeded'
+      });
+    }
+    if (getIsSupabaseConfigured()) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw new Error(`بررسی نشست احراز هویت ناموفق بود: ${sessionError.message}`);
+      if (sessionData.session) {
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) throw new Error(`خروج از نشست امن ناموفق بود: ${signOutError.message}`);
+      }
+    }
 
-  const sessionRole = sessionData.session?.user.app_metadata?.role;
-  if (sessionRole === 'super_admin' || sessionRole === 'hubino_support') {
-    const { error: signOutError } = await supabase.auth.signOut();
-    if (signOutError) throw new Error(`خروج از نشست مدیر سامانه ناموفق بود: ${signOutError.message}`);
-  }
-}
-
-if (currentUser) {
+    if (currentUser) {
       HabinoAuthEngine.addAuditLog({
         userId: currentUser.id,
         userFullName: currentUser.fullName,
@@ -1117,35 +1353,108 @@ if (currentUser) {
       setAuditLogs(HabinoAuthEngine.loadAuditLogs());
     }
     setCurrentUser(null);
+    setImpersonationSession(null);
+    setLicense(defaultLicense);
     localStorage.removeItem('habino_current_user');
   };
 
-  const switchTenant = async (targetTenantId: string): Promise<{ success: boolean; message: string }> => {
+  const exitImpersonation = async (): Promise<void> => {
+    if (!impersonationSession?.isActive) return;
+
+    const targetTenantId = impersonationSession.targetTenantId;
+    setActiveTenantId(impersonationSession.homeTenantId || currentUser?.tenantId || 'tenant-main');
+    setImpersonationSession(null);
+    await recordSystemAuditEvent({
+      action: 'PLATFORM_IMPERSONATION_ENDED',
+      tenantId: targetTenantId,
+      resourceType: 'tenant',
+      resourceId: targetTenantId,
+      outcome: 'succeeded'
+    });
+  };
+
+  const switchTenant = async (targetTenantId: string, reason?: string, tenantOverride?: Tenant): Promise<{ success: boolean; message: string }> => {
     if (!currentUser) {
       return { success: false, message: 'برای تغییر مستأجر ابتدا وارد حساب کاربری شوید.' };
     }
 
-    const targetTenant = availableTenants.find(t => t.id === targetTenantId);
+    const targetTenant = tenantOverride || availableTenants.find(t => t.id === targetTenantId);
     if (!targetTenant) {
       return { success: false, message: 'مستأجر موردنظر یافت نشد.' };
     }
+    if (targetTenant.status === 'suspended') {
+      if (impersonationSession?.isActive && targetTenantId === impersonationSession.targetTenantId) {
+        await exitImpersonation();
+      }
+      return {
+        success: false,
+        message: 'فضای کاری این مستأجر تعلیق شده است و مشاهدهٔ پنل آن مجاز نیست. ابتدا وضعیت آن را تغییر دهید.'
+      };
+    }
+    if (impersonationSession?.isActive) {
+      if (targetTenantId === impersonationSession.targetTenantId) {
+        return { success: true, message: 'مشاهدهٔ فقط‌خواندنی این مستأجر از قبل فعال است.' };
+      }
+      return {
+        success: false,
+        message: 'برای تغییر مستأجر، ابتدا از حالت مشاهده پشتیبانی خارج شوید.'
+      };
+    }
 
     // Permission check: super_admin can switch anywhere, otherwise user must belong to tenant
-    if (currentUser.role !== 'super_admin' && currentUser.tenantId !== targetTenantId) {
+    const isPlatformOperator = currentUser.role === 'super_admin' || currentUser.role === 'hubino_support';
+    const canImpersonate = currentUser.adminTier
+      ? currentUser.adminTier === 'founder' || currentUser.adminTier === 'support'
+      : isPlatformOperator;
+    if (!isPlatformOperator && currentUser.tenantId !== targetTenantId) {
       return {
         success: false,
         message: 'شما دسترسی لازم برای ورود به این مستأجر سازمانی را ندارید. این دسترسی مخصوص ادمین ارشد است.'
       };
     }
-    if (targetTenant.status === 'suspended' && currentUser.role !== 'super_admin') {
-      return {
-        success: false,
-        message: 'فضای کاری این مستأجر موقتاً تعلیق شده است؛ برای پیگیری با پشتیبانی هابینو تماس بگیرید.'
-      };
+    if (isPlatformOperator && targetTenantId !== currentUser.tenantId && !canImpersonate) {
+      return { success: false, message: 'مشاهدهٔ مستأجر برای سطح دسترسی اپراتور شما مجاز نیست.' };
+    }
+    const homeTenantId = impersonationSession?.homeTenantId || currentUser.tenantId;
+    if (canImpersonate && targetTenantId !== homeTenantId) {
+      const emergencyReason = reason?.trim()
+        .replace(/[^\p{L}\p{N}_ .،,:;()-]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .slice(0, 180);
+      const startedAt = new Date();
+      try {
+        await startPlatformImpersonation(targetTenantId, emergencyReason);
+      } catch (error) {
+        return {
+          success: false,
+          message: error instanceof Error
+            ? `ثبت ممیزی دسترسی پشتیبانی ناموفق بود؛ ورود لغو شد: ${error.message}`
+            : 'ثبت ممیزی دسترسی پشتیبانی ناموفق بود؛ ورود لغو شد.'
+        };
+      }
+      setImpersonationSession({
+        isActive: true,
+        targetTenantId,
+        homeTenantId,
+        startedAt: startedAt.toISOString(),
+        expiresAt: new Date(startedAt.getTime() + 30 * 60 * 1000).toISOString(),
+        readOnly: true,
+        reason: emergencyReason || undefined
+      });
+    } else if (targetTenantId === homeTenantId) {
+      setImpersonationSession(null);
     }
 
+    const nextTenants = availableTenants.some(tenant => tenant.id === targetTenantId)
+      ? availableTenants
+      : [...availableTenants, targetTenant];
+    if (nextTenants !== availableTenants) {
+      const mergedTenants = nextTenants;
+      setAvailableTenants(mergedTenants);
+      HabinoAuthEngine.saveTenants(mergedTenants);
+    }
     setActiveTenantId(targetTenantId);
-    const tenantSpecific = loadTenantSettings(targetTenantId, availableTenants);
+    const tenantSpecific = loadTenantSettings(resolveTenantId(targetTenantId), nextTenants);
     setSettings(tenantSpecific);
     void recordSystemAuditEvent({
       action: 'TENANT_SWITCHED',
@@ -1156,7 +1465,9 @@ if (currentUser) {
     });
 
     // 🔄 پایش فوری وضعیت ریست فکتوری و همگام‌سازی ابری پس از تغییر مستأجر
-    performAutoBootSyncRef.current?.(targetTenantId).catch(() => {});
+    performAutoBootSyncRef.current?.(targetTenantId, {
+      readOnly: isPlatformOperator && targetTenantId !== homeTenantId
+    }).catch(() => {});
 
     if (currentUser) {
       HabinoAuthEngine.addAuditLog({
@@ -1180,51 +1491,87 @@ if (currentUser) {
     tenantId: string,
     updates: Pick<Tenant, 'name' | 'ownerName' | 'ownerEmail' | 'ownerPhone' | 'guildType' | 'status'>
   ): Promise<{ success: boolean; message: string }> => {
-    if (currentUser?.role !== 'super_admin') {
+    if (currentUser?.role !== 'super_admin' || (currentUser.adminTier && currentUser.adminTier !== 'founder')) {
       return { success: false, message: 'ویرایش فضای کاری فقط برای سوپرادمین مجاز است.' };
+    }
+    const mutationPermission = canMutateData('update');
+    if (!mutationPermission.allowed) {
+      return { success: false, message: mutationPermission.reasonFa || 'ویرایش در حالت مشاهده فقط‌خواندنی مجاز نیست.' };
     }
 
     const existingTenant = availableTenants.find(tenant => tenant.id === tenantId);
-    if (!existingTenant) {
-      return { success: false, message: 'مستأجر مقصد در فهرست فضای کاری یافت نشد.' };
+    const { data: sessionData } = await supabase.auth.getSession();
+    let accessToken = sessionData.session?.access_token || '';
+    const expiresAtMs = (sessionData.session?.expires_at || 0) * 1000;
+    if (!accessToken || (expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000)) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      accessToken = refreshed.session?.access_token || accessToken;
+    }
+    if (!accessToken) {
+      return {
+        success: false,
+        message: 'نشست امنیتی مدیریت هنوز فعال نشده است؛ از دکمه «ورود / تغییر حساب» دوباره وارد شوید.'
+      };
     }
 
-    const { data, error } = await supabase.rpc('rpc_update_platform_tenant_account', {
-      p_tenant_id: tenantId,
-      p_name: updates.name,
-      p_owner_name: updates.ownerName,
-      p_owner_email: updates.ownerEmail,
-      p_owner_phone: updates.ownerPhone || '',
-      p_guild_type: updates.guildType,
-      p_status: updates.status
-    });
-    if (error) {
-      return { success: false, message: `ذخیرهٔ فضای کاری ناموفق بود: ${error.message}` };
+    const runUpdateRequest = (token: string) =>
+      fetch(`/api/admin/tenants/${encodeURIComponent(tenantId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          name: updates.name,
+          ownerName: updates.ownerName,
+          ownerEmail: updates.ownerEmail,
+          ownerPhone: updates.ownerPhone || '',
+          guildType: updates.guildType,
+          status: updates.status
+        })
+      });
+
+    let response = await runUpdateRequest(accessToken);
+    if (response.status === 401) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed.session?.access_token) {
+        response = await runUpdateRequest(refreshed.session.access_token);
+      }
     }
-    if (!data || data.id?.toString() !== tenantId) {
-      return { success: false, message: 'پاسخ سرویس مدیریت مستأجر نامعتبر است.' };
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.success !== true || !payload?.tenant) {
+      return {
+        success: false,
+        message: `ذخیرهٔ فضای کاری ناموفق بود: ${payload?.error || `HTTP ${response.status}`}`
+      };
     }
 
+    const data = payload.tenant;
     const metadata = data.metadata && typeof data.metadata === 'object'
-      ? { ...existingTenant.metadata, ...data.metadata }
-      : existingTenant.metadata;
+      ? { ...existingTenant?.metadata, ...data.metadata }
+      : existingTenant?.metadata || {};
     const updatedTenant: Tenant = {
-      ...existingTenant,
+      ...(existingTenant || {
+        id: tenantId,
+        slug: data.slug || tenantId,
+        createdAt: data.created_at || new Date().toISOString()
+      }),
       name: data.name,
       ownerName: data.owner_name,
       ownerEmail: data.owner_email,
-      ownerPhone: metadata.phone || '',
+      ownerPhone: data.owner_phone || metadata.phone || '',
       guildType: data.guild_type,
       status: data.status,
       metadata
     };
-    const updatedTenants = availableTenants.map(tenant =>
-      tenant.id === tenantId ? updatedTenant : tenant
-    );
+    const updatedTenants = existingTenant
+      ? availableTenants.map(tenant => tenant.id === tenantId ? updatedTenant : tenant)
+      : [...availableTenants, updatedTenant];
     setAvailableTenants(updatedTenants);
     HabinoAuthEngine.saveTenants(updatedTenants);
 
-    return { success: true, message: `تغییرات فضای کاری «${updatedTenant.name}» ذخیره شد.` };
+    const syncNotice = payload.synced ? ' و دسترسی ورود حساب مالک نیز همگام‌سازی شد' : '';
+    return { success: true, message: `تغییرات فضای کاری «${updatedTenant.name}» ذخیره شد${syncNotice}.` };
   };
 
   const refreshTenantUsers = async (tenantId: string = activeTenantId): Promise<AppUser[]> => {
@@ -1248,6 +1595,7 @@ if (currentUser) {
   };
 
   const createTenantUser = async (userData: Omit<AppUser, 'id' | 'createdAt'>): Promise<AppUser> => {
+    assertCanMutateData('create');
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError) throw new Error(`بررسی نشست دعوت عضو ناموفق بود: ${sessionError.message}`);
     if (!session?.access_token) throw new Error('برای دعوت عضو، ابتدا با حساب مدیر سازمان وارد شوید.');
@@ -1278,13 +1626,21 @@ if (currentUser) {
     HabinoAuthEngine.saveUsers(updated);
 
     if (currentUser) {
+      void recordSystemAuditEvent({
+        action: 'USER_CREATED',
+        tenantId: userData.tenantId,
+        resourceType: 'user',
+        resourceId: newUser.email,
+        reasonCode: newUser.role.toUpperCase(),
+        outcome: 'succeeded'
+      });
       HabinoAuthEngine.addAuditLog({
         userId: currentUser.id,
         userFullName: currentUser.fullName,
         tenantId: userData.tenantId,
         action: 'USER_CREATED',
         resource: 'UserManagement',
-        details: `ثبت کاربر جدید: ${newUser.fullName} با نقش ${newUser.role}`
+        details: `ثبت کاربر جدید: ${newUser.fullName} (${newUser.email}) با نقش ${newUser.role}`
       });
       setAuditLogs(HabinoAuthEngine.loadAuditLogs());
     }
@@ -1293,6 +1649,7 @@ if (currentUser) {
   };
 
   const updateTenantUser = async (id: string, updates: Partial<AppUser>): Promise<void> => {
+    assertCanMutateData('update');
     const targetUser = tenantUsers.find(user => user.id === id);
     if (!targetUser || (updates.status !== 'active' && updates.status !== 'disabled')) {
       throw new Error('عضو یا وضعیت جدید معتبر نیست.');
@@ -1327,6 +1684,7 @@ if (currentUser) {
   };
 
   const deleteTenantUser = async (id: string): Promise<void> => {
+    assertCanMutateData('delete');
     const targetUser = tenantUsers.find(user => user.id === id);
     if (!targetUser) throw new Error('عضو موردنظر در فهرست کاربران پیدا نشد.');
 
@@ -1363,16 +1721,40 @@ if (currentUser) {
     }
   };
 
+  const recordImmutableAuditEvent = (event: Omit<SystemAuditLog, 'id' | 'timestamp'>) => {
+    const newLog: SystemAuditLog = {
+      ...event,
+      id: `sys-audit-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      timestamp: new Date().toISOString()
+    };
+    setSystemAuditLogs(prev => [...prev, newLog]);
+  };
+
   const hasPermission = (permission: UserPermission): boolean => {
     return HabinoAuthEngine.hasPermission(currentUser, permission);
   };
 
-  const canAccessModule = (moduleId: string): { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType } => {
-    return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant);
+  const canAccessModule = (
+    moduleId: string,
+    options?: { isImpersonatingReadOnly?: boolean }
+  ): { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType } => {
+    return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant, {
+      isImpersonatingReadOnly: options?.isImpersonatingReadOnly ??
+        (impersonationSession?.isActive === true && impersonationSession.readOnly)
+    });
   };
 
   const canMutateData = (action: 'create' | 'update' | 'delete'): { allowed: boolean; reasonFa?: string } => {
-    return HabinoAuthEngine.canMutateData(currentUser, action);
+    return HabinoAuthEngine.canMutateData(currentUser, action, {
+      isImpersonatingReadOnly: impersonationSession?.isActive === true && impersonationSession.readOnly
+    });
+  };
+
+  const assertCanMutateData = (action: 'create' | 'update' | 'delete'): void => {
+    const permission = canMutateData(action);
+    if (!permission.allowed) {
+      throw new Error(permission.reasonFa || 'این عملیات در دسترس نیست.');
+    }
   };
 
   const upgradeTenantSubscription = async (plan: SubscriptionPlanType, serialKey?: string): Promise<{ success: boolean; message: string }> => {
@@ -1475,23 +1857,41 @@ if (currentUser) {
       return { success: false, message: 'پاسخ سرویس اعتبارسنجی افزونه نامعتبر است.' };
     }
 
-    const updatedSub: TenantSubscription = {
-            ...(tenantToUpdate.subscription || {
+    let syncedSub: TenantSubscription | null = null;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (accessToken) {
+        const syncRes = await fetch('/api/licenses/sync', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const syncJson = await syncRes.json().catch(() => null);
+        if (syncRes.ok && syncJson?.success && syncJson.subscription) {
+          syncedSub = syncJson.subscription as TenantSubscription;
+        }
+      }
+    } catch {
+      // Fallback to local updatedSub below
+    }
+
+    const updatedSub: TenantSubscription = syncedSub || {
+      ...(tenantToUpdate.subscription || {
         plan: 'starter',
         planNameFa: 'پکیج پایه',
         status: 'active',
         maxUsers: 2,
-        expiresAt: '1405/12/29'
+        expiresAt: '9999-12-31T23:59:59.999Z'
       }),
-      activeAddons: [...currentAddons, addonId]
+      activeAddons: Array.from(new Set([...currentAddons, addonId]))
     };
 
     const updatedTenant: Tenant = {
-            ...tenantToUpdate,
+      ...tenantToUpdate,
       subscription: updatedSub
     };
 
-        const updatedTenants = availableTenants.map(t => (t.id === targetTenantId ? updatedTenant : t));
+    const updatedTenants = availableTenants.map(t => (t.id === targetTenantId ? updatedTenant : t));
     setAvailableTenants(updatedTenants);
     HabinoAuthEngine.saveTenants(updatedTenants);
 
@@ -1568,6 +1968,19 @@ if (currentUser) {
         };
       }
 
+      recordImmutableAuditEvent({
+        action: 'TENANT_CREATED',
+        actorId: ownerUser.id,
+        actorRole: ownerUser.role,
+        tenantId: tenant.id,
+        resourceType: 'tenant',
+        resourceId: tenant.id,
+        correlationId: null,
+        outcome: 'succeeded',
+        reasonCode: `plan=starter, trial=true`,
+        eventSource: 'application'
+      });
+
       return {
         success: true,
         message: `حساب پایدار و مستأجر «${tenant.name}» ساخته شد؛ دوره هدیه ۳۰ روزه فعال است.`,
@@ -1613,7 +2026,41 @@ if (currentUser) {
     });
   };
 
+  const scheduleSilentCrossModuleWatchdog = (tenantId: string, triggerAction: string) => {
+    const resolvedTenant = tenantId && tenantId !== 'all' ? tenantId : resolveTenantId();
+    const snapshot = financialStateRef.current;
+    const triggerTask = () => {
+      try {
+        const floatingTafsilis = getUnifiedFloatingTafsiliList(snapshot.clients || [], resolvedTenant);
+        evaluateSilentCrossModuleWatchdog(
+          {
+            tenantId: resolvedTenant,
+            invoices: snapshot.invoices || [],
+            transactions: snapshot.transactions || [],
+            checks: snapshot.checks || [],
+            inventory: snapshot.inventory || [],
+            bankAccounts: snapshot.bankAccounts || [],
+            clients: snapshot.clients || [],
+            installments: snapshot.installments || [],
+            projects: snapshot.projects || [],
+            accountingEntries: snapshot.accountingEntries || [],
+            floatingTafsilis
+          },
+          triggerAction
+        );
+      } catch {
+        // Silent watchdog must never interrupt tenant flow
+      }
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(triggerTask);
+    } else {
+      void Promise.resolve().then(triggerTask);
+    }
+  };
+
   const addInvoice = async (invoiceData: Omit<Invoice, 'id'>): Promise<Invoice> => {
+    assertCanMutateData('create');
     const invoiceClientId = invoiceData.clientId || invoiceData.client_id;
     const currentTenant = resolveInvoiceTenant(invoiceClientId, invoiceData.tenantId);
     const correlationId = createDiagnosticCorrelationId();
@@ -1635,7 +2082,8 @@ if (currentUser) {
       installments: financialStateRef.current.installments,
       checks: financialStateRef.current.checks,
       projects: financialStateRef.current.projects,
-      inventory: financialStateRef.current.inventory
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
     };
 
     let nextState: ReturnType<typeof HabinoAtomicTransactionWrapper.atomicRegisterInvoice>['nextState'];
@@ -1659,7 +2107,8 @@ if (currentUser) {
       transactions: nextState.transactions,
       installments: nextState.installments,
       checks: nextState.checks,
-      inventory: nextState.inventory || financialStateRef.current.inventory
+      inventory: nextState.inventory || financialStateRef.current.inventory,
+      bankAccounts: nextState.bankAccounts || financialStateRef.current.bankAccounts
     };
 
     setInvoices(nextState.invoices);
@@ -1669,6 +2118,7 @@ if (currentUser) {
     setInstallments(nextState.installments);
     setChecks(nextState.checks);
     if (nextState.inventory) setInventory(nextState.inventory);
+    if (nextState.bankAccounts) setBankAccounts(nextState.bankAccounts);
     recordDocumentDiagnosticEvent('DOCUMENT_REGISTERED', currentTenant, 'SUCCESS', correlationId);
 
     try {
@@ -1707,16 +2157,43 @@ if (currentUser) {
         console.error('[InvoiceSync] Failed to sync registered invoice:', error);
       });
 
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_INVOICE');
     return invoice;
   };
 
   const updateInvoice = async (id: string, updated: Partial<Invoice>) => {
+    assertCanMutateData('update');
     const existing = invoices.find(inv => inv.id === id);
     if (!existing) {
       throw new Error('سند موردنظر یافت نشد.');
     }
     const currentTenant = resolveInvoiceTenant(existing.clientId, existing.tenantId);
     const correlationId = createDiagnosticCorrelationId();
+    const isDraft = existing.status === 'draft' ||
+      ['proforma', 'proforma_sale', 'proforma_purchase'].includes(existing.type);
+    if (!isDraft) {
+      const protectedFields: (keyof Invoice)[] = [
+        'invoiceNumber', 'clientId', 'client_id', 'clientName', 'type', 'date', 'dueDate',
+        'items', 'subtotal', 'totalDiscount', 'totalTax', 'grandTotal',
+        'previousBalance', 'totalDebt', 'notes', 'terms', 'projectId'
+      ];
+      const hasDocumentEdits = protectedFields.some(key =>
+        updated[key] !== undefined &&
+        JSON.stringify(updated[key]) !== JSON.stringify(existing[key])
+      );
+      if (hasDocumentEdits) {
+        recordDocumentDiagnosticEvent('DOCUMENT_UPDATE_FAILED', currentTenant, 'FAILED', correlationId);
+        throw new Error('اطلاعات مالی سند ثبت‌شده قفل است؛ برای اصلاح، سند اصلاحی ثبت کنید.');
+      }
+      if (
+        updated.status !== undefined &&
+        updated.status !== existing.status &&
+        (existing.status === 'cancelled' || !['pending', 'paid', 'overdue'].includes(updated.status))
+      ) {
+        recordDocumentDiagnosticEvent('DOCUMENT_UPDATE_FAILED', currentTenant, 'FAILED', correlationId);
+        throw new Error('وضعیت سند ثبت‌شده فقط از مسیر عملیاتی مجاز قابل تغییر است.');
+      }
+    }
 
     const financialKeys: (keyof Invoice)[] = [
       'items', 'subtotal', 'totalDiscount', 'totalTax', 'grandTotal',
@@ -1774,7 +2251,8 @@ if (currentUser) {
       installments: financialStateRef.current.installments,
       checks: financialStateRef.current.checks,
       projects: financialStateRef.current.projects,
-      inventory: financialStateRef.current.inventory
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
     };
 
     let nextState: ReturnType<typeof HabinoAtomicTransactionWrapper.atomicUpdateInvoice>['nextState'];
@@ -1798,7 +2276,8 @@ if (currentUser) {
       transactions: nextState.transactions,
       installments: nextState.installments,
       checks: nextState.checks,
-      inventory: nextState.inventory || financialStateRef.current.inventory
+      inventory: nextState.inventory || financialStateRef.current.inventory,
+      bankAccounts: nextState.bankAccounts || financialStateRef.current.bankAccounts
     };
 
     setInvoices(nextState.invoices);
@@ -1808,6 +2287,7 @@ if (currentUser) {
     setInstallments(nextState.installments);
     setChecks(nextState.checks);
     if (nextState.inventory) setInventory(nextState.inventory);
+    if (nextState.bankAccounts) setBankAccounts(nextState.bankAccounts);
     recordDocumentDiagnosticEvent('DOCUMENT_UPDATED', currentTenant, 'SUCCESS', correlationId);
 
     try {
@@ -1845,9 +2325,11 @@ if (currentUser) {
         console.error('[InvoiceSync] Failed to sync financial invoice update:', error);
       });
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'UPDATE_INVOICE');
   };
 
   const deleteInvoice = async (id: string) => {
+    assertCanMutateData('delete');
     const deletedInv = invoices.find(i => i.id === id);
     if (!deletedInv) {
       throw new Error('سند موردنظر یافت نشد.');
@@ -1873,7 +2355,8 @@ if (currentUser) {
       installments: financialStateRef.current.installments,
       checks: financialStateRef.current.checks,
       projects: financialStateRef.current.projects,
-      inventory: financialStateRef.current.inventory
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
     };
 
     const nextState = HabinoAtomicTransactionWrapper.atomicDeleteInvoice(
@@ -1890,7 +2373,8 @@ if (currentUser) {
       transactions: nextState.transactions,
       installments: nextState.installments,
       checks: nextState.checks,
-      inventory: nextState.inventory || financialStateRef.current.inventory
+      inventory: nextState.inventory || financialStateRef.current.inventory,
+      bankAccounts: nextState.bankAccounts || financialStateRef.current.bankAccounts
     };
 
     setInvoices(nextState.invoices);
@@ -1900,6 +2384,7 @@ if (currentUser) {
     setInstallments(nextState.installments);
     setChecks(nextState.checks);
     if (nextState.inventory) setInventory(nextState.inventory);
+    if (nextState.bankAccounts) setBankAccounts(nextState.bankAccounts);
     recordDocumentDiagnosticEvent('DOCUMENT_DELETED', currentTenant, 'PENDING', correlationId);
 
     try {
@@ -1931,9 +2416,11 @@ if (currentUser) {
           console.error('[InvoiceSync] Failed to delete invoice from Supabase:', error);
         });
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'DELETE_INVOICE');
   };
 
   const restoreInvoice = async (id: string) => {
+    assertCanMutateData('update');
     const target = invoices.find(i => i.id === id);
     if (!target) return;
 
@@ -1952,7 +2439,7 @@ if (currentUser) {
     const correlationId = createDiagnosticCorrelationId();
 
     const { nextState } = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
-      { invoices: invoices.filter(i => i.id !== id), accountingEntries, clients, transactions, installments, checks, projects, inventory },
+      { invoices: invoices.filter(i => i.id !== id), accountingEntries, clients, transactions, installments, checks, projects, inventory, bankAccounts },
       restored,
       currentTenant
     );
@@ -1967,6 +2454,7 @@ if (currentUser) {
     setTransactions(nextState.transactions);
     setInstallments(nextState.installments);
     setChecks(nextState.checks);
+    if (nextState.bankAccounts) setBankAccounts(nextState.bankAccounts);
     if (nextState.inventory) setInventory(nextState.inventory);
     recordDocumentDiagnosticEvent('DOCUMENT_RESTORED', currentTenant, 'SUCCESS', correlationId);
 
@@ -1985,10 +2473,12 @@ if (currentUser) {
     SupabaseSyncEngine.syncInvoice(restored, currentTenant, nextState.accountingEntries, true, correlationId).catch(error => {
       console.error('[InvoiceSync] Failed to sync restored invoice:', error);
     });
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'RESTORE_INVOICE');
   };
 
   const addCheck = async (checkData: Omit<Check, 'id'>): Promise<Check> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('create');
+    const currentTenant = resolveTenantId();
 
     const clientMap = new Map<string, Client>();
     (financialStateRef.current.clients || []).forEach(c => { if (c?.id) clientMap.set(c.id, c); });
@@ -2052,11 +2542,13 @@ if (currentUser) {
       if (linkedClient) offlineOutbox.enqueue('client', linkedClient, currentTenant);
     }
 
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_CHECK');
     return check;
   };
 
   const updateCheck = async (id: string, updated: Partial<Check>) => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2106,8 +2598,14 @@ if (currentUser) {
       });
       changedBankAccounts.forEach(account => {
         SupabaseSyncEngine.syncBankAccount(account, currentTenant).then(synced => {
-          if (!synced) console.error('[Store] Supabase rejected check settlement bank balance synchronization.');
-        }).catch(error => console.error('[Store] Failed to sync check settlement bank balance:', error));
+          if (!synced) {
+            console.warn('[Store] Deferred check settlement cash/bank balance synchronization to offline outbox.');
+            offlineOutbox.enqueue('bankAccount', account, currentTenant);
+          }
+        }).catch(error => {
+          console.warn('[Store] Failed to sync check settlement cash/bank balance; queued for retry:', error);
+          offlineOutbox.enqueue('bankAccount', account, currentTenant);
+        });
       });
       const linkedInstallment = check?.relatedInstallmentId
         ? nextState.installments.find(item => item.id === check.relatedInstallmentId)
@@ -2120,14 +2618,18 @@ if (currentUser) {
         invoice: linkedInvoice,
         accountingEntries: nextState.accountingEntries
       }, currentTenant);
-      if (check?.relatedInstallmentId) {
-        const client = nextState.clients.find(item => item.id === check.clientId);
-        if (client) offlineOutbox.enqueue('client', client, currentTenant);
-      }
+      const changedClients = nextState.clients.filter(client => {
+        const previous = currentSnapshot.clients.find(item => item.id === client.id);
+        return previous && JSON.stringify(previous) !== JSON.stringify(client);
+      });
+      changedClients.forEach(client => offlineOutbox.enqueue('client', client, currentTenant));
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'UPDATE_CHECK');
   };
 
   const deleteCheck = async (id: string) => {
+    assertCanMutateData('delete');
+    const currentTenant = resolveTenantId();
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
       accountingEntries: financialStateRef.current.accountingEntries,
@@ -2154,10 +2656,12 @@ if (currentUser) {
     setChecks(nextState.checks);
     setAccountingEntries(nextState.accountingEntries);
     setClients(nextState.clients);
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'DELETE_CHECK');
   };
 
   const addTransaction = async (txData: Omit<Transaction, 'id'>): Promise<Transaction> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('create');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2166,7 +2670,8 @@ if (currentUser) {
       transactions: financialStateRef.current.transactions,
       installments: financialStateRef.current.installments,
       checks: financialStateRef.current.checks,
-      projects: financialStateRef.current.projects
+      projects: financialStateRef.current.projects,
+      bankAccounts: financialStateRef.current.bankAccounts
     };
 
     const { nextState, transaction } = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
@@ -2198,28 +2703,49 @@ if (currentUser) {
         const account = nextState.bankAccounts?.find(item => item.id === transaction.cashAccountId);
         if (account) {
           SupabaseSyncEngine.syncBankAccount(account, currentTenant).then(synced => {
-            if (!synced) console.error('[Store] Supabase rejected cash/bank balance synchronization.');
-          }).catch(error => console.error('[Store] Failed to sync cash/bank balance:', error));
+            if (!synced) {
+              console.warn('[Store] Deferred cash/bank balance synchronization to offline outbox.');
+              offlineOutbox.enqueue('bankAccount', account, currentTenant);
+            }
+          }).catch(error => {
+            console.warn('[Store] Failed to sync cash/bank balance; queued for retry:', error);
+            offlineOutbox.enqueue('bankAccount', account, currentTenant);
+          });
         }
       }
       if (transaction.destinationAccountId) {
         const account = nextState.bankAccounts?.find(item => item.id === transaction.destinationAccountId);
         if (account) {
           SupabaseSyncEngine.syncBankAccount(account, currentTenant).then(synced => {
-            if (!synced) console.error('[Store] Supabase rejected transfer destination balance synchronization.');
-          }).catch(error => console.error('[Store] Failed to sync transfer destination balance:', error));
+            if (!synced) {
+              console.warn('[Store] Deferred transfer destination balance synchronization to offline outbox.');
+              offlineOutbox.enqueue('bankAccount', account, currentTenant);
+            }
+          }).catch(error => {
+            console.warn('[Store] Failed to sync transfer destination balance; queued for retry:', error);
+            offlineOutbox.enqueue('bankAccount', account, currentTenant);
+          });
         }
       }
-      if (nextState.accountingEntries && nextState.accountingEntries.length > 0) {
-        SupabaseSyncEngine.syncAccountingEntries(nextState.accountingEntries, currentTenant).catch(() => {});
+      const prevEntryMap = new Map(currentSnapshot.accountingEntries.map(e => [e.id, JSON.stringify(e)]));
+      const changedEntries = (nextState.accountingEntries || []).filter(e =>
+        (e.tenantId || 'tenant-main') === currentTenant && prevEntryMap.get(e.id) !== JSON.stringify(e)
+      );
+      if (changedEntries.length > 0) {
+        SupabaseSyncEngine.syncAccountingEntries(changedEntries, currentTenant).catch(() => {
+          offlineOutbox.enqueue('entries', changedEntries, currentTenant);
+        });
       }
     }
 
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_TRANSACTION');
     return transaction;
   };
 
   const deleteTransaction = async (id: string) => {
+    assertCanMutateData('delete');
     const deletedTransaction = financialStateRef.current.transactions.find(transaction => transaction.id === id);
+    const txTenant = deletedTransaction?.tenantId || resolveTenantId();
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
       accountingEntries: financialStateRef.current.accountingEntries,
@@ -2259,14 +2785,40 @@ if (currentUser) {
         const account = nextState.bankAccounts?.find(item => item.id === accountId);
         if (!account) return;
         SupabaseSyncEngine.syncBankAccount(account, account.tenantId).then(synced => {
-          if (!synced) console.error('[Store] Supabase rejected cash/bank balance rollback synchronization.');
-        }).catch(error => console.error('[Store] Failed to sync cash/bank balance rollback:', error));
+          if (!synced) {
+            console.warn('[Store] Deferred cash/bank balance rollback synchronization to offline outbox.');
+            offlineOutbox.enqueue('bankAccount', account, account.tenantId || txTenant);
+          }
+        }).catch(error => {
+          console.warn('[Store] Failed to sync cash/bank balance rollback; queued for retry:', error);
+          offlineOutbox.enqueue('bankAccount', account, account.tenantId || txTenant);
+        });
       });
+      const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
+      const removedEntryIds = currentSnapshot.accountingEntries
+        .filter(e => (e.tenantId || 'tenant-main') === txTenant && !nextEntryIdSet.has(e.id))
+        .map(e => e.id);
+      if (removedEntryIds.length > 0) {
+        SupabaseSyncEngine.deleteAccountingEntries(removedEntryIds, txTenant).then(deleted => {
+          if (!deleted) offlineOutbox.enqueue('entries_delete', removedEntryIds, txTenant);
+        }).catch(() => {
+          offlineOutbox.enqueue('entries_delete', removedEntryIds, txTenant);
+        });
+      }
     }
+    scheduleSilentCrossModuleWatchdog(txTenant, 'DELETE_TRANSACTION');
   };
 
-  const addClient = async (clientData: Omit<Client, 'id'>): Promise<Client> => {
-    if (settings.openingPeriodStatus === 'completed' && Number(clientData.balance || 0) !== 0) {
+  const addClient = async (clientData: Omit<Client, 'id'>, openingSource?: ClientOpeningSource): Promise<Client> => {
+    assertCanMutateData('create');
+    const requestedPartnerOpening =
+      openingSource?.mode === 'partner_current'
+        ? Number(openingSource.amount ?? clientData.balance ?? 0)
+        : 0;
+    if (
+      settings.openingPeriodStatus === 'completed' &&
+      (Number(clientData.balance || 0) !== 0 || requestedPartnerOpening !== 0)
+    ) {
       throw new Error('پس از پایان عملیات اول دوره، مانده طرف‌حساب باید با سند حسابداری ثبت شود.');
     }
 
@@ -2290,7 +2842,8 @@ if (currentUser) {
     const { nextState, client } = HabinoAtomicTransactionWrapper.atomicRegisterClient(
       currentSnapshot,
       clientData,
-      currentTenant
+      currentTenant,
+      openingSource
     );
 
     financialStateRef.current = {
@@ -2308,6 +2861,12 @@ if (currentUser) {
     } catch (e) {
       console.warn('LocalStorage save failed:', e);
     }
+
+    clearClientDeletedPending(client.id, currentTenant);
+    HabinoIndexedDbEngine.persistFullSnapshot({
+      clients: nextState.clients,
+      accountingEntries: nextState.accountingEntries
+    }).catch(() => {});
 
     if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.syncClient(client, currentTenant).then(synced => {
@@ -2330,7 +2889,13 @@ if (currentUser) {
     return client;
   };
 
-  const updateClient = async (id: string, updated: Partial<Client>, openingBalanceUpdate = false) => {
+  const updateClient = async (
+    id: string,
+    updated: Partial<Client>,
+    openingBalanceUpdate = false,
+    openingSource?: ClientOpeningSource
+  ) => {
+    assertCanMutateData('update');
     if (openingBalanceUpdate && settings.openingPeriodStatus === 'completed') {
       throw new Error('پس از پایان عملیات اول دوره، اصلاح مانده فقط با سند حسابداری مجاز است.');
     }
@@ -2357,7 +2922,8 @@ if (currentUser) {
       id,
       updated,
       currentTenant,
-      openingBalanceUpdate
+      openingBalanceUpdate,
+      openingSource
     );
 
     financialStateRef.current = {
@@ -2376,6 +2942,11 @@ if (currentUser) {
       console.warn('LocalStorage save failed:', e);
     }
 
+    HabinoIndexedDbEngine.persistFullSnapshot({
+      clients: nextState.clients,
+      accountingEntries: nextState.accountingEntries
+    }).catch(() => {});
+
     if (getIsSupabaseConfigured()) {
       const updatedClient = nextState.clients.find(c => c.id === id);
       if (updatedClient) {
@@ -2385,13 +2956,31 @@ if (currentUser) {
           offlineOutbox.enqueue('client', updatedClient, currentTenant);
         });
       }
-      if (nextState.accountingEntries && nextState.accountingEntries.length > 0) {
-        SupabaseSyncEngine.syncAccountingEntries(nextState.accountingEntries, currentTenant).catch(() => {});
+      const prevEntryMap = new Map(currentSnapshot.accountingEntries.map(e => [e.id, JSON.stringify(e)]));
+      const changedEntries = (nextState.accountingEntries || []).filter(e =>
+        (e.tenantId || 'tenant-main') === currentTenant && prevEntryMap.get(e.id) !== JSON.stringify(e)
+      );
+      if (changedEntries.length > 0) {
+        SupabaseSyncEngine.syncAccountingEntries(changedEntries, currentTenant).catch(() => {
+          offlineOutbox.enqueue('entries', changedEntries, currentTenant);
+        });
+      }
+      const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
+      const removedEntryIds = currentSnapshot.accountingEntries
+        .filter(e => (e.tenantId || 'tenant-main') === currentTenant && !nextEntryIdSet.has(e.id))
+        .map(e => e.id);
+      if (removedEntryIds.length > 0) {
+        SupabaseSyncEngine.deleteAccountingEntries(removedEntryIds, currentTenant).then(deleted => {
+          if (!deleted) offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        }).catch(() => {
+          offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        });
       }
     }
   };
 
   const deleteClient = async (id: string) => {
+    assertCanMutateData('delete');
     const currentTenant = (activeTenantId && activeTenantId !== 'all')
       ? activeTenantId
       : (currentUser?.tenantId && currentUser.tenantId !== 'all')
@@ -2411,8 +3000,21 @@ if (currentUser) {
 
     const nextState = HabinoAtomicTransactionWrapper.atomicDeleteClient(
       currentSnapshot,
-      id
+      id,
+      {
+        openingPeriodStatus: settings.openingPeriodStatus,
+        tenantId: currentTenant
+      }
     );
+
+    const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
+    const removedEntryIds = currentSnapshot.accountingEntries
+      .filter(e => (e.tenantId || 'tenant-main') === currentTenant && !nextEntryIdSet.has(e.id))
+      .map(e => e.id);
+
+    // ثبت tombstone فوری و حذف mutationهای معلق قبلی این طرف‌حساب پیش از حذف ابری
+    markClientDeletedPending(id, currentTenant);
+    offlineOutbox.removeClientMutations(id, currentTenant, ['client', 'client_delete']);
 
     financialStateRef.current = {
       ...financialStateRef.current,
@@ -2430,12 +3032,55 @@ if (currentUser) {
       console.warn('LocalStorage save failed:', e);
     }
 
+    await HabinoIndexedDbEngine.persistFullSnapshot({
+      clients: nextState.clients,
+      accountingEntries: nextState.accountingEntries
+    }).catch(() => {});
+
     if (getIsSupabaseConfigured()) {
-      Promise.resolve(supabase.from('clients').delete().eq('id', id).eq('tenant_id', currentTenant)).catch(() => {});
+      const cloudResult = await SupabaseSyncEngine.deleteClientFromSupabase(
+        id,
+        currentTenant,
+        removedEntryIds
+      ).catch(() => ({ ok: false, blocked: false, error: undefined }));
+
+      if (cloudResult.blocked) {
+        // اگر سرور به دلیل اسناد هم‌زمان دیگر حذف را مسدود کرد، وضعیت محلی و tombstone را برمی‌گردانیم
+        clearClientDeletedPending(id, currentTenant);
+        financialStateRef.current = {
+          ...financialStateRef.current,
+          clients: currentSnapshot.clients,
+          accountingEntries: currentSnapshot.accountingEntries
+        };
+        setClients(currentSnapshot.clients);
+        setAccountingEntries(currentSnapshot.accountingEntries);
+        try {
+          localStorage.setItem('habino_clients', JSON.stringify(currentSnapshot.clients));
+          localStorage.setItem('habino_entries', JSON.stringify(currentSnapshot.accountingEntries));
+        } catch (e) {
+          console.warn('LocalStorage rollback failed:', e);
+        }
+        await HabinoIndexedDbEngine.persistFullSnapshot({
+          clients: currentSnapshot.clients,
+          accountingEntries: currentSnapshot.accountingEntries
+        }).catch(() => {});
+        throw new Error(
+          cloudResult.error ||
+            'حذف فیزیکی این طرف‌حساب به دلیل وجود اسناد وابسته در سرور مجاز نیست؛ لطفاً طرف‌حساب را بایگانی کنید.'
+        );
+      }
+
+      if (!cloudResult.ok) {
+        if (removedEntryIds.length > 0) {
+          offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        }
+        offlineOutbox.enqueue('client_delete', { clientId: id, removedEntryIds }, currentTenant);
+      }
     }
   };
 
   const addInventoryItem = async (itemData: Omit<InventoryItem, 'id'>): Promise<InventoryItem> => {
+    assertCanMutateData('create');
     if (settings.openingPeriodStatus === 'completed' && Number(itemData.stock || 0) !== 0) {
       throw new Error('پس از پایان عملیات اول دوره، ورود موجودی فقط با ثبت فاکتور خرید مجاز است.');
     }
@@ -2443,7 +3088,7 @@ if (currentUser) {
       throw new Error('موجودی کالا باید عددی معتبر و نامنفی باشد.');
     }
 
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const currentTenant = resolveTenantId();
     const newItem: InventoryItem = {
       ...itemData,
       id: HabinoAccountingKernel.generateUUID(),
@@ -2457,6 +3102,7 @@ if (currentUser) {
   };
 
   const updateInventoryItem = async (id: string, updated: Partial<InventoryItem>) => {
+    assertCanMutateData('update');
     const existingItem = inventory.find(item => item.id === id);
     if (!existingItem) {
       throw new Error('کالای موردنظر یافت نشد.');
@@ -2506,6 +3152,7 @@ if (currentUser) {
   };
 
   const deleteInventoryItem = async (id: string) => {
+    assertCanMutateData('delete');
     const item = inventory.find(existing => existing.id === id);
     if (!item) {
       throw new Error('کالای موردنظر یافت نشد.');
@@ -2520,12 +3167,18 @@ if (currentUser) {
   };
 
   const createInstallmentPlan = async (input: CreateInstallmentPlanInput): Promise<Installment[]> => {
+    assertCanMutateData('create');
     if (!hasPermission('accounting:manage_installments')) {
       throw new Error('مجوز تأیید برنامه اقساط را ندارید.');
     }
+    const targetInvoice = financialStateRef.current.invoices.find(item => item.id === input.invoiceId);
     const currentTenant = (activeTenantId && activeTenantId !== 'all')
       ? activeTenantId
-      : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : '');
+      : (currentUser?.tenantId && currentUser.tenantId !== 'all'
+        ? currentUser.tenantId
+        : (currentUser?.role === 'super_admin'
+          ? (targetInvoice?.tenantId && targetInvoice.tenantId !== 'all' ? targetInvoice.tenantId : resolveTenantId())
+          : ''));
     if (!currentTenant) throw new Error('برای ثبت برنامه اقساط، ابتدا یک مستأجر مشخص را انتخاب کنید.');
 
     const currentSnapshot = {
@@ -2561,6 +3214,7 @@ if (currentUser) {
         if (updatedClient) offlineOutbox.enqueue('client', updatedClient, currentTenant);
       }
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'CREATE_INSTALLMENT_PLAN');
     return result.installments;
   };
 
@@ -2568,6 +3222,7 @@ if (currentUser) {
     request: Pick<Installment, 'invoiceId' | 'installmentNumber' | 'totalInstallments' | 'amount' | 'dueDate' | 'clientId'> &
       Partial<Pick<Installment, 'clientName' | 'status'>>
   ): Promise<Installment> => {
+    assertCanMutateData('create');
     if (request.installmentNumber !== 1) {
       throw new Error('برنامه اقساط باید یک‌جا و از فاکتور معتبر ایجاد شود.');
     }
@@ -2588,12 +3243,18 @@ if (currentUser) {
   };
 
   const recordInstallmentPayment = async (input: RecordInstallmentPaymentInput): Promise<Transaction> => {
+    assertCanMutateData('create');
     if (!hasPermission('accounting:manage_installments')) {
       throw new Error('مجوز ثبت دریافت قسط را ندارید.');
     }
+    const targetInstallment = financialStateRef.current.installments.find(item => item.id === input.installmentId);
     const currentTenant = (activeTenantId && activeTenantId !== 'all')
       ? activeTenantId
-      : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : '');
+      : (currentUser?.tenantId && currentUser.tenantId !== 'all'
+        ? currentUser.tenantId
+        : (currentUser?.role === 'super_admin'
+          ? (targetInstallment?.tenantId && targetInstallment.tenantId !== 'all' ? targetInstallment.tenantId : resolveTenantId())
+          : ''));
     if (!currentTenant) throw new Error('برای ثبت دریافت قسط، ابتدا یک مستأجر مشخص را انتخاب کنید.');
 
     const currentSnapshot = {
@@ -2627,10 +3288,137 @@ if (currentUser) {
       offlineOutbox.enqueue('client', result.client, currentTenant);
       if (result.bankAccount) offlineOutbox.enqueue('bankAccount', result.bankAccount, currentTenant);
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'RECORD_INSTALLMENT_PAYMENT');
     return result.transaction;
   };
 
-  const addBankAccount = async (bankData: Omit<BankAccount, 'id'>): Promise<BankAccount> => {
+  const syncEquityCapitalForOpening30101Delta = async (
+    tenantId: string,
+    previousEntries: AccountingEntry[],
+    nextEntries: AccountingEntry[]
+  ): Promise<void> => {
+    const partnerDeltas = new Map<string, { title: string; delta: number }>();
+    const accumulate = (entries: AccountingEntry[], sign: 1 | -1) => {
+      entries.forEach(entry => {
+        if ((entry.tenantId || 'tenant-main') !== tenantId) return;
+        if (!entry.documentNumber?.startsWith('DOC-OPN-BNK-')) return;
+        if (entry.accountCode !== '30101' || !entry.tafsiliCode) return;
+        const netCredit = (Number(entry.credit) || 0) - (Number(entry.debit) || 0);
+        if (Math.abs(netCredit) <= 0.001) return;
+        const current = partnerDeltas.get(entry.tafsiliCode) || {
+          title: entry.tafsiliTitle || `شریک ${entry.tafsiliCode}`,
+          delta: 0
+        };
+        current.delta += sign * netCredit;
+        if (entry.tafsiliTitle) current.title = entry.tafsiliTitle;
+        partnerDeltas.set(entry.tafsiliCode, current);
+      });
+    };
+
+    accumulate(previousEntries, -1);
+    accumulate(nextEntries, 1);
+
+    const hasChange = Array.from(partnerDeltas.values()).some(item => Math.abs(item.delta) > 0.01);
+    if (!hasChange) return;
+
+    try {
+      const asOfDate = getCurrentJalaliDate();
+      const nowIso = new Date().toISOString();
+      const [existingProfiles, existingPositions] = await Promise.all([
+        loadEquityRecords<EquityCompanyProfile>('equityCompanyProfiles', tenantId),
+        loadEquityRecords<EquityOwnershipPosition>('equityOwnershipPositions', tenantId)
+      ]);
+
+      const latestPositions = getLatestOwnershipPositions(existingPositions, '9999/12/29');
+      const posByCode = new Map<string, EquityOwnershipPosition>();
+      latestPositions.forEach(pos => posByCode.set(pos.ownerTafsiliCode, pos));
+
+      partnerDeltas.forEach((change, partnerCode) => {
+        if (Math.abs(change.delta) <= 0.01) return;
+        const existing = posByCode.get(partnerCode);
+        if (existing) {
+          const nextCommitted = Math.max(0, Math.round(((Number(existing.committedCapital) || 0) + change.delta) * 100) / 100);
+          const nextPaid = Math.max(0, Math.round(((Number(existing.paidCapital) || 0) + change.delta) * 100) / 100);
+          posByCode.set(partnerCode, {
+            ...existing,
+            ownerName: change.title || existing.ownerName,
+            committedCapital: nextCommitted,
+            paidCapital: nextPaid,
+            version: (existing.version || 1) + 1,
+            updatedAt: nowIso
+          });
+        } else if (change.delta > 0) {
+          posByCode.set(partnerCode, {
+            id: HabinoAccountingKernel.generateUUID(),
+            tenantId,
+            ownerTafsiliCode: partnerCode,
+            ownerName: change.title,
+            effectiveDate: asOfDate,
+            ownershipPercent: 0,
+            committedCapital: change.delta,
+            paidCapital: change.delta,
+            version: 1,
+            updatedAt: nowIso
+          });
+        }
+      });
+
+      const allPositions = Array.from(posByCode.values());
+      const activePositions = allPositions.filter(p => (Number(p.committedCapital) || 0) > 0 || (Number(p.shareCount) || 0) > 0);
+      const totalCommitted = activePositions.reduce((sum, p) => sum + (Number(p.committedCapital) || 0), 0);
+
+      let assignedPercent = 0;
+      const finalPositions = allPositions.map(pos => {
+        if ((Number(pos.committedCapital) || 0) <= 0) {
+          return { ...pos, ownershipPercent: 0, updatedAt: nowIso };
+        }
+        const activeIdx = activePositions.findIndex(a => a.ownerTafsiliCode === pos.ownerTafsiliCode);
+        let pct = 0;
+        if (totalCommitted > 0) {
+          if (activeIdx === activePositions.length - 1) {
+            pct = Math.max(0, Math.round((100 - assignedPercent) * 10000) / 10000);
+          } else {
+            pct = Math.round(((Number(pos.committedCapital) || 0) / totalCommitted) * 100 * 10000) / 10000;
+            assignedPercent += pct;
+          }
+        }
+        return { ...pos, ownershipPercent: pct, updatedAt: nowIso };
+      });
+
+      for (const pos of finalPositions) {
+        await saveEquityRecord('equityOwnershipPositions', pos);
+      }
+
+      const latestProfile = existingProfiles
+        .sort((a, b) => (b.effectiveDate || '').localeCompare(a.effectiveDate || ''))[0];
+      const nextProfile: EquityCompanyProfile = latestProfile
+        ? {
+            ...latestProfile,
+            registeredCapital: totalCommitted,
+            version: (latestProfile.version || 1) + 1,
+            updatedAt: nowIso
+          }
+        : {
+            id: HabinoAccountingKernel.generateUUID(),
+            tenantId,
+            legalForm: 'other',
+            registeredCapital: totalCommitted,
+            currency: settings.currency,
+            effectiveDate: asOfDate,
+            version: 1,
+            updatedAt: nowIso
+          };
+      await saveEquityRecord('equityCompanyProfiles', nextProfile);
+    } catch (eqErr) {
+      console.warn('[Store] Failed to synchronize 30101 equity ownership record:', eqErr);
+    }
+  };
+
+  const addBankAccount = async (
+    bankData: Omit<BankAccount, 'id'>,
+    openingSource?: BankOpeningSource
+  ): Promise<BankAccount> => {
+    assertCanMutateData('create');
     if (settings.openingPeriodStatus === 'completed' && Number(bankData.balance || 0) !== 0) {
       throw new Error('پس از پایان عملیات اول دوره، مانده صندوق یا بانک باید با سند دریافت یا پرداخت ثبت شود.');
     }
@@ -2640,52 +3428,263 @@ if (currentUser) {
       : (currentUser?.tenantId && currentUser.tenantId !== 'all')
       ? currentUser.tenantId
       : 'tenant-main';
-    const newBank: BankAccount = {
-      ...bankData,
-      accountType: bankData.accountType || 'bank',
-      accountCode: bankData.accountCode || (bankData.accountType === 'cash' ? '10101' : '10102'),
-      accountTitle: bankData.accountTitle || getAllAccountMoeins().find(account =>
-        account.code === (bankData.accountCode || (bankData.accountType === 'cash' ? '10101' : '10102'))
-      )?.title,
-      id: HabinoAccountingKernel.generateUUID(),
-      tenantId: currentTenant
+
+    const currentSnapshot = {
+      invoices: financialStateRef.current.invoices,
+      accountingEntries: financialStateRef.current.accountingEntries,
+      clients: financialStateRef.current.clients,
+      transactions: financialStateRef.current.transactions,
+      installments: financialStateRef.current.installments,
+      checks: financialStateRef.current.checks,
+      projects: financialStateRef.current.projects,
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
     };
-    setBankAccounts(prev => [...prev, newBank]);
+
+    const { nextState, bankAccount: newBank } = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+      currentSnapshot,
+      bankData,
+      currentTenant,
+      openingSource
+    );
+
+    const nextBankAccounts = nextState.bankAccounts || [];
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      bankAccounts: nextBankAccounts,
+      accountingEntries: nextState.accountingEntries
+    };
+    setBankAccounts(nextBankAccounts);
+    setAccountingEntries(nextState.accountingEntries);
+
+    try {
+      localStorage.setItem('habino_banks', JSON.stringify(nextBankAccounts));
+      localStorage.setItem('habino_entries', JSON.stringify(nextState.accountingEntries));
+    } catch (e) {
+      console.warn('LocalStorage save failed:', e);
+    }
+
+    await syncEquityCapitalForOpening30101Delta(
+      currentTenant,
+      currentSnapshot.accountingEntries,
+      nextState.accountingEntries
+    );
+
     if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.syncBankAccount(newBank, currentTenant).then(synced => {
-        if (!synced) {
-          console.error('[Store] Supabase rejected cash/bank account synchronization.');
-        }
+        if (!synced) offlineOutbox.enqueue('bankAccount', newBank, currentTenant);
       }).catch(error => {
         console.error('[Store] Failed to sync cash/bank account:', error);
+        offlineOutbox.enqueue('bankAccount', newBank, currentTenant);
       });
+      const existingEntryIds = new Set(currentSnapshot.accountingEntries.map(entry => entry.id));
+      const newOpeningEntries = nextState.accountingEntries.filter(entry =>
+        !existingEntryIds.has(entry.id) && entry.documentNumber?.startsWith('DOC-OPN')
+      );
+      if (newOpeningEntries.length > 0) {
+        SupabaseSyncEngine.syncAccountingEntries(newOpeningEntries, currentTenant).catch(() => {
+          offlineOutbox.enqueue('entries', newOpeningEntries, currentTenant);
+        });
+      }
     }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_BANK_ACCOUNT');
     return newBank;
   };
 
-  const updateBankAccount = async (id: string, updated: Partial<BankAccount>) => {
-    setBankAccounts(prev => prev.map(b => b.id === id ? { ...b, ...updated } : b));
+  const updateBankAccount = async (
+    id: string,
+    updated: Partial<BankAccount>,
+    openingSource?: BankOpeningSource,
+    openingBalanceUpdate = true
+  ) => {
+    assertCanMutateData('update');
+    const existingBank = financialStateRef.current.bankAccounts.find(b => b.id === id);
+    if (!existingBank) {
+      throw new Error('حساب بانکی یا صندوق موردنظر یافت نشد.');
+    }
+    const isBalanceEdited = updated.balance !== undefined && Number(updated.balance) !== Number(existingBank.balance);
+    if (settings.openingPeriodStatus === 'completed' && (isBalanceEdited || (openingBalanceUpdate && openingSource !== undefined))) {
+      throw new Error('پس از پایان عملیات اول دوره، تغییر مانده اول دوره صندوق یا بانک مجاز نیست و گردش‌ها باید با سند دریافت یا پرداخت ثبت شوند.');
+    }
+
+    const currentTenant = (activeTenantId && activeTenantId !== 'all')
+      ? activeTenantId
+      : (currentUser?.tenantId && currentUser.tenantId !== 'all')
+      ? currentUser.tenantId
+      : 'tenant-main';
+
+    const currentSnapshot = {
+      invoices: financialStateRef.current.invoices,
+      accountingEntries: financialStateRef.current.accountingEntries,
+      clients: financialStateRef.current.clients,
+      transactions: financialStateRef.current.transactions,
+      installments: financialStateRef.current.installments,
+      checks: financialStateRef.current.checks,
+      projects: financialStateRef.current.projects,
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
+    };
+
+    const { nextState, bankAccount: updatedBank } = HabinoAtomicTransactionWrapper.atomicUpdateBankAccount(
+      currentSnapshot,
+      id,
+      updated,
+      currentTenant,
+      openingSource,
+      settings.openingPeriodStatus !== 'completed' && openingBalanceUpdate
+    );
+
+    const nextBankAccounts = nextState.bankAccounts || [];
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      bankAccounts: nextBankAccounts,
+      accountingEntries: nextState.accountingEntries
+    };
+    setBankAccounts(nextBankAccounts);
+    setAccountingEntries(nextState.accountingEntries);
+
+    try {
+      localStorage.setItem('habino_banks', JSON.stringify(nextBankAccounts));
+      localStorage.setItem('habino_entries', JSON.stringify(nextState.accountingEntries));
+    } catch (e) {
+      console.warn('LocalStorage save failed:', e);
+    }
+
+    await syncEquityCapitalForOpening30101Delta(
+      currentTenant,
+      currentSnapshot.accountingEntries,
+      nextState.accountingEntries
+    );
+
+    if (getIsSupabaseConfigured()) {
+      SupabaseSyncEngine.syncBankAccount(updatedBank, currentTenant).then(synced => {
+        if (!synced) offlineOutbox.enqueue('bankAccount', updatedBank, currentTenant);
+      }).catch(() => {
+        offlineOutbox.enqueue('bankAccount', updatedBank, currentTenant);
+      });
+
+      const prevEntryMap = new Map(currentSnapshot.accountingEntries.map(e => [e.id, JSON.stringify(e)]));
+      const changedEntries = (nextState.accountingEntries || []).filter(e =>
+        (e.tenantId || 'tenant-main') === currentTenant && prevEntryMap.get(e.id) !== JSON.stringify(e)
+      );
+      if (changedEntries.length > 0) {
+        SupabaseSyncEngine.syncAccountingEntries(changedEntries, currentTenant).catch(() => {
+          offlineOutbox.enqueue('entries', changedEntries, currentTenant);
+        });
+      }
+      const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
+      const removedEntryIds = currentSnapshot.accountingEntries
+        .filter(e => (e.tenantId || 'tenant-main') === currentTenant && !nextEntryIdSet.has(e.id))
+        .map(e => e.id);
+      if (removedEntryIds.length > 0) {
+        SupabaseSyncEngine.deleteAccountingEntries(removedEntryIds, currentTenant).then(deleted => {
+          if (!deleted) offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        }).catch(() => {
+          offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        });
+      }
+    }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'UPDATE_BANK_ACCOUNT');
   };
 
   const deleteBankAccount = async (id: string) => {
-    setBankAccounts(prev => prev.filter(b => b.id !== id));
+    assertCanMutateData('delete');
+    const currentTenant = (activeTenantId && activeTenantId !== 'all')
+      ? activeTenantId
+      : (currentUser?.tenantId && currentUser.tenantId !== 'all')
+      ? currentUser.tenantId
+      : 'tenant-main';
+
+    const currentSnapshot = {
+      invoices: financialStateRef.current.invoices,
+      accountingEntries: financialStateRef.current.accountingEntries,
+      clients: financialStateRef.current.clients,
+      transactions: financialStateRef.current.transactions,
+      installments: financialStateRef.current.installments,
+      checks: financialStateRef.current.checks,
+      projects: financialStateRef.current.projects,
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts
+    };
+
+    const nextState = HabinoAtomicTransactionWrapper.atomicDeleteBankAccount(currentSnapshot, id);
+    const nextBankAccounts = nextState.bankAccounts || [];
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      bankAccounts: nextBankAccounts,
+      accountingEntries: nextState.accountingEntries
+    };
+    setBankAccounts(nextBankAccounts);
+    setAccountingEntries(nextState.accountingEntries);
+
+    try {
+      localStorage.setItem('habino_banks', JSON.stringify(nextBankAccounts));
+      localStorage.setItem('habino_entries', JSON.stringify(nextState.accountingEntries));
+    } catch (e) {
+      console.warn('LocalStorage save failed:', e);
+    }
+
+    await syncEquityCapitalForOpening30101Delta(
+      currentTenant,
+      currentSnapshot.accountingEntries,
+      nextState.accountingEntries
+    );
+
+    if (getIsSupabaseConfigured()) {
+      SupabaseSyncEngine.deleteBankAccount(id, currentTenant).catch(() => {});
+      const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
+      const removedEntryIds = currentSnapshot.accountingEntries
+        .filter(e => (e.tenantId || 'tenant-main') === currentTenant && !nextEntryIdSet.has(e.id))
+        .map(e => e.id);
+      if (removedEntryIds.length > 0) {
+        SupabaseSyncEngine.deleteAccountingEntries(removedEntryIds, currentTenant).then(deleted => {
+          if (!deleted) offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        }).catch(() => {
+          offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+        });
+      }
+    }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'DELETE_BANK_ACCOUNT');
   };
 
   const addProject = async (projData: Omit<Project, 'id'>): Promise<Project> => {
+    assertCanMutateData('create');
     if (!projData.clientId || projData.clientId.trim() === '') {
       throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست.');
     }
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const currentTenant = resolveTenantId();
     const newProj: Project = {
       ...projData,
       id: HabinoAccountingKernel.generateUUID(),
       tenantId: currentTenant
     };
-    setProjects(prev => [...prev, newProj]);
+    const nextProjects = [...financialStateRef.current.projects, newProj];
+    financialStateRef.current = { ...financialStateRef.current, projects: nextProjects };
+    setProjects(nextProjects);
+
+    if (getIsSupabaseConfigured()) {
+      let synced = false;
+      try {
+        synced = await SupabaseSyncEngine.syncProject(newProj, currentTenant);
+      } catch (error) {
+        console.warn('[Store] Failed to sync new project; queued for retry:', error);
+      }
+
+      if (!synced) {
+        await HabinoOfflineQueue.enqueue({
+          tenantId: currentTenant,
+          entityType: 'project',
+          operation: 'upsert',
+          payload: newProj
+        });
+      }
+    }
+
     return newProj;
   };
 
   const updateProject = async (id: string, updated: Partial<Project>) => {
+    assertCanMutateData('update');
     const updatedProject = financialStateRef.current.projects.find(project => project.id === id);
     if (!updatedProject) throw new Error('پروژه موردنظر یافت نشد.');
     const nextProject = { ...updatedProject, ...updated };
@@ -2704,6 +3703,7 @@ if (currentUser) {
   };
 
   const deleteProject = async (id: string) => {
+    assertCanMutateData('delete');
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
       accountingEntries: financialStateRef.current.accountingEntries,
@@ -2740,7 +3740,8 @@ if (currentUser) {
     date: string;
     description: string;
   }): Promise<void> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('create');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2776,7 +3777,8 @@ if (currentUser) {
     projectId: string;
     date: string;
   }): Promise<void> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2808,7 +3810,8 @@ if (currentUser) {
     settlements: BatchInvoiceSettlementItem[],
     operationDate?: string
   ): Promise<BatchSettlementResult> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2849,7 +3852,8 @@ if (currentUser) {
   const closeFiscalYear = async (
     params: CloseFiscalYearParams
   ): Promise<CloseFiscalYearResult> => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
 
     const currentSnapshot = {
       invoices: financialStateRef.current.invoices,
@@ -2878,6 +3882,7 @@ if (currentUser) {
   };
 
   const addAccountingEntry = async (entryData: Omit<AccountingEntry, 'id'>): Promise<AccountingEntry> => {
+    assertCanMutateData('create');
     // 🛡️ هدایت ثبت تک‌سندی به گارد توازن دفتر کل برای جلوگیری از ثبت آرتیکل‌های ناتراز
     const [createdEntry] = await addAccountingEntries([entryData]);
     return createdEntry;
@@ -2886,15 +3891,31 @@ if (currentUser) {
   const addAccountingEntries = async (
     entryData: Omit<AccountingEntry, 'id'>[]
   ): Promise<AccountingEntry[]> => {
+    assertCanMutateData('create');
     if (entryData.length === 0) return [];
 
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const currentTenant = resolveTenantId();
     const newEntries: AccountingEntry[] = entryData.map(entry => ({
       ...entry,
       id: (entry as any).id || HabinoAccountingKernel.generateUUID(),
       tenantId: currentTenant,
       created_at: entry.created_at || new Date().toISOString()
     }));
+
+    // 🛡️ قانون ۱: الزام وجود طرف‌حساب (مخاطب) برای کلیه آرتیکل‌های دریافتنی (102xx) و پرداختنی (201xx)
+    for (const entry of newEntries) {
+      const anyEntry = entry as AccountingEntry & { partyId?: string; client_id?: string; ruleCode?: string };
+      const isPartyAccount =
+        entry.accountCode?.startsWith('102') ||
+        entry.accountCode?.startsWith('201') ||
+        anyEntry.ruleCode === 'RULE_1_MANDATORY_CONTACT';
+      if (isPartyAccount) {
+        const cid = entry.clientId || anyEntry.partyId || anyEntry.client_id;
+        if (!cid || String(cid).trim() === '' || cid === 'null' || cid === 'undefined') {
+          throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست. برای حساب‌های دریافتنی (۱۰۲) و پرداختنی (۲۰۱) انتخاب طرف‌حساب الزامی است.');
+        }
+      }
+    }
 
     // 🛡️ اعمال گارد جامع توازن سند دوبل (Centralized Ledger Balance Invariant Guard)
     // تفکیک قطعی بر اساس شماره سند و جلوگیری از تجمیع اشتباه اسناد نامرتبط
@@ -2911,7 +3932,57 @@ if (currentUser) {
       HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(docEntries, docIdentifier);
     }
 
+    // 🏦 همگام‌سازی اتمیک خزانه‌داری (بانک‌ها و صندوق) برای آرتیکل‌های 10101 / 10102 دارای تفصیلی bank_fund
+    const bankDeltas = new Map<string, number>();
+    for (const entry of newEntries) {
+      if (
+        entry.tafsiliType === 'bank_fund' &&
+        entry.tafsiliCode &&
+        (entry.accountCode === '10101' || entry.accountCode === '10102')
+      ) {
+        const delta = (Number(entry.debit) || 0) - (Number(entry.credit) || 0);
+        if (Math.abs(delta) > 0.0001) {
+          bankDeltas.set(entry.tafsiliCode, (bankDeltas.get(entry.tafsiliCode) || 0) + delta);
+        }
+      }
+    }
+
+    const updatedBankAccountsList: BankAccount[] = [];
+    let nextBankAccounts = financialStateRef.current.bankAccounts;
+    if (bankDeltas.size > 0) {
+      nextBankAccounts = financialStateRef.current.bankAccounts.map(account => {
+        const isSameTenant = !account.tenantId || account.tenantId === currentTenant;
+        const delta = isSameTenant ? bankDeltas.get(account.id) : undefined;
+        if (delta === undefined) return account;
+        const nextBalance = Math.round(((Number(account.balance) || 0) + delta) * 100) / 100;
+        if (nextBalance < -0.01) {
+          throw new Error(
+            `موجودی ${account.accountType === 'cash' ? 'صندوق' : 'حساب بانکی'} «${account.bankName}» برای پرداخت یا برداشت این مبلغ کافی نیست.`
+          );
+        }
+        const updatedAccount = { ...account, balance: Math.max(0, nextBalance) };
+        updatedBankAccountsList.push(updatedAccount);
+        return updatedAccount;
+      });
+    }
+
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      accountingEntries: [...financialStateRef.current.accountingEntries, ...newEntries],
+      bankAccounts: nextBankAccounts
+    };
+
     setAccountingEntries(prev => [...prev, ...newEntries]);
+    if (updatedBankAccountsList.length > 0) {
+      setBankAccounts(nextBankAccounts);
+      if (getIsSupabaseConfigured()) {
+        for (const updatedAccount of updatedBankAccountsList) {
+          SupabaseSyncEngine.syncBankAccount(updatedAccount, currentTenant).catch(error =>
+            console.error('[Store] Failed to sync treasury bank/cash balance from journal:', error)
+          );
+        }
+      }
+    }
 
     if (getSupabaseConfig().isConfigured) {
       offlineOutbox.enqueue('entries', newEntries, currentTenant);
@@ -2919,8 +3990,13 @@ if (currentUser) {
     return newEntries;
   };
 
+  const postAccountingEntriesWithTreasurySync = async (
+    entryData: Omit<AccountingEntry, 'id'>[]
+  ): Promise<AccountingEntry[]> => addAccountingEntries(entryData);
+
   const updateSettings = async (newSettings: Partial<CompanySettings>): Promise<{ success: boolean; message: string; savedInCloud: boolean }> => {
-    const targetTenantId = (activeTenantId && activeTenantId !== 'all') ? activeTenantId : 'tenant-main';
+    assertCanMutateData('update');
+    const targetTenantId = resolveTenantId();
 
     const mergedSettings: CompanySettings = {
       ...settings,
@@ -2933,6 +4009,38 @@ if (currentUser) {
 
     setSettings(mergedSettings);
 
+    if (
+      newSettings.name !== undefined ||
+      newSettings.ownerName !== undefined ||
+      newSettings.legalName !== undefined ||
+      newSettings.economicCode !== undefined ||
+      newSettings.nationalId !== undefined ||
+      newSettings.registrationNumber !== undefined ||
+      newSettings.address !== undefined
+    ) {
+      setAvailableTenants(prev => {
+        const updated = prev.map(t =>
+          t.id === targetTenantId
+            ? {
+                ...t,
+                name: newSettings.name ? newSettings.name : t.name,
+                ownerName: newSettings.ownerName !== undefined ? newSettings.ownerName : t.ownerName,
+                metadata: {
+                  ...t.metadata,
+                  ...(newSettings.legalName !== undefined ? { legalName: newSettings.legalName } : {}),
+                  ...(newSettings.economicCode !== undefined ? { economicCode: newSettings.economicCode } : {}),
+                  ...(newSettings.nationalId !== undefined ? { nationalId: newSettings.nationalId } : {}),
+                  ...(newSettings.registrationNumber !== undefined ? { registrationNumber: newSettings.registrationNumber } : {}),
+                  ...(newSettings.address !== undefined ? { address: newSettings.address } : {})
+                }
+              }
+            : t
+        );
+        HabinoAuthEngine.saveTenants(updated);
+        return updated;
+      });
+    }
+
     try {
       localStorage.setItem(`habino_settings_${targetTenantId}`, JSON.stringify(mergedSettings));
       if (targetTenantId === 'tenant-main') {
@@ -2943,18 +4051,51 @@ if (currentUser) {
     }
 
     let savedInCloud = false;
-    if (getIsSupabaseConfigured()) {
+    let cloudSyncMessage = '';
+    const cloudConfigured = getIsSupabaseConfigured();
+    if (cloudConfigured) {
       try {
         const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId);
         savedInCloud = cloudResult.success;
+        if (!savedInCloud) cloudSyncMessage = cloudResult.message;
       } catch (e) {
         console.warn('Cloud sync error for company settings:', e);
+        cloudSyncMessage = e instanceof Error ? e.message : String(e);
       }
+    }
+
+    if (currentUser) {
+      const isConsentUpdate = newSettings.allowSupportReadOnlyAccess !== undefined;
+      const auditAction = isConsentUpdate
+        ? (newSettings.allowSupportReadOnlyAccess ? 'SUPPORT_ACCESS_GRANTED' : 'SUPPORT_ACCESS_REVOKED')
+        : 'SETTINGS_UPDATED';
+      void recordSystemAuditEvent({
+        action: auditAction,
+        tenantId: targetTenantId,
+        resourceType: isConsentUpdate ? 'support_consent' : 'settings',
+        resourceId: targetTenantId,
+        outcome: 'succeeded'
+      });
+      HabinoAuthEngine.addAuditLog({
+        userId: currentUser.id,
+        userFullName: currentUser.fullName,
+        tenantId: targetTenantId,
+        action: auditAction,
+        resource: isConsentUpdate ? 'SupportConsent' : 'CompanySettings',
+        details: isConsentUpdate
+          ? (newSettings.allowSupportReadOnlyAccess ? 'فعال‌سازی مجوز دسترسی موقت پشتیبانی (۲۴ ساعته)' : 'لغو مجوز دسترسی پشتیبانی')
+          : `به‌روزرسانی تنظیمات کسب‌وکار: ${mergedSettings.name}${mergedSettings.ownerName ? ` | مالک: ${mergedSettings.ownerName}` : ''}`
+      });
+      setAuditLogs(HabinoAuthEngine.loadAuditLogs());
     }
 
     return {
       success: true,
-      message: savedInCloud ? 'تنظیمات با موفقیت در فضای ابری و حافظه محلی ذخیره گردید.' : 'تنظیمات با موفقیت در حافظه محلی ذخیره شد.',
+      message: savedInCloud
+        ? 'تنظیمات با موفقیت در فضای ابری و حافظه محلی ذخیره گردید.'
+        : cloudConfigured
+          ? `تنظیمات در حافظه محلی ذخیره شد؛ همگام‌سازی ابری ناموفق بود: ${cloudSyncMessage || 'خطای نامشخص'}`
+          : 'تنظیمات با موفقیت در حافظه محلی ذخیره شد.',
       savedInCloud
     };
   };
@@ -2964,6 +4105,10 @@ if (currentUser) {
   };
 
   const activateLicense = async (serialKey: string, holderName?: string, expectedPlan?: SubscriptionPlanType): Promise<{ success: boolean; message: string }> => {
+    const mutationPermission = canMutateData('update');
+    if (!mutationPermission.allowed) {
+      return { success: false, message: mutationPermission.reasonFa || 'فعال‌سازی لایسنس در حالت مشاهده فقط‌خواندنی مجاز نیست.' };
+    }
     if (!getSupabaseConfig().isConfigured) {
       return { success: false, message: 'فعال‌سازی لایسنس به سرویس امن هابینو نیاز دارد؛ حالت محلی نمی‌تواند اعتبار کلید را تأیید کند.' };
     }
@@ -3010,35 +4155,58 @@ if (currentUser) {
 
     const plan = data.plan as SubscriptionPlanType;
     const planInfo = PLAN_LIMITS[plan];
-    const expiresAt = data.expires_at || '9999-12-31T23:59:59.999Z';
+    const isLifetime = Boolean(data.is_lifetime);
+    const expiresAt = isLifetime
+      ? '9999-12-31T23:59:59.999Z'
+      : (data.expires_at || '9999-12-31T23:59:59.999Z');
+
+    let serverSyncedSub: TenantSubscription | null = null;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (accessToken) {
+        const syncRes = await fetch('/api/licenses/sync', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const syncJson = await syncRes.json().catch(() => null);
+        if (syncRes.ok && syncJson?.success && syncJson.subscription) {
+          serverSyncedSub = syncJson.subscription as TenantSubscription;
+        }
+      }
+    } catch {
+      // Fallback to local state constructed below
+    }
+
+    const existingAddons = Array.isArray(activeTenant.subscription?.activeAddons)
+      ? activeTenant.subscription.activeAddons
+      : [];
+    const nextSubscription: TenantSubscription = {
+      plan: serverSyncedSub?.plan || plan,
+      planNameFa: serverSyncedSub?.planNameFa || planInfo.planNameFa,
+      status: 'active',
+      maxUsers: serverSyncedSub?.maxUsers || planInfo.maxUsers,
+      expiresAt: serverSyncedSub?.expiresAt || expiresAt,
+      serialKey: serialKey.trim(),
+      isLifetime: serverSyncedSub?.isLifetime ?? isLifetime,
+      ...(Array.from(new Set([...(serverSyncedSub?.activeAddons || []), ...existingAddons])).length > 0
+        ? { activeAddons: Array.from(new Set([...(serverSyncedSub?.activeAddons || []), ...existingAddons])) }
+        : {})
+    };
     const updatedTenant: Tenant = {
       ...activeTenant,
-      subscription: {
-        plan,
-        planNameFa: planInfo.planNameFa,
-        status: 'active',
-        maxUsers: planInfo.maxUsers,
-        expiresAt,
-        serialKey: serialKey.trim(),
-        isLifetime: Boolean(data.is_lifetime)
-      }
+      subscription: nextSubscription
     };
     const updatedTenants = availableTenants.map(tenant => tenant.id === activeTenant.id ? updatedTenant : tenant);
     setAvailableTenants(updatedTenants);
     HabinoAuthEngine.saveTenants(updatedTenants);
 
-    const tier: LicenseTier = plan === 'starter' ? 'trial' : plan === 'professional' ? 'pro' : 'enterprise';
-    setLicense({
-      status: 'active',
-      tier,
-      licenseKey: serialKey.trim(),
-      holderName: holderName || activeTenant.ownerName || 'کاربر هابینو',
-      activatedAt: new Date().toISOString(),
-      expiresAt,
-      aiSynapseEnabled: false,
-      offlineSyncEnabled: true,
-      features: planInfo.allowedModules
-    });
+    const nextLicenseInfo = mapSubscriptionToLicenseInfo(
+      nextSubscription,
+      holderName || activeTenant.ownerName || 'کاربر هابینو',
+      license
+    );
+    setLicense(nextLicenseInfo);
     if (currentUser) {
       HabinoAuthEngine.addAuditLog({
         userId: currentUser.id,
@@ -3049,11 +4217,28 @@ if (currentUser) {
         details: `فعال‌سازی لایسنس ${planInfo.planNameFa} از طریق اعتبارسنجی سرور`
       });
       setAuditLogs(HabinoAuthEngine.loadAuditLogs());
+
+      recordImmutableAuditEvent({
+        action: 'LICENSE_ACTIVATED',
+        actorId: currentUser.id,
+        actorRole: currentUser.role,
+        tenantId: activeTenant.id,
+        resourceType: 'license',
+        resourceId: serialKey.trim(),
+        correlationId: null,
+        outcome: 'succeeded',
+        reasonCode: `plan=${plan}, tier=${nextLicenseInfo.tier}`,
+        eventSource: 'application'
+      });
     }
     return { success: true, message: `اشتراک «${planInfo.planNameFa}» با موفقیت توسط سرویس امن تأیید شد.` };
   };
 
   const activateMarketFullEdition = async (companyName?: string): Promise<{ success: boolean; message: string }> => {
+    const mutationPermission = canMutateData('update');
+    if (!mutationPermission.allowed) {
+      return { success: false, message: mutationPermission.reasonFa || 'فعال‌سازی در حالت مشاهده فقط‌خواندنی مجاز نیست.' };
+    }
     if (!import.meta.env.DEV) {
       return {
         success: false,
@@ -3083,6 +4268,7 @@ if (currentUser) {
 
   const restoreFullBackup = async (snapshot: BackupSnapshot): Promise<{ success: boolean; message: string }> => {
     try {
+      assertCanMutateData('update');
       if (!snapshot.data) {
         return { success: false, message: 'ساختار فایل پشتیبان نامعتبر است.' };
       }
@@ -3104,15 +4290,43 @@ if (currentUser) {
         }
       }
 
-      if (snapshot.data.invoices) setInvoices(snapshot.data.invoices);
-      if (snapshot.data.checks) setChecks(snapshot.data.checks);
-      if (snapshot.data.transactions) setTransactions(snapshot.data.transactions);
-      if (snapshot.data.clients) setClients(snapshot.data.clients);
-      if (snapshot.data.inventory) setInventory(snapshot.data.inventory);
-      if (snapshot.data.installments) setInstallments(snapshot.data.installments.map(normalizeInstallment));
-      if (snapshot.data.bankAccounts) setBankAccounts(snapshot.data.bankAccounts);
-      if (snapshot.data.projects) setProjects(snapshot.data.projects);
-      if (snapshot.data.accountingEntries) setAccountingEntries(snapshot.data.accountingEntries);
+      const currentTenant = resolveTenantId();
+      const scopeRestoredRows = <T extends { tenantId?: string; tenant_id?: string }>(
+        existingRows: T[],
+        incomingRows?: T[]
+      ): T[] | null => {
+        if (!Array.isArray(incomingRows)) return null;
+        const otherTenantRows = existingRows.filter(row => getRecordTenantId(row) !== currentTenant);
+        const restoredForTenant = incomingRows
+          .filter(row => {
+            const rawTenant = row?.tenantId || row?.tenant_id;
+            return !rawTenant || normalizeStoreTenantId(rawTenant) === currentTenant;
+          })
+          .map(row => ({ ...row, tenantId: currentTenant }));
+        return [...otherTenantRows, ...restoredForTenant];
+      };
+
+      const nextInvoices = scopeRestoredRows(financialStateRef.current.invoices, snapshot.data.invoices);
+      if (nextInvoices) setInvoices(nextInvoices);
+      const nextChecks = scopeRestoredRows(financialStateRef.current.checks, snapshot.data.checks);
+      if (nextChecks) setChecks(nextChecks);
+      const nextTransactions = scopeRestoredRows(financialStateRef.current.transactions, snapshot.data.transactions);
+      if (nextTransactions) setTransactions(nextTransactions);
+      const nextClients = scopeRestoredRows(financialStateRef.current.clients, snapshot.data.clients);
+      if (nextClients) setClients(nextClients);
+      const nextInventory = scopeRestoredRows(financialStateRef.current.inventory, snapshot.data.inventory);
+      if (nextInventory) setInventory(nextInventory);
+      const nextInstallments = scopeRestoredRows(
+        financialStateRef.current.installments,
+        snapshot.data.installments?.map(normalizeInstallment)
+      );
+      if (nextInstallments) setInstallments(nextInstallments);
+      const nextBankAccounts = scopeRestoredRows(financialStateRef.current.bankAccounts, snapshot.data.bankAccounts);
+      if (nextBankAccounts) setBankAccounts(nextBankAccounts);
+      const nextProjects = scopeRestoredRows(financialStateRef.current.projects, snapshot.data.projects);
+      if (nextProjects) setProjects(nextProjects);
+      const nextEntries = scopeRestoredRows(financialStateRef.current.accountingEntries, snapshot.data.accountingEntries);
+      if (nextEntries) setAccountingEntries(nextEntries);
       if (snapshot.data.settings) setSettings(snapshot.data.settings);
       if (snapshot.data.license) setLicense(snapshot.data.license);
 
@@ -3164,8 +4378,11 @@ if (currentUser) {
     mode: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory' = 'preserve_inventory',
     tenantId: string = activeTenantId || 'tenant-main'
   ) => {
+    assertCanMutateData('delete');
     const preserveInventory = mode !== 'full';
     const targetTenant = tenantId;
+    const preservedLicense = { ...license };
+    const preservedTenantsSnapshot = availableTenants.map(t => ({ ...t }));
     const remainingInvoices = removeRowsForTenant(financialStateRef.current.invoices, targetTenant);
     const remainingTransactions = removeRowsForTenant(financialStateRef.current.transactions, targetTenant);
     const remainingChecks = removeRowsForTenant(financialStateRef.current.checks, targetTenant);
@@ -3227,6 +4444,12 @@ if (currentUser) {
       localStorage.setItem('habino_factory_reset_completed', localPurgeTime);
     }
     localStorage.setItem(`habino_factory_reset_${targetTenant}`, localPurgeTime);
+
+    // Guarantee tenant license & subscription are preserved during local reset purge
+    localStorage.setItem('habino_license', JSON.stringify(preservedLicense));
+    HabinoAuthEngine.saveTenants(preservedTenantsSnapshot);
+    setLicense(preservedLicense);
+    setAvailableTenants(preservedTenantsSnapshot);
 
     try {
       window.dispatchEvent(new CustomEvent('habino_factory_reset_occurred', {
@@ -3299,6 +4522,13 @@ if (currentUser) {
     message: string;
     counts?: Record<string, number>;
   }> => {
+    const mutationPermission = canMutateData('update');
+    if (!mutationPermission.allowed) {
+      return {
+        success: false,
+        message: mutationPermission.reasonFa || 'همگام‌سازی نوشتنی در حالت مشاهده فقط‌خواندنی مجاز نیست.'
+      };
+    }
     if (!isLocalHydrationComplete) {
       return {
         success: false,
@@ -3321,7 +4551,8 @@ if (currentUser) {
       };
     }
 
-    const tenant = targetTenantId || activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const rawTenant = targetTenantId || activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const tenant = rawTenant === 'all' ? resolveTenantId(rawTenant) : rawTenant;
     const isSuper = currentUser?.role === 'super_admin';
 
     let result: Awaited<ReturnType<typeof SupabaseSyncEngine.fetchAllDataFromSupabase>>;
@@ -3345,9 +4576,11 @@ if (currentUser) {
       );
       const preservedLocalCollections: string[] = [];
       if (result.data.invoices) {
-        if (result.data.invoices.length === 0 && financialStateRef.current.invoices.length > 0) {
+        if (result.data.invoices.length === 0 && hasLocalDataForTenant(financialStateRef.current.invoices, tenant)) {
           preservedLocalCollections.push('فاکتورها');
-          console.warn('[SupabaseSync] Empty cloud invoices response; preserving local invoices.');
+          logSyncWarningOnce(tenant, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+        } else if (result.data.invoices.length > 0) {
+          clearSyncWarningKey(tenant, 'invoices');
         }
         let signaturesMap: Record<string, Partial<Invoice>> = {};
         try {
@@ -3384,9 +4617,11 @@ if (currentUser) {
           result.data.transactions,
           tenant
         );
-        if (result.data.transactions.length === 0 && syncedTransactions.length > 0) {
+        if (result.data.transactions.length === 0 && hasLocalDataForTenant(syncedTransactions, tenant)) {
           preservedLocalCollections.push('تراکنش‌ها');
-          console.warn('[SupabaseSync] Empty cloud transactions response; preserving local transactions.');
+          logSyncWarningOnce(tenant, 'transactions', 'Empty cloud transactions response; preserving local transactions.');
+        } else if (result.data.transactions.length > 0) {
+          clearSyncWarningKey(tenant, 'transactions');
         }
         setTransactions(syncedTransactions);
         financialStateRef.current = {
@@ -3427,9 +4662,11 @@ if (currentUser) {
             offlineOutbox.enqueue('client', syncedClient, clientTenant);
           });
         }
-        if (result.data.clients.length === 0 && syncedClients.length > 0) {
+        if (result.data.clients.length === 0 && hasLocalDataForTenant(syncedClients, tenant)) {
           preservedLocalCollections.push('مخاطبان');
-          console.warn('[SupabaseSync] Empty cloud clients response; preserving local clients.');
+          logSyncWarningOnce(tenant, 'clients', 'Empty cloud clients response; preserving local clients.');
+        } else if (result.data.clients.length > 0) {
+          clearSyncWarningKey(tenant, 'clients');
         }
         setClients(syncedClients);
         financialStateRef.current = {
@@ -3450,9 +4687,11 @@ if (currentUser) {
 
       if (result.data.checks) {
         const syncedChecks = mergeCloudRowsWithLocal(financialStateRef.current.checks, result.data.checks, tenant);
-        if (result.data.checks.length === 0 && syncedChecks.length > 0) {
+        if (result.data.checks.length === 0 && hasLocalDataForTenant(syncedChecks, tenant)) {
           preservedLocalCollections.push('چک‌ها');
-          console.warn('[SupabaseSync] Empty cloud checks response; preserving local checks.');
+          logSyncWarningOnce(tenant, 'checks', 'Empty cloud checks response; preserving local checks.');
+        } else if (result.data.checks.length > 0) {
+          clearSyncWarningKey(tenant, 'checks');
         }
         setChecks(syncedChecks);
         financialStateRef.current = { ...financialStateRef.current, checks: syncedChecks };
@@ -3464,9 +4703,11 @@ if (currentUser) {
           result.data.inventory,
           tenant
         );
-        if (result.data.inventory.length === 0 && syncedInventory.length > 0) {
+        if (result.data.inventory.length === 0 && hasLocalDataForTenant(syncedInventory, tenant)) {
           preservedLocalCollections.push('موجودی انبار');
-          console.warn('[SupabaseSync] Empty cloud inventory response; preserving local inventory.');
+          logSyncWarningOnce(tenant, 'inventory', 'Empty cloud inventory response; preserving local inventory.');
+        } else if (result.data.inventory.length > 0) {
+          clearSyncWarningKey(tenant, 'inventory');
         }
         setInventory(syncedInventory);
         financialStateRef.current = { ...financialStateRef.current, inventory: syncedInventory };
@@ -3488,9 +4729,11 @@ if (currentUser) {
           result.data.bankAccounts,
           tenant
         );
-        if (result.data.bankAccounts.length === 0 && syncedBanks.length > 0) {
+        if (result.data.bankAccounts.length === 0 && hasLocalDataForTenant(syncedBanks, tenant)) {
           preservedLocalCollections.push('حساب‌های بانکی و صندوق');
-          console.warn('[SupabaseSync] Empty cloud bank accounts response; preserving local bank accounts.');
+          logSyncWarningOnce(tenant, 'bankAccounts', 'Empty cloud bank accounts response; preserving local bank accounts.');
+        } else if (result.data.bankAccounts.length > 0) {
+          clearSyncWarningKey(tenant, 'bankAccounts');
         }
         setBankAccounts(syncedBanks);
         financialStateRef.current = { ...financialStateRef.current, bankAccounts: syncedBanks };
@@ -3502,9 +4745,11 @@ if (currentUser) {
           result.data.installments,
           tenant
         );
-        if (result.data.installments.length === 0 && syncedInstallments.length > 0) {
+        if (result.data.installments.length === 0 && hasLocalDataForTenant(syncedInstallments, tenant)) {
           preservedLocalCollections.push('اقساط');
-          console.warn('[SupabaseSync] Empty cloud installments response; preserving local installments.');
+          logSyncWarningOnce(tenant, 'installments', 'Empty cloud installments response; preserving local installments.');
+        } else if (result.data.installments.length > 0) {
+          clearSyncWarningKey(tenant, 'installments');
         }
         setInstallments(syncedInstallments);
         financialStateRef.current = { ...financialStateRef.current, installments: syncedInstallments };
@@ -3516,21 +4761,23 @@ if (currentUser) {
           result.data.projects,
           tenant
         );
-        if (result.data.projects.length === 0 && syncedProjects.length > 0) {
+        if (result.data.projects.length === 0 && hasLocalDataForTenant(syncedProjects, tenant)) {
           preservedLocalCollections.push('پروژه‌ها');
-          console.warn('[SupabaseSync] Empty cloud projects response; preserving local projects.');
+          logSyncWarningOnce(tenant, 'projects', 'Empty cloud projects response; preserving local projects.');
+        } else if (result.data.projects.length > 0) {
+          clearSyncWarningKey(tenant, 'projects');
         }
         setProjects(syncedProjects);
         financialStateRef.current = { ...financialStateRef.current, projects: syncedProjects };
       }
 
       const localAccountingEntries = financialStateRef.current.accountingEntries;
-      const preserveLocalLedger = result.data.accountingEntries?.length === 0 && localAccountingEntries.length > 0;
+      const preserveLocalLedger = result.data.accountingEntries?.length === 0 && hasLocalDataForTenant(localAccountingEntries, tenant);
       if (preserveLocalLedger) {
         preservedLocalCollections.push('دفتر کل');
-        console.warn(
-          '[SupabaseSync] Cloud ledger returned no rows while local ledger has data; preserving local accounting entries.'
-        );
+        logSyncWarningOnce(tenant, 'accountingEntries', 'Cloud ledger returned no rows while local ledger has data; preserving local accounting entries.');
+      } else if (result.data.accountingEntries && result.data.accountingEntries.length > 0) {
+        clearSyncWarningKey(tenant, 'accountingEntries');
       }
       const syncedAccountingEntries = mergeCloudAccountingEntriesWithLocal(
         localAccountingEntries,
@@ -3550,8 +4797,44 @@ if (currentUser) {
         };
       }
 
-      if (result.data.settings) {
-        setSettings(prev => ({ ...prev, ...result.data!.settings! }));
+      let hasPendingSettings = false;
+      try {
+        hasPendingSettings = (await HabinoOfflineQueue.getAllItems(tenant))
+          .some(item => item.entityType === 'settings' && item.operation === 'upsert');
+      } catch (error) {
+        console.warn('[SupabaseSync] Could not inspect pending settings; preserving local settings:', error);
+        hasPendingSettings = true;
+      }
+
+      if (result.data.settings && !hasPendingSettings) {
+        const cloudSettings = result.data.settings;
+        setSettings(prev => {
+          const merged: CompanySettings = {
+            ...prev,
+            ...cloudSettings,
+            name: cloudSettings.name && cloudSettings.name !== 'شرکت هابینو' ? cloudSettings.name : (prev.name || cloudSettings.name),
+            ownerName: cloudSettings.ownerName?.trim() ? cloudSettings.ownerName : (prev.ownerName || ''),
+            legalName: cloudSettings.legalName?.trim() ? cloudSettings.legalName : (prev.legalName || ''),
+            phone: cloudSettings.phone?.trim() ? cloudSettings.phone : (prev.phone || ''),
+            address: cloudSettings.address?.trim() ? cloudSettings.address : (prev.address || ''),
+            economicCode: cloudSettings.economicCode?.trim() ? cloudSettings.economicCode : (prev.economicCode || ''),
+            postalCode: cloudSettings.postalCode?.trim() ? cloudSettings.postalCode : (prev.postalCode || ''),
+            ssoConfig: cloudSettings.ssoConfig || prev.ssoConfig,
+            defaultInvoiceDesign: {
+              ...(prev.defaultInvoiceDesign || defaultSettings.defaultInvoiceDesign),
+              ...(cloudSettings.defaultInvoiceDesign || {})
+            }
+          };
+          try {
+            localStorage.setItem(`habino_settings_${tenant}`, JSON.stringify(merged));
+            if (tenant === 'tenant-main') {
+              localStorage.setItem('habino_settings', JSON.stringify(merged));
+            }
+          } catch (_) {}
+          return merged;
+        });
+      } else if (hasPendingSettings) {
+        console.warn('[SupabaseSync] Preserving local settings because a settings update is still pending.');
       }
 
       return {
@@ -3641,8 +4924,10 @@ if (currentUser) {
             return;
           }
 
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-            console.warn(`[Auto-Sync] Invoice realtime subscription status: ${status}`);
+          if (status === 'CLOSED') {
+            console.debug(`[Auto-Sync] Invoice realtime subscription status: ${status}`);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            console.info(`[Auto-Sync] Invoice realtime subscription status: ${status} (polling fallback active)`);
           }
         });
 
@@ -3654,9 +4939,13 @@ if (currentUser) {
       }, 120000);
     };
 
-    const performAutoBootSync = async (tenantToSync?: string) => {
+    const performAutoBootSync = async (tenantToSync?: string, options?: { readOnly?: boolean }) => {
       if (!isLocalHydrationComplete) return;
-      const targetTenant = tenantToSync || activeTenantId || 'tenant-main';
+      const rawTargetTenant = tenantToSync || activeTenantId || 'tenant-main';
+      const targetTenant = rawTargetTenant === 'all' ? resolveTenantId(rawTargetTenant) : rawTargetTenant;
+      const readOnlyMode = options?.readOnly === true ||
+        currentUser?.role === 'hubino_support' ||
+        (impersonationSession?.isActive === true && impersonationSession.readOnly);
 
       // ۰. پایش همگرایی ریست فکتوری ابری میان دستگاه‌ها و مرورگرها (Multi-Device Reset Convergence Probe)
       // اگر مستأجر روی دستگاه یا محیط دیگری ریست شده باشد، این کلاینت فوراً کش کهنه خود را نابود می‌کند
@@ -3665,18 +4954,20 @@ if (currentUser) {
       let remoteResetAt: string | null = null;
 
       // منبع ۱: استعلام مستقیم از اندپوینت اختصاصی سرور
-      try {
-        const resetStatusRes = await fetch(`/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`);
-        if (resetStatusRes.ok) {
-          const resetStatus = await resetStatusRes.json();
-          if (resetStatus.success) {
-            remoteVersion = Number(resetStatus.factory_reset_version || 0);
-            remoteMode = resetStatus.factory_reset_mode || 'preserve_inventory';
-            remoteResetAt = resetStatus.factory_reset_at || null;
+      if (!readOnlyMode) {
+        try {
+          const resetStatusRes = await fetch(`/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`);
+          if (resetStatusRes.ok) {
+            const resetStatus = await resetStatusRes.json();
+            if (resetStatus.success) {
+              remoteVersion = Number(resetStatus.factory_reset_version || 0);
+              remoteMode = resetStatus.factory_reset_mode || 'preserve_inventory';
+              remoteResetAt = resetStatus.factory_reset_at || null;
+            }
           }
+        } catch (probeErr) {
+          console.debug('[AutoBoot] Reset status server probe skipped:', probeErr);
         }
-      } catch (probeErr) {
-        console.warn('[AutoBoot] Reset status server probe warning:', probeErr);
       }
 
       // استعلام و همگام‌سازی پیکربندی سوپابیس با سرور در صورت عدم بارگذاری اولیه
@@ -3712,7 +5003,7 @@ if (currentUser) {
 
       const localKnownVersion = Number(localStorage.getItem(`habino_last_known_reset_version_${targetTenant}`) || 0);
 
-      if (remoteVersion > 0 && remoteVersion > localKnownVersion) {
+      if (!readOnlyMode && remoteVersion > 0 && remoteVersion > localKnownVersion) {
         if (remoteMode === 'full') {
           console.log(`[AutoBoot] Full point-zero factory reset detected (${remoteVersion} > ${localKnownVersion}); completely zeroing all local collections...`);
           await executeLocalPurgeOnly('full', targetTenant);
@@ -3755,17 +5046,19 @@ if (currentUser) {
       }
 
       // ۱. دریافت و ادغام امضاهای سمت سرور
-      try {
-        const sigRes = await fetch('/api/invoices/signatures/map');
-        if (sigRes.ok) {
-          const sigData = await sigRes.json();
-          if (sigData.success && sigData.signatures) {
-            const currentLocal = JSON.parse(localStorage.getItem('habino_invoice_signatures') || '{}');
-            const merged = { ...currentLocal, ...sigData.signatures };
-            localStorage.setItem('habino_invoice_signatures', JSON.stringify(merged));
+      if (!readOnlyMode) {
+        try {
+          const sigRes = await fetch('/api/invoices/signatures/map');
+          if (sigRes.ok) {
+            const sigData = await sigRes.json();
+            if (sigData.success && sigData.signatures) {
+              const currentLocal = JSON.parse(localStorage.getItem('habino_invoice_signatures') || '{}');
+              const merged = { ...currentLocal, ...sigData.signatures };
+              localStorage.setItem('habino_invoice_signatures', JSON.stringify(merged));
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
 
       if (!config.isConfigured) return;
 
@@ -3778,8 +5071,44 @@ if (currentUser) {
 
       // ۳. واکشی و ادغام خودکار داده‌های ابری در شروع برنامه (Silent Auto-Hydration)
       if (mounted) {
+        if (
+          currentUser &&
+          currentUser.role !== 'super_admin' &&
+          currentUser.role !== 'hubino_support'
+        ) {
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            const accessToken = sessionData.session?.access_token;
+            if (accessToken) {
+              const profileRes = await fetch('/api/auth/profile', {
+                headers: { Authorization: `Bearer ${accessToken}` }
+              });
+              const profileJson = await profileRes.json().catch(() => null);
+              if (mounted && profileRes.ok && profileJson?.success && profileJson.tenant) {
+                const refreshedTenant = profileJson.tenant as Tenant;
+                setAvailableTenants(prev => {
+                  const next = [...prev.filter(t => t.id !== refreshedTenant.id), refreshedTenant];
+                  HabinoAuthEngine.saveTenants(next);
+                  return next;
+                });
+                if (refreshedTenant.subscription) {
+                  setLicense(prev => mapSubscriptionToLicenseInfo(
+                    refreshedTenant.subscription!,
+                    currentUser.fullName || refreshedTenant.ownerName || 'کاربر هابینو',
+                    prev
+                  ));
+                }
+              }
+            }
+          } catch {
+            // Silent background refresh
+          }
+        }
         try {
-          await offlineOutbox.flushQueue();
+          if (!readOnlyMode) {
+            await offlineOutbox.flushQueue();
+            await SupabaseSyncEngine.flushOfflineQueue(targetTenant, { entityType: 'settings' });
+          }
           await syncFromSupabase(targetTenant);
         } catch (syncErr) {
           console.warn('[Auto-Hydration] Background cloud sync skipped/failed:', syncErr);
@@ -3876,7 +5205,7 @@ if (currentUser) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleNetworkOnline);
     };
-  }, [activeTenantId, currentUser?.id, currentUser?.role, isLocalHydrationComplete]);
+  }, [activeTenantId, currentUser?.id, currentUser?.role, isLocalHydrationComplete, impersonationSession?.isActive, impersonationSession?.readOnly]);
 
   const pushToSupabase = async (): Promise<{
     success: boolean;
@@ -3908,33 +5237,59 @@ if (currentUser) {
   };
 
   const reconcileLedgerAndOpeningBalances = (): any => {
-    const currentTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
+    const tenantClients = filterRowsForTenant(financialStateRef.current.clients, currentTenant);
+    const tenantInventory = filterRowsForTenant(financialStateRef.current.inventory, currentTenant);
+    const tenantBanks = filterRowsForTenant(financialStateRef.current.bankAccounts, currentTenant);
+    const tenantEntries = filterRowsForTenant(financialStateRef.current.accountingEntries, currentTenant);
+    const tenantInvoices = filterRowsForTenant(financialStateRef.current.invoices, currentTenant);
+    const tenantTransactions = filterRowsForTenant(financialStateRef.current.transactions, currentTenant);
+    const tenantChecks = filterRowsForTenant(financialStateRef.current.checks, currentTenant);
+    const tenantInstallments = filterRowsForTenant(financialStateRef.current.installments, currentTenant);
+
     const { reconciledEntries, report } = SupabaseSyncEngine.reconcileLedgerAndOpeningBalances(
       {
-        clients,
-        inventory,
-        bankAccounts,
-        accountingEntries,
-        invoices
+        clients: tenantClients,
+        inventory: tenantInventory,
+        bankAccounts: tenantBanks,
+        accountingEntries: tenantEntries,
+        invoices: tenantInvoices,
+        transactions: tenantTransactions,
+        checks: tenantChecks,
+        installments: tenantInstallments
       },
       currentTenant
     );
 
+    const mergedEntries = [
+      ...removeRowsForTenant(financialStateRef.current.accountingEntries, currentTenant),
+      ...reconciledEntries
+    ];
+
     financialStateRef.current = {
       ...financialStateRef.current,
-      accountingEntries: reconciledEntries
+      accountingEntries: mergedEntries
     };
-    setAccountingEntries(reconciledEntries);
+    setAccountingEntries(mergedEntries);
     try {
-      localStorage.setItem('habino_entries', JSON.stringify(reconciledEntries));
+      localStorage.setItem('habino_entries', JSON.stringify(mergedEntries));
     } catch (e) {
       console.warn('LocalStorage save failed on reconcile:', e);
     }
     if (getSupabaseConfig().isConfigured) {
-      const previousEntries = new Map(accountingEntries.map(entry => [entry.id, JSON.stringify(entry)]));
+      const previousEntries = new Map(tenantEntries.map(entry => [entry.id, JSON.stringify(entry)]));
+      const nextEntryIds = new Set(reconciledEntries.map(entry => entry.id));
+      const removedEntryIds = tenantEntries
+        .filter(entry => !nextEntryIds.has(entry.id))
+        .map(entry => entry.id);
       const changedEntries = reconciledEntries.filter(entry =>
         previousEntries.get(entry.id) !== JSON.stringify(entry)
       );
+      offlineOutbox.clearTenantItemsByType(currentTenant, ['entries', 'entries_delete']);
+      if (removedEntryIds.length > 0) {
+        offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
+      }
       if (changedEntries.length > 0) {
         offlineOutbox.enqueue('entries', changedEntries, currentTenant);
       }
@@ -3951,14 +5306,111 @@ if (currentUser) {
     repairedMetadata: number;
     message: string;
   }> => {
+    assertCanMutateData('update');
+    const currentTenant = resolveTenantId();
+    const tenantClients = filterRowsForTenant(financialStateRef.current.clients, currentTenant);
+    const tenantInventory = filterRowsForTenant(financialStateRef.current.inventory, currentTenant);
+    const tenantBanks = filterRowsForTenant(financialStateRef.current.bankAccounts, currentTenant);
+    const tenantEntries = filterRowsForTenant(financialStateRef.current.accountingEntries, currentTenant);
+    const tenantInvoices = filterRowsForTenant(financialStateRef.current.invoices, currentTenant);
+    const tenantTransactions = filterRowsForTenant(financialStateRef.current.transactions, currentTenant);
+    const tenantChecks = filterRowsForTenant(financialStateRef.current.checks, currentTenant);
+    const tenantInstallments = filterRowsForTenant(financialStateRef.current.installments, currentTenant);
+
+    const healResult = SupabaseSyncEngine.selfHealTenantLedger(
+      {
+        clients: tenantClients,
+        inventory: tenantInventory,
+        bankAccounts: tenantBanks,
+        accountingEntries: tenantEntries,
+        invoices: tenantInvoices,
+        transactions: tenantTransactions,
+        checks: tenantChecks,
+        installments: tenantInstallments
+      },
+      currentTenant
+    );
+
+    const mergedEntries = [
+      ...removeRowsForTenant(financialStateRef.current.accountingEntries, currentTenant),
+      ...healResult.nextEntries
+    ];
+    const mergedClients = [
+      ...removeRowsForTenant(financialStateRef.current.clients, currentTenant),
+      ...healResult.nextClients
+    ];
+
+    const nextSnapshot = {
+      ...financialStateRef.current,
+      accountingEntries: mergedEntries,
+      clients: mergedClients
+    };
+    financialStateRef.current = nextSnapshot;
+    setAccountingEntries(mergedEntries);
+    setClients(mergedClients);
+
+    try {
+      localStorage.setItem('habino_entries', JSON.stringify(mergedEntries));
+      localStorage.setItem('habino_clients', JSON.stringify(mergedClients));
+    } catch (e) {
+      console.warn('LocalStorage save failed on self-heal:', e);
+    }
+
+    try {
+      await HabinoIndexedDbEngine.persistFullSnapshot({
+        invoices: nextSnapshot.invoices,
+        transactions: nextSnapshot.transactions,
+        clients: mergedClients,
+        checks: nextSnapshot.checks,
+        inventory: nextSnapshot.inventory,
+        bankAccounts: nextSnapshot.bankAccounts,
+        installments: nextSnapshot.installments,
+        projects: nextSnapshot.projects,
+        accountingEntries: mergedEntries,
+        settings
+      });
+    } catch (e) {
+      console.warn('IndexedDB persist failed on self-heal:', e);
+    }
+
+    if (getSupabaseConfig().isConfigured) {
+      const previousEntries = new Map(tenantEntries.map(entry => [entry.id, JSON.stringify(entry)]));
+      const changedEntries = healResult.nextEntries.filter(entry =>
+        previousEntries.get(entry.id) !== JSON.stringify(entry)
+      );
+      offlineOutbox.clearTenantItemsByType(currentTenant, ['entries', 'entries_delete']);
+
+      if (healResult.removedEntryIds.length > 0) {
+        try {
+          const deleted = await SupabaseSyncEngine.deleteAccountingEntries(
+            healResult.removedEntryIds,
+            currentTenant
+          );
+          if (!deleted) {
+            offlineOutbox.enqueue('entries_delete', healResult.removedEntryIds, currentTenant);
+          }
+        } catch {
+          offlineOutbox.enqueue('entries_delete', healResult.removedEntryIds, currentTenant);
+        }
+      }
+
+      if (changedEntries.length > 0) {
+        try {
+          await SupabaseSyncEngine.syncAccountingEntries(changedEntries, currentTenant);
+        } catch {
+          offlineOutbox.enqueue('entries', changedEntries, currentTenant);
+        }
+      }
+    }
+
     return {
-      success: true,
-      repairedOrphans: 0,
-      repairedClients: 0,
-      repairedLedger: true,
+      success: healResult.repairedLedger,
+      repairedOrphans: healResult.repairedOrphans,
+      repairedClients: healResult.repairedClients,
+      repairedLedger: healResult.repairedLedger,
       repairedDates: 0,
       repairedMetadata: 0,
-      message: 'سامانه در وضعیت پایدار است.'
+      message: healResult.message
     };
   };
 
@@ -3967,6 +5419,7 @@ if (currentUser) {
   };
 
   const processBazaarPurchaseIap = async (skuId: BazaarProductSkuId, clientId?: string): Promise<BazaarPurchaseVerificationResponse> => {
+    assertCanMutateData('create');
     const targetClient = clients.find(c => c.id === clientId) || clients[0] || {
       id: clientId || 'c-bazaar-direct',
       name: 'کاربر خریدار بازار',
@@ -4002,6 +5455,7 @@ if (currentUser) {
   };
 
   const purgeInterferingPnLData = async (): Promise<{ success: boolean; message: string; remainingInvoiceCount: number }> => {
+    assertCanMutateData('delete');
     const targetTenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
     const remainingTransactions = removeRowsForTenant(financialStateRef.current.transactions, targetTenant);
     const remainingProjects = removeRowsForTenant(financialStateRef.current.projects, targetTenant);
@@ -4034,10 +5488,17 @@ if (currentUser) {
     mode: 'full' | 'preserve_inventory' = 'preserve_inventory',
     confirmationPhrase: string = 'حذف داده‌های مالی'
   ): Promise<{ success: boolean; message: string; details?: any }> => {
+    assertCanMutateData('delete');
     const preserveInventory = mode === 'preserve_inventory';
-    const targetTenant = currentUser && currentUser.role !== 'super_admin'
+    const rawTargetTenant = currentUser && currentUser.role !== 'super_admin'
       ? currentUser.tenantId || activeTenantId || 'tenant-main'
       : activeTenantId || currentUser?.tenantId || 'tenant-main';
+    // ⛔factory reset targets a single tenant for server; never allow 'all' (global purge) to Supabase
+    const targetTenant = rawTargetTenant === 'all' ? 'tenant-main' : rawTargetTenant;
+    // Local cleanup must remove ALL data regardless of tenantId (super_admin may have created rows with tenantId 'all' or undefined)
+    const localTargetTenant = currentUser?.role === 'super_admin' ? 'all' : targetTenant;
+    const preservedLicense = { ...license };
+    const preservedTenantsSnapshot = availableTenants.map(t => ({ ...t }));
 
     // ☁️ Confirm the atomic cloud reset before deleting any local data or queued writes.
     let cloudPurgeResult: any = null;
@@ -4052,32 +5513,20 @@ if (currentUser) {
     }
 
     const cloudResetRequired = getSupabaseConfig().isConfigured;
-    if (cloudResetRequired && cloudPurgeResult?.success !== true) {
-      return {
-        success: false,
-        message: `ریست ابری تأیید نشد؛ هیچ داده‌ای از این دستگاه پاک نشد. ${cloudPurgeResult?.message || 'سرویس ابری پاسخ معتبر نداد.'}`,
-        details: {
-          mode,
-          tenantId: targetTenant,
-          cloudPurgeResult
-        }
-      };
-    }
 
+    // Local cleanup ALWAYS runs — cloud purge failure must never block local data purging.
     const localCleanupErrors: string[] = [];
     try {
-      clearStoredPayrollDataForTenant(targetTenant);
+      clearStoredPayrollDataForTenant(localTargetTenant);
     } catch (error) {
       localCleanupErrors.push(`payroll: ${error instanceof Error ? error.message : String(error)}`);
     }
-    // Clear pending writes only after the cloud reset commits, so a failed request
-    // cannot silently discard local financial data or unsynchronized changes.
     try {
-      await offlineOutbox.clearTenant(targetTenant);
-      HabinoOfflineQueue.clearQueue(targetTenant);
-      clearTenantQueueStorage('habino_offline_queue', targetTenant);
-      clearTenantQueueStorage('habino_offline_db_queue', targetTenant);
-      clearTenantQueueStorage('habino_sync_queue_v1', targetTenant);
+      await offlineOutbox.clearTenant(localTargetTenant);
+      HabinoOfflineQueue.clearQueue(localTargetTenant);
+      clearTenantQueueStorage('habino_offline_queue', localTargetTenant);
+      clearTenantQueueStorage('habino_offline_db_queue', localTargetTenant);
+      clearTenantQueueStorage('habino_sync_queue_v1', localTargetTenant);
     } catch (queueErr) {
       const message = queueErr instanceof Error ? queueErr.message : String(queueErr);
       localCleanupErrors.push(`offline queues: ${message}`);
@@ -4087,16 +5536,16 @@ if (currentUser) {
     // Clear only this tenant's local records; other tenant workspaces stay intact.
     try {
       await Promise.all([
-        HabinoIndexedDbEngine.clearTenantStore('invoices', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('transactions', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('checks', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('installments', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('projects', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('accountingEntries', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('outboxItems', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('clients', targetTenant),
-        HabinoIndexedDbEngine.clearTenantStore('bankAccounts', targetTenant),
-        ...(!preserveInventory ? [HabinoIndexedDbEngine.clearTenantStore('inventory', targetTenant)] : []),
+        HabinoIndexedDbEngine.clearTenantStore('invoices', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('transactions', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('checks', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('installments', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('projects', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('accountingEntries', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('outboxItems', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('clients', localTargetTenant),
+        HabinoIndexedDbEngine.clearTenantStore('bankAccounts', localTargetTenant),
+        ...(!preserveInventory ? [HabinoIndexedDbEngine.clearTenantStore('inventory', localTargetTenant)] : []),
         ...(mode === 'full' ? [HabinoIndexedDbEngine.deleteItem('companySettings', 'current')] : [])
       ]);
     } catch (e) {
@@ -4105,18 +5554,18 @@ if (currentUser) {
       console.error('[FactoryReset] Tenant IndexedDB cleanup failed:', e);
     }
 
-    const remainingInvoices = removeRowsForTenant(financialStateRef.current.invoices, targetTenant);
-    const remainingTransactions = removeRowsForTenant(financialStateRef.current.transactions, targetTenant);
-    const remainingChecks = removeRowsForTenant(financialStateRef.current.checks, targetTenant);
-    const remainingInstallments = removeRowsForTenant(financialStateRef.current.installments, targetTenant);
-    const remainingProjects = removeRowsForTenant(financialStateRef.current.projects, targetTenant);
-    const remainingEntries = removeRowsForTenant(financialStateRef.current.accountingEntries, targetTenant);
-    const remainingClients = removeRowsForTenant(financialStateRef.current.clients, targetTenant);
-    const remainingBanks = removeRowsForTenant(financialStateRef.current.bankAccounts, targetTenant);
+    const remainingInvoices = removeRowsForTenant(financialStateRef.current.invoices, localTargetTenant);
+    const remainingTransactions = removeRowsForTenant(financialStateRef.current.transactions, localTargetTenant);
+    const remainingChecks = removeRowsForTenant(financialStateRef.current.checks, localTargetTenant);
+    const remainingInstallments = removeRowsForTenant(financialStateRef.current.installments, localTargetTenant);
+    const remainingProjects = removeRowsForTenant(financialStateRef.current.projects, localTargetTenant);
+    const remainingEntries = removeRowsForTenant(financialStateRef.current.accountingEntries, localTargetTenant);
+    const remainingClients = removeRowsForTenant(financialStateRef.current.clients, localTargetTenant);
+    const remainingBanks = removeRowsForTenant(financialStateRef.current.bankAccounts, localTargetTenant);
     const remainingInventory = preserveInventory
       ? financialStateRef.current.inventory
-      : removeRowsForTenant(financialStateRef.current.inventory, targetTenant);
-    removeInvoiceSignatures(filterRowsForTenant(financialStateRef.current.invoices, targetTenant));
+      : removeRowsForTenant(financialStateRef.current.inventory, localTargetTenant);
+    removeInvoiceSignatures(filterRowsForTenant(financialStateRef.current.invoices, localTargetTenant));
 
     // 🗄️ مرحله ۴: پاکسازی پایدار localStorage و ثبت نشانگرهای ممانعت از لود داده‌های اولیه
     const resetTime = Date.now();
@@ -4209,6 +5658,12 @@ if (currentUser) {
 
     // 🔒 مرحله ۶: تضمین ماندگاری هویت و لایسنس مستأجر (Strict Tenant Profile Preservation)
     // حساب کاربری، مشخصات مستأجر و وضعیت لایسنس کاملاً حفظ می‌گردند.
+    try {
+      localStorage.setItem('habino_license', JSON.stringify(preservedLicense));
+      HabinoAuthEngine.saveTenants(preservedTenantsSnapshot);
+    } catch (_) {}
+    setLicense(preservedLicense);
+    setAvailableTenants(preservedTenantsSnapshot);
 
     const modeMsg = preserveInventory
       ? 'تنظیم کارخانه با موفقیت انجام شد: کلیه اطلاعات مالی، فاکتورها، تراکنش‌ها، اسناد و مخاطبین هم در کش لوکال و هم در پایگاه داده ابری سوپابیس نابود شدند (انبار کالاها حفظ گردید).'
@@ -4220,83 +5675,135 @@ if (currentUser) {
         ? `پاکسازی ابری انجام شد، اما پاکسازی کامل محلی تأیید نشد: ${localCleanupErrors.join('؛ ')}`
         : modeMsg;
 
+    // Record immutable audit event for factory reset (never deleted)
+    recordImmutableAuditEvent({
+      action: 'FACTORY_RESET_EXECUTED',
+      actorId: currentUser?.id || null,
+      actorRole: currentUser?.role || 'unknown',
+      tenantId: targetTenant,
+      resourceType: 'tenant',
+      resourceId: targetTenant,
+      correlationId: null,
+      outcome: 'succeeded',
+      reasonCode: `mode=${mode}, cloudResetConfirmed=${cloudResetConfirmed}`,
+      eventSource: 'application'
+    });
+
     return {
       success: (!cloudResetRequired || cloudResetConfirmed) && localCleanupErrors.length === 0,
       message: resetMessage,
       details: {
         mode,
         tenantId: targetTenant,
-        cloudPurgeResult
+        cloudPurgeResult,
+        licensePreserved: true
       }
     };
   };
 
-  const effectiveTenantId = useMemo(() => {
-    if (currentUser && currentUser.role !== 'super_admin') {
-      return currentUser.tenantId || activeTenantId || 'tenant-main';
+  const normalizeStoreTenantId = (tenantId?: string): string => {
+    if (
+      !tenantId ||
+      tenantId === 'all' ||
+      tenantId === 'tenant_default' ||
+      tenantId === 'default-tenant' ||
+      tenantId === 'default_tenant'
+    ) {
+      return 'tenant-main';
     }
-    return activeTenantId || 'tenant-main';
-  }, [currentUser?.role, currentUser?.tenantId, activeTenantId]);
+    return tenantId;
+  };
+
+  const getRecordTenantId = (row?: { tenantId?: string; tenant_id?: string } | null): string =>
+    normalizeStoreTenantId(row?.tenantId || row?.tenant_id);
+
+  const effectiveTenantId = useMemo(() => {
+    if (impersonationSession?.isActive && impersonationSession.targetTenantId) {
+      return normalizeStoreTenantId(impersonationSession.targetTenantId);
+    }
+    if (currentUser && currentUser.role !== 'super_admin') {
+      return normalizeStoreTenantId(currentUser.tenantId || activeTenantId);
+    }
+    const raw = activeTenantId || 'tenant-main';
+    return normalizeStoreTenantId(
+      raw === 'all'
+        ? (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main')
+        : raw
+    );
+  }, [
+    currentUser?.role,
+    currentUser?.tenantId,
+    activeTenantId,
+    impersonationSession?.isActive,
+    impersonationSession?.targetTenantId
+  ]);
+
+  const isPlatformOperatorOutsideObservation =
+    (currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support') &&
+    !impersonationSession?.isActive;
 
   const isolatedInvoices = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return invoices;
-    return invoices.filter(i => (i.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [invoices, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return invoices.filter(i => getRecordTenantId(i) === effectiveTenantId);
+  }, [invoices, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedChecks = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return checks;
-    return checks.filter(c => (c.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [checks, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return checks.filter(c => getRecordTenantId(c) === effectiveTenantId);
+  }, [checks, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedTransactions = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return transactions;
-    return transactions.filter(t => (t.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [transactions, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return transactions.filter(t => getRecordTenantId(t) === effectiveTenantId);
+  }, [transactions, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedClients = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return clients;
-    return clients.filter(c => (c.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [clients, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return clients.filter(c => getRecordTenantId(c) === effectiveTenantId);
+  }, [clients, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedInventory = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return inventory;
-    return inventory.filter(i => (i.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [inventory, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return inventory.filter(i => getRecordTenantId(i) === effectiveTenantId);
+  }, [inventory, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedInstallments = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return installments;
-    return installments.filter(ins => (ins.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [installments, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return installments.filter(ins => getRecordTenantId(ins) === effectiveTenantId);
+  }, [installments, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedBankAccounts = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return bankAccounts;
-    return bankAccounts.filter(b => (b.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [bankAccounts, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return bankAccounts.filter(b => getRecordTenantId(b) === effectiveTenantId);
+  }, [bankAccounts, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedProjects = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return projects;
-    return projects.filter(p => (p.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [projects, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return projects.filter(p => getRecordTenantId(p) === effectiveTenantId);
+  }, [projects, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const isolatedAccountingEntries = useMemo(() => {
-    if (currentUser?.role === 'super_admin' && activeTenantId === 'all') return accountingEntries;
-    return accountingEntries.filter(e => (e.tenantId || 'tenant-main') === effectiveTenantId);
-  }, [accountingEntries, effectiveTenantId, currentUser?.role, activeTenantId]);
+    if (isPlatformOperatorOutsideObservation) return [];
+    return accountingEntries.filter(e => getRecordTenantId(e) === effectiveTenantId);
+  }, [accountingEntries, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
   const effectiveSettings = useMemo(() => {
-    if (activeTenant && activeTenant.id !== 'all' && activeTenant.id !== 'tenant-main') {
+    const settingsTenant = availableTenants.find(tenant => tenant.id === effectiveTenantId);
+    if (settingsTenant && settingsTenant.id !== 'tenant-main') {
       const isLeakedName = !settings.name || settings.name.includes('هابینو');
       return {
         ...settings,
-        name: isLeakedName ? activeTenant.name : settings.name,
-        economicCode: settings.economicCode || activeTenant.metadata?.economicCode || '',
-        nationalId: settings.nationalId || activeTenant.metadata?.nationalId || '',
-        registrationNumber: settings.registrationNumber || activeTenant.metadata?.registrationNumber || '',
-        phone: (settings.phone && settings.phone !== defaultSettings.phone) ? settings.phone : (activeTenant.ownerPhone || settings.phone)
+        name: isLeakedName ? settingsTenant.name : settings.name,
+        ownerName: settings.ownerName || settingsTenant.ownerName || '',
+        legalName: settings.legalName || settingsTenant.metadata?.legalName || '',
+        economicCode: settings.economicCode || settingsTenant.metadata?.economicCode || '',
+        nationalId: settings.nationalId || settingsTenant.metadata?.nationalId || '',
+        registrationNumber: settings.registrationNumber || settingsTenant.metadata?.registrationNumber || '',
+        phone: (settings.phone && settings.phone !== defaultSettings.phone) ? settings.phone : (settingsTenant.ownerPhone || settings.phone)
       };
     }
     return settings;
-  }, [settings, activeTenant]);
+  }, [settings, availableTenants, effectiveTenantId]);
 
   const value = useMemo(() => ({
     invoices: isolatedInvoices,
@@ -4316,18 +5823,22 @@ if (currentUser) {
     settings: effectiveSettings,
     license,
     activeTenantId,
+    effectiveTenantId,
+    impersonationSession,
     isOnline,
     currentUser,
     activeTenant,
     availableTenants,
     tenantUsers,
     auditLogs,
+    systemAuditLogs,
     isAuthenticated: Boolean(currentUser),
     login,
     loginAsPredefined,
     registerTenant,
     logout,
     switchTenant,
+    exitImpersonation,
     updatePlatformTenantAccount,
     createTenantUser,
     refreshTenantUsers,
@@ -4340,6 +5851,7 @@ if (currentUser) {
     extendTenantTrial,
     activateAddon,
     hasAddon,
+    recordImmutableAuditEvent,
     addInvoice,
     updateInvoice,
     deleteInvoice,
@@ -4370,6 +5882,7 @@ if (currentUser) {
     closeFiscalYear,
     addAccountingEntry,
     addAccountingEntries,
+    postAccountingEntriesWithTreasurySync,
     updateSettings,
     setCurrency,
     activateLicense,
@@ -4394,7 +5907,8 @@ if (currentUser) {
     isolatedInventory, isolatedInstallments, isolatedBankAccounts, isolatedProjects,
     isolatedAccountingEntries, invoices, clients, checks, transactions,
     accountingEntries, effectiveSettings, license, activeTenantId, isOnline,
-    currentUser, activeTenant, availableTenants, tenantUsers, auditLogs, isSupabaseLive
+    currentUser, activeTenant, availableTenants, tenantUsers, auditLogs, systemAuditLogs,
+    isSupabaseLive, impersonationSession
   ]);
 
   return (

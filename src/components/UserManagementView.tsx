@@ -3,13 +3,12 @@ import { useAccounting } from '../lib/store';
 import {
   ROLE_DETAILS_FA,
   ROLE_DEFAULT_PERMISSIONS,
-  GUILD_STRATEGIES,
   PLAN_LIMITS
 } from '../lib/authEngine';
-import { UserRole, UserPermission, AppUser, GuildType } from '../types';
+import { UserRole, UserPermission, AppUser } from '../types';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import {
   Users,
-  Shield,
   ShieldCheck,
   Building2,
   UserPlus,
@@ -23,23 +22,12 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  RefreshCw,
   Search,
-  Filter,
-  ArrowRightLeft,
-  Key,
   Lock,
-  Calendar,
   Check,
   Trash2,
-  Edit,
-  Sliders,
-  History,
-  Info,
-  Sparkles,
-  ShieldAlert
+  Sliders
 } from 'lucide-react';
-import { TenantIsolationVerificationStudio } from './TenantIsolationVerificationStudio';
 
 export const UserManagementView: React.FC = () => {
   const {
@@ -47,8 +35,6 @@ export const UserManagementView: React.FC = () => {
     activeTenant,
     availableTenants,
     tenantUsers,
-    auditLogs,
-    switchTenant,
     createTenantUser,
     refreshTenantUsers,
     updateTenantUser,
@@ -56,7 +42,7 @@ export const UserManagementView: React.FC = () => {
     loginAsPredefined
   } = useAccounting();
 
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'tenants' | 'matrix' | 'guild' | 'audit' | 'isolation'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'matrix'>('users');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -89,10 +75,10 @@ export const UserManagementView: React.FC = () => {
     };
   }, [activeTenant.id]);
 
-  // Filtered users
+  // Filtered users strictly scoped to active tenant (no cross-tenant or platform operators)
   const filteredUsers = tenantUsers.filter(u => {
-    // If not super admin, only show users belonging to active tenant
-    if (!isSuperAdmin && u.tenantId !== activeTenant.id) return false;
+    if (u.role === 'super_admin' || u.role === 'hubino_support') return false;
+    if (u.tenantId !== activeTenant.id) return false;
     if (roleFilter !== 'all' && u.role !== roleFilter) return false;
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
@@ -116,8 +102,6 @@ export const UserManagementView: React.FC = () => {
   };
 
   const permissionsList: { id: UserPermission; labelFa: string; category: string }[] = [
-    { id: 'platform:manage_tenants', labelFa: 'مدیریت کل مستأجران پلتفرم', category: 'سطح پلتفرم' },
-    { id: 'platform:view_all_data', labelFa: 'مشاهده تجمیعی کل اطلاعات سیستم', category: 'سطح پلتفرم' },
     { id: 'tenant:manage_users', labelFa: 'تعریف و مدیریت کاربران مستأجر', category: 'سازمانی' },
     { id: 'tenant:manage_settings', labelFa: 'تغییر تنظیمات و اطلاعات شرکت', category: 'سازمانی' },
     { id: 'tenant:manage_license', labelFa: 'ارتقای لایسنس و اشتراک', category: 'سازمانی' },
@@ -202,31 +186,34 @@ export const UserManagementView: React.FC = () => {
     }
   };
 
-  const handleDeleteUser = async (userId: string, fullName: string) => {
-    if (window.confirm(`آیا از حذف کاربر «${fullName}» از پایگاه داده اطمینان دارید؟`)) {
-      try {
-        await deleteTenantUser(userId);
-        setFeedbackMsg({ type: 'success', text: `حساب ورود و عضویت «${fullName}» حذف شد.` });
-      } catch (error) {
-        try {
-          await refreshTenantUsers(activeTenant.id);
-        } catch (refreshError) {
-          console.error('Could not refresh tenant members after a failed deletion:', refreshError);
-        }
-        setFeedbackMsg({
-          type: 'error',
-          text: error instanceof Error ? error.message : 'حذف عضو سازمان ناموفق بود.'
-        });
-      }
-    }
+  const [userToDelete, setUserToDelete] = useState<{ userId: string; fullName: string } | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+
+  const handleDeleteUser = (userId: string, fullName: string) => {
+    setUserToDelete({ userId, fullName });
   };
 
-  const handleSwitchWorkspace = async (targetTenantId: string) => {
-    const res = await switchTenant(targetTenantId);
-    if (res.success) {
-      setFeedbackMsg({ type: 'success', text: res.message });
-    } else {
-      setFeedbackMsg({ type: 'error', text: res.message });
+  const confirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    const { userId, fullName } = userToDelete;
+    setIsDeletingUser(true);
+    try {
+      await deleteTenantUser(userId);
+      setFeedbackMsg({ type: 'success', text: `حساب ورود و عضویت «${fullName}» حذف شد.` });
+      setUserToDelete(null);
+    } catch (error) {
+      try {
+        await refreshTenantUsers(activeTenant.id);
+      } catch (refreshError) {
+        console.error('Could not refresh tenant members after a failed deletion:', refreshError);
+      }
+      setFeedbackMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'حذف عضو سازمان ناموفق بود.'
+      });
+      setUserToDelete(null);
+    } finally {
+      setIsDeletingUser(false);
     }
   };
 
@@ -239,11 +226,11 @@ export const UserManagementView: React.FC = () => {
             <span className="p-1.5 rounded-xl bg-blue-500/20 text-blue-300 border border-blue-400/30">
               <ShieldCheck className="w-5 h-5" />
             </span>
-            <span className="text-xs text-blue-200 font-mono tracking-wider">HABINO RBAC & MULTI-TENANT ENGINE</span>
+            <span className="text-xs text-blue-200 font-semibold">مدیریت دسترسی کارکنان</span>
           </div>
-          <h1 className="text-xl font-black text-white">مدیریت اعضا، نقش‌ها و مستأجران سازمانی هابینو</h1>
+          <h1 className="text-xl font-black text-white">مدیریت کاربران و نقش‌های کسب‌وکار</h1>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-            ایزولاسیون کامل اطلاعات بر اساس <code className="bg-slate-800 px-1.5 py-0.5 rounded text-blue-300">tenant_id</code>، اعمال الگوهای امنیتی RLS، مدیریت ۵ سطح نقش کاربری، و استراتژی اصناف.
+            تعریف اعضای تیم، مدیریت وضعیت ورود و بررسی ماتریس سطوح دسترسی نقش‌های سازمانی این کسب‌وکار.
           </p>
         </div>
 
@@ -293,6 +280,7 @@ export const UserManagementView: React.FC = () => {
       {/* Navigation Sub-Tabs */}
       <div className="flex border-b border-slate-200 bg-white rounded-2xl p-1.5 shadow-xs gap-1 overflow-x-auto">
         <button
+          type="button"
           onClick={() => setActiveSubTab('users')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
             activeSubTab === 'users'
@@ -301,24 +289,11 @@ export const UserManagementView: React.FC = () => {
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>کاربران و اعضای مستأجر ({filteredUsers.length})</span>
+          <span>کاربران و اعضای کسب‌وکار ({filteredUsers.length})</span>
         </button>
 
-        {isSuperAdmin && (
-          <button
-            onClick={() => setActiveSubTab('tenants')}
-            className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-              activeSubTab === 'tenants'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            <span>مستأجران سازمانی هابینو ({availableTenants.length})</span>
-          </button>
-        )}
-
         <button
+          type="button"
           onClick={() => setActiveSubTab('matrix')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
             activeSubTab === 'matrix'
@@ -327,46 +302,8 @@ export const UserManagementView: React.FC = () => {
           }`}
         >
           <Sliders className="w-4 h-4" />
-          <span>ماتریس سطوح دسترسی (RBAC Matrix)</span>
+          <span>ماتریس سطوح دسترسی نقش‌ها</span>
         </button>
-
-        <button
-          onClick={() => setActiveSubTab('guild')}
-          className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-            activeSubTab === 'guild'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Briefcase className="w-4 h-4" />
-          <span>استراتژی اصناف کسب‌وکار (Strategy Pattern)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSubTab('audit')}
-          className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-            activeSubTab === 'audit'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <History className="w-4 h-4" />
-          <span>لاگ‌های امنیتی ورود و رخدادها ({auditLogs.length})</span>
-        </button>
-
-        {isSuperAdmin && (
-          <button
-            onClick={() => setActiveSubTab('isolation')}
-            className={`py-2 px-4 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-              activeSubTab === 'isolation'
-                ? 'bg-gradient-to-r from-red-600 to-amber-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <ShieldAlert className="w-4 h-4 text-amber-300" />
-            <span>تست ایزولاسیون مستأجران (RLS Studio)</span>
-          </button>
-        )}
       </div>
 
       {/* TAB 1: USERS LIST */}
@@ -391,10 +328,8 @@ export const UserManagementView: React.FC = () => {
                 onChange={e => setRoleFilter(e.target.value)}
                 className="py-2 px-3 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white"
               >
-                <option value="all">همه نقش‌ها</option>
-                <option value="super_admin">ادمین ارشد هابینو</option>
-                <option value="hubino_support">پشتیبان فنی هابینو</option>
-                <option value="tenant_owner">مالک مستأجر</option>
+                <option value="all">همه نقش‌های کسب‌وکار</option>
+                <option value="tenant_owner">مالک کسب‌وکار</option>
                 <option value="tenant_accountant">حسابدار ارشد</option>
                 <option value="tenant_cashier">صندوق‌دار</option>
                 <option value="tenant_inventory">انباردار و مجری خدمات</option>
@@ -553,109 +488,18 @@ export const UserManagementView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: TENANTS LIST & WORKSPACE SWITCHER */}
-      {isSuperAdmin && activeSubTab === 'tenants' && (
-        <div className="space-y-4">
-          <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-blue-800">
-            <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold mb-0.5">معماری ایزولاسیون چندمستأجری هابینو (SaaS Multi-Tenancy):</p>
-              <p className="leading-relaxed text-blue-700">
-                هر مستأجر (Tenant) یک فضای کاری کاملاً مجزا با دفاتر مالی، مشتریان، انبار و سامانه مودیان مستقل دارد. ادمین‌های ارشد هابینو می‌توانند بدون افشای داده‌های بین‌شرکتی، فضای کاری را تغییر دهند.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {availableTenants.map(tenant => {
-              const isCurrentTenant = activeTenant.id === tenant.id;
-              const guildStrategy = GUILD_STRATEGIES[tenant.guildType];
-              const membersCount = tenantUsers.filter(u => u.tenantId === tenant.id).length;
-
-              return (
-                <div
-                  key={tenant.id}
-                  className={`bg-white rounded-2xl border p-5 shadow-xs transition-all flex flex-col justify-between ${
-                    isCurrentTenant
-                      ? 'border-blue-600 shadow-md ring-2 ring-blue-500/20'
-                      : 'border-slate-200 hover:border-blue-300'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-3.5 h-3.5 rounded-full"
-                          style={{ backgroundColor: tenant.metadata.themeColor || '#2563eb' }}
-                        />
-                        <span className="text-[10px] font-mono text-slate-400 font-bold">{tenant.slug}</span>
-                      </div>
-                      {isCurrentTenant ? (
-                        <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">
-                          مستأجر فعال
-                        </span>
-                      ) : (
-                        <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
-                          مستأجر مستقل
-                        </span>
-                      )}
-                    </div>
-
-                    <h3 className="text-base font-bold text-slate-900 mb-1">{tenant.name}</h3>
-                    <p className="text-xs text-blue-600 font-semibold mb-3">صنف: {guildStrategy?.nameFa}</p>
-
-                    {/* Metadata breakdown */}
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 text-xs space-y-1.5 mb-4">
-                      <div className="flex justify-between text-slate-600">
-                        <span>مدیرعامل / مالک:</span>
-                        <span className="font-bold text-slate-900">{tenant.ownerName}</span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>کد اقتصادی:</span>
-                        <span className="font-mono text-slate-800">{tenant.metadata.economicCode || '---'}</span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>تعداد کاربران فعال:</span>
-                        <span className="font-bold text-slate-900">{membersCount} کاربر</span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>شناسه سامانه مودیان:</span>
-                        <span className="font-mono text-[10px] text-slate-500">{tenant.metadata.mowadianClientId || 'فعال'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => handleSwitchWorkspace(tenant.id)}
-                    disabled={isCurrentTenant}
-                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                      isCurrentTenant
-                        ? 'bg-slate-100 text-slate-400 cursor-default'
-                        : 'bg-slate-900 hover:bg-blue-600 text-white shadow-xs'
-                    }`}
-                  >
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    <span>{isCurrentTenant ? 'فضای کاری جاری' : 'ورود و سوییچ به این مستأجر'}</span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: RBAC PERMISSIONS MATRIX */}
+      {/* TAB 2: TENANT STAFF RBAC PERMISSIONS MATRIX */}
       {activeSubTab === 'matrix' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">ماتریس مجوزهای دسترسی نقش‌های ۵‌گانه هابینو</h2>
+              <h2 className="text-sm font-bold text-slate-900">ماتریس مجوزهای دسترسی نقش‌های داخلی کسب‌وکار</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                تعیین دقیق حدود دسترسی هر لایه کاربری برای تضمین عدم نشت اسناد و کنترل‌های داخلی
+                حدود دسترسی هر یک از نقش‌های کارکنان برای تفکیک وظایف و کنترل‌های داخلی
               </p>
             </div>
-            <span className="text-xs bg-purple-100 text-purple-800 px-3 py-1 rounded-xl font-bold border border-purple-200">
-              ۵ سطح نقش سازمانی
+            <span className="text-xs bg-blue-50 text-blue-800 px-3 py-1 rounded-xl font-bold border border-blue-200">
+              ۵ نقش سازمانی
             </span>
           </div>
 
@@ -664,29 +508,26 @@ export const UserManagementView: React.FC = () => {
               <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                 <tr>
                   <th className="p-3.5">دسته‌بندی و عنوان دسترسی</th>
-                  <th className="p-3.5 text-center bg-purple-50 text-purple-900">ادمین ارشد هابینو</th>
-                  <th className="p-3.5 text-center bg-blue-50 text-blue-900">مدیر مستأجر</th>
+                  <th className="p-3.5 text-center bg-blue-50 text-blue-900">مالک کسب‌وکار</th>
                   <th className="p-3.5 text-center bg-emerald-50 text-emerald-900">حسابدار ارشد</th>
                   <th className="p-3.5 text-center bg-amber-50 text-amber-900">صندوق‌دار</th>
+                  <th className="p-3.5 text-center bg-sky-50 text-sky-900">انباردار</th>
                   <th className="p-3.5 text-center bg-slate-200/60 text-slate-900">حسابرس مستقل</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {permissionsList.map(perm => {
-                  const hasSuper = ROLE_DEFAULT_PERMISSIONS.super_admin.includes(perm.id);
                   const hasOwner = ROLE_DEFAULT_PERMISSIONS.tenant_owner.includes(perm.id);
                   const hasAccountant = ROLE_DEFAULT_PERMISSIONS.tenant_accountant.includes(perm.id);
                   const hasCashier = ROLE_DEFAULT_PERMISSIONS.tenant_cashier.includes(perm.id);
+                  const hasInventory = ROLE_DEFAULT_PERMISSIONS.tenant_inventory.includes(perm.id);
                   const hasAuditor = ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes(perm.id);
 
                   return (
                     <tr key={perm.id} className="hover:bg-slate-50/80">
                       <td className="p-3.5">
                         <div className="font-bold text-slate-800">{perm.labelFa}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{perm.id} ({perm.category})</div>
-                      </td>
-                      <td className="p-3.5 text-center bg-purple-50/30">
-                        {hasSuper ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                        <div className="text-[10px] text-slate-400">{perm.category}</div>
                       </td>
                       <td className="p-3.5 text-center bg-blue-50/30">
                         {hasOwner ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
@@ -696,6 +537,9 @@ export const UserManagementView: React.FC = () => {
                       </td>
                       <td className="p-3.5 text-center bg-amber-50/30">
                         {hasCashier ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      </td>
+                      <td className="p-3.5 text-center bg-sky-50/30">
+                        {hasInventory ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
                       </td>
                       <td className="p-3.5 text-center bg-slate-100/40">
                         {hasAuditor ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
@@ -707,118 +551,6 @@ export const UserManagementView: React.FC = () => {
             </table>
           </div>
         </div>
-      )}
-
-      {/* TAB 4: GUILD STRATEGY PATTERN */}
-      {activeSubTab === 'guild' && (
-        <div className="space-y-4">
-          <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-xs flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-white">الگوی استراتژی اصناف (Guild Strategy Pattern)</h2>
-              <p className="text-xs text-slate-300 mt-1">
-                تطبیق خودکار سرفصل‌های دفتر کل دوبل، ضرایب مالیاتی، و ساختار فاکتور بر اساس صنف مستأجر
-              </p>
-            </div>
-            <span className="text-xs bg-blue-500/20 text-blue-300 px-3 py-1.5 rounded-xl border border-blue-400/30">
-              صنف مستأجر فعال: {GUILD_STRATEGIES[activeTenant.guildType]?.nameFa}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(Object.keys(GUILD_STRATEGIES) as GuildType[]).map(key => {
-              const strategy = GUILD_STRATEGIES[key];
-              const isSelected = activeTenant.guildType === key;
-
-              return (
-                <div
-                  key={key}
-                  className={`bg-white rounded-2xl border p-5 shadow-xs transition-all ${
-                    isSelected ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-bold text-slate-900">{strategy.nameFa}</h3>
-                    {isSelected && (
-                      <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-md font-bold">
-                        صنف فعال مستأجر
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 mb-3 leading-relaxed">{strategy.description}</p>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="flex justify-between bg-slate-50 p-2 rounded-xl border border-slate-100">
-                      <span className="text-slate-600">نرخ پیش‌فرض مالیات:</span>
-                      <span className="font-bold text-slate-900">٪{strategy.defaultTaxRate} ارزش افزوده</span>
-                    </div>
-                    <div className="flex justify-between bg-slate-50 p-2 rounded-xl border border-slate-100">
-                      <span className="text-slate-600">قالب فاکتور پیشنهادی:</span>
-                      <span className="font-bold text-blue-600">{strategy.recommendedInvoiceTemplate}</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                      <span className="text-slate-600 block mb-1.5 font-bold">سرفصل‌های اختصاصی دفتر کل دوبل:</span>
-                      <div className="space-y-1">
-                        {strategy.customLedgerAccounts.map(acc => (
-                          <div key={acc.code} className="flex justify-between text-[11px] text-slate-700">
-                            <span>{acc.title}</span>
-                            <span className="font-mono text-slate-500">{acc.code} ({acc.type})</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: SECURITY AUDIT LOGS */}
-      {activeSubTab === 'audit' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">تاریخچه رویدادهای امنیتی و ورود کاربران (Security Audit Trail)</h2>
-              <p className="text-xs text-slate-500 mt-0.5">ثبت غیرقابل دستکاری رخدادهای ورود، سوییچ مستأجر و عملیات حساس</p>
-            </div>
-            <span className="text-xs font-mono bg-slate-200 text-slate-700 px-2.5 py-1 rounded-lg">
-              {auditLogs.length} لاگ ثبتی
-            </span>
-          </div>
-
-          <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
-            {auditLogs.map(log => (
-              <div key={log.id} className="p-4 hover:bg-slate-50/80 transition-colors flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
-                    <Shield className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-slate-900">{log.userFullName}</span>
-                      <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-mono font-bold">
-                        {log.action}
-                      </span>
-                      <span className="text-[10px] text-slate-400">({log.resource})</span>
-                    </div>
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{log.details}</p>
-                  </div>
-                </div>
-
-                <div className="text-left shrink-0">
-                  <span className="text-[11px] font-mono text-slate-400 block">{log.timestamp}</span>
-                  <span className="text-[10px] text-slate-500 font-mono mt-0.5 block">مستأجر: {log.tenantId}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: ISOLATION AUDIT & BREACH SIMULATOR */}
-      {isSuperAdmin && activeSubTab === 'isolation' && (
-        <TenantIsolationVerificationStudio />
       )}
 
       {/* CREATE NEW USER MODAL */}
@@ -943,6 +675,16 @@ export const UserManagementView: React.FC = () => {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={Boolean(userToDelete)}
+        title="تایید حذف عضو سازمان"
+        message={`آیا از حذف کاربر «${userToDelete?.fullName || ''}» از پایگاه داده اطمینان دارید؟`}
+        confirmText="حذف کاربر"
+        tone="danger"
+        isLoading={isDeletingUser}
+        onCancel={() => setUserToDelete(null)}
+        onConfirm={confirmDeleteUser}
+      />
     </div>
   );
 };

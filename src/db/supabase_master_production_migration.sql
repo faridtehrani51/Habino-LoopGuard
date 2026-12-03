@@ -831,13 +831,21 @@ ALTER TABLE IF EXISTS public.clients ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN
 
 -- 9.3 Checks Table Stabilization
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS sayad_number VARCHAR(100);
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100) DEFAULT 'بانک';
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS branch_name VARCHAR(100);
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS due_date VARCHAR(50) DEFAULT '';
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS issue_date VARCHAR(50);
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS drawer_name VARCHAR(255);
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS account_number VARCHAR(100);
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS client_id UUID;
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS client_name VARCHAR(255);
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS invoice_id UUID;
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS related_installment_id UUID;
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS bank_account_id UUID;
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS sync_version INT DEFAULT 1;
 ALTER TABLE IF EXISTS public.checks ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE;
 
@@ -914,6 +922,7 @@ DECLARE
     v_has_remaining_amount BOOLEAN := FALSE;
     v_has_invoice_metadata BOOLEAN := FALSE;
     v_has_client_balance BOOLEAN := FALSE;
+    v_has_checks_issue_date BOOLEAN := FALSE;
 BEGIN
     SELECT EXISTS (
         SELECT 1 FROM information_schema.columns 
@@ -935,12 +944,18 @@ BEGIN
         WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'balance'
     ) INTO v_has_client_balance;
 
+    SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_schema = 'public' AND table_name = 'checks' AND column_name = 'issue_date'
+    ) INTO v_has_checks_issue_date;
+
     RETURN jsonb_build_object(
-        'status', CASE WHEN v_has_amount_paid AND v_has_remaining_amount AND v_has_invoice_metadata THEN 'STABILIZED' ELSE 'PENDING_MIGRATION' END,
+        'status', CASE WHEN v_has_amount_paid AND v_has_remaining_amount AND v_has_invoice_metadata AND v_has_checks_issue_date THEN 'STABILIZED' ELSE 'PENDING_MIGRATION' END,
         'invoices_amount_paid', v_has_amount_paid,
         'invoices_remaining_amount', v_has_remaining_amount,
         'invoices_metadata', v_has_invoice_metadata,
         'clients_balance', v_has_client_balance,
+        'checks_issue_date', v_has_checks_issue_date,
         'checked_at', NOW()
     );
 END;

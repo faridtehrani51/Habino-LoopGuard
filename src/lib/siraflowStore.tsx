@@ -449,17 +449,17 @@ const SiraFlowContext = createContext<SiraFlowContextType | undefined>(undefined
 export const SiraFlowProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [rfpProjects, setRfpProjects] = useState<RFPProject[]>(() => {
     const saved = localStorage.getItem('habino_rfp_projects');
-    return saved ? JSON.parse(saved) : defaultSampleRFPs;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [blindTenders, setBlindTenders] = useState<BlindTender[]>(() => {
     const saved = localStorage.getItem('habino_blind_tenders');
-    return saved ? JSON.parse(saved) : defaultSampleTenders;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [smartContracts, setSmartContracts] = useState<SmartContractDraft[]>(() => {
     const saved = localStorage.getItem('habino_smart_contracts');
-    return saved ? JSON.parse(saved) : defaultSampleContracts;
+    return saved ? JSON.parse(saved) : [];
   });
 
   // Sync to local storage

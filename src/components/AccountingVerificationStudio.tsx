@@ -32,8 +32,16 @@ import {
   LedgerAccountCardLine
 } from '../lib/accountingAutomatedTestEngine';
 import { computeMultiColumnTrialBalance, MultiColumnTrialBalanceResult } from '../lib/trialBalanceEngine';
-import { TrialBalanceColumnMode, TrialBalanceLevel, AccountingEntry } from '../types';
+import { TrialBalanceColumnMode, TrialBalanceLevel, AccountingEntry, EquityOwnershipPosition } from '../types';
 import { StressTestEngineStudio } from './StressTestEngineStudio';
+import { useAccounting } from '../lib/store';
+import { getUnifiedFloatingTafsiliList } from '../lib/floatingTafsiliEngine';
+import { loadEquityRecords } from '../lib/equityRepository';
+import {
+  runCrossModuleReconciliation,
+  CrossModuleAuditReport,
+  CrossModuleCheckResult
+} from '../lib/crossModuleReconciliationEngine';
 
 interface AccountingVerificationStudioProps {
   onBack?: () => void;
@@ -44,10 +52,25 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
   onBack,
   standalone = false
 }) => {
+  const {
+    activeTenantId,
+    invoices,
+    transactions,
+    checks,
+    inventory,
+    bankAccounts,
+    clients,
+    installments,
+    projects,
+    accountingEntries
+  } = useAccounting();
+
   // وضعیت کل بسته تست
   const [suiteSummary, setSuiteSummary] = useState<AccountingTestSuiteSummary | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'scenarios' | 'trial_matrix' | 'ledger_turnover' | 'chaos_lab' | 'audit_cert' | 'stress_test'>('scenarios');
+  const [activeTab, setActiveTab] = useState<'scenarios' | 'live_reconciliation' | 'trial_matrix' | 'ledger_turnover' | 'chaos_lab' | 'audit_cert' | 'stress_test'>('scenarios');
+  const [equityPositions, setEquityPositions] = useState<EquityOwnershipPosition[]>([]);
+  const [liveStatusFilter, setLiveStatusFilter] = useState<'all' | 'critical' | 'warning' | 'pass'>('all');
   
   // فیلتر دسته‌بندی سناریوها
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -72,10 +95,59 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
 
   const [copiedCert, setCopiedCert] = useState<boolean>(false);
 
-  // اجرای اولیه تست‌ها در بدو ورود به کامپوننت
+  // اجرای اولیه تست‌ها در بدو ورود به کامپوننت و بارگذاری موقعیت‌های سرمایه
   useEffect(() => {
     runSuite();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadEquityRecords<EquityOwnershipPosition>('equityOwnershipPositions', activeTenantId)
+      .then(rows => {
+        if (active) setEquityPositions(rows || []);
+      })
+      .catch(() => {
+        if (active) setEquityPositions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTenantId]);
+
+  const liveAuditReport = useMemo<CrossModuleAuditReport>(() => {
+    const floatingTafsilis = getUnifiedFloatingTafsiliList(clients, activeTenantId);
+    return runCrossModuleReconciliation({
+      tenantId: activeTenantId,
+      invoices,
+      transactions,
+      checks,
+      inventory,
+      bankAccounts,
+      clients,
+      installments,
+      projects,
+      accountingEntries,
+      floatingTafsilis,
+      equityPositions
+    });
+  }, [
+    activeTenantId,
+    invoices,
+    transactions,
+    checks,
+    inventory,
+    bankAccounts,
+    clients,
+    installments,
+    projects,
+    accountingEntries,
+    equityPositions
+  ]);
+
+  const filteredLiveChecks = useMemo<CrossModuleCheckResult[]>(() => {
+    if (liveStatusFilter === 'all') return liveAuditReport.checks;
+    return liveAuditReport.checks.filter(c => c.status === liveStatusFilter);
+  }, [liveAuditReport, liveStatusFilter]);
 
   const runSuite = () => {
     setIsRunning(true);
@@ -358,6 +430,32 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
           >
             <BookOpen className="w-4 h-4" />
             <span>سناریوهای آزمون خودکار ({suiteSummary?.totalScenarios || 0})</span>
+          </button>
+
+          <button
+            id="tab-btn-live-reconciliation"
+            onClick={() => setActiveTab('live_reconciliation')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium whitespace-nowrap transition-all ${
+              activeTab === 'live_reconciliation'
+                ? 'bg-teal-500/15 text-teal-300 border border-teal-500/40 font-bold'
+                : 'text-slate-300 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-teal-400" />
+            <span>تطبیق زنده ماژول‌ها ({liveAuditReport.totalChecks} بخش)</span>
+            {liveAuditReport.criticalCount > 0 ? (
+              <span className="px-2 py-0.5 text-[11px] rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-mono">
+                {liveAuditReport.criticalCount} بحرانی
+              </span>
+            ) : liveAuditReport.warningCount > 0 ? (
+              <span className="px-2 py-0.5 text-[11px] rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
+                {liveAuditReport.warningCount} هشدار
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 text-[11px] rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono">
+                سالم
+              </span>
+            )}
           </button>
 
           <button
@@ -1101,6 +1199,134 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
                   <span>تأییدیه سیستم: مهندس فرید تهرانی | هوش سیناپس هابینو</span>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* تب جدید: تطبیق زنده تمام ماژول‌ها بر روی داده‌های واقعی مستأجر */}
+        {activeTab === 'live_reconciliation' && (
+          <div className="space-y-4">
+            <div className="bg-slate-800/70 p-4 rounded-2xl border border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-teal-400" />
+                  ممیزی عرضی و تطبیق زنده میان تمام ماژول‌ها (داده‌های واقعی کسب‌وکار)
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  پایش پیوسته هم‌خوانی دفتر کل ۵رقمی با کاردکس اشخاص، تفصیلی شناور، خزانه، اقساط (۲۰۵۰۱/۴۰۱۰۴)، مالیات ارزش افزوده (۲۰۳۰۱)، حقوق و دستمزد، چک، انبار، سرمایه، پروژه‌ها و سودوزیان
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {(['all', 'critical', 'warning', 'pass'] as const).map(statusKey => (
+                  <button
+                    key={statusKey}
+                    onClick={() => setLiveStatusFilter(statusKey)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
+                      liveStatusFilter === statusKey
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-slate-900 text-slate-300 border border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    {statusKey === 'all' && `همه (${liveAuditReport.totalChecks})`}
+                    {statusKey === 'critical' && `بحرانی (${liveAuditReport.criticalCount})`}
+                    {statusKey === 'warning' && `هشدار (${liveAuditReport.warningCount})`}
+                    {statusKey === 'pass' && `منطبق (${liveAuditReport.passedCount})`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* کارت‌های خلاصه ممیزی زنده */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-xs text-emerald-300 block">دامنه‌های کاملاً منطبق</span>
+                  <span className="text-2xl font-black text-emerald-400 font-mono tabular-nums">
+                    {liveAuditReport.passedCount} / {liveAuditReport.totalChecks}
+                  </span>
+                </div>
+                <CheckCircle2 className="w-8 h-8 text-emerald-400/80" />
+              </div>
+
+              <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-xs text-amber-300 block">هشدار کدینگ یا گزارش‌دهی</span>
+                  <span className="text-2xl font-black text-amber-400 font-mono tabular-nums">
+                    {liveAuditReport.warningCount}
+                  </span>
+                </div>
+                <AlertTriangle className="w-8 h-8 text-amber-400/80" />
+              </div>
+
+              <div className="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-xs text-rose-300 block">مغایرت بحرانی / ناترازی ریالی</span>
+                  <span className="text-2xl font-black text-rose-400 font-mono tabular-nums">
+                    {liveAuditReport.criticalCount}
+                  </span>
+                </div>
+                <XCircle className="w-8 h-8 text-rose-400/80" />
+              </div>
+            </div>
+
+            {/* فهرست دامنه‌های ممیزی عرضی */}
+            <div className="space-y-3">
+              {filteredLiveChecks.map(check => {
+                const isPass = check.status === 'pass';
+                const isWarn = check.status === 'warning';
+                return (
+                  <div
+                    key={check.id}
+                    className={`rounded-2xl p-4 border transition-all ${
+                      isPass
+                        ? 'bg-slate-800/60 border-emerald-500/25'
+                        : isWarn
+                          ? 'bg-amber-950/20 border-amber-500/40'
+                          : 'bg-rose-950/25 border-rose-500/50'
+                    }`}
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        {isPass ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                        ) : isWarn ? (
+                          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                        ) : (
+                          <XCircle className="w-5 h-5 text-rose-400 shrink-0" />
+                        )}
+                        <div>
+                          <h3 className="text-sm font-bold text-white">{check.titleFa}</h3>
+                          <p className="text-xs text-slate-300 mt-0.5">{check.summaryFa}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                        {typeof check.expectedValue === 'number' && typeof check.actualValue === 'number' && (
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300">
+                            مرجع: {check.expectedValue.toLocaleString('fa-IR')} | گزارش: {check.actualValue.toLocaleString('fa-IR')}
+                          </span>
+                        )}
+                        {typeof check.discrepancy === 'number' && check.discrepancy > 0 && (
+                          <span className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 font-bold">
+                            اختلاف: {check.discrepancy.toLocaleString('fa-IR')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {check.details.length > 0 && (
+                      <ul className="mt-3 pt-3 border-t border-slate-700/60 space-y-1.5 text-xs text-slate-200 list-disc list-inside">
+                        {check.details.map((detail, idx) => (
+                          <li key={idx} className="leading-relaxed">
+                            {detail}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

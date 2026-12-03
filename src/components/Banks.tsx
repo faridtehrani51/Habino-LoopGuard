@@ -1,45 +1,176 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
-import { Plus, Trash2, Landmark, Wallet, AlertCircle } from 'lucide-react';
+import { BankAccount, BankOpeningSource } from '../types';
+import {
+  generateNextTafsiliCode,
+  getUnifiedFloatingTafsiliList,
+  saveFloatingTafsili
+} from '../lib/floatingTafsiliEngine';
+import {
+  Plus,
+  Trash2,
+  Pencil,
+  Landmark,
+  Wallet,
+  AlertCircle,
+  BookOpen,
+  X,
+  Search,
+  Printer,
+  ArrowDownLeft,
+  ArrowUpRight,
+  UserPlus
+} from 'lucide-react';
+
+interface BankCardexRow {
+  id: string;
+  date: string;
+  sortKey: string;
+  documentNumber: string;
+  eventType: string;
+  description: string;
+  partyName: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+}
 
 export const Banks: React.FC = () => {
-  const { bankAccounts, settings, addBankAccount, deleteBankAccount } = useAccounting();
+  const {
+    bankAccounts,
+    transactions,
+    accountingEntries,
+    checks,
+    clients,
+    settings,
+    activeTenant,
+    currentUser,
+    addBankAccount,
+    updateBankAccount,
+    deleteBankAccount
+  } = useAccounting();
+  const tenantId = activeTenant?.id && activeTenant.id !== 'all'
+    ? activeTenant.id
+    : currentUser?.tenantId || 'tenant-main';
   const cashAndBankAccounts = getAllAccountMoeins().filter(account => account.kolCode === '10');
   const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
   const [showModal, setShowModal] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
   const [accountType, setAccountType] = useState<'cash' | 'bank'>('cash');
   const [bankName, setBankName] = useState('صندوق اصلی');
   const [accountNumber, setAccountNumber] = useState('');
   const [cardNumber, setCardNumber] = useState('');
   const [accountCode, setAccountCode] = useState('10101');
   const [balance, setBalance] = useState<number>(0);
-  const [holderName, setHolderName] = useState('فرید تهرانی');
+  const [holderName, setHolderName] = useState(settings.ownerName || '');
+  const [openingSourceMode, setOpeningSourceMode] = useState<BankOpeningSource['mode']>('opening_balance');
+  const [selectedPartnerCode, setSelectedPartnerCode] = useState('');
+  const [newPartnerName, setNewPartnerName] = useState('');
+  const [partnerRefresh, setPartnerRefresh] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [selectedCardexAccount, setSelectedCardexAccount] = useState<BankAccount | null>(null);
+  const [cardexSearch, setCardexSearch] = useState('');
+  const [cardexDirection, setCardexDirection] = useState<'all' | 'debit' | 'credit'>('all');
+
+  const tenantPartners = useMemo(() => (
+    getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts)
+      .filter(item => item.type === 'partner' && item.isActive !== false && item.tenantId === tenantId)
+  ), [clients, bankAccounts, tenantId, partnerRefresh]);
+
+  const handleQuickAddPartner = () => {
+    const title = newPartnerName.trim();
+    if (!title) return;
+    const res = saveFloatingTafsili({
+      code: generateNextTafsiliCode('partner'),
+      title,
+      type: 'partner',
+      tenantId,
+      isActive: true
+    });
+    if (!res.success || !res.account) {
+      setFormError(res.message || 'ایجاد شریک ناموفق بود.');
+      return;
+    }
+    setPartnerRefresh(v => v + 1);
+    setSelectedPartnerCode(res.account.code);
+    setNewPartnerName('');
+    setFormError(null);
+  };
+
+  const resetModalState = (type: 'cash' | 'bank') => {
+    setEditingAccount(null);
+    setAccountType(type);
+    setBankName(type === 'cash' ? 'صندوق اصلی' : 'بانک سامان');
+    setAccountNumber('');
+    setCardNumber('');
+    setBalance(0);
+    setAccountCode(type === 'cash' ? '10101' : '10102');
+    setHolderName(settings.ownerName || '');
+    setOpeningSourceMode('opening_balance');
+    setSelectedPartnerCode(tenantPartners[0]?.code || '');
+    setNewPartnerName('');
+    setFormError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bankName.trim() || (accountType === 'bank' && !accountNumber.trim())) return;
 
+    const numericBalance = isOpeningPeriod ? (Number(balance) || 0) : 0;
+    let openingSource: BankOpeningSource | undefined;
+    if (isOpeningPeriod && numericBalance > 0) {
+      if (openingSourceMode === 'partner_capital' || openingSourceMode === 'partner_current') {
+        const partner = tenantPartners.find(p => p.code === selectedPartnerCode);
+        if (!partner) {
+          setFormError('لطفاً شریک یا مالک مربوطه را انتخاب کنید یا شریک جدید تعریف نمایید.');
+          return;
+        }
+        openingSource = {
+          mode: openingSourceMode,
+          partnerTafsiliCode: partner.code,
+          partnerTafsiliTitle: partner.title
+        };
+      } else {
+        openingSource = { mode: 'opening_balance' };
+      }
+    }
+
     try {
-      await addBankAccount({
-        accountType,
-        accountCode,
-        accountTitle: cashAndBankAccounts.find(account => account.code === accountCode)?.title,
-        bankName: bankName.trim(),
-        accountNumber: accountType === 'bank' ? accountNumber.trim() : '',
-        cardNumber: accountType === 'bank' ? cardNumber.trim() : '',
-        balance: isOpeningPeriod ? Number(balance) || 0 : 0,
-        holderName: holderName.trim()
-      });
+      const resolvedTitle = cashAndBankAccounts.find(account => account.code === accountCode)?.title;
+      if (editingAccount) {
+        await updateBankAccount(
+          editingAccount.id,
+          {
+            accountType,
+            accountCode,
+            accountTitle: resolvedTitle,
+            bankName: bankName.trim(),
+            accountNumber: accountType === 'bank' ? accountNumber.trim() : '',
+            cardNumber: accountType === 'bank' ? cardNumber.trim() : '',
+            ...(isOpeningPeriod ? { balance: numericBalance } : {}),
+            holderName: (holderName || settings.ownerName || '').trim()
+          },
+          isOpeningPeriod ? openingSource : undefined,
+          isOpeningPeriod
+        );
+      } else {
+        await addBankAccount({
+          accountType,
+          accountCode,
+          accountTitle: resolvedTitle,
+          bankName: bankName.trim(),
+          accountNumber: accountType === 'bank' ? accountNumber.trim() : '',
+          cardNumber: accountType === 'bank' ? cardNumber.trim() : '',
+          balance: numericBalance,
+          holderName: (holderName || settings.ownerName || '').trim()
+        }, openingSource);
+      }
       setShowModal(false);
-      setBankName(accountType === 'cash' ? 'صندوق اصلی' : 'بانک سامان');
-      setAccountNumber('');
-      setCardNumber('');
-      setBalance(0);
-      setAccountCode('10101');
-      setFormError(null);
+      resetModalState(accountType);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));
     }
@@ -51,11 +182,294 @@ export const Banks: React.FC = () => {
   const totalBank = bankAccountsList.reduce((total, account) => total + (Number(account.balance) || 0), 0);
 
   const openAccountModal = (type: 'cash' | 'bank') => {
-    setAccountType(type);
-    setBankName(type === 'cash' ? 'صندوق اصلی' : 'بانک سامان');
-    setAccountCode(type === 'cash' ? '10101' : '10102');
-    setFormError(null);
+    resetModalState(type);
+    setActionError(null);
     setShowModal(true);
+  };
+
+  const openEditModal = (account: BankAccount) => {
+    const type: 'cash' | 'bank' = account.accountType === 'cash' ? 'cash' : 'bank';
+    setEditingAccount(account);
+    setAccountType(type);
+    setBankName(account.bankName || '');
+    setAccountNumber(account.accountNumber || '');
+    setCardNumber(account.cardNumber || '');
+    setAccountCode(account.accountCode || (type === 'cash' ? '10101' : '10102'));
+    setBalance(Number(account.balance) || 0);
+    setHolderName(account.holderName || settings.ownerName || '');
+
+    const expectedDocNum = `DOC-OPN-BNK-${account.id.substring(0, 8).toUpperCase()}`;
+    const creditEntry = accountingEntries.find(entry =>
+      ((entry.referenceId === account.id && entry.documentNumber?.startsWith('DOC-OPN-BNK')) ||
+        entry.documentNumber === expectedDocNum) &&
+      (Number(entry.credit) || 0) > 0
+    );
+    if (creditEntry?.accountCode === '30101') {
+      setOpeningSourceMode('partner_capital');
+      setSelectedPartnerCode(creditEntry.tafsiliCode || tenantPartners[0]?.code || '');
+    } else if (creditEntry?.accountCode === '30102') {
+      setOpeningSourceMode('partner_current');
+      setSelectedPartnerCode(creditEntry.tafsiliCode || tenantPartners[0]?.code || '');
+    } else {
+      setOpeningSourceMode('opening_balance');
+      setSelectedPartnerCode(tenantPartners[0]?.code || '');
+    }
+    setNewPartnerName('');
+    setFormError(null);
+    setActionError(null);
+    setShowModal(true);
+  };
+
+  const handleDeleteAccount = async (id: string) => {
+    setActionError(null);
+    try {
+      await deleteBankAccount(id);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const clientNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of clients) {
+      if (c.id) map.set(c.id, c.name);
+    }
+    return map;
+  }, [clients]);
+
+  const cardexData = useMemo(() => {
+    if (!selectedCardexAccount) {
+      return {
+        rows: [] as BankCardexRow[],
+        totalDebit: 0,
+        totalCredit: 0,
+        computedBalance: 0,
+        openingDiff: 0
+      };
+    }
+
+    const account = selectedCardexAccount;
+    const rawMovements: Omit<BankCardexRow, 'runningBalance'>[] = [];
+    const expectedCode = account.accountCode || (account.accountType === 'cash' ? '10101' : '10102');
+    const coveredInvoiceTxIds = new Set<string>();
+
+    // 1. Opening balance entries linked to this bank/cash account
+    for (const entry of accountingEntries) {
+      if (
+        entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
+        entry.referenceId === account.id &&
+        entry.accountCode === expectedCode
+      ) {
+        rawMovements.push({
+          id: `opn-${entry.id}`,
+          date: entry.date,
+          sortKey: `0000-${entry.created_at || entry.date}`,
+          documentNumber: entry.documentNumber,
+          eventType: 'افتتاحیه اول دوره',
+          description: entry.description,
+          partyName: account.holderName || 'تراز افتتاحیه',
+          debit: Number(entry.debit) || 0,
+          credit: Number(entry.credit) || 0
+        });
+      }
+    }
+
+    // 2. Transactions affecting this cash/bank account (including transfers in/out, receipts, payments, invoice cash, installments)
+    for (const tx of transactions) {
+      const isSource = tx.cashAccountId === account.id;
+      const isDestination = tx.type === 'transfer' && tx.destinationAccountId === account.id;
+      if (!isSource && !isDestination) continue;
+
+      if (tx.relatedInvoiceId) {
+        coveredInvoiceTxIds.add(tx.relatedInvoiceId);
+      }
+
+      const partyName =
+        tx.clientName ||
+        (tx.clientId ? clientNameMap.get(tx.clientId) : undefined) ||
+        tx.partnerTafsiliTitle ||
+        '—';
+
+      if (isSource) {
+        const debit = tx.type === 'income' ? Number(tx.amount) || 0 : 0;
+        const credit = tx.type !== 'income' ? Number(tx.amount) || 0 : 0;
+        const eventType =
+          tx.type === 'transfer'
+            ? 'انتقال خروجی به حساب دیگر'
+            : tx.relatedInvoiceId
+            ? tx.type === 'income'
+              ? 'دریافت نقدی فاکتور'
+              : 'پرداخت نقدی فاکتور'
+            : tx.metadata?.installmentId
+            ? 'وصول قسط'
+            : tx.type === 'income'
+            ? 'دریافت وجه'
+            : 'پرداخت وجه';
+
+        rawMovements.push({
+          id: `tx-src-${tx.id}`,
+          date: tx.date,
+          sortKey: `1000-${tx.created_at || tx.date}-${tx.id}`,
+          documentNumber: `DOC-TX-${tx.id.slice(0, 8)}`,
+          eventType,
+          description: tx.description || tx.category || eventType,
+          partyName,
+          debit,
+          credit
+        });
+      }
+
+      if (isDestination) {
+        const sourceAcc = bankAccounts.find(b => b.id === tx.cashAccountId);
+        rawMovements.push({
+          id: `tx-dst-${tx.id}`,
+          date: tx.date,
+          sortKey: `1000-${tx.created_at || tx.date}-${tx.id}-dst`,
+          documentNumber: `DOC-TX-${tx.id.slice(0, 8)}`,
+          eventType: 'انتقال ورودی از حساب دیگر',
+          description: sourceAcc
+            ? `انتقال از ${sourceAcc.bankName}: ${tx.description || ''}`.trim()
+            : tx.description || 'انتقال وجه ورودی',
+          partyName,
+          debit: Number(tx.amount) || 0,
+          credit: 0
+        });
+      }
+    }
+
+    // 3. Check clearing and post-clearing bounce entries tied to this bank/cash account
+    for (const chk of checks) {
+      const targetBankId = chk.bankAccountId || chk.metadata?.bankAccountId;
+      if (targetBankId !== account.id) continue;
+
+      const checkRef = chk.checkNumber || chk.id.slice(0, 8);
+      const clrEntries = accountingEntries.filter(
+        entry =>
+          entry.referenceId === chk.id &&
+          entry.documentNumber?.startsWith('DOC-CHK-CLR-') &&
+          entry.accountCode?.startsWith('101')
+      );
+
+      if (clrEntries.length > 0) {
+        for (const entry of clrEntries) {
+          rawMovements.push({
+            id: `chk-clr-${entry.id}`,
+            date: entry.date,
+            sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
+            documentNumber: entry.documentNumber,
+            eventType: chk.type === 'receivable' ? 'وصول چک دریافتی' : 'پاس شدن چک پرداختی',
+            description: entry.description,
+            partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
+            debit: Number(entry.debit) || 0,
+            credit: Number(entry.credit) || 0
+          });
+        }
+      } else if (chk.status === 'cleared') {
+        rawMovements.push({
+          id: `chk-clr-fallback-${chk.id}`,
+          date: chk.dueDate || chk.issueDate,
+          sortKey: `1000-${chk.dueDate || chk.issueDate}-${chk.id}`,
+          documentNumber: `DOC-CHK-CLR-${checkRef}`,
+          eventType: chk.type === 'receivable' ? 'وصول چک دریافتی' : 'پاس شدن چک پرداختی',
+          description: `چک شماره ${chk.checkNumber} (${chk.bankName})`,
+          partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
+          debit: chk.type === 'receivable' ? Number(chk.amount) || 0 : 0,
+          credit: chk.type === 'payable' ? Number(chk.amount) || 0 : 0
+        });
+      }
+
+      const bounceAfterClrEntries = accountingEntries.filter(
+        entry =>
+          entry.referenceId === chk.id &&
+          entry.documentNumber?.startsWith('DOC-CHK-RETURN-CLR-') &&
+          entry.accountCode?.startsWith('101')
+      );
+      for (const entry of bounceAfterClrEntries) {
+        rawMovements.push({
+          id: `chk-ret-${entry.id}`,
+          date: entry.date,
+          sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
+          documentNumber: entry.documentNumber,
+          eventType: 'برگشت چک پس از وصول',
+          description: entry.description,
+          partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
+          debit: Number(entry.debit) || 0,
+          credit: Number(entry.credit) || 0
+        });
+      }
+    }
+
+    // 4. Direct tafsili ledger entries tagged to this bank/fund not already covered by transactions/opening/checks
+    for (const entry of accountingEntries) {
+      if (
+        entry.tafsiliCode === account.id &&
+        entry.tafsiliType === 'bank_fund' &&
+        !entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
+        !entry.documentNumber?.startsWith('DOC-TX-') &&
+        !entry.documentNumber?.startsWith('DOC-CHK-') &&
+        !(entry.documentNumber?.startsWith('DOC-INV-') && entry.referenceId && coveredInvoiceTxIds.has(entry.referenceId))
+      ) {
+        rawMovements.push({
+          id: `gl-${entry.id}`,
+          date: entry.date,
+          sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
+          documentNumber: entry.documentNumber,
+          eventType: 'سند حسابداری تفصیلی',
+          description: entry.description,
+          partyName: entry.clientName || (entry.clientId ? clientNameMap.get(entry.clientId) : undefined) || '—',
+          debit: Number(entry.debit) || 0,
+          credit: Number(entry.credit) || 0
+        });
+      }
+    }
+
+    rawMovements.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    let running = 0;
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const rows: BankCardexRow[] = rawMovements.map(item => {
+      totalDebit += item.debit;
+      totalCredit += item.credit;
+      running += item.debit - item.credit;
+      return {
+        ...item,
+        runningBalance: running
+      };
+    });
+
+    const recordedBalance = Number(account.balance) || 0;
+    const openingDiff = recordedBalance - running;
+
+    return {
+      rows,
+      totalDebit,
+      totalCredit,
+      computedBalance: running,
+      openingDiff
+    };
+  }, [selectedCardexAccount, accountingEntries, transactions, checks, bankAccounts, clientNameMap]);
+
+  const filteredCardexRows = useMemo(() => {
+    const query = cardexSearch.trim().toLowerCase();
+    return cardexData.rows.filter(row => {
+      if (cardexDirection === 'debit' && row.debit <= 0) return false;
+      if (cardexDirection === 'credit' && row.credit <= 0) return false;
+      if (!query) return true;
+      return (
+        row.description.toLowerCase().includes(query) ||
+        row.documentNumber.toLowerCase().includes(query) ||
+        row.eventType.toLowerCase().includes(query) ||
+        row.partyName.toLowerCase().includes(query) ||
+        row.date.toLowerCase().includes(query)
+      );
+    });
+  }, [cardexData.rows, cardexSearch, cardexDirection]);
+
+  const openCardex = (account: BankAccount) => {
+    setSelectedCardexAccount(account);
+    setCardexSearch('');
+    setCardexDirection('all');
   };
 
   return (
@@ -63,13 +477,13 @@ export const Banks: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-800">صندوق و حساب‌های بانکی</h2>
-          <p className="text-sm text-slate-500">مدیریت موجودی نقد صندوق‌ها و مانده حساب‌های بانکی</p>
+          <p className="text-sm text-slate-500">مدیریت موجودی نقد صندوق‌ها و مانده حساب‌های بانکی به همراه کارتکس تفصیلی</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => openAccountModal('cash')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium shadow-xs"
+            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             افزودن صندوق
@@ -77,13 +491,25 @@ export const Banks: React.FC = () => {
           <button
             type="button"
             onClick={() => openAccountModal('bank')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium shadow-xs"
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             افزودن حساب بانکی
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="flex items-center justify-between gap-2 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-2xl p-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button type="button" onClick={() => setActionError(null)} className="text-rose-500 hover:text-rose-700 p-1">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -103,9 +529,14 @@ export const Banks: React.FC = () => {
                     <Wallet className="w-6 h-6 text-emerald-300" />
                     <span className="font-bold text-base">{account.bankName}</span>
                   </div>
-                  <button type="button" onClick={() => deleteBankAccount(account.id)} className="text-emerald-200 hover:text-rose-300 p-1" title="حذف صندوق">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => openEditModal(account)} className="text-emerald-200 hover:text-white p-1 cursor-pointer" title="ویرایش صندوق">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="text-emerald-200 hover:text-rose-300 p-1 cursor-pointer" title="حذف صندوق">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
                 <div className="pt-2">
                   <p className="text-xs text-emerald-200">نوع دارایی</p>
@@ -121,9 +552,17 @@ export const Banks: React.FC = () => {
                   </div>
                   <div className="text-left">
                     <span className="text-emerald-200 block">موجودی:</span>
-                    <span className="font-bold text-sm text-emerald-300">{formatCurrency(account.balance, settings.currency)}</span>
+                    <span className="font-bold text-sm text-emerald-300 tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openCardex(account)}
+                  className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/15"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-emerald-200" />
+                  <span>مشاهده کارتکس و گردش حساب</span>
+                </button>
               </div>
             ))}
           </div>
@@ -148,9 +587,14 @@ export const Banks: React.FC = () => {
                     <Landmark className="w-6 h-6 text-blue-400" />
                     <span className="font-bold text-base">{account.bankName}</span>
                   </div>
-                  <button type="button" onClick={() => deleteBankAccount(account.id)} className="text-slate-400 hover:text-rose-400 p-1" title="حذف حساب">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => openEditModal(account)} className="text-slate-400 hover:text-white p-1 cursor-pointer" title="ویرایش حساب">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="text-slate-400 hover:text-rose-400 p-1 cursor-pointer" title="حذف حساب">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
                 <div className="pt-2">
                   <p className="text-xs text-slate-400">شماره کارت / حساب</p>
@@ -166,24 +610,230 @@ export const Banks: React.FC = () => {
                   </div>
                   <div className="text-left">
                     <span className="text-slate-400 block">موجودی:</span>
-                    <span className="font-bold text-sm text-emerald-400">{formatCurrency(account.balance, settings.currency)}</span>
+                    <span className="font-bold text-sm text-emerald-400 tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openCardex(account)}
+                  className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/10"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-blue-300" />
+                  <span>مشاهده کارتکس و گردش حساب</span>
+                </button>
               </div>
             ))}
           </div>
         )}
       </section>
 
-      {showModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900 border-b pb-3">افزودن {accountType === 'cash' ? 'صندوق جدید' : 'حساب بانکی جدید'}</h3>
-            <form onSubmit={handleSubmit} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'cash' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-600'}`}>صندوق نقدی</button>
-                <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'bank' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>حساب بانکی</button>
+      {/* Bank & Cash Tafsili Cardex Modal */}
+      {selectedCardexAccount && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+              <div className="flex items-center gap-3">
+                <div className={`p-2.5 rounded-2xl ${selectedCardexAccount.accountType === 'cash' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
+                  {selectedCardexAccount.accountType === 'cash' ? <Wallet className="w-5 h-5" /> : <Landmark className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">
+                    کارتکس حساب تفصیلی: {selectedCardexAccount.bankName}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    کد معین: <span className="font-mono font-bold text-slate-700">{selectedCardexAccount.accountCode || (selectedCardexAccount.accountType === 'cash' ? '10101' : '10102')}</span>
+                    {selectedCardexAccount.accountNumber ? ` | شماره حساب: ${selectedCardexAccount.accountNumber}` : ''}
+                    {selectedCardexAccount.holderName ? ` | دارنده: ${selectedCardexAccount.holderName}` : ''}
+                  </p>
+                </div>
               </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>چاپ کارتکس</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCardexAccount(null)}
+                  className="p-2 rounded-xl hover:bg-slate-200 text-slate-500 cursor-pointer"
+                  aria-label="بستن کارتکس"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 bg-white border-b border-slate-200">
+              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
+                <span className="text-[11px] text-slate-500 block">جمع واریزی‌ها (بدهکار)</span>
+                <span className="text-sm font-bold text-emerald-700 tabular-nums mt-1 block">
+                  {formatCurrency(cardexData.totalDebit, settings.currency)}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
+                <span className="text-[11px] text-slate-500 block">جمع برداشت‌ها (بستانکار)</span>
+                <span className="text-sm font-bold text-rose-700 tabular-nums mt-1 block">
+                  {formatCurrency(cardexData.totalCredit, settings.currency)}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
+                <span className="text-[11px] text-slate-500 block">مانده فعلی حساب</span>
+                <span className="text-sm font-bold text-slate-900 tabular-nums mt-1 block">
+                  {formatCurrency(selectedCardexAccount.balance, settings.currency)}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
+                <span className="text-[11px] text-slate-500 block">تعداد ردیف‌های گردش</span>
+                <span className="text-sm font-bold text-blue-700 tabular-nums mt-1 block">
+                  {cardexData.rows.length.toLocaleString('fa-IR')} گردش
+                </span>
+              </div>
+            </div>
+
+            {/* Search & Direction Filter Bar */}
+            <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
+                <input
+                  type="text"
+                  value={cardexSearch}
+                  onChange={e => setCardexSearch(e.target.value)}
+                  placeholder="جستجو بر اساس شرح، شماره سند، طرف حساب یا تاریخ..."
+                  className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-hidden focus:border-blue-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setCardexDirection('all')}
+                  className={`px-3 py-1.5 rounded-xl font-semibold border cursor-pointer ${
+                    cardexDirection === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  همه گردش‌ها
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCardexDirection('debit')}
+                  className={`px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
+                    cardexDirection === 'debit'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                  <span>واریز</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCardexDirection('credit')}
+                  className={`px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
+                    cardexDirection === 'credit'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span>برداشت</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Cardex Ledger Table */}
+            <div className="flex-1 overflow-auto p-4">
+              {Math.abs(cardexData.openingDiff) > 0.01 && (
+                <div className="mb-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    اختلاف مانده پایه ثبت‌نشده در ردیف‌ها: <strong className="tabular-nums">{formatCurrency(cardexData.openingDiff, settings.currency)}</strong> (ناشی از مانده اولیه پیشین یا ویرایش دستی خارج از سند).
+                  </span>
+                </div>
+              )}
+
+              {filteredCardexRows.length === 0 ? (
+                <div className="p-10 text-center text-slate-500 text-sm bg-slate-50 rounded-2xl border border-slate-200">
+                  گردش مالی منطبق با فیلتر برای این حساب ثبت نشده است.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                      <tr>
+                        <th className="p-3 font-bold">#</th>
+                        <th className="p-3 font-bold">تاریخ</th>
+                        <th className="p-3 font-bold">شماره سند</th>
+                        <th className="p-3 font-bold">نوع رویداد</th>
+                        <th className="p-3 font-bold">شرح / طرف حساب</th>
+                        <th className="p-3 font-bold text-left">واریز (بدهکار)</th>
+                        <th className="p-3 font-bold text-left">برداشت (بستانکار)</th>
+                        <th className="p-3 font-bold text-left">مانده لحظه‌ای</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredCardexRows.map((row, idx) => (
+                        <tr key={row.id} className="hover:bg-slate-50/80">
+                          <td className="p-3 text-slate-400 tabular-nums">{(idx + 1).toLocaleString('fa-IR')}</td>
+                          <td className="p-3 font-mono text-slate-700 whitespace-nowrap">{row.date}</td>
+                          <td className="p-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{row.documentNumber}</td>
+                          <td className="p-3 whitespace-nowrap">
+                            <span className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                              row.debit > 0
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                            }`}>
+                              {row.eventType}
+                            </span>
+                          </td>
+                          <td className="p-3 text-slate-800">
+                            <div className="font-medium">{row.description}</div>
+                            {row.partyName !== '—' && (
+                              <div className="text-[11px] text-slate-500 mt-0.5">طرف حساب: {row.partyName}</div>
+                            )}
+                          </td>
+                          <td className="p-3 text-left font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                            {row.debit > 0 ? formatCurrency(row.debit, settings.currency) : '—'}
+                          </td>
+                          <td className="p-3 text-left font-mono font-bold text-rose-700 tabular-nums whitespace-nowrap">
+                            {row.credit > 0 ? formatCurrency(row.credit, settings.currency) : '—'}
+                          </td>
+                          <td className="p-3 text-left font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatCurrency(row.runningBalance, settings.currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl my-auto">
+            <h3 className="text-lg font-bold text-slate-900 border-b pb-3">
+              {editingAccount
+                ? `ویرایش ${accountType === 'cash' ? 'صندوق' : 'حساب بانکی'}`
+                : `افزودن ${accountType === 'cash' ? 'صندوق جدید' : 'حساب بانکی جدید'}`}
+            </h3>
+            <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+              {!editingAccount && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'cash' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-600'}`}>صندوق نقدی</button>
+                  <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'bank' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>حساب بانکی</button>
+                </div>
+              )}
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">{accountType === 'cash' ? 'نام صندوق *' : 'نام بانک *'}</label>
                 <input
@@ -205,8 +855,9 @@ export const Banks: React.FC = () => {
                 >
                   {cashAndBankAccounts
                     .filter(account =>
-                      account.code === (accountType === 'cash' ? '10101' : '10102') ||
-                      (!account.isSystem && account.code !== (accountType === 'cash' ? '10102' : '10101'))
+                      accountType === 'cash'
+                        ? account.code !== '10102' && account.code !== '10104'
+                        : account.code !== '10101'
                     )
                     .map(account => (
                     <option key={account.code} value={account.code}>
@@ -215,7 +866,7 @@ export const Banks: React.FC = () => {
                     ))}
                 </select>
                 <p className="text-[10px] text-slate-500 mt-1">
-                  برای تفکیک کاردکس هر بانک یا صندوق، حساب معین جداگانه انتخاب کنید.
+                  این حساب در دفتر معین کل ۱۰ و هم‌زمان در کارتکس تفصیلی شناور بانک/صندوق ثبت می‌شود.
                 </p>
               </div>
 
@@ -238,18 +889,108 @@ export const Banks: React.FC = () => {
                   type="text"
                   value={holderName}
                   onChange={e => setHolderName(e.target.value)}
+                  required
                   className="w-full p-2.5 bg-slate-50 border rounded-xl"
                 />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  نام مسئول / دارنده را ثبت کنید (فارسی یا انگلیسی). به صورت پیش‌فرض نام صاحب کسب‌وکار از تنظیمات وارد می‌شود و قابل تغییر است.
+                </p>
               </div>
 
               {isOpeningPeriod ? (
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">مانده {accountType === 'cash' ? 'صندوق' : 'حساب'} در اول دوره</label>
-                  <input type="number" min="0" value={balance || ''} onChange={e => setBalance(Number(e.target.value))} placeholder="۰" className="w-full p-2.5 bg-slate-50 border rounded-xl" />
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">مانده {accountType === 'cash' ? 'صندوق' : 'حساب'} در اول دوره</label>
+                    <input type="number" min="0" value={balance || ''} onChange={e => setBalance(Number(e.target.value))} placeholder="۰" className="w-full p-2.5 bg-slate-50 border rounded-xl" />
+                  </div>
+
+                  {Number(balance) > 0 && (
+                    <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <label className="font-bold text-slate-800 block">منشأ موجودی اول دوره در دفتر کل:</label>
+                      <div className="space-y-1.5">
+                        <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'partner_capital' ? 'border-emerald-500 bg-emerald-50/70' : 'border-slate-200 bg-white'}`}>
+                          <input
+                            type="radio"
+                            name="openingSourceMode"
+                            checked={openingSourceMode === 'partner_capital'}
+                            onChange={() => setOpeningSourceMode('partner_capital')}
+                            className="mt-0.5"
+                          />
+                          <div>
+                            <span className="font-bold text-slate-900 block">آورده مستقیم سرمایه شریک / مالک (۳۰۱۰۱)</span>
+                            <span className="text-[10px] text-slate-500">برای کسب‌وکار تازه تأسیس؛ هم‌زمان حساب سرمایه شریک بستانکار و دفتر سهامداران/شرکا به‌روز می‌شود.</span>
+                          </div>
+                        </label>
+                        <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'partner_current' ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 bg-white'}`}>
+                          <input
+                            type="radio"
+                            name="openingSourceMode"
+                            checked={openingSourceMode === 'partner_current'}
+                            onChange={() => setOpeningSourceMode('partner_current')}
+                            className="mt-0.5"
+                          />
+                          <div>
+                            <span className="font-bold text-slate-900 block">واریز اولیه به حساب جاری شرکا (۳۰۱۰۲)</span>
+                            <span className="text-[10px] text-slate-500">مبلغ به عنوان طلب شریک در حساب جاری شرکا ثبت می‌شود و جزء سرمایه ثبتی نیست.</span>
+                          </div>
+                        </label>
+                        <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'opening_balance' ? 'border-amber-500 bg-amber-50/70' : 'border-slate-200 bg-white'}`}>
+                          <input
+                            type="radio"
+                            name="openingSourceMode"
+                            checked={openingSourceMode === 'opening_balance'}
+                            onChange={() => setOpeningSourceMode('opening_balance')}
+                            className="mt-0.5"
+                          />
+                          <div>
+                            <span className="font-bold text-slate-900 block">مانده انتقالی از دوره قبل (تراز افتتاحیه ۳۰۱۰۳)</span>
+                            <span className="text-[10px] text-slate-500">حساب واسط دوره قبل؛ پیش از اتمام عملیات اول دوره از بخش «سرمایه شرکا» طبقه‌بندی می‌شود.</span>
+                          </div>
+                        </label>
+                      </div>
+
+                      {(openingSourceMode === 'partner_capital' || openingSourceMode === 'partner_current') && (
+                        <div className="pt-1 space-y-2 border-t border-slate-200">
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">انتخاب شریک / مالک *</label>
+                            <select
+                              value={selectedPartnerCode}
+                              onChange={e => setSelectedPartnerCode(e.target.value)}
+                              className="w-full p-2 bg-white border border-slate-300 rounded-xl"
+                            >
+                              <option value="">-- انتخاب شریک --</option>
+                              {tenantPartners.map(partner => (
+                                <option key={partner.code} value={partner.code}>
+                                  {partner.code} - {partner.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={newPartnerName}
+                              onChange={e => setNewPartnerName(e.target.value)}
+                              placeholder="نام شریک جدید برای افزودن سریع..."
+                              className="flex-1 p-2 bg-white border border-slate-300 rounded-xl"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleQuickAddPartner}
+                              className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              افزودن شریک
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <p className="text-xs leading-relaxed text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                  مانده اولیه صفر است؛ تغییر مانده {accountType === 'cash' ? 'صندوق' : 'بانک'} باید با سند دریافت، پرداخت یا انتقال ثبت شود.
+                  مانده اولیه پس از اتمام اول دوره قابل تغییر نیست؛ گردش جدید {accountType === 'cash' ? 'صندوق' : 'بانک'} باید با سند دریافت، پرداخت یا انتقال ثبت شود.
                 </p>
               )}
 
@@ -272,7 +1013,7 @@ export const Banks: React.FC = () => {
                   type="submit"
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-medium"
                 >
-                  افزودن حساب
+                  {editingAccount ? 'ذخیره تغییرات' : 'افزودن حساب'}
                 </button>
               </div>
             </form>

@@ -33,8 +33,7 @@ import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { uploadAndRecordSignature } from '../lib/signatureService';
-import { getSupabaseConfig } from '../lib/supabase';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseConfig, getSupabaseClient } from '../lib/supabase';
 import { getClientBalanceBeforeInvoice } from '../lib/clientLedger';
 import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
 import { formatDocumentTime } from '../lib/documentTime';
@@ -124,7 +123,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       // آپدیت ایمن و مستقیم در Supabase جهت ماندگاری ۱۰۰٪ پس از رفرش
       const config = getSupabaseConfig();
       if (config.isConfigured && config.url && config.key) {
-        const supabase = createClient(config.url, config.key);
+        const supabase = getSupabaseClient();
         await supabase
           .from('invoices')
           .update({

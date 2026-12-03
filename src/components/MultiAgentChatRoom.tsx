@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { Milestone, addCustomRoadmapMilestone, getStoredRoadmapMilestones } from '../lib/roadmapEngine';
 import { SupabaseAgentStudioService } from '../lib/supabaseAgentQueries';
-import { chatWithAgentRoundtable } from '../services/geminiService';
+import { chatWithAgentRoundtable, getAiRoutingPreference } from '../services/geminiService';
 import { useAccounting } from '../lib/store';
 
 // Inline parser for bold and backtick codes with strict high-contrast for both user and agent messages
@@ -318,6 +318,12 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addedMilestoneMsg, setAddedMilestoneMsg] = useState<string | null>(null);
   const [isSavingJournal, setIsSavingJournal] = useState(false);
+  const [activeModelBadge, setActiveModelBadge] = useState<string>(() => {
+    const pref = getAiRoutingPreference();
+    return pref.preferredProvider === 'kilo' && pref.preferredModel
+      ? `Kilo: ${pref.preferredModel}`
+      : 'Kilo AI / Omni / Gemini';
+  });
   const [journalSaveFeedback, setJournalSaveFeedback] = useState<string | null>(null);
   const [editorTheme, setEditorTheme] = useState<'light' | 'dark'>('light');
   const [isPreviewMode, setIsPreviewMode] = useState<boolean>(false);
@@ -487,6 +493,9 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
       };
 
       const result = await chatWithAgentRoundtable(query, selectedAgentTarget, context);
+      if (result.modelUsed) {
+        setActiveModelBadge(result.modelUsed);
+      }
       const timestamp = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
 
       const newMessages: ChatMessage[] = (result.responses || []).map((resp, index) => ({
@@ -555,7 +564,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono flex items-center gap-1">
                 <Sparkles className="w-3 h-3 text-cyan-300 animate-pulse" />
-                <span>هوش مصنوعی زنده Gemini</span>
+                <span>{activeModelBadge}</span>
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-0.5">

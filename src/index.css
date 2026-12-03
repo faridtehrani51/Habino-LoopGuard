@@ -1,8 +1,173 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --habino-turquoise: #2aa99d;
+    --habino-turquoise-soft: #bde5de;
+    --habino-mustard: #b79a4a;
+    --habino-mustard-soft: #eadcae;
+    --habino-purple: #76539b;
+    --habino-purple-soft: #d9c9e8;
+  }
+
   body {
     font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: #ffffff !important;
+    border-color: var(--habino-turquoise-soft) !important;
+    color: #233b45 !important;
+    accent-color: var(--habino-mustard);
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder {
+    color: #78909a !important;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    border-color: var(--habino-purple) !important;
+    box-shadow: 0 0 0 3px rgba(42, 169, 157, 0.16), 0 0 0 5px rgba(118, 83, 155, 0.1) !important;
+    outline: none !important;
+  }
+
+  :where(input[type='checkbox'], input[type='radio']) {
+    accent-color: var(--habino-mustard);
+  }
+
+  :where(input:disabled, select:disabled, textarea:disabled) {
+    background-color: #f1f7f6 !important;
+    color: #78909a !important;
+    border-color: #d7e9e5 !important;
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: #162a31 !important;
+    border-color: #347d79 !important;
+    color: #e4f4f1 !important;
+  }
+
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: #162a31 !important;
+    border-color: #347d79 !important;
+    color: #e4f4f1 !important;
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder {
+    color: #9ab8b5 !important;
+  }
+
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder {
+    color: #9ab8b5 !important;
+  }
+
+  .dark :where(input:disabled, select:disabled, textarea:disabled) {
+    background-color: #20363b !important;
+    color: #9ab8b5 !important;
+    border-color: #355451 !important;
+  }
+
+  [data-theme='dark'] :where(input:disabled, select:disabled, textarea:disabled) {
+    background-color: #20363b !important;
+    color: #9ab8b5 !important;
+    border-color: #355451 !important;
+  }
+
+  [data-theme='dark'] form,
+  [data-theme='dark'] [role='dialog'] {
+    color: #e4f4f1;
+  }
+
+  [data-theme='dark'] form :where(.bg-white, .bg-slate-50, .bg-slate-100),
+  [data-theme='dark'] [role='dialog'] :where(.bg-white, .bg-slate-50, .bg-slate-100) {
+    background-color: #162a31 !important;
+  }
+
+  [data-theme='dark'] form :where(.text-slate-700, .text-slate-800, .text-slate-900),
+  [data-theme='dark'] [role='dialog'] :where(.text-slate-700, .text-slate-800, .text-slate-900) {
+    color: #e4f4f1 !important;
+  }
+
+  [data-theme='dark'] main :where(.bg-white, .bg-slate-50, .bg-slate-100) {
+    background-color: #162a31 !important;
+  }
+
+  [data-theme='dark'] main :where(.border-slate-200, .border-slate-300) {
+    border-color: #28545a !important;
+  }
+
+  [data-theme='dark'] main :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900) {
+    color: #c3d8d5 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'],
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] {
+    background-color: #102a2f !important;
+    border-color: #347d79 !important;
+    color: #e4f4f1 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.bg-white, .bg-slate-50, .bg-slate-100, .bg-slate-200) {
+    background-color: #17383b !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.border-slate-200, .border-slate-300, .border-slate-400) {
+    border-color: #347d79 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900) {
+    color: #c7e4df !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.bg-white, .bg-slate-50, .bg-slate-100, .bg-slate-200) {
+    background-color: #17383b !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.border-slate-200, .border-slate-300, .border-slate-400) {
+    border-color: #347d79 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.text-slate-400, .text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900) {
+    color: #c7e4df !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.bg-blue-50, .bg-indigo-50, .bg-violet-50) {
+    background-color: #f1eafa !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.text-blue-600, .text-blue-700, .text-indigo-500, .text-indigo-600, .text-indigo-700, .text-violet-600) {
+    color: #c19ad9 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.border-blue-200, .border-indigo-100, .border-indigo-200) {
+    border-color: #76539b !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.bg-emerald-50, .bg-green-50) {
+    background-color: #e8f7f5 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.text-emerald-600, .text-emerald-700, .text-green-600, .text-green-700) {
+    color: #238e83 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.bg-amber-50, .bg-yellow-50) {
+    background-color: #fff9e8 !important;
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.text-amber-600, .text-amber-700, .text-yellow-600, .text-yellow-700) {
+    color: #b79a4a !important;
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    border-color: #a884c4 !important;
+    box-shadow: 0 0 0 3px rgba(88, 198, 183, 0.18), 0 0 0 5px rgba(168, 132, 196, 0.14) !important;
+  }
+
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    border-color: #a884c4 !important;
+    box-shadow: 0 0 0 3px rgba(88, 198, 183, 0.18), 0 0 0 5px rgba(168, 132, 196, 0.14) !important;
   }
 }
 
@@ -219,33 +384,159 @@
   display: none;
 }
 
+.trial-balance-print-header {
+  display: none;
+}
+
+.analytics-print-header {
+  display: none;
+}
+
 @media print {
+  body.habino-analytics-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-analytics-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-analytics-print #root {
+    height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.habino-analytics-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard,
+  body.habino-analytics-print #financial-analytics-dashboard * {
+    visibility: visible !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-exclude {
+    display: none !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header {
+    display: block !important;
+    margin-bottom: 12px !important;
+    text-align: center !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header h1 {
+    margin: 0 0 5px !important;
+    font-size: 16pt !important;
+    font-weight: 700 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header p {
+    margin: 0 !important;
+    font-size: 9pt !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-chart {
+    break-inside: avoid !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-chart .recharts-responsive-container {
+    min-width: 0 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .overflow-x-auto,
+  body.habino-analytics-print #financial-analytics-dashboard .overflow-hidden {
+    overflow: visible !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard th,
+  body.habino-analytics-print #financial-analytics-dashboard td {
+    padding: 4px !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard tr,
+  body.habino-analytics-print #financial-analytics-dashboard #analytics-kpi-cards > * {
+    break-inside: avoid !important;
+  }
+
   body.habino-financial-report-print > * {
     visibility: hidden !important;
+  }
+
+  body.habino-financial-report-print > *:not(#root) {
+    display: none !important;
   }
 
   body.habino-financial-report-print #root * {
     visibility: hidden !important;
   }
 
-  body.habino-financial-report-print #reports-module,
-  body.habino-financial-report-print #reports-module * {
+  body.habino-financial-report-print #reports-module {
     visibility: visible !important;
   }
 
   body.habino-financial-report-print #root {
-    height: 0 !important;
+    height: auto !important;
     overflow: visible !important;
   }
 
   body.habino-financial-report-print #reports-module {
-    position: absolute !important;
+    position: fixed !important;
     top: 0 !important;
     left: 0 !important;
     width: 100% !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 8mm !important;
     background: #ffffff !important;
+    color: #0f172a !important;
+    z-index: 999999 !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header,
+  body.habino-financial-report-print #official-report-print-header *,
+  body.habino-financial-report-print-pnl #pnl-statement-view,
+  body.habino-financial-report-print-pnl #pnl-statement-view *,
+  body.habino-financial-report-print-trial_balance #trial-balance-view,
+  body.habino-financial-report-print-trial_balance #trial-balance-view *,
+  body.habino-financial-report-print-balance_sheet #balance-sheet-view,
+  body.habino-financial-report-print-balance_sheet #balance-sheet-view *,
+  body.habino-financial-report-print-ratios #financial-ratios-view,
+  body.habino-financial-report-print-ratios #financial-ratios-view * {
+    visibility: visible !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header {
+    display: block !important;
+    margin: 0 0 12px !important;
+    padding: 0 0 12px !important;
+    text-align: center !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header h1 {
+    font-size: 16pt !important;
   }
 
   body.habino-financial-report-print #reports-module .overflow-hidden {
@@ -254,6 +545,10 @@
 
   body.habino-ledger-print > * {
     visibility: hidden !important;
+  }
+
+  body.habino-ledger-print > *:not(#root) {
+    display: none !important;
   }
 
   body.habino-ledger-print #root * {
@@ -299,6 +594,80 @@
   body.habino-ledger-print #ledger-print-content td {
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
+  }
+
+  body.habino-trial-balance-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-trial-balance-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-trial-balance-print #root {
+    height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content,
+  body.habino-trial-balance-print #trial-balance-print-content * {
+    visibility: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header {
+    display: block !important;
+    margin-bottom: 12px !important;
+    text-align: center !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header h1 {
+    margin: 0 0 6px !important;
+    font-size: 16pt !important;
+    font-weight: 700 !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header p {
+    margin: 2px 0 !important;
+    font-size: 9pt !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content th,
+  body.habino-trial-balance-print #trial-balance-print-content td {
+    padding: 4px !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content tr {
+    break-inside: avoid !important;
   }
 
   body.habino-client-statement-print #root {

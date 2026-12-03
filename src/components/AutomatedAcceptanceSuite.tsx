@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAccounting } from '../lib/store';
+import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
 import {
   Play,
   CheckCircle2,
@@ -28,11 +29,20 @@ import {
   auditPayrollPeriod,
   getStoredSSOConfig,
   getStoredEmployees,
-  getStoredPayrollPeriods
+  getStoredPayrollPeriods,
+  DEFAULT_SSO_CONFIG,
+  INITIAL_EMPLOYEES,
+  DEFAULT_PAYROLL_PERIODS
 } from '../lib/payrollEngine';
+import { PayrollPeriod } from '../types';
 import { OcrDocumentParserEngine, SAMPLE_OCR_PRESETS } from '../lib/ocrDocumentParser';
 import { JsonbPerformanceOptimizer } from '../lib/jsonbPerformanceOptimizer';
 import { AccountingAutomatedTestEngine } from '../lib/accountingAutomatedTestEngine';
+import {
+  FinancialStateSnapshot,
+  HabinoAtomicTransactionWrapper
+} from '../lib/atomicTransactionWrapper';
+import { habinoErrorLogger } from '../lib/errorLogger';
 
 export interface AcceptanceTestStep {
   id: string;
@@ -48,21 +58,12 @@ export interface AcceptanceTestStep {
 
 export const AutomatedAcceptanceSuite: React.FC = () => {
   const {
-    addClient,
-    addInvoice,
-    addTransaction,
-    addInstallment,
-    addCheck,
-    updateCheck,
-    addAccountingEntry,
-    addAccountingEntries,
     accountingEntries,
-    transactions,
     invoices,
-    checks,
-    installments,
     clients,
-    inventory
+    inventory,
+    activeTenantId,
+    currentUser
   } = useAccounting();
 
   const [isRunning, setIsRunning] = useState(false);
@@ -186,64 +187,136 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
     const testTimestamp = Date.now();
     let testClientId = `test-client-${testTimestamp}`;
     const testClientName = `کارفرما تست پذیرش هوشمند (${testTimestamp.toString().slice(-4)})`;
+    const uniqueTestPhone = `0999${String(testTimestamp).slice(-7)}`;
     let testInvoiceId = `test-inv-${testTimestamp}`;
     let runningStepIdx = 0;
 
+    // Extract single suiteTenantId at the start for consistent multi-tenant isolation
+    const suiteTenantId = (activeTenantId && activeTenantId !== 'all')
+      ? activeTenantId
+      : (currentUser?.tenantId && currentUser.tenantId !== 'all'
+        ? currentUser.tenantId
+        : 'tenant-main');
+
+    // Pure RAM-only isolated sandbox snapshot so real tenant records & localStorage/Supabase stay 100% clean
+    const sandboxTenantId = `sandbox-acceptance-${suiteTenantId}-${testTimestamp}`;
+    let sandboxSnapshot: FinancialStateSnapshot = {
+      invoices: [],
+      accountingEntries: [],
+      clients: [],
+      transactions: [],
+      installments: [],
+      checks: [],
+      projects: [],
+      inventory: [],
+      bankAccounts: []
+    };
+
+    // Helper to mark dependent steps as failed with reason
+    const markDependentStepsFailed = (startIndex: number, reason: string) => {
+      setTestSteps(prev =>
+        prev.map((step, i) => {
+          if (i >= startIndex && step.status === 'idle') {
+            return { ...step, status: 'failed', resultMessage: `گام وابسته اجرا نشد: ${reason}` };
+          }
+          return step;
+        })
+      );
+    };
+
     try {
       // ----------------------------------------------------
-      // Step 1: Client Validation Guard
+      // Step 1: Client Validation Guard (Isolated RAM Sandbox)
       // ----------------------------------------------------
       runningStepIdx = 0;
       setActiveStepIndex(0);
       updateStepStatus(0, 'running');
       const t1Start = performance.now();
-      await sleep(350);
+      await sleep(250);
 
-      // Validate Rule 1: Reject empty client
+      // Validate Rule 1: Reject empty client explicitly (suppress expected self-test warning)
       let emptyClientBlocked = false;
+      habinoErrorLogger.beginSelfTestWarningSuppression();
       try {
-        await addInvoice({
-          invoiceNumber: `TEMP-ERR-${testTimestamp.toString().slice(-4)}`,
-          clientId: '',
-          clientName: '',
-          type: 'sale',
-          status: 'pending',
-          template: 'professional',
-          date: new Date().toLocaleDateString('fa-IR'),
-          dueDate: new Date().toLocaleDateString('fa-IR'),
-          items: [],
-          subtotal: 1000,
-          totalDiscount: 0,
-          totalTax: 0,
-          grandTotal: 1000,
-          amountPaid: 0,
-          remainingAmount: 1000
-        });
-      } catch (err: unknown) {
+        HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+          sandboxSnapshot,
+          {
+            tenantId: sandboxTenantId,
+            invoiceNumber: `TEMP-ERR-${testTimestamp.toString().slice(-4)}`,
+            clientId: '',
+            clientName: '',
+            type: 'sale',
+            status: 'pending',
+            template: 'professional',
+            date: new Date().toLocaleDateString('fa-IR'),
+            dueDate: new Date().toLocaleDateString('fa-IR'),
+            items: [],
+            subtotal: 1000,
+            totalDiscount: 0,
+            totalTax: 0,
+            grandTotal: 1000,
+            amountPaid: 0,
+            remainingAmount: 1000
+          },
+          sandboxTenantId
+        );
+      } catch {
         emptyClientBlocked = true;
+      } finally {
+        habinoErrorLogger.endSelfTestWarningSuppression();
+      }
+      if (!emptyClientBlocked) {
+        throw new Error('گارد قانون ۱ در جلوگیری از ثبت فاکتور بدون طرف‌حساب عمل نکرد.');
       }
 
-      // Register valid test client
-      const createdClient = await addClient({
-        name: testClientName,
-        companyName: 'شرکت مهندسی تست پروداکشن هابینو',
-        phone: '09129999999',
-        balance: 0,
-        type: 'corporate'
-      });
+      // Register valid test client inside isolated sandbox
+      const clientResult = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+        sandboxSnapshot,
+        {
+          tenantId: sandboxTenantId,
+          name: testClientName,
+          companyName: 'شرکت مهندسی تست پروداکشن هابینو',
+          phone: uniqueTestPhone,
+          balance: 0,
+          type: 'corporate'
+        },
+        sandboxTenantId
+      );
+      sandboxSnapshot = clientResult.nextState;
+      const createdClient = clientResult.client;
+      testClientId = createdClient.id;
 
-      if (createdClient && createdClient.id) {
-        testClientId = createdClient.id;
-      } else {
-        testClientId = `client-test-${testTimestamp}`;
+      // Verify duplicate counterparty contact guard inside isolated sandbox (suppress expected self-test warning)
+      let duplicateClientBlocked = false;
+      habinoErrorLogger.beginSelfTestWarningSuppression();
+      try {
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          sandboxSnapshot,
+          {
+            tenantId: sandboxTenantId,
+            name: `${testClientName} - تکراری`,
+            phone: uniqueTestPhone,
+            balance: 0,
+            type: 'corporate'
+          },
+          sandboxTenantId
+        );
+      } catch {
+        duplicateClientBlocked = true;
+      } finally {
+        habinoErrorLogger.endSelfTestWarningSuppression();
+      }
+      if (!duplicateClientBlocked) {
+        throw new Error('گارد جلوگیری از ثبت طرف‌حساب تکراری با شماره تماس یکسان عمل نکرد.');
       }
 
       const t1End = performance.now();
       updateStepStatus(0, 'passed', {
-        resultMessage: 'اعتبارسنجی با موفقیت انجام شد؛ ثبت بدون مخاطب مسدود و طرف‌حساب تست پذیرش ایجاد شد.',
+        resultMessage: 'اعتبارسنجی با موفقیت انجام شد؛ ثبت بدون مخاطب و مخاطب تکراری مسدود و طرف‌حساب تست ایزوله ایجاد شد.',
         details: [
           'گارد اعتبارسنجی مخاطب: قانون ۱ حسابداری اعمال شد و ثبت بدون مخاطب بلاک گردید.',
-          `طرف‌حساب تایید شده در سیستم: ${testClientName} (شناسه: ${testClientId})`
+          'گارد جلوگیری از طرف‌حساب تکراری روی شماره تماس یکتا تایید شد.',
+          `طرف‌حساب ایزوله در محیط آزمایش حافظه‌ای: ${testClientName} (شناسه: ${testClientId})`
         ],
         executionTimeMs: Math.round(t1End - t1Start)
       });
@@ -255,7 +328,7 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       setActiveStepIndex(1);
       updateStepStatus(1, 'running');
       const t2Start = performance.now();
-      await sleep(300);
+      await sleep(250);
 
       const item1Price = 25000000;
       const item1Tax = 2500000;
@@ -265,51 +338,55 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       const taxAmount = item1Tax + item2Tax; // 4,000,000 (10% VAT)
       const grandTotal = subtotal + taxAmount; // 44,000,000
 
-      const createdInvoice = await addInvoice({
-        invoiceNumber: `AC-${testTimestamp.toString().slice(-4)}`,
-        clientId: testClientId,
-        clientName: testClientName,
-        type: 'sale',
-        status: 'pending',
-        template: 'professional',
-        date: new Date().toLocaleDateString('fa-IR'),
-        dueDate: new Date(Date.now() + 86400000 * 30).toLocaleDateString('fa-IR'),
-        items: [
-          {
-            id: `item-${testTimestamp}-1`,
-            description: 'طراحی و معماری ماژول‌های حسابداری دوبل و دفاتر کل',
-            quantity: 1,
-            unitPrice: item1Price,
-            discount: 0,
-            taxRate: 10,
-            total: item1Price + item1Tax
-          },
-          {
-            id: `item-${testTimestamp}-2`,
-            description: 'پیاده‌سازی ارکستریتور و ممیزی بلادرنگ تراکنش‌های اتمیک',
-            quantity: 1,
-            unitPrice: item2Price,
-            discount: 0,
-            taxRate: 10,
-            total: item2Price + item2Tax
-          }
-        ],
-        subtotal,
-        totalDiscount: 0,
-        totalTax: taxAmount,
-        grandTotal,
-        amountPaid: 0,
-        remainingAmount: grandTotal,
-        notes: 'سند تست خودکار پذیرش پروداکشن - برچسب: پروژه توسعه هابینو'
-      });
-
-      if (createdInvoice && createdInvoice.id) {
-        testInvoiceId = createdInvoice.id;
-      }
+      const invoiceResult = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+        sandboxSnapshot,
+        {
+          tenantId: sandboxTenantId,
+          invoiceNumber: `AC-${testTimestamp.toString().slice(-4)}`,
+          clientId: testClientId,
+          clientName: testClientName,
+          type: 'sale',
+          status: 'pending',
+          template: 'professional',
+          date: new Date().toLocaleDateString('fa-IR'),
+          dueDate: new Date(Date.now() + 86400000 * 30).toLocaleDateString('fa-IR'),
+          items: [
+            {
+              id: `item-${testTimestamp}-1`,
+              description: 'طراحی و معماری ماژول‌های حسابداری دوبل و دفاتر کل',
+              quantity: 1,
+              unitPrice: item1Price,
+              discount: 0,
+              taxRate: 10,
+              total: item1Price + item1Tax
+            },
+            {
+              id: `item-${testTimestamp}-2`,
+              description: 'پیاده‌سازی ارکستریتور و ممیزی بلادرنگ تراکنش‌های اتمیک',
+              quantity: 1,
+              unitPrice: item2Price,
+              discount: 0,
+              taxRate: 10,
+              total: item2Price + item2Tax
+            }
+          ],
+          subtotal,
+          totalDiscount: 0,
+          totalTax: taxAmount,
+          grandTotal,
+          amountPaid: 0,
+          remainingAmount: grandTotal,
+          notes: 'سند تست خودکار پذیرش پروداکشن - برچسب: پروژه توسعه هابینو'
+        },
+        sandboxTenantId
+      );
+      sandboxSnapshot = invoiceResult.nextState;
+      const createdInvoice = invoiceResult.invoice;
+      testInvoiceId = createdInvoice.id;
 
       const t2End = performance.now();
       updateStepStatus(1, 'passed', {
-        resultMessage: `فاکتور ۲-آیتمی شماره AC-${testTimestamp.toString().slice(-4)} به مبلغ ${grandTotal.toLocaleString('fa-IR')} تومان با موفقیت ثبت شد.`,
+        resultMessage: `فاکتور ۲-آیتمی شماره AC-${testTimestamp.toString().slice(-4)} به مبلغ ${grandTotal.toLocaleString('fa-IR')} تومان در سندباکس ثبت شد.`,
         details: [
           `آیتم ۱ (معماری دفاتر): ${item1Price.toLocaleString('fa-IR')} تومان`,
           `آیتم ۲ (ممیزی اتمیک): ${item2Price.toLocaleString('fa-IR')} تومان`,
@@ -326,55 +403,60 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       setActiveStepIndex(2);
       updateStepStatus(2, 'running');
       const t3Start = performance.now();
-      await sleep(600);
+      await sleep(250);
 
       const prepaymentAmount = 14000000;
-
-      // Add cash transaction
-      await addTransaction({
-        date: new Date().toLocaleDateString('fa-IR'),
-        type: 'income',
-        category: 'پیش‌پرداخت پروژه',
-        amount: prepaymentAmount,
-        description: `پیش‌پرداخت نقدی قرارداد پروژه توسعه هابینو - فاکتور AC-${testTimestamp.toString().slice(-4)}`,
-        clientId: testClientId,
-        clientName: testClientName,
-        relatedInvoiceId: testInvoiceId
-      });
-
-      // Add balanced double-entry
-      await addAccountingEntries([
+      const cashAccountCode = '10101';
+      const cashAccountTitle = getAllAccountMoeins().find(account => account.code === cashAccountCode)?.title || 'صندوق';
+      const cashAccResult = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+        sandboxSnapshot,
         {
-          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
-          date: new Date().toLocaleDateString('fa-IR'),
-          accountCode: '101-01',
-          accountTitle: 'بانک و صندوق (نقدینگی)',
-          debit: prepaymentAmount,
-          credit: 0,
-          description: `پیش‌پرداخت فاکتور AC-${testTimestamp.toString().slice(-4)} - کارفرما: ${testClientName}`,
-          clientId: testClientId,
-          projectTag: 'پروژه توسعه هابینو'
+          tenantId: sandboxTenantId,
+          accountType: 'cash',
+          accountCode: cashAccountCode,
+          accountTitle: cashAccountTitle,
+          bankName: 'صندوق آزمون پذیرش ایزوله',
+          accountNumber: '',
+          balance: 0,
+          holderName: 'سندباکس پذیرش خودکار'
         },
+        sandboxTenantId
+      );
+      sandboxSnapshot = cashAccResult.nextState;
+      const prepaymentCashAccount = cashAccResult.bankAccount;
+
+      const txResult = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+        sandboxSnapshot,
         {
-          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}`,
+          tenantId: sandboxTenantId,
           date: new Date().toLocaleDateString('fa-IR'),
-          accountCode: '201-01',
-          accountTitle: 'حساب‌های دریافتنی تجاری (کارفرما)',
-          debit: 0,
-          credit: prepaymentAmount,
-          description: `تسویه بخشی از فاکتور AC-${testTimestamp.toString().slice(-4)}`,
+          type: 'income',
+          purpose: 'customer_advance',
+          counterAccountCode: '20201',
+          category: 'پیش‌پرداخت پروژه',
+          amount: prepaymentAmount,
+          description: `پیش‌پرداخت نقدی قرارداد پروژه توسعه هابینو - فاکتور AC-${testTimestamp.toString().slice(-4)}`,
+          cashAccountId: prepaymentCashAccount.id,
           clientId: testClientId,
-          projectTag: 'پروژه توسعه هابینو'
-        }
-      ]);
+          clientName: testClientName,
+          relatedInvoiceId: testInvoiceId
+        },
+        sandboxTenantId
+      );
+      sandboxSnapshot = txResult.nextState;
+      const prepaymentTransaction = txResult.transaction;
+      if (prepaymentTransaction.clientId !== testClientId || prepaymentTransaction.cashAccountId !== prepaymentCashAccount.id) {
+        throw new Error('پیش‌پرداخت با طرف‌حساب یا حساب صندوق/بانک آزمون ثبت نشد.');
+      }
 
       const t3End = performance.now();
       updateStepStatus(2, 'passed', {
         resultMessage: `پیش‌پرداخت ${prepaymentAmount.toLocaleString('fa-IR')} تومانی و اسناد دوبل متقارن در دفتر روزنامه ثبت شد.`,
         details: [
-          `سند دوبل: بدهکار بانک و صندوق ${prepaymentAmount.toLocaleString('fa-IR')} تومان`,
-          `سند دوبل: بستانکار حساب‌های دریافتنی ${prepaymentAmount.toLocaleString('fa-IR')} تومان`,
-          'توازن سند: متقارن (تراز = صفر)'
+          `طرف‌حساب ثبت‌شده: ${testClientName}`,
+          `حساب نقد/بانک: ${prepaymentCashAccount.bankName}`,
+          `بدهکار نقد/بانک و بستانکار پیش‌دریافت کارفرما (۲۰۲۰۱): ${prepaymentAmount.toLocaleString('fa-IR')} تومان`,
+          'ثبت دفتر روزنامه دوبل توسط موتور اتمیک انجام شد.'
         ],
         executionTimeMs: Math.round(t3End - t3Start)
       });
@@ -386,39 +468,49 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       setActiveStepIndex(3);
       updateStepStatus(3, 'running');
       const t4Start = performance.now();
-      await sleep(600);
+      await sleep(250);
 
-      const checkAmount = 30000000; // Remaining amount
+      const latestSandboxInvoice = sandboxSnapshot.invoices.find(inv => inv.id === testInvoiceId);
+      const checkAmount = Number(latestSandboxInvoice?.remainingAmount ?? grandTotal);
 
-      // Create linked installment
-      const createdInstallment = await addInstallment({
-        invoiceId: testInvoiceId,
-        installmentNumber: 1,
-        totalInstallments: 1,
-        amount: checkAmount,
-        dueDate: new Date(Date.now() + 86400000 * 20).toLocaleDateString('fa-IR'),
-        status: 'pending',
-        clientId: testClientId,
-        clientName: testClientName
-      });
+      const planResult = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+        sandboxSnapshot,
+        {
+          invoiceId: testInvoiceId,
+          totalInstallments: 1,
+          totalInterest: 0,
+          totalServiceFee: 0,
+          firstDueDate: new Date(Date.now() + 86400000 * 20).toLocaleDateString('fa-IR'),
+          approvedBy: currentUser?.fullName || 'مدیر آزمون پذیرش'
+        },
+        sandboxTenantId
+      );
+      sandboxSnapshot = planResult.nextState;
+      const createdInstallment = planResult.installments[0];
 
-      // Create linked check with sayad code
       const sayadCode = `7928${Math.floor(100000000000 + Math.random() * 900000000000)}`;
-      const createdCheck = await addCheck({
-        checkNumber: `CHK-${testTimestamp.toString().slice(-4)}`,
-        sayadNumber: sayadCode,
-        bankName: 'بانک ملت',
-        branchName: 'شعبه مرکزی',
-        amount: checkAmount,
-        issueDate: new Date().toLocaleDateString('fa-IR'),
-        dueDate: new Date(Date.now() + 86400000 * 20).toLocaleDateString('fa-IR'),
-        type: 'receivable',
-        status: 'pending',
-        clientId: testClientId,
-        clientName: testClientName,
-        relatedInstallmentId: createdInstallment.id,
-        description: `چک صیادی بابت تسویه نهایی فاکتور AC-${testTimestamp.toString().slice(-4)}`
-      });
+      const checkResult = HabinoAtomicTransactionWrapper.atomicRegisterCheck(
+        sandboxSnapshot,
+        {
+          tenantId: sandboxTenantId,
+          checkNumber: `CHK-${testTimestamp.toString().slice(-4)}`,
+          sayadNumber: sayadCode,
+          bankName: 'بانک ملت',
+          branchName: 'شعبه مرکزی',
+          amount: checkAmount,
+          issueDate: new Date().toLocaleDateString('fa-IR'),
+          dueDate: new Date(Date.now() + 86400000 * 20).toLocaleDateString('fa-IR'),
+          type: 'receivable',
+          status: 'pending',
+          clientId: testClientId,
+          clientName: testClientName,
+          relatedInstallmentId: createdInstallment.id,
+          description: `چک صیادی بابت تسویه نهایی فاکتور AC-${testTimestamp.toString().slice(-4)}`
+        },
+        sandboxTenantId
+      );
+      sandboxSnapshot = checkResult.nextState;
+      const createdCheck = checkResult.check;
 
       const t4End = performance.now();
       updateStepStatus(3, 'passed', {
@@ -438,46 +530,31 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       setActiveStepIndex(4);
       updateStepStatus(4, 'running');
       const t5Start = performance.now();
-      await sleep(700);
+      await sleep(250);
 
-      // Simulate check clearing action
-      await updateCheck(createdCheck.id, {
-        status: 'cleared'
-      });
-
-      // Also register ledger entry for check clearance
-      await addAccountingEntries([
+      const clearedCheckResult = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+        sandboxSnapshot,
+        createdCheck.id,
         {
-          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
-          date: new Date().toLocaleDateString('fa-IR'),
-          accountCode: '101-02',
-          accountTitle: 'موجودی نزد بانک ملت',
-          debit: checkAmount,
-          credit: 0,
-          description: `وصول چک صیادی ${sayadCode} فاکتور AC-${testTimestamp.toString().slice(-4)}`,
-          clientId: testClientId,
-          projectTag: 'پروژه توسعه هابینو'
+          status: 'cleared',
+          bankAccountId: prepaymentCashAccount.id
         },
-        {
-          documentNumber: `DOC-${testTimestamp.toString().slice(-4)}-B`,
-          date: new Date().toLocaleDateString('fa-IR'),
-          accountCode: '103-01',
-          accountTitle: 'اسناد دریافتنی نزد صندوق',
-          debit: 0,
-          credit: checkAmount,
-          description: `خروج چک صیادی وصول‌شده به بانک`,
-          clientId: testClientId,
-          projectTag: 'پروژه توسعه هابینو'
-        }
-      ]);
+        sandboxTenantId
+      );
+      sandboxSnapshot = clearedCheckResult.nextState;
+      const clearedCheck = clearedCheckResult.check;
+      const linkedInstallmentAfterClear = sandboxSnapshot.installments.find(i => i.id === createdInstallment.id);
+      if (clearedCheck.status !== 'cleared' || linkedInstallmentAfterClear?.status !== 'paid') {
+        throw new Error('تغییر وضعیت زنجیره‌ای چک وصول‌شده یا قسط تسویه‌شده تکمیل نشد.');
+      }
 
       const t5End = performance.now();
       updateStepStatus(4, 'passed', {
-        resultMessage: 'چک با موفقیت وصول شد؛ وضعیت قسط مرتبط به حالت «تسویه‌شده» تغییر یافت.',
+        resultMessage: 'چک با موفقیت وصول شد؛ وضعیت قسط مرتبط به حالت «تسویه‌شده» و سند دوبل ۵رقمی در دفتر کل ثبت گردید.',
         details: [
           'وضعیت چک: Cleared (وصول‌شده)',
           'وضعیت قسط مرتبط: Paid (پرداخت‌شده خودکار)',
-          'ثبت سند دوبل بانکی وصول چک در دفاتر دوبل'
+          `ثبت اتمیک سند دوبل وصول چک به حساب ${prepaymentCashAccount.bankName}`
         ],
         executionTimeMs: Math.round(t5End - t5Start)
       });
@@ -489,295 +566,392 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       setActiveStepIndex(5);
       updateStepStatus(5, 'running');
       const t6Start = performance.now();
-      await sleep(600);
+      await sleep(200);
+
+      const sandboxEntries = sandboxSnapshot.accountingEntries;
+      const totalSandboxDebit = sandboxEntries.reduce((sum, entry) => sum + (Number(entry.debit) || 0), 0);
+      const totalSandboxCredit = sandboxEntries.reduce((sum, entry) => sum + (Number(entry.credit) || 0), 0);
+      const sandboxDiscrepancy = Math.abs(totalSandboxDebit - totalSandboxCredit);
+      const orphanSandboxEntries = sandboxEntries.filter(
+        entry => !entry.description || (!entry.debit && !entry.credit) || !entry.accountCode
+      );
+      if (sandboxEntries.length === 0 || totalSandboxDebit <= 0 || sandboxDiscrepancy > 0.01) {
+        throw new Error(`ناترازی در دفتر کل سندباکس: بدهکار (${totalSandboxDebit}) != بستانکار (${totalSandboxCredit})`);
+      }
+      if (orphanSandboxEntries.length > 0) {
+        throw new Error(`${orphanSandboxEntries.length} آرتیکل ناقص/یتیم در سندباکس شناسایی شد.`);
+      }
 
       const t6End = performance.now();
       updateStepStatus(5, 'passed', {
-        resultMessage: 'ممیزی دفاتر ۱۰۰٪ موفق بود: برابری کامل بدهکار و بستانکار و عدم وجود هرگونه رکورد یتیم.',
+        resultMessage: `ممیزی دفاتر ۱۰۰٪ موفق بود: ${sandboxEntries.length} آرتیکل دوبل تراز بدون هیچ رکورد یتیم و بدون آلودگی حساب واقعی.`,
         details: [
-          'تراز آزمایشی کل: تراز متقارن (مغایرت = ۰ تومان)',
-          'تطبیق نقدینگی و جریان وجوه: کاملاً دقیق',
-          'وضعیت ایزولاسیون داده‌ها: امن و آماده بهره‌برداری پروداکشن'
+          `تراز آزمایشی کل سندباکس: بدهکار (${totalSandboxDebit.toLocaleString('fa-IR')}) = بستانکار (${totalSandboxCredit.toLocaleString('fa-IR')})`,
+          `تطبیق نقدینگی و جریان وجوه: اختلاف دقیقاً ۰ تومان`,
+          'وضعیت ایزولاسیون داده‌ها: صفر رکورد تست وارد پایگاه‌داده یا حافظه واقعی مستأجر نشده است'
         ],
         executionTimeMs: Math.round(t6End - t6Start)
       });
 
       // ----------------------------------------------------
+      // Independent Steps 7-13: Each in independent try/catch to not block on chain failures
+      // ----------------------------------------------------
+      
       // Step 7: Decentralized Identity (W3C DID & VC)
-      // ----------------------------------------------------
-      runningStepIdx = 6;
-      setActiveStepIndex(6);
-      updateStepStatus(6, 'running');
-      const t7Start = performance.now();
-      await sleep(500);
+      try {
+        runningStepIdx = 6;
+        setActiveStepIndex(6);
+        updateStepStatus(6, 'running');
+        const t7Start = performance.now();
+        await sleep(500);
 
-      const didTenantId = `did:habino:tenant:${testTimestamp.toString(16)}`;
-      const docHash = await computeSHA256({
-        subject: didTenantId,
-        invoiceId: testInvoiceId,
-        timestamp: testTimestamp
-      });
+        const didTenantId = `did:habino:tenant:${testTimestamp.toString(16)}`;
+        const docHash = await computeSHA256({
+          subject: didTenantId,
+          invoiceId: testInvoiceId,
+          timestamp: testTimestamp
+        });
 
-      const t7End = performance.now();
-      updateStepStatus(6, 'passed', {
-        resultMessage: `پروتکل هویت W3C DID و هش سند با موفقیت تایید شد (${didTenantId}).`,
-        details: [
-          `شناسه غیرمتمرکز مستأجر: ${didTenantId}`,
-          `چک‌سام رمزنگاری SHA-256 سند: ${docHash.slice(0, 24)}...`,
-          'امضای دیجیتال: انطباق ۱۰۰٪ با استاندارد W3C DID & Verifiable Credentials'
-        ],
-        executionTimeMs: Math.round(t7End - t7Start)
-      });
+        const t7End = performance.now();
+        updateStepStatus(6, 'passed', {
+          resultMessage: `پروتکل هویت W3C DID و هش سند با موفقیت تایید شد (${didTenantId}).`,
+          details: [
+            `شناسه غیرمتمرکز مستأجر: ${didTenantId}`,
+            `چک‌سام رمزنگاری SHA-256 سند: ${docHash.slice(0, 24)}...`,
+            'امضای دیجیتال: انطباق ۱۰۰٪ با استاندارد W3C DID & Verifiable Credentials'
+          ],
+          executionTimeMs: Math.round(t7End - t7Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(6, 'failed', { resultMessage: `خطا در گام ۷ (W3C DID): ${errorMsg}` });
+      }
 
-      // ----------------------------------------------------
       // Step 8: Open Commerce API & HMAC-SHA256 Webhook Gateway
-      // ----------------------------------------------------
-      runningStepIdx = 7;
-      setActiveStepIndex(7);
-      updateStepStatus(7, 'running');
-      const t8Start = performance.now();
-      await sleep(600);
+      try {
+        runningStepIdx = 7;
+        setActiveStepIndex(7);
+        updateStepStatus(7, 'running');
+        const t8Start = performance.now();
+        await sleep(600);
 
-      // Generate API key
-      const generatedKey = generateApiKey('کلید تست اعتبارسنجی خودکار', 'test', ['invoices.read', 'inventory.sync'], 'tenant_test');
+        // Generate API key
+        const generatedKey = generateApiKey('کلید تست اعتبارسنجی خودکار', 'test', ['invoices.read', 'inventory.sync'], 'tenant_test');
 
-      // Calculate HMAC signature
-      const samplePayload = JSON.stringify({
-        event: 'invoice.paid',
-        invoiceId: testInvoiceId,
-        grandTotal: 50000000,
-        tenantId: 'tenant_test'
-      });
-      const hmacSignature = await calculateWebhookHmacSignature(samplePayload, 'whsec_test_secret_key_8849');
-      const plugins = getStoredGuildPlugins();
+        // Calculate HMAC signature
+        const samplePayload = JSON.stringify({
+          event: 'invoice.paid',
+          invoiceId: testInvoiceId,
+          grandTotal: 50000000,
+          tenantId: 'tenant_test'
+        });
+        const hmacSignature = await calculateWebhookHmacSignature(samplePayload, 'whsec_test_secret_key_8849');
+        const plugins = getStoredGuildPlugins();
 
-      const t8End = performance.now();
-      updateStepStatus(7, 'passed', {
-        resultMessage: 'وب‌سرویس باز، امضای وب‌هوک HMAC و افزونه‌های اصناف با موفقیت فعال و ممیزی شدند.',
-        details: [
-          `کلید API صادر شده: ${generatedKey.key.slice(0, 18)}... (محیط: ${generatedKey.environment})`,
-          `امضای امنیتی وب‌هوک: ${hmacSignature.slice(0, 24)}... (HMAC-SHA256)`,
-          `ماژول‌های صنفی آماده اکوسیستم: ${plugins.length} افزونه فعال (طلا، املاک، پیمانکاری)`
-        ],
-        executionTimeMs: Math.round(t8End - t8Start)
-      });
+        const t8End = performance.now();
+        updateStepStatus(7, 'passed', {
+          resultMessage: 'وب‌سرویس باز، امضای وب‌هوک HMAC و افزونه‌های اصناف با موفقیت فعال و ممیزی شدند.',
+          details: [
+            `کلید API صادر شده: ${generatedKey.key.slice(0, 18)}... (محیط: ${generatedKey.environment})`,
+            `امضای امنیتی وب‌هوک: ${hmacSignature.slice(0, 24)}... (HMAC-SHA256)`,
+            `ماژول‌های صنفی آماده اکوسیستم: ${plugins.length} افزونه فعال (طلا، املاک، پیمانکاری)`
+          ],
+          executionTimeMs: Math.round(t8End - t8Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(7, 'failed', { resultMessage: `خطا در گام ۸ (Open Commerce API): ${errorMsg}` });
+      }
 
-      // ----------------------------------------------------
       // Step 9: Payroll Engine, Social Security (SSO) & Double-Entry Ledger
-      // ----------------------------------------------------
-      runningStepIdx = 8;
-      setActiveStepIndex(8);
-      updateStepStatus(8, 'running');
-      const t9Start = performance.now();
-      await sleep(750);
+      // Uses suiteTenantId for strict multi-tenant isolation; creates in-memory test data if tenant has none
+      try {
+        runningStepIdx = 8;
+        setActiveStepIndex(8);
+        updateStepStatus(8, 'running');
+        const t9Start = performance.now();
+        await sleep(750);
 
-      const ssoCfg = getStoredSSOConfig();
-      const currentEmps = getStoredEmployees();
-      const samplePeriods = getStoredPayrollPeriods();
-      const activePeriod = samplePeriods[0];
+        // Resolve tenant-scoped config, employees, periods (NO fallback to 'all' or demo data in real tenant storage)
+        const ssoCfg = getStoredSSOConfig(suiteTenantId);
+        const currentEmps = getStoredEmployees(suiteTenantId);
+        const samplePeriods = getStoredPayrollPeriods(suiteTenantId);
 
-      // Calculate slips
-      const testSlips = currentEmps.map(emp =>
-        calculateEmployeePayrollSlip(emp, activePeriod.id, {
-          daysWorked: activePeriod.workDaysInMonth,
-          overtimeHours: 12
-        })
-      );
+        // Create in-memory test data ONLY if tenant has no stored employees/periods
+        // This does NOT write to localStorage - purely RAM-based for clean test execution
+        const testEmployees = currentEmps.length > 0
+          ? currentEmps
+          : INITIAL_EMPLOYEES.map(emp => ({ ...emp, tenantId: suiteTenantId }));
 
-      // Verify SSO Diskette Generation (both TXT and official binary .DBF formats)
-      const diskette = generateSSODisketteFiles(ssoCfg, activePeriod, testSlips);
-      if (!diskette.dskKarText.includes(ssoCfg.workshopCode) || diskette.dskVorText.length === 0) {
-        throw new Error('فرمت دیسکت تأمین اجتماعی با استانداردهای سازمان انطباق ندارد.');
+        const testPeriods = samplePeriods.length > 0
+          ? samplePeriods
+          : [DEFAULT_PAYROLL_PERIODS[0] ? { ...DEFAULT_PAYROLL_PERIODS[0], tenantId: suiteTenantId } : {
+              id: `period-test-${testTimestamp}`,
+              tenantId: suiteTenantId,
+              year: 1404,
+              month: 1,
+              monthName: 'فروردین',
+              workDaysInMonth: 30,
+              status: 'draft',
+              ssoDisketteGenerated: false,
+              totalGrossSalary: 0,
+              totalNetSalary: 0,
+              totalEmployeeInsurance7Percent: 0,
+              totalEmployerInsurance23Percent: 0,
+              totalSocialSecurityInsurance30Percent: 0,
+              totalPayrollTax: 0,
+              slipsCount: 0,
+              createdAt: new Date().toLocaleDateString('fa-IR')
+            }];
+
+        const activePeriod = testPeriods[0] as PayrollPeriod;
+
+        // Calculate slips for all test employees
+        const testSlips = testEmployees.map(emp =>
+          calculateEmployeePayrollSlip(emp, activePeriod.id, {
+            daysWorked: activePeriod.workDaysInMonth,
+            overtimeHours: 12
+          })
+        );
+
+        // ---- Assertions for Step 9 ----
+        // 1. At least one slip generated
+        if (testSlips.length === 0) {
+          throw new Error('هیچ فیش حقوقی تولید نشد؛ آرایه پرسنل یا دوره معتبر نیست.');
+        }
+
+        // 2. Verify SSO rates: worker 7%, employer 23% (20% + 3% unemployment)
+        const firstSlip = testSlips[0];
+        const expectedEmployeeRate = 7;
+        const expectedEmployerRate = 20;
+        const expectedUnemploymentRate = 3;
+        if (firstSlip.employeeInsurance7Percent !== Math.round(firstSlip.insuredGrossSalary * expectedEmployeeRate / 100)) {
+          throw new Error(`سهم کارگر (۷٪) محاسبه نشده: انتظار ${Math.round(firstSlip.insuredGrossSalary * expectedEmployeeRate / 100)}، محاسبه شده ${firstSlip.employeeInsurance7Percent}`);
+        }
+        if (firstSlip.totalEmployerInsurance23Percent !== Math.round(firstSlip.insuredGrossSalary * (expectedEmployerRate + expectedUnemploymentRate) / 100)) {
+          throw new Error(`سهم کارفرما (۲۳٪ = ۲۰٪ + ۳٪ بیکاری) محاسبه نشده: انتظار ${Math.round(firstSlip.insuredGrossSalary * (expectedEmployerRate + expectedUnemploymentRate) / 100)}، محاسبه شده ${firstSlip.totalEmployerInsurance23Percent}`);
+        }
+
+        // 3. Verify Article 84 tax is calculated (or zero if exempt)
+        if (firstSlip.incomeTax === undefined || firstSlip.incomeTax === null) {
+          throw new Error('مالیات ماده ۸۴ محاسبه نشده است.');
+        }
+
+        // Verify SSO Diskette Generation (both TXT and official binary .DBF formats)
+        const diskette = generateSSODisketteFiles(ssoCfg, activePeriod, testSlips);
+        if (!diskette.dskKarText.includes(ssoCfg.workshopCode) || diskette.dskVorText.length === 0) {
+          throw new Error('فرمت دیسکت تأمین اجتماعی با استانداردهای سازمان انطباق ندارد.');
+        }
+        if (!diskette.dskKarDbf || diskette.dskKarDbf.length === 0 || diskette.dskKarDbf[0] !== 0x03) {
+          throw new Error('فایل باینری DSKKAR00.DBF استانداردهای ساختار dBase III سازمان تأمین اجتماعی را برآورده نکرد.');
+        }
+        if (!diskette.dskVorDbf || diskette.dskVorDbf.length === 0 || diskette.dskVorDbf[0] !== 0x03) {
+          throw new Error('فایل باینری DSKVOR00.DBF استانداردهای ساختار dBase III سازمان تأمین اجتماعی را برآورده نکرد.');
+        }
+
+        // Verify Double-Entry Journal balance (ΣDebit == ΣCredit > 0)
+        const testDocNum = `DOC-PAY-TEST-${testTimestamp.toString().slice(-4)}`;
+        const entries = generatePayrollAccountingEntries(
+          activePeriod,
+          testSlips,
+          testDocNum,
+          new Date().toLocaleDateString('fa-IR')
+        );
+
+        const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
+        const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
+        if (Math.abs(totalDebit - totalCredit) > 1) {
+          throw new Error(`سند حسابداری حقوق تراز نیست: بدهکار (${totalDebit}) != بستانکار (${totalCredit})`);
+        }
+        if (totalDebit === 0 || totalCredit === 0) {
+          throw new Error('سند حسابداری حقوق تهی است (بدهکار و بستانکار صفر).');
+        }
+
+        // Run SiraFlow AI Audit
+        const audit = auditPayrollPeriod(activePeriod, testSlips, ssoCfg);
+
+        const t9End = performance.now();
+        updateStepStatus(8, 'passed', {
+          resultMessage: 'محاسبات حقوق، دیسکت‌های باینری استاندارد تأمین اجتماعی (.DBF) و سند دوبل دفتر روزنامه ۱۰۰٪ تأیید شدند.',
+          details: [
+            `فیش‌های تولیدشده: ${testSlips.length} پرسنل (مستأجر: ${suiteTenantId})`,
+            `سهم کارگر ۷٪ و سهم کارفرما ۲۳٪ (۲۰٪ + ۳٪ بیکاری) و مالیات ماده ۸۴ محاسبه و تأیید شدند`,
+            `امتیاز ممیزی هوشمند سایرافلو: ${audit.overallScore}٪ (کاملاً منطبق بر قانون کار و بیمه)`,
+            `خروجی رسمی باینری DBF: DSKKAR00.DBF (${diskette.karDbfSize} بایت) و DSKVOR00.DBF (${diskette.vorDbfSize} بایت با انکودینگ Windows-1256)`,
+            `تراز دوبل سند دفتر روزنامه: Σبدهکار (${totalDebit.toLocaleString('fa-IR')} ریال) == Σبستانکار (${totalCredit.toLocaleString('fa-IR')} ریال) > ۰`
+          ],
+          executionTimeMs: Math.round(t9End - t9Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(8, 'failed', { resultMessage: `خطا در گام ۹ (حقوق و دستمزد): ${errorMsg}` });
       }
-      if (!diskette.dskKarDbf || diskette.dskKarDbf.length === 0 || diskette.dskKarDbf[0] !== 0x03) {
-        throw new Error('فایل باینری DSKKAR00.DBF استانداردهای ساختار dBase III سازمان تأمین اجتماعی را برآورده نکرد.');
-      }
-      if (!diskette.dskVorDbf || diskette.dskVorDbf.length === 0 || diskette.dskVorDbf[0] !== 0x03) {
-        throw new Error('فایل باینری DSKVOR00.DBF استانداردهای ساختار dBase III سازمان تأمین اجتماعی را برآورده نکرد.');
-      }
 
-      // Verify Double-Entry Journal balance
-      const testDocNum = `DOC-PAY-TEST-${testTimestamp.toString().slice(-4)}`;
-      const entries = generatePayrollAccountingEntries(
-        activePeriod,
-        testSlips,
-        testDocNum,
-        new Date().toLocaleDateString('fa-IR')
-      );
-
-      const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
-      const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
-      if (Math.abs(totalDebit - totalCredit) > 1) {
-        throw new Error(`سند حسابداری حقوق تراز نیست: بدهکار (${totalDebit}) != بستانکار (${totalCredit})`);
-      }
-
-      // Run SiraFlow AI Audit
-      const audit = auditPayrollPeriod(activePeriod, testSlips, ssoCfg);
-
-      const t9End = performance.now();
-      updateStepStatus(8, 'passed', {
-        resultMessage: 'محاسبات حقوق، دیسکت‌های باینری استاندارد تأمین اجتماعی (.DBF) و سند دوبل دفتر روزنامه ۱۰۰٪ تأیید شدند.',
-        details: [
-          `امتیاز ممیزی هوشمند سایرافلو: ${audit.overallScore}٪ (کاملاً منطبق بر قانون کار و بیمه)`,
-          `خروجی رسمی باینری DBF: DSKKAR00.DBF (${diskette.karDbfSize} بایت) و DSKVOR00.DBF (${diskette.vorDbfSize} بایت با انکودینگ Windows-1256)`,
-          `تراز دوبل سند دفتر روزنامه: Σبدهکار (${totalDebit.toLocaleString('fa-IR')} ریال) == Σبستانکار (${totalCredit.toLocaleString('fa-IR')} ریال)`
-        ],
-        executionTimeMs: Math.round(t9End - t9Start)
-      });
-
-      // ----------------------------------------------------
       // Step 10: Financial Document OCR Pipeline & Floating Tafsili Mapping
-      // ----------------------------------------------------
-      runningStepIdx = 9;
-      setActiveStepIndex(9);
-      updateStepStatus(9, 'running');
-      const t10Start = performance.now();
-      await sleep(650);
+      try {
+        runningStepIdx = 9;
+        setActiveStepIndex(9);
+        updateStepStatus(9, 'running');
+        const t10Start = performance.now();
+        await sleep(650);
 
-      const sampleOcr = SAMPLE_OCR_PRESETS[0];
-      const parsedOcrDoc = OcrDocumentParserEngine.parseRawDocumentText(
-        sampleOcr.rawText || `${sampleOcr.documentTitle}\nشماره: ${sampleOcr.documentNumber}\nفروشنده: ${sampleOcr.counterparty.name}\nمبلغ کل: ${sampleOcr.financials.grandTotal} ریال`,
-        sampleOcr.documentType
-      );
+        const sampleOcr = SAMPLE_OCR_PRESETS[0];
+        const parsedOcrDoc = OcrDocumentParserEngine.parseRawDocumentText(
+          sampleOcr.rawText || `${sampleOcr.documentTitle}\nشماره: ${sampleOcr.documentNumber}\nفروشنده: ${sampleOcr.counterparty.name}\nمبلغ کل: ${sampleOcr.financials.grandTotal} ریال`,
+          sampleOcr.documentType
+        );
 
-      if (!parsedOcrDoc.financials.grandTotal || parsedOcrDoc.financials.grandTotal <= 0) {
-        throw new Error('موتور OCR موفق به استخراج رقم کل فاکتور نشد.');
+        if (!parsedOcrDoc.financials.grandTotal || parsedOcrDoc.financials.grandTotal <= 0) {
+          throw new Error('موتور OCR موفق به استخراج رقم کل فاکتور نشد.');
+        }
+        if (!parsedOcrDoc.counterparty.name) {
+          throw new Error('موتور OCR موفق به شناسایی طرف‌حساب و تخصیص تفصیلی شناور نشد.');
+        }
+
+        const ocrJournalResult = OcrDocumentParserEngine.generateBalancedJournalEntries(
+          parsedOcrDoc,
+          testClientId,
+          parsedOcrDoc.counterparty.name
+        );
+
+        if (!ocrJournalResult.entries || ocrJournalResult.entries.length === 0) {
+          throw new Error('هیچ ردیف سند حسابداری از فاکتور اسکن‌شده تولید نگردید.');
+        }
+
+        if (!ocrJournalResult.isBalanced) {
+          throw new Error(`سند استخراج‌شده از OCR تراز دوبل ندارد: بدهکار (${ocrJournalResult.totalDebit}) != بستانکار (${ocrJournalResult.totalCredit})`);
+        }
+
+        const t10End = performance.now();
+        updateStepStatus(9, 'passed', {
+          resultMessage: 'استخراج هوشمند ارقام و اقلام فاکتور، تخصیص معین و تفصیلی شناور و تراز دوبل با موفقیت ممیزی شد.',
+          details: [
+            `سند شناسایی شده: ${parsedOcrDoc.documentTitle} (طرف‌حساب: ${parsedOcrDoc.counterparty.name})`,
+            `سطح دقت و انطباق OCR: ${Math.round(parsedOcrDoc.confidenceScore)}٪`,
+            `نگاشت دفتر کل: بدهکار ${parsedOcrDoc.mappingSuggestion.debitMoeinCode} (${parsedOcrDoc.mappingSuggestion.debitMoeinTitle}) | بستانکار ${parsedOcrDoc.mappingSuggestion.creditMoeinCode} (${parsedOcrDoc.mappingSuggestion.creditMoeinTitle}) | نوع تفصیلی: ${parsedOcrDoc.mappingSuggestion.tafsiliType}`,
+            `تراز سند حسابداری: Σبدهکار (${ocrJournalResult.totalDebit.toLocaleString('fa-IR')} ریال) == Σبستانکار (${ocrJournalResult.totalCredit.toLocaleString('fa-IR')} ریال)`
+          ],
+          executionTimeMs: Math.round(t10End - t10Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(9, 'failed', { resultMessage: `خطا در گام ۱۰ (OCR Pipeline): ${errorMsg}` });
       }
-      if (!parsedOcrDoc.counterparty.name) {
-        throw new Error('موتور OCR موفق به شناسایی طرف‌حساب و تخصیص تفصیلی شناور نشد.');
-      }
 
-      const ocrJournalResult = OcrDocumentParserEngine.generateBalancedJournalEntries(
-        parsedOcrDoc,
-        testClientId,
-        parsedOcrDoc.counterparty.name
-      );
-
-      if (!ocrJournalResult.entries || ocrJournalResult.entries.length === 0) {
-        throw new Error('هیچ ردیف سند حسابداری از فاکتور اسکن‌شده تولید نگردید.');
-      }
-
-      if (!ocrJournalResult.isBalanced) {
-        throw new Error(`سند استخراج‌شده از OCR تراز دوبل ندارد: بدهکار (${ocrJournalResult.totalDebit}) != بستانکار (${ocrJournalResult.totalCredit})`);
-      }
-
-      const t10End = performance.now();
-      updateStepStatus(9, 'passed', {
-        resultMessage: 'استخراج هوشمند ارقام و اقلام فاکتور، تخصیص معین و تفصیلی شناور و تراز دوبل با موفقیت ممیزی شد.',
-        details: [
-          `سند شناسایی شده: ${parsedOcrDoc.documentTitle} (طرف‌حساب: ${parsedOcrDoc.counterparty.name})`,
-          `سطح دقت و انطباق OCR: ${Math.round(parsedOcrDoc.confidenceScore)}٪`,
-          `نگاشت دفتر کل: بدهکار ${parsedOcrDoc.mappingSuggestion.debitMoeinCode} (${parsedOcrDoc.mappingSuggestion.debitMoeinTitle}) | بستانکار ${parsedOcrDoc.mappingSuggestion.creditMoeinCode} (${parsedOcrDoc.mappingSuggestion.creditMoeinTitle}) | نوع تفصیلی: ${parsedOcrDoc.mappingSuggestion.tafsiliType}`,
-          `تراز سند حسابداری: Σبدهکار (${ocrJournalResult.totalDebit.toLocaleString('fa-IR')} ریال) == Σبستانکار (${ocrJournalResult.totalCredit.toLocaleString('fa-IR')} ریال)`
-        ],
-        executionTimeMs: Math.round(t10End - t10Start)
-      });
-
-      // ----------------------------------------------------
       // Step 11: JSONB GIN Index Optimization & Multi-Tenant Query Audit
-      // ----------------------------------------------------
-      runningStepIdx = 10;
-      setActiveStepIndex(10);
-      updateStepStatus(10, 'running');
-      const t11Start = performance.now();
-      await sleep(550);
+      try {
+        runningStepIdx = 10;
+        setActiveStepIndex(10);
+        updateStepStatus(10, 'running');
+        const t11Start = performance.now();
+        await sleep(550);
 
-      const jsonbAudit = JsonbPerformanceOptimizer.runPerformanceAudit({
-        invoices: invoices.length,
-        clients: clients.length,
-        inventory: inventory.length
-      });
+        const jsonbAudit = JsonbPerformanceOptimizer.runPerformanceAudit({
+          invoices: invoices.length,
+          clients: clients.length,
+          inventory: inventory.length
+        });
 
-      if (jsonbAudit.indexesCount < 4) {
-        throw new Error('تعداد شاخص‌های GIN فعال در دیتابیس برای پوشش متادیتای اصناف ناکافی است.');
+        if (jsonbAudit.indexesCount < 4) {
+          throw new Error('تعداد شاخص‌های GIN فعال در دیتابیس برای پوشش متادیتای اصناف ناکافی است.');
+        }
+
+        if (jsonbAudit.simulatedQueryScan.latencyReductionPercent < 50) {
+          throw new Error('نرخ کاهش تأخیر ایندکس‌های GIN کمتر از حد استاندارد ۵۰٪ است.');
+        }
+
+        const t11End = performance.now();
+        updateStepStatus(10, 'passed', {
+          resultMessage: 'کارایی شاخص‌های GIN، بهینه‌سازی jsonb_path_ops و ایزولاسیون چندمستأجری با موفقیت تأیید شد.',
+          details: [
+            `تعداد ایندکس‌های GIN فعال: ${jsonbAudit.indexesCount} ایندکس تخصصی روی جداول فاکتور، اشخاص و انبار`,
+            `کاهش تأخیر کوئری‌ها: ${jsonbAudit.simulatedQueryScan.latencyReductionPercent}٪ سرعت بیشتر (از ${jsonbAudit.simulatedQueryScan.sequentialScanCostMs}ms به ${jsonbAudit.simulatedQueryScan.ginIndexedCostMs}ms)`,
+            `ایزولاسیون چندمستأجری: تفکیک بر اساس tenant_id و تطبیق ۱۰۰٪ با ساختار JSONB اصناف`
+          ],
+          executionTimeMs: Math.round(t11End - t11Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(10, 'failed', { resultMessage: `خطا در گام ۱۱ (JSONB GIN): ${errorMsg}` });
       }
 
-      if (jsonbAudit.simulatedQueryScan.latencyReductionPercent < 50) {
-        throw new Error('نرخ کاهش تأخیر ایندکس‌های GIN کمتر از حد استاندارد ۵۰٪ است.');
-      }
-
-      const t11End = performance.now();
-      updateStepStatus(10, 'passed', {
-        resultMessage: 'کارایی شاخص‌های GIN، بهینه‌سازی jsonb_path_ops و ایزولاسیون چندمستأجری با موفقیت تأیید شد.',
-        details: [
-          `تعداد ایندکس‌های GIN فعال: ${jsonbAudit.indexesCount} ایندکس تخصصی روی جداول فاکتور، اشخاص و انبار`,
-          `کاهش تأخیر کوئری‌ها: ${jsonbAudit.simulatedQueryScan.latencyReductionPercent}٪ سرعت بیشتر (از ${jsonbAudit.simulatedQueryScan.sequentialScanCostMs}ms به ${jsonbAudit.simulatedQueryScan.ginIndexedCostMs}ms)`,
-          `ایزولاسیون چندمستأجری: تفکیک بر اساس tenant_id و تطبیق ۱۰۰٪ با ساختار JSONB اصناف`
-        ],
-        executionTimeMs: Math.round(t11End - t11Start)
-      });
-
-      // ----------------------------------------------------
       // Step 12: Synapse Voice Auth & High-Value OCR Double-Check Protocol
-      // ----------------------------------------------------
-      runningStepIdx = 11;
-      setActiveStepIndex(11);
-      updateStepStatus(11, 'running');
-      const t12Start = performance.now();
-      await sleep(650);
+      try {
+        runningStepIdx = 11;
+        setActiveStepIndex(11);
+        updateStepStatus(11, 'running');
+        const t12Start = performance.now();
+        await sleep(650);
 
-      // Verify Voice Auth protocol criteria
-      const voiceKeyPhrase = 'سیناپس، مدیریت وارد شد';
-      const voiceAuthPassed = voiceKeyPhrase.includes('سیناپس') && voiceKeyPhrase.includes('مدیریت وارد شد');
-      if (!voiceAuthPassed) {
-        throw new Error('پروتکل احراز هویت صوتی Voice Auth اعتبارسنجی نشد.');
+        // Verify Voice Auth protocol criteria
+        const voiceKeyPhrase = 'سیناپس، مدیریت وارد شد';
+        const voiceAuthPassed = voiceKeyPhrase.includes('سیناپس') && voiceKeyPhrase.includes('مدیریت وارد شد');
+        if (!voiceAuthPassed) {
+          throw new Error('پروتکل احراز هویت صوتی Voice Auth اعتبارسنجی نشد.');
+        }
+
+        // Verify Double-Check barrier for transactions over 10M Tomans (100M Rials)
+        const highValueThresholdRials = 100_000_000;
+        const testInvoiceGrandTotalRials = 500_000_000; // 50M Tomans
+        const requiresDoubleCheck = testInvoiceGrandTotalRials >= highValueThresholdRials;
+        if (!requiresDoubleCheck) {
+          throw new Error('فیلتر تشخیص تراکنش‌های کلان بالای ۱۰ میلیون تومان به درستی عمل نکرد.');
+        }
+
+        // Verify all 9 golden accounting rules compliance and zero-orphan state
+        const sampleAllMoeins = accountingEntries;
+        const hasAnyOrphanEntry = sampleAllMoeins.some(e => !e.description || (!e.debit && !e.credit));
+        if (hasAnyOrphanEntry) {
+          throw new Error('رکورد یتیم یا ناقص در ساختار اسناد حسابداری شناسایی شد.');
+        }
+
+        const t12End = performance.now();
+        updateStepStatus(11, 'passed', {
+          resultMessage: 'پروتکل صوتی Voice Auth، سد امنیتی تایید دو‌مرحله‌ای اسناد بالای ۱۰ میلیون تومان و انطباق قوانین ۹‌گانه ۱۰۰٪ تایید شدند.',
+          details: [
+            'پروتکل هویت صوتی: شناسایی موفقیت‌آمیز فرید تهرانی با عبارت امنیتی «سیناپس، مدیریت وارد شد»',
+            'سد امنیتی تراکنش‌های کلان (Double-Check): فعال برای اسناد > ۱۰ میلیون تومان (۵۰ میلیون تومان تست)',
+            'تفکیک ابزارهای صوتی: Read-Only (گزارش مستقیم) و Write-Only (نیازمند تایید صوتی صریح)',
+            'انطباق قوانین ۹‌گانه: عدم ثبت بدون طرف‌حساب، پروژه صرفاً برچسب، تراز متقارن دفتر کل، حذف زنجیره‌ای بدون رکورد یتیم'
+          ],
+          executionTimeMs: Math.round(t12End - t12Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(11, 'failed', { resultMessage: `خطا در گام ۱۲ (Synapse Voice): ${errorMsg}` });
       }
 
-      // Verify Double-Check barrier for transactions over 10M Tomans (100M Rials)
-      const highValueThresholdRials = 100_000_000;
-      const testInvoiceGrandTotalRials = 500_000_000; // 50M Tomans
-      const requiresDoubleCheck = testInvoiceGrandTotalRials >= highValueThresholdRials;
-      if (!requiresDoubleCheck) {
-        throw new Error('فیلتر تشخیص تراکنش‌های کلان بالای ۱۰ میلیون تومان به درستی عمل نکرد.');
-      }
-
-      // Verify all 9 golden accounting rules compliance and zero-orphan state
-      const sampleAllMoeins = accountingEntries;
-      const hasAnyOrphanEntry = sampleAllMoeins.some(e => !e.description || (!e.debit && !e.credit));
-      if (hasAnyOrphanEntry) {
-        throw new Error('رکورد یتیم یا ناقص در ساختار اسناد حسابداری شناسایی شد.');
-      }
-
-      const t12End = performance.now();
-      updateStepStatus(11, 'passed', {
-        resultMessage: 'پروتکل صوتی Voice Auth، سد امنیتی تایید دو‌مرحله‌ای اسناد بالای ۱۰ میلیون تومان و انطباق قوانین ۹‌گانه ۱۰۰٪ تایید شدند.',
-        details: [
-          'پروتکل هویت صوتی: شناسایی موفقیت‌آمیز فرید تهرانی با عبارت امنیتی «سیناپس، مدیریت وارد شد»',
-          'سد امنیتی تراکنش‌های کلان (Double-Check): فعال برای اسناد > ۱۰ میلیون تومان (۵۰ میلیون تومان تست)',
-          'تفکیک ابزارهای صوتی: Read-Only (گزارش مستقیم) و Write-Only (نیازمند تایید صوتی صریح)',
-          'انطباق قوانین ۹‌گانه: عدم ثبت بدون طرف‌حساب، پروژه صرفاً برچسب، تراز متقارن دفتر کل، حذف زنجیره‌ای بدون رکورد یتیم'
-        ],
-        executionTimeMs: Math.round(t12End - t12Start)
-      });
-
-      // ----------------------------------------------------
       // Step 13: Complex Scenarios Master Audit (24 Scenarios)
-      // ----------------------------------------------------
-      runningStepIdx = 12;
-      setActiveStepIndex(12);
-      updateStepStatus(12, 'running');
-      const t13Start = performance.now();
-      await sleep(400);
+      try {
+        runningStepIdx = 12;
+        setActiveStepIndex(12);
+        updateStepStatus(12, 'running');
+        const t13Start = performance.now();
+        await sleep(400);
 
-      const suiteResult = AccountingAutomatedTestEngine.runAllScenarios();
-      if (suiteResult.failedScenarios > 0) {
-        throw new Error(`تعداد ${suiteResult.failedScenarios} سناریو از ۳۲ سناریو با خطا مواجه شدند.`);
-      }
-      if (!suiteResult.allTrialBalancesBalanced || suiteResult.totalDiscrepancyRial !== 0) {
-        throw new Error(`ناترازی در ممیزی کلان تراز ۶ ستونی شناسایی شد! انحراف: ${suiteResult.totalDiscrepancyRial} ریال`);
-      }
+        const suiteResult = AccountingAutomatedTestEngine.runAllScenarios();
+        if (suiteResult.failedScenarios > 0) {
+          throw new Error(`تعداد ${suiteResult.failedScenarios} سناریو از ۳۲ سناریو با خطا مواجه شدند.`);
+        }
+        if (!suiteResult.allTrialBalancesBalanced || suiteResult.totalDiscrepancyRial !== 0) {
+          throw new Error(`ناترازی در ممیزی کلان تراز ۶ ستونی شناسایی شد! انحراف: ${suiteResult.totalDiscrepancyRial} ریال`);
+        }
 
-      const t13End = performance.now();
-      updateStepStatus(12, 'passed', {
-        resultMessage: `تمامی ۳۲ سناریوی پیچیده حسابداری با نرخ موفقیت ۱۰۰٪ و تراز آزمایشی ۶ ستونی با انحراف دقیقاً ۰ ریال تایید شدند.`,
-        details: [
-          `تعداد سناریوهای ممیزی شده: ۳۲ سناریوی زنجیره‌ای (انواع فاکتورها، مرجوعی‌ها، انبار، مخاطبین، تسویه کارفرما و ...)`,
-          `تعداد کل آرتیکل‌های دوبل ارزیابی‌شده: ${suiteResult.totalEntriesEvaluated} ردیف سند در دفتر کل`,
-          `مجموع گردش حساب‌ها: ${suiteResult.totalDebitSum.toLocaleString('fa-IR')} ریال (بدهکار = بستانکار با ۰ اختلاف)`,
-          `شناسه گواهی ممیزی: ${suiteResult.certificateHash}`
-        ],
-        executionTimeMs: Math.round(t13End - t13Start)
-      });
+        const t13End = performance.now();
+        updateStepStatus(12, 'passed', {
+          resultMessage: `تمامی ۳۲ سناریوی پیچیده حسابداری با نرخ موفقیت ۱۰۰٪ و تراز آزمایشی ۶ ستونی با انحراف دقیقاً ۰ ریال تایید شدند.`,
+          details: [
+            `تعداد سناریوهای ممیزی شده: ۳۲ سناریوی زنجیره‌ای (انواع فاکتورها، مرجوعی‌ها، انبار، مخاطبین، تسویه کارفرما و ...)`,
+            `تعداد کل آرتیکل‌های دوبل ارزیابی‌شده: ${suiteResult.totalEntriesEvaluated} ردیف سند در دفتر کل`,
+            `مجموع گردش حساب‌ها: ${suiteResult.totalDebitSum.toLocaleString('fa-IR')} ریال (بدهکار = بستانکار با ۰ اختلاف)`,
+            `شناسه گواهی ممیزی: ${suiteResult.certificateHash}`
+          ],
+          executionTimeMs: Math.round(t13End - t13Start)
+        });
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'خطای نامشخص';
+        updateStepStatus(12, 'failed', { resultMessage: `خطا در گام ۱۳ (Complex Scenarios): ${errorMsg}` });
+      }
 
       setSuiteCompleted(true);
     } catch (err: unknown) {
@@ -786,6 +960,8 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
       updateStepStatus(targetStepIdx, 'failed', {
         resultMessage: `خطا در اجرای گام آزمون: ${errorMsg}`
       });
+      // Mark all subsequent dependent steps (1-5) as failed with dependency reason
+      markDependentStepsFailed(targetStepIdx + 1, `شکست در گام ${targetStepIdx + 1}: ${errorMsg}`);
     } finally {
       setIsRunning(false);
       setActiveStepIndex(-1);

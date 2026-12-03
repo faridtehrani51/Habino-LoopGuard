@@ -20,14 +20,24 @@ import { formatDocumentTime } from '../lib/documentTime';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
+import { getUnifiedFloatingTafsiliList } from '../lib/floatingTafsiliEngine';
 import {
   getTransactionPurpose,
   getTransactionPurposeGroups,
   isTransactionCounterAccountAllowed
 } from '../lib/transactionAccounting';
 
+const isPartnerCurrentPurpose = (purpose: TransactionPurpose): boolean =>
+  purpose === 'owner_contribution' || purpose === 'owner_withdrawal';
+
 export const Transactions: React.FC = () => {
-  const { transactions, clients, projects, bankAccounts, settings, activeTenant, addTransaction, deleteTransaction } = useAccounting();
+  const { transactions, clients, projects, bankAccounts, settings, activeTenant, currentUser, addTransaction, deleteTransaction } = useAccounting();
+  const tenantId = activeTenant?.id && activeTenant.id !== 'all'
+    ? activeTenant.id
+    : currentUser?.tenantId || 'tenant-main';
+  const partnerTafsilis = useMemo(() => getUnifiedFloatingTafsiliList(clients)
+    .filter(account => account.type === 'partner' && account.isActive !== false && account.tenantId === tenantId),
+  [clients, tenantId]);
   const [showModal, setShowModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
@@ -43,6 +53,7 @@ export const Transactions: React.FC = () => {
   const [cashAccountId, setCashAccountId] = useState('');
   const [destinationAccountId, setDestinationAccountId] = useState('');
   const [counterAccountCode, setCounterAccountCode] = useState('40102');
+  const [partnerTafsiliCode, setPartnerTafsiliCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isCategorizing, setIsCategorizing] = useState(false);
   const [transactionToDelete, setTransactionToDelete] = useState<Transaction | null>(null);
@@ -137,11 +148,12 @@ export const Transactions: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    const isPartnerCurrentTransaction = isPartnerCurrentPurpose(purpose);
     if (!description.trim() || !Number.isFinite(amount) || amount <= 0) {
       setFormError('شرح و مبلغ معتبر برای ثبت تراکنش الزامی است.');
       return;
     }
-    if (!clientId) {
+    if (!clientId && !isPartnerCurrentTransaction) {
       setFormError('ثبت سند بدون انتخاب مخاطب مجاز نیست.');
       return;
     }
@@ -157,10 +169,16 @@ export const Transactions: React.FC = () => {
       setFormError('انتخاب حساب مقابل از کدینگ حساب‌ها الزامی است.');
       return;
     }
+    if ((purpose === 'owner_contribution' || purpose === 'owner_withdrawal') &&
+      !partnerTafsilis.some(partner => partner.code === partnerTafsiliCode)) {
+      setFormError('برای ثبت آورده یا برداشت، تفصیلی شریک مستأجر جاری را انتخاب کنید.');
+      return;
+    }
 
     try {
-      const client = clients.find(c => c.id === clientId);
-      if (!client || (activeTenant?.id && client.tenantId && client.tenantId !== activeTenant.id)) {
+      const client = clientId ? clients.find(c => c.id === clientId) : undefined;
+      if ((!client && !isPartnerCurrentTransaction) ||
+        (client && activeTenant?.id && client.tenantId && client.tenantId !== activeTenant.id)) {
         setFormError('طرف‌حساب معتبر برای مستأجر جاری انتخاب کنید.');
         return;
       }
@@ -171,12 +189,14 @@ export const Transactions: React.FC = () => {
         purpose,
         category,
         counterAccountCode: type !== 'transfer' ? counterAccountCode : undefined,
+        partnerTafsiliCode: partnerTafsiliCode || undefined,
+        partnerTafsiliTitle: partnerTafsilis.find(partner => partner.code === partnerTafsiliCode)?.title,
         expenseAccountCode: purpose === 'expense' ? counterAccountCode : undefined,
         date,
         cashAccountId: cashAccountId || undefined,
         destinationAccountId: type === 'transfer' ? destinationAccountId : undefined,
-        clientId,
-        clientName: client?.name || '',
+        clientId: isPartnerCurrentTransaction ? undefined : clientId,
+        clientName: client?.name || partnerTafsilis.find(partner => partner.code === partnerTafsiliCode)?.title || '',
         projectId: projectId || undefined
       });
 
@@ -184,6 +204,7 @@ export const Transactions: React.FC = () => {
       setDescription('');
       setAmount(0);
       setClientId('');
+      setPartnerTafsiliCode('');
       setProjectId('');
       setCashAccountId('');
       setDestinationAccountId('');
@@ -495,6 +516,7 @@ export const Transactions: React.FC = () => {
                     const nextPurpose = event.target.value as TransactionPurpose;
                     setPurpose(nextPurpose);
                     setCounterAccountCode(getPurposeDefaultAccount(nextPurpose));
+                    if (isPartnerCurrentPurpose(nextPurpose)) setClientId('');
                   }}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                 >
@@ -523,6 +545,24 @@ export const Transactions: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {(purpose === 'owner_contribution' || purpose === 'owner_withdrawal') && (
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">شریک / سهامدار *</label>
+                  <select
+                    required
+                    value={partnerTafsiliCode}
+                    onChange={event => setPartnerTafsiliCode(event.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  >
+                    <option value="">انتخاب تفصیلی شریک همین مستأجر...</option>
+                    {partnerTafsilis.map(partner => (
+                      <option key={partner.id} value={partner.code}>{partner.code} - {partner.title}</option>
+                    ))}
+                  </select>
+                  {partnerTafsilis.length === 0 && <p className="mt-1 text-[10px] text-rose-700">ابتدا تفصیلی نوع «شریک/سهامدار» را برای همین مستأجر تعریف کنید.</p>}
                 </div>
               )}
 
@@ -616,17 +656,18 @@ export const Transactions: React.FC = () => {
                 </div>
               )}
 
-              {/* Searchable Client Select */}
-              <div>
-                <SearchableClientSelect
-                  clients={clients}
-                  value={clientId}
-                  onChange={setClientId}
-                  label={type === 'transfer' ? 'طرف‌حساب / مرجع انتقال *' : 'طرف‌حساب *'}
-                  placeholder="جستجو و انتخاب طرف‌حساب..."
-                  required
-                />
-              </div>
+              {!isPartnerCurrentPurpose(purpose) && (
+                <div>
+                  <SearchableClientSelect
+                    clients={clients}
+                    value={clientId}
+                    onChange={setClientId}
+                    label={type === 'transfer' ? 'طرف‌حساب / مرجع انتقال *' : 'طرف‌حساب *'}
+                    placeholder="جستجو و انتخاب طرف‌حساب..."
+                    required
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">تاریخ تراکنش</label>

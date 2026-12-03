@@ -4,7 +4,7 @@
  * مطابق دستورالعمل قطعی و ACID پلتفرم هابینو
  */
 
-import { AccountingEntry, Client, Invoice, Check, Transaction, Project, InventoryItem, BankAccount, TafsiliType } from '../types';
+import { AccountingEntry, Client, ClientOpeningSource, Invoice, Check, Transaction, Project, InventoryItem, BankAccount, BankOpeningSource, TafsiliType } from '../types';
 import { toBaseCurrency, BASE_FINANCIAL_CURRENCY, IRT_TO_IRR_MULTIPLIER } from './currencyUtils';
 import { resolveAccountCoding } from './chartOfAccountsData';
 import { getTransactionAccountCode, getTransactionPurpose } from './transactionAccounting';
@@ -94,14 +94,80 @@ export class HabinoAccountingKernel {
   /**
    * 🧩 ۲) ایجاد رکوردهای دوبل دفتر کل برای فاکتور (فروش، خرید، مرجوعی)
    */
+  private static resolveImmediateCashBankAccount(
+    invoice: Invoice,
+    bankAccounts?: BankAccount[]
+  ): {
+    accountCode: '10101' | '10102';
+    accountTitle: string;
+    tafsiliCode?: string;
+    tafsiliTitle?: string;
+    tafsiliType?: TafsiliType;
+  } {
+    const matchedAccount = bankAccounts?.find(acc =>
+      (invoice.bankAccountId && acc.id === invoice.bankAccountId) ||
+      (!invoice.bankAccountId && invoice.paymentMethod === 'cash' && (acc.accountType === 'cash' || acc.accountCode === '10101')) ||
+      (!invoice.bankAccountId && invoice.paymentMethod === 'bank' && (acc.isDefault || acc.accountType === 'bank'))
+    );
+
+    const isBank = matchedAccount
+      ? !(matchedAccount.accountType === 'cash' || matchedAccount.accountCode === '10101')
+      : invoice.paymentMethod === 'bank' || Boolean(invoice.bankAccountId);
+
+    const accountCode: '10101' | '10102' = isBank ? '10102' : '10101';
+    const accountTitle = isBank ? 'بانک‌ها و حساب‌های جاری ریالی' : 'صندوق ریالی و وجوه نقد';
+
+    return {
+      accountCode,
+      accountTitle,
+      tafsiliCode: matchedAccount?.id,
+      tafsiliTitle: matchedAccount?.bankName || matchedAccount?.accountTitle,
+      tafsiliType: matchedAccount ? 'bank_fund' : undefined
+    };
+  }
+
+  private static computeInvoiceCogs(
+    invoice: Invoice,
+    inventory?: InventoryItem[]
+  ): number {
+    if (!inventory || inventory.length === 0 || !invoice.items || invoice.items.length === 0) {
+      return 0;
+    }
+
+    return invoice.items.reduce((sum, item) => {
+      const qty = Number(item.quantity) || 0;
+      if (qty <= 0) return sum;
+
+      const matchedInv = inventory.find(inv =>
+        (item.itemId && inv.id === item.itemId) ||
+        inv.id === item.id ||
+        (item.code && inv.code && inv.code.trim() === item.code.trim()) ||
+        (item.description && inv.name && inv.name.trim().toLowerCase() === item.description.trim().toLowerCase())
+      );
+
+      if (!matchedInv || matchedInv.type === 'service') return sum;
+      const frozenBuyPrice = Number(item.metadata?.buyPrice);
+      const currentBuyPrice = Number(matchedInv.buyPrice) || 0;
+      const buyPrice = Number.isFinite(frozenBuyPrice) && frozenBuyPrice > 0 ? frozenBuyPrice : currentBuyPrice;
+      if (buyPrice <= 0) return sum;
+      return sum + Math.round(qty * buyPrice);
+    }, 0);
+  }
+
   public static createDoubleEntryForInvoice(
     invoice: Invoice,
-    tenantId: string
+    tenantId: string,
+    options?: {
+      inventory?: InventoryItem[];
+      bankAccounts?: BankAccount[];
+    }
   ): AccountingEntry[] {
     const entries: AccountingEntry[] = [];
     const docNum = `DOC-INV-${invoice.invoiceNumber}`;
     const dateStr = invoice.date;
     const invType = invoice.type || 'sale';
+    const cashOrBank = this.resolveImmediateCashBankAccount(invoice, options?.bankAccounts);
+    const cogsTotal = this.computeInvoiceCogs(invoice, options?.inventory);
 
     if (invType === 'purchase') {
       // فاکتور خرید: بدهکار موجودی کالا/هزینه، بستانکار طرف‌حساب تامین‌کننده
@@ -154,12 +220,21 @@ export class HabinoAccountingKernel {
       });
 
       if (invoice.amountPaid > 0) {
+        const purchasePayTarget = invoice.paymentMethod === 'cash' || invoice.bankAccountId
+          ? cashOrBank
+          : {
+              accountCode: '10102' as const,
+              accountTitle: 'بانک‌ها و حساب‌های جاری ریالی',
+              tafsiliCode: cashOrBank.tafsiliCode,
+              tafsiliTitle: cashOrBank.tafsiliTitle,
+              tafsiliType: cashOrBank.tafsiliType
+            };
         entries.push({
           id: this.generateUUID(),
           tenantId,
           documentNumber: docNum,
           date: dateStr,
-          description: `تسویه فوری/پرداخت نقدی وجه فاکتور خرید ${invoice.invoiceNumber}`,
+          description: `تسویه فوری/پرداخت وجه فاکتور خرید ${invoice.invoiceNumber}`,
           accountCode: '20101',
           accountTitle: 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)',
           debit: invoice.amountPaid,
@@ -174,12 +249,15 @@ export class HabinoAccountingKernel {
           documentNumber: docNum,
           date: dateStr,
           description: `خروج وجه نقد/بانک بابت پرداخت فاکتور خرید ${invoice.invoiceNumber}`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
+          accountCode: purchasePayTarget.accountCode,
+          accountTitle: purchasePayTarget.accountTitle,
           debit: 0,
           credit: invoice.amountPaid,
           clientId: invoice.clientId,
           projectTag: invoice.projectId,
+          tafsiliCode: purchasePayTarget.tafsiliCode,
+          tafsiliTitle: purchasePayTarget.tafsiliTitle,
+          tafsiliType: purchasePayTarget.tafsiliType,
           created_at: new Date().toISOString()
         });
       }
@@ -224,14 +302,51 @@ export class HabinoAccountingKernel {
         documentNumber: docNum,
         date: dateStr,
         description: `تسویه برگشت از فروش شماره ${invoice.invoiceNumber}`,
-        accountCode: returnIsCash ? '10101' : '10201',
-        accountTitle: returnIsCash ? 'موجودی نقد و بانک‌ها' : 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
+        accountCode: returnIsCash ? cashOrBank.accountCode : '10201',
+        accountTitle: returnIsCash ? cashOrBank.accountTitle : 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
         debit: 0,
         credit: invoice.grandTotal,
         clientId: invoice.clientId,
         projectTag: invoice.projectId,
+        tafsiliCode: returnIsCash ? cashOrBank.tafsiliCode : undefined,
+        tafsiliTitle: returnIsCash ? cashOrBank.tafsiliTitle : undefined,
+        tafsiliType: returnIsCash ? cashOrBank.tafsiliType : undefined,
         created_at: new Date().toISOString()
       });
+
+      if (cogsTotal > 0) {
+        const cogsDocNum = `DOC-COGS-${invoice.invoiceNumber}`;
+        entries.push(
+          {
+            id: this.generateUUID(),
+            tenantId,
+            documentNumber: cogsDocNum,
+            referenceId: invoice.id,
+            date: dateStr,
+            description: `برگشت کالای فروش‌رفته به انبار بابت برگشت از فروش ${invoice.invoiceNumber}`,
+            accountCode: '10301',
+            accountTitle: 'موجودی کالا و ملزومات مصرفی',
+            debit: cogsTotal,
+            credit: 0,
+            projectTag: invoice.projectId,
+            created_at: new Date().toISOString()
+          },
+          {
+            id: this.generateUUID(),
+            tenantId,
+            documentNumber: cogsDocNum,
+            referenceId: invoice.id,
+            date: dateStr,
+            description: `تعدیل بهای تمام‌شده کالای فروش‌رفته بابت برگشت از فروش ${invoice.invoiceNumber}`,
+            accountCode: '50101',
+            accountTitle: 'بهای تمام‌شده کالای فروش‌رفته',
+            debit: 0,
+            credit: cogsTotal,
+            projectTag: invoice.projectId,
+            created_at: new Date().toISOString()
+          }
+        );
+      }
     } else if (invType === 'purchase_return') {
       const returnIsCash = invoice.metadata?.returnSettlementMethod === 'cash';
       const netAmount = invoice.subtotal - (invoice.totalDiscount || 0);
@@ -241,12 +356,15 @@ export class HabinoAccountingKernel {
         documentNumber: docNum,
         date: dateStr,
         description: `تسویه برگشت از خرید فاکتور شماره ${invoice.invoiceNumber} به ${invoice.clientName || 'تأمین‌کننده'}`,
-        accountCode: returnIsCash ? '10101' : '20101',
-        accountTitle: returnIsCash ? 'موجودی نقد و بانک‌ها' : 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)',
+        accountCode: returnIsCash ? cashOrBank.accountCode : '20101',
+        accountTitle: returnIsCash ? cashOrBank.accountTitle : 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)',
         debit: invoice.grandTotal,
         credit: 0,
         clientId: invoice.clientId,
         projectTag: invoice.projectId,
+        tafsiliCode: returnIsCash ? cashOrBank.tafsiliCode : undefined,
+        tafsiliTitle: returnIsCash ? cashOrBank.tafsiliTitle : undefined,
+        tafsiliType: returnIsCash ? cashOrBank.tafsiliType : undefined,
         created_at: new Date().toISOString()
       });
 
@@ -333,20 +451,58 @@ export class HabinoAccountingKernel {
         });
       }
 
-      // ۴. در صورت پرداخت نقدی فوری در زمان ثبت فاکتور
+      // ۴. ثبت خودکار بهای تمام‌شده کالای فروش‌رفته (COGS) در فروش کالای انباری
+      if (cogsTotal > 0) {
+        const cogsDocNum = `DOC-COGS-${invoice.invoiceNumber}`;
+        entries.push(
+          {
+            id: this.generateUUID(),
+            tenantId,
+            documentNumber: cogsDocNum,
+            referenceId: invoice.id,
+            date: dateStr,
+            description: `شناسایی بهای تمام‌شده کالای فروش‌رفته فاکتور ${invoice.invoiceNumber}`,
+            accountCode: '50101',
+            accountTitle: 'بهای تمام‌شده کالای فروش‌رفته',
+            debit: cogsTotal,
+            credit: 0,
+            projectTag: invoice.projectId,
+            created_at: new Date().toISOString()
+          },
+          {
+            id: this.generateUUID(),
+            tenantId,
+            documentNumber: cogsDocNum,
+            referenceId: invoice.id,
+            date: dateStr,
+            description: `کاهش موجودی کالا بابت فروش فاکتور ${invoice.invoiceNumber}`,
+            accountCode: '10301',
+            accountTitle: 'موجودی کالا و ملزومات مصرفی',
+            debit: 0,
+            credit: cogsTotal,
+            projectTag: invoice.projectId,
+            created_at: new Date().toISOString()
+          }
+        );
+      }
+
+      // ۵. در صورت پرداخت نقدی یا بانکی فوری در زمان ثبت فاکتور
       if (invoice.amountPaid > 0) {
         entries.push({
           id: this.generateUUID(),
           tenantId,
           documentNumber: docNum,
           date: dateStr,
-          description: `وصول نقدی وجه فاکتور ${invoice.invoiceNumber}`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
+          description: `وصول وجه فاکتور ${invoice.invoiceNumber} (${cashOrBank.accountCode === '10102' ? 'بانکی' : 'نقدی'})`,
+          accountCode: cashOrBank.accountCode,
+          accountTitle: cashOrBank.accountTitle,
           debit: invoice.amountPaid,
           credit: 0,
           clientId: invoice.clientId,
           projectTag: invoice.projectId,
+          tafsiliCode: cashOrBank.tafsiliCode,
+          tafsiliTitle: cashOrBank.tafsiliTitle,
+          tafsiliType: cashOrBank.tafsiliType,
           created_at: new Date().toISOString()
         });
 
@@ -355,7 +511,7 @@ export class HabinoAccountingKernel {
           tenantId,
           documentNumber: docNum,
           date: dateStr,
-          description: `کاهش مانده بدهکاری با دریافت نقدی فاکتور ${invoice.invoiceNumber}`,
+          description: `کاهش مانده بدهکاری با دریافت وجه فاکتور ${invoice.invoiceNumber}`,
           accountCode: '10201',
           accountTitle: 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
           debit: 0,
@@ -478,15 +634,20 @@ export class HabinoAccountingKernel {
   /**
    * 🧩 اصول ثبت مانده اول دوره / افتتاحیه اشخاص (Client Opening Balance)
    * - ذخیره‌سازی مبالغ بر پایه واحد پول ثابت (ریال) به همراه برچسب‌های مالی
-   * - اگر مانده مثبت باشد (بدهکار به ما): بدهکار حساب‌های دریافتنی (۱۰۲۰۱)، بستانکار سرمایه اولیه و افتتاحیه (۳۰۱۰۱)
-   * - اگر مانده منفی باشد (بستانکار از ما): بدهکار سرمایه اولیه و افتتاحیه (۳۰۱۰۱)، بستانکار حساب‌های پرداختنی (۲۰۱۰۱)
+   * - اگر مانده مثبت باشد (بدهکار به ما): بدهکار حساب‌های دریافتنی (۱۰۲۰۱)، بستانکار حساب تراز افتتاحیه (۳۰۱۰۳)
+   * - اگر مانده منفی باشد (بستانکار از ما): بدهکار حساب تراز افتتاحیه (۳۰۱۰۳)، بستانکار حساب‌های پرداختنی (۲۰۱۰۱)
    * - سند دوبل متوازن با شماره DOC-OPN-... و شناسه یکتا
    */
   public static createDoubleEntryForClientOpeningBalance(
     client: Client,
-    tenantId: string
+    tenantId: string,
+    openingSource?: ClientOpeningSource
   ): AccountingEntry[] {
-    const rawBalance = Number(client.balance) || 0;
+    const effectiveSource = openingSource || (client.metadata?.openingSource as ClientOpeningSource | undefined);
+    const isPartnerCurrent = effectiveSource?.mode === 'partner_current';
+    const rawBalance = isPartnerCurrent && effectiveSource?.amount !== undefined
+      ? (Number(effectiveSource.amount) || 0)
+      : (Number(client.balance) || 0);
     if (rawBalance === 0) {
       return [];
     }
@@ -496,8 +657,120 @@ export class HabinoAccountingKernel {
     const dateStr = new Date().toLocaleDateString('fa-IR');
     const partyName = client.name || 'طرف‌حساب';
     const baseAmount = toBaseCurrency(Math.abs(rawBalance), 'IRT');
+    const coding30103 = resolveAccountCoding('30103');
+
+    if (isPartnerCurrent) {
+      const partnerCode = effectiveSource?.partnerTafsiliCode?.trim();
+      const partnerTitle = effectiveSource?.partnerTafsiliTitle?.trim();
+      if (!partnerCode || !partnerTitle) {
+        throw new Error('برای ثبت مانده اول دوره جاری شرکا (۳۰۱۰۲)، انتخاب شریک یا سهامدار الزامی است.');
+      }
+      const coding30102 = resolveAccountCoding('30102');
+      const absBal = Math.abs(rawBalance);
+
+      if (rawBalance > 0) {
+        // شریک در اول دوره به کسب‌وکار بدهکار است (بدهکار ۳۰۱۰۲ / بستانکار ۳۰۱۰۳)
+        entries.push({
+          id: this.generateUUID(),
+          tenantId,
+          documentNumber: docNum,
+          date: dateStr,
+          description: `مانده اول دوره جاری شریک (بدهکاری اولیه) - ${partnerTitle}`,
+          accountCode: '30102',
+          accountTitle: coding30102.moein?.title || 'جاری شرکا و سهامداران',
+          groupCode: coding30102.group?.code || '5',
+          kolCode: coding30102.kol?.code || '51',
+          moeinCode: '30102',
+          tafsiliCode: partnerCode,
+          tafsiliTitle: partnerTitle,
+          tafsiliType: 'partner',
+          debit: absBal,
+          credit: 0,
+          clientId: client.id,
+          referenceId: client.id,
+          baseCurrency: BASE_FINANCIAL_CURRENCY,
+          baseDebit: baseAmount,
+          baseCredit: 0,
+          exchangeRate: IRT_TO_IRR_MULTIPLIER,
+          created_at: new Date().toISOString()
+        });
+
+        entries.push({
+          id: this.generateUUID(),
+          tenantId,
+          documentNumber: docNum,
+          date: dateStr,
+          description: `تراز افتتاحیه / حساب مقابل جاری شریک ${partnerTitle}`,
+          accountCode: '30103',
+          accountTitle: coding30103.moein?.title || 'حساب تراز افتتاحیه',
+          groupCode: coding30103.group?.code || '5',
+          kolCode: coding30103.kol?.code || '50',
+          moeinCode: '30103',
+          debit: 0,
+          credit: absBal,
+          clientId: client.id,
+          referenceId: client.id,
+          baseCurrency: BASE_FINANCIAL_CURRENCY,
+          baseDebit: 0,
+          baseCredit: baseAmount,
+          exchangeRate: IRT_TO_IRR_MULTIPLIER,
+          created_at: new Date().toISOString()
+        });
+      } else {
+        // شرکت در اول دوره به شریک بدهکار است (بدهکار ۳۰۱۰۳ / بستانکار ۳۰۱۰۲)
+        entries.push({
+          id: this.generateUUID(),
+          tenantId,
+          documentNumber: docNum,
+          date: dateStr,
+          description: `تراز افتتاحیه / حساب مقابل جاری شریک ${partnerTitle}`,
+          accountCode: '30103',
+          accountTitle: coding30103.moein?.title || 'حساب تراز افتتاحیه',
+          groupCode: coding30103.group?.code || '5',
+          kolCode: coding30103.kol?.code || '50',
+          moeinCode: '30103',
+          debit: absBal,
+          credit: 0,
+          clientId: client.id,
+          referenceId: client.id,
+          baseCurrency: BASE_FINANCIAL_CURRENCY,
+          baseDebit: baseAmount,
+          baseCredit: 0,
+          exchangeRate: IRT_TO_IRR_MULTIPLIER,
+          created_at: new Date().toISOString()
+        });
+
+        entries.push({
+          id: this.generateUUID(),
+          tenantId,
+          documentNumber: docNum,
+          date: dateStr,
+          description: `مانده اول دوره جاری شریک (بستانکاری اولیه) - ${partnerTitle}`,
+          accountCode: '30102',
+          accountTitle: coding30102.moein?.title || 'جاری شرکا و سهامداران',
+          groupCode: coding30102.group?.code || '5',
+          kolCode: coding30102.kol?.code || '51',
+          moeinCode: '30102',
+          tafsiliCode: partnerCode,
+          tafsiliTitle: partnerTitle,
+          tafsiliType: 'partner',
+          debit: 0,
+          credit: absBal,
+          clientId: client.id,
+          referenceId: client.id,
+          baseCurrency: BASE_FINANCIAL_CURRENCY,
+          baseDebit: 0,
+          baseCredit: baseAmount,
+          exchangeRate: IRT_TO_IRR_MULTIPLIER,
+          created_at: new Date().toISOString()
+        });
+      }
+
+      return entries;
+    }
 
     if (rawBalance > 0) {
+      const coding10201 = resolveAccountCoding('10201');
       // مشتری بدهکار است
       entries.push({
         id: this.generateUUID(),
@@ -507,6 +780,12 @@ export class HabinoAccountingKernel {
         description: `مانده حساب اول دوره (بدهکاری اولیه) - ${partyName}`,
         accountCode: '10201',
         accountTitle: 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)',
+        groupCode: coding10201.group?.code || '1',
+        kolCode: coding10201.kol?.code || '12',
+        moeinCode: '10201',
+        tafsiliCode: client.id,
+        tafsiliTitle: partyName,
+        tafsiliType: 'client',
         debit: rawBalance,
         credit: 0,
         clientId: client.id,
@@ -523,9 +802,12 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / حقوق صاحبان سهام - مانده اول دوره ${partyName}`,
-        accountCode: '30101',
-        accountTitle: 'سرمایه شرکا و تراز افتتاحیه',
+        description: `تراز افتتاحیه / حساب مقابل مانده طرف‌حساب ${partyName}`,
+        accountCode: '30103',
+        accountTitle: 'حساب تراز افتتاحیه',
+        groupCode: coding30103.group?.code || '5',
+        kolCode: coding30103.kol?.code || '50',
+        moeinCode: '30103',
         debit: 0,
         credit: rawBalance,
         clientId: client.id,
@@ -537,6 +819,7 @@ export class HabinoAccountingKernel {
         created_at: new Date().toISOString()
       });
     } else {
+      const coding20101 = resolveAccountCoding('20101');
       // طرف‌حساب بستانکار است (طلبکار از ما)
       const absBal = Math.abs(rawBalance);
       entries.push({
@@ -544,9 +827,12 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / حقوق صاحبان سهام - مانده اول دوره ${partyName}`,
-        accountCode: '30101',
-        accountTitle: 'سرمایه شرکا و تراز افتتاحیه',
+        description: `تراز افتتاحیه / حساب مقابل مانده طرف‌حساب ${partyName}`,
+        accountCode: '30103',
+        accountTitle: 'حساب تراز افتتاحیه',
+        groupCode: coding30103.group?.code || '5',
+        kolCode: coding30103.kol?.code || '50',
+        moeinCode: '30103',
         debit: absBal,
         credit: 0,
         clientId: client.id,
@@ -566,6 +852,12 @@ export class HabinoAccountingKernel {
         description: `مانده حساب اول دوره (بستانکاری اولیه) - ${partyName}`,
         accountCode: '20101',
         accountTitle: 'حساب‌ها و اسناد پرداختنی تجاری (تأمین‌کنندگان)',
+        groupCode: coding20101.group?.code || '3',
+        kolCode: coding20101.kol?.code || '30',
+        moeinCode: '20101',
+        tafsiliCode: client.id,
+        tafsiliTitle: partyName,
+        tafsiliType: 'supplier',
         debit: 0,
         credit: absBal,
         clientId: client.id,
@@ -584,7 +876,7 @@ export class HabinoAccountingKernel {
   /**
    * 🧩 اصول ثبت سند افتتاحیه موجودی کالای اول دوره انبار
    * - بدهکار: حساب ۱۰۳۰۱ (موجودی کالا و ملزومات اول دوره)
-   * - بستانکار: حساب ۳۰۱۰۱ (سرمایه شرکا و تراز افتتاحیه)
+   * - بستانکار: حساب ۳۰۱۰۳ (تراز افتتاحیه، جدا از آورده واقعی شرکا)
    */
   public static createDoubleEntryForInventoryOpeningBalance(
     item: InventoryItem,
@@ -622,9 +914,9 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / سرمایه اولیه از موجودی کالا - ${item.name}`,
-        accountCode: '30101',
-        accountTitle: 'سرمایه شرکا و تراز افتتاحیه',
+        description: `تراز افتتاحیه / حساب مقابل موجودی کالا - ${item.name}`,
+        accountCode: '30103',
+        accountTitle: 'حساب تراز افتتاحیه',
         debit: 0,
         credit: totalVal,
         referenceId: item.id,
@@ -639,22 +931,58 @@ export class HabinoAccountingKernel {
 
   /**
    * 🧩 اصول ثبت سند افتتاحیه حساب‌های بانکی و صندوق
-   * - بدهکار: حساب ۱۰۱۰۱ (موجودی نقد و بانک‌ها اول دوره)
-   * - بستانکار: حساب ۳۰۱۰۱ (سرمایه شرکا و تراز افتتاحیه)
+   * - بدهکار: معین نقد/بانک (۱۰۱۰۱، ۱۰۱۰۲، ۱۰۱۰۳ و ...) به همراه تفصیلی شناور بانک/صندوق
+   * - بستانکار: ۳۰۰۳/۳۰۱۰۳ (تراز افتتاحیه) یا ۳۰۱۰۱ (سرمایه شرکا) یا ۳۰۱۰۲ (جاری شرکا)
    */
   public static createDoubleEntryForBankAccountOpeningBalance(
     bank: BankAccount,
-    tenantId: string
+    tenantId: string,
+    openingSource?: BankOpeningSource
   ): AccountingEntry[] {
     const rawBalance = Number(bank.balance) || 0;
     if (rawBalance <= 0) return [];
 
+    const sourceMode = openingSource?.mode || 'opening_balance';
+    const partnerCode = openingSource?.partnerTafsiliCode?.trim();
+    const partnerTitle = openingSource?.partnerTafsiliTitle?.trim();
+
+    if ((sourceMode === 'partner_capital' || sourceMode === 'partner_current') && (!partnerCode || !partnerTitle)) {
+      throw new Error(
+        sourceMode === 'partner_capital'
+          ? 'برای ثبت موجودی اول دوره در حساب سرمایه شرکا، انتخاب شریک معتبر الزامی است.'
+          : 'برای ثبت موجودی اول دوره در حساب جاری شرکا، انتخاب شریک معتبر الزامی است.'
+      );
+    }
+
     const docNum = `DOC-OPN-BNK-${bank.id.substring(0, 8).toUpperCase()}`;
     const dateStr = new Date().toLocaleDateString('fa-IR');
+    const createdIso = new Date().toISOString();
     const baseAmount = toBaseCurrency(rawBalance, 'IRT');
     const accountCode = bank.accountCode || (bank.accountType === 'cash' ? '10101' : '10102');
+    const coding = resolveAccountCoding(accountCode);
     const accountTitle = bank.accountTitle ||
+      coding.moein?.title ||
       (bank.accountType === 'cash' ? 'صندوق ریالی و وجوه نقد' : 'بانک‌ها و حساب‌های جاری ریالی');
+    const bankTafsiliTitle = bank.accountType === 'cash'
+      ? `صندوق: ${bank.bankName}`
+      : `بانک ${bank.bankName}${bank.accountNumber ? ` (${bank.accountNumber})` : ''}`;
+
+    const creditAccountCode = sourceMode === 'partner_capital'
+      ? '30101'
+      : sourceMode === 'partner_current'
+        ? '30102'
+        : '30103';
+    const creditCoding = resolveAccountCoding(creditAccountCode);
+    const creditAccountTitle = sourceMode === 'partner_capital'
+      ? 'سرمایه شرکا و حقوق صاحبان سهام'
+      : sourceMode === 'partner_current'
+        ? 'جاری شرکا و سهامداران'
+        : 'حساب تراز افتتاحیه';
+    const creditDescription = sourceMode === 'partner_capital'
+      ? `آورده نقدی اولیه شریک (${partnerTitle}) بابت ${bank.accountType === 'cash' ? 'صندوق' : 'حساب بانکی'} ${bank.bankName}`
+      : sourceMode === 'partner_current'
+        ? `واریز اولیه به حساب جاری شریک (${partnerTitle}) بابت ${bank.accountType === 'cash' ? 'صندوق' : 'حساب بانکی'} ${bank.bankName}`
+        : `تراز افتتاحیه / حساب مقابل موجودی ${bank.accountType === 'cash' ? 'صندوق' : 'بانک'} - ${bank.bankName}`;
 
     return [
       {
@@ -665,6 +993,12 @@ export class HabinoAccountingKernel {
         description: `تراز افتتاحیه / ${bank.accountType === 'cash' ? 'موجودی صندوق' : 'موجودی بانک'} اول دوره - ${bank.bankName}${bank.accountNumber ? ` (${bank.accountNumber})` : ''}`,
         accountCode,
         accountTitle,
+        groupCode: coding.group?.code || accountCode.substring(0, 1),
+        kolCode: coding.kol?.code || accountCode.substring(0, 2),
+        moeinCode: coding.moein?.code || accountCode,
+        tafsiliCode: bank.id,
+        tafsiliTitle: bankTafsiliTitle,
+        tafsiliType: 'bank_fund',
         debit: rawBalance,
         credit: 0,
         referenceId: bank.id,
@@ -672,16 +1006,26 @@ export class HabinoAccountingKernel {
         baseDebit: baseAmount,
         baseCredit: 0,
         exchangeRate: IRT_TO_IRR_MULTIPLIER,
-        created_at: new Date().toISOString()
+        created_at: createdIso
       },
       {
         id: this.generateUUID(),
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / سرمایه اولیه نقدی شرکا - ${bank.bankName}`,
-        accountCode: '30101',
-        accountTitle: 'سرمایه شرکا و تراز افتتاحیه',
+        description: creditDescription,
+        accountCode: creditAccountCode,
+        accountTitle: creditCoding.moein?.title || creditAccountTitle,
+        groupCode: creditCoding.group?.code || '5',
+        kolCode: creditCoding.kol?.code || (creditAccountCode === '30102' ? '51' : '50'),
+        moeinCode: creditCoding.moein?.code || creditAccountCode,
+        ...(sourceMode === 'partner_capital' || sourceMode === 'partner_current'
+          ? {
+              tafsiliCode: partnerCode,
+              tafsiliTitle: partnerTitle,
+              tafsiliType: 'partner' as TafsiliType
+            }
+          : {}),
         debit: 0,
         credit: rawBalance,
         referenceId: bank.id,
@@ -689,7 +1033,7 @@ export class HabinoAccountingKernel {
         baseDebit: 0,
         baseCredit: baseAmount,
         exchangeRate: IRT_TO_IRR_MULTIPLIER,
-        created_at: new Date().toISOString()
+        created_at: createdIso
       }
     ];
   }
@@ -766,6 +1110,7 @@ export class HabinoAccountingKernel {
     totalCashAssets: number;
     totalReceivables: number;
     totalInventoryAssets: number;
+    totalNonCurrentAssets: number;
     totalAssets: number;
     totalPayables: number;
     totalEquity: number;
@@ -773,37 +1118,39 @@ export class HabinoAccountingKernel {
     discrepancy: number;
     isBalanced: boolean;
   } {
-    // دارایی‌های نقد اول دوره
-    const totalCashAssets = params.bankAccounts.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
-
-    const clientIds = new Set(params.clients.map(client => client.id));
-    const clientOpeningEntries = params.entries.filter(
-      entry =>
-        entry.documentNumber?.startsWith('DOC-OPN') &&
-        entry.referenceId &&
-        clientIds.has(entry.referenceId)
+    const openingEntries = params.entries.filter(entry =>
+      entry.documentNumber?.startsWith('DOC-OPN')
+    );
+    const debitBalance = (entries: AccountingEntry[]) =>
+      entries.reduce(
+        (sum, entry) => sum + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
+        0
+      );
+    const creditBalance = (entries: AccountingEntry[]) => {
+      const balance = -debitBalance(entries);
+      return Math.abs(balance) < 0.01 ? 0 : balance;
+    };
+    const entriesByGroup = (groupCode: string) => openingEntries.filter(
+      entry => resolveAccountCoding(entry.accountCode).group?.code === groupCode
     );
 
-    // مانده افتتاحیه را از سندهای افتتاحیه می‌خوانیم؛ client.balance گردش‌های بعدی را هم دربرمی‌گیرد.
-    const totalReceivables = clientOpeningEntries
-      .filter(entry => entry.accountCode === '10201')
-      .reduce((sum, entry) => sum + (Number(entry.debit) || 0) - (Number(entry.credit) || 0), 0);
-
-    // موجودی انبار اول دوره
-    const totalInventoryAssets = params.inventory.reduce(
-      (sum, i) => sum + ((Number(i.stock) || 0) * (Number(i.buyPrice) || 0)),
-      0
+    const currentAssetEntries = entriesByGroup('1');
+    const nonCurrentAssetEntries = entriesByGroup('2');
+    const liabilityEntries = [...entriesByGroup('3'), ...entriesByGroup('4')];
+    const equityEntries = entriesByGroup('5');
+    const totalCashAssets = debitBalance(
+      currentAssetEntries.filter(entry => entry.accountCode.startsWith('101'))
     );
-
-    const totalAssets = totalCashAssets + totalReceivables + totalInventoryAssets;
-
-    // بدهی‌های اول دوره (طرف‌حساب‌های بستانکار)
-    const totalPayables = clientOpeningEntries
-      .filter(entry => entry.accountCode === '20101')
-      .reduce((sum, entry) => sum + (Number(entry.credit) || 0) - (Number(entry.debit) || 0), 0);
-
-    // حقوق صاحبان سهام / سرمایه اولیه افتتاحیه (معادل خالص دارایی‌ها منهای بدهی‌ها)
-    const totalEquity = totalAssets - totalPayables;
+    const totalReceivables = debitBalance(
+      currentAssetEntries.filter(entry => entry.accountCode === '10201')
+    );
+    const totalInventoryAssets = debitBalance(
+      currentAssetEntries.filter(entry => entry.accountCode === '10301')
+    );
+    const totalNonCurrentAssets = debitBalance(nonCurrentAssetEntries);
+    const totalAssets = debitBalance([...currentAssetEntries, ...nonCurrentAssetEntries]);
+    const totalPayables = creditBalance(liabilityEntries);
+    const totalEquity = creditBalance(equityEntries);
     const totalLiabilitiesAndEquity = totalPayables + totalEquity;
     const discrepancy = Math.abs(totalAssets - totalLiabilitiesAndEquity);
 
@@ -811,6 +1158,7 @@ export class HabinoAccountingKernel {
       totalCashAssets,
       totalReceivables,
       totalInventoryAssets,
+      totalNonCurrentAssets,
       totalAssets,
       totalPayables,
       totalEquity,
@@ -925,14 +1273,21 @@ export class HabinoAccountingKernel {
     tenantId: string,
     accountType: BankAccount['accountType'] = 'cash',
     accountDetails?: {
+      cashAccountId?: string;
       cashAccountCode?: string;
       cashAccountTitle?: string;
+      cashAccountTafsiliTitle?: string;
       expenseAccountCode?: string;
       expenseAccountTitle?: string;
       counterAccountCode?: string;
       counterAccountTitle?: string;
+      counterTafsiliCode?: string;
+      counterTafsiliTitle?: string;
+      counterTafsiliType?: AccountingEntry['tafsiliType'];
+      destinationAccountId?: string;
       destinationAccountCode?: string;
       destinationAccountTitle?: string;
+      destinationAccountTafsiliTitle?: string;
     }
   ): AccountingEntry[] {
     const docNum = `DOC-TX-${tx.id.slice(0, 8)}`;
@@ -942,6 +1297,22 @@ export class HabinoAccountingKernel {
       (accountType === 'bank' ? '10102' : '10101');
     const cashAccountTitle = accountDetails?.cashAccountTitle ||
       (accountType === 'bank' ? 'بانک‌ها و حساب‌های جاری ریالی' : 'صندوق ریالی و وجوه نقد');
+    const cashTafsiliId = accountDetails?.cashAccountId || tx.cashAccountId;
+    const cashTafsiliFields = cashTafsiliId
+      ? {
+          tafsiliCode: cashTafsiliId,
+          tafsiliTitle: accountDetails?.cashAccountTafsiliTitle || cashAccountTitle,
+          tafsiliType: 'bank_fund' as TafsiliType
+        }
+      : {};
+    const destTafsiliId = accountDetails?.destinationAccountId || tx.destinationAccountId;
+    const destTafsiliFields = destTafsiliId
+      ? {
+          tafsiliCode: destTafsiliId,
+          tafsiliTitle: accountDetails?.destinationAccountTafsiliTitle || accountDetails?.destinationAccountTitle || tx.toAccount || 'حساب مقصد',
+          tafsiliType: 'bank_fund' as TafsiliType
+        }
+      : {};
     const counterAccountCode = accountDetails?.counterAccountCode ||
       getTransactionAccountCode(tx) ||
       (purpose === 'revenue' ? '40102' : '60102');
@@ -967,6 +1338,7 @@ export class HabinoAccountingKernel {
           description: `انتقال وجه به ${accountDetails?.destinationAccountTitle || tx.toAccount || 'حساب مقصد'}: ${tx.description}`,
           accountCode: accountDetails?.destinationAccountCode || '',
           accountTitle: accountDetails?.destinationAccountTitle || tx.toAccount || 'حساب مقصد',
+          ...destTafsiliFields,
           debit: tx.amount,
           credit: 0
         },
@@ -976,6 +1348,7 @@ export class HabinoAccountingKernel {
           description: `انتقال وجه از ${cashAccountTitle}: ${tx.description}`,
           accountCode: cashAccountCode,
           accountTitle: cashAccountTitle,
+          ...cashTafsiliFields,
           debit: 0,
           credit: tx.amount
         }
@@ -990,6 +1363,7 @@ export class HabinoAccountingKernel {
           description: `دریافت وجه (${tx.category}): ${tx.description}`,
           accountCode: cashAccountCode,
           accountTitle: cashAccountTitle,
+          ...cashTafsiliFields,
           debit: tx.amount,
           credit: 0
         },
@@ -1000,7 +1374,12 @@ export class HabinoAccountingKernel {
           accountCode: counterAccountCode,
           accountTitle: counterAccountTitle,
           debit: 0,
-          credit: tx.amount
+          credit: tx.amount,
+          ...(counterAccountCode === '30101' || counterAccountCode === '30102' ? {
+            tafsiliCode: accountDetails?.counterTafsiliCode,
+            tafsiliTitle: accountDetails?.counterTafsiliTitle,
+            tafsiliType: accountDetails?.counterTafsiliType
+          } : {})
         }
       ];
     }
@@ -1013,7 +1392,12 @@ export class HabinoAccountingKernel {
         accountCode: counterAccountCode,
         accountTitle: counterAccountTitle,
         debit: tx.amount,
-        credit: 0
+        credit: 0,
+        ...(counterAccountCode === '30101' || counterAccountCode === '30102' ? {
+          tafsiliCode: accountDetails?.counterTafsiliCode,
+          tafsiliTitle: accountDetails?.counterTafsiliTitle,
+          tafsiliType: accountDetails?.counterTafsiliType
+        } : {})
       },
       {
         id: this.generateUUID(),
@@ -1021,6 +1405,7 @@ export class HabinoAccountingKernel {
         description: `پرداخت وجه از ${cashAccountTitle}: ${tx.description}`,
         accountCode: cashAccountCode,
         accountTitle: cashAccountTitle,
+        ...cashTafsiliFields,
         debit: 0,
         credit: tx.amount
       }
@@ -1121,9 +1506,9 @@ export class HabinoAccountingKernel {
           tenantId,
           documentNumber: docNum,
           date: clearDate,
-          description: `وصول و واریز چک شماره ${check.checkNumber} به حساب بانکی`,
-          accountCode: '10101',
-          accountTitle: 'موجودی نقد و بانک‌ها',
+          description: `وصول چک شماره ${check.checkNumber} به صندوق یا حساب مقصد`,
+          accountCode: check.metadata?.bankAccountCode || '10101',
+          accountTitle: check.metadata?.bankAccountTitle || 'صندوق ریالی و وجوه نقد',
           debit: check.amount,
           credit: 0,
           clientId: check.clientId,

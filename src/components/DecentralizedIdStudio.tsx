@@ -80,6 +80,14 @@ export const DecentralizedIdStudio: React.FC = () => {
 
   // Universal VC Verification modal/state
   const [vcVerifyResult, setVcVerifyResult] = useState<Record<string, { isValid: boolean; details: string }>>({});
+  const [didErrorToast, setDidErrorToast] = useState<string | null>(null);
+
+  const showDidError = (msg: string) => {
+    setDidErrorToast(msg);
+    setTimeout(() => {
+      setDidErrorToast(prev => (prev === msg ? null : prev));
+    }, 5500);
+  };
 
   useEffect(() => {
     loadKeyringAndCredentials();
@@ -120,7 +128,7 @@ export const DecentralizedIdStudio: React.FC = () => {
       setSelectedDidDoc(created.didDocument);
     } catch (err) {
       console.error(err);
-      alert('خطا در تولید شناسه W3C DID');
+      showDidError('خطا در تولید شناسه W3C DID');
     } finally {
       setIsGeneratingDid(false);
     }
@@ -157,7 +165,7 @@ export const DecentralizedIdStudio: React.FC = () => {
       setSelectedVC(vc);
     } catch (err) {
       console.error(err);
-      alert('خطا در صدور مدرک');
+      showDidError('خطا در صدور مدرک');
     } finally {
       setIsIssuingVc(false);
     }
@@ -173,7 +181,7 @@ export const DecentralizedIdStudio: React.FC = () => {
       setVerifyInputDoc(documentToSign);
       setVerifyInputProof(JSON.stringify(proof, null, 2));
     } catch (err: any) {
-      alert('خطا در امضای رمزنگاری: ' + err.message);
+      showDidError('خطا در امضای رمزنگاری: ' + err.message);
     } finally {
       setIsSigning(false);
     }
@@ -236,6 +244,15 @@ export const DecentralizedIdStudio: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-12" dir="rtl">
+      {didErrorToast && (
+        <div className="p-3 rounded-2xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{didErrorToast}</span>
+          </div>
+          <button type="button" onClick={() => setDidErrorToast(null)} className="text-rose-500 hover:text-rose-700 font-bold px-2">✕</button>
+        </div>
+      )}
       {/* Top Banner: Protocol Identity */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white p-6 sm:p-8 rounded-3xl shadow-xl relative overflow-hidden border border-indigo-500/30">
         <div className="absolute top-0 right-0 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />

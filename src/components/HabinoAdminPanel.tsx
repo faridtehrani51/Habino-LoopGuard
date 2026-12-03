@@ -1,11 +1,37 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting } from '../lib/store';
-import { ROLE_DETAILS_FA } from '../lib/authEngine';
-import { Tenant, UserRole, GuildType } from '../types';
-import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
-import { addSupportNote, listSupportNotes, SupportNote, SupportNoteCategory } from '../lib/platformSupportService';
+import { GUILD_STRATEGIES, ROLE_DETAILS_FA } from '../lib/authEngine';
+import { AdminTier, Tenant, GuildType } from '../types';
+import { toPersianDigits } from '../lib/currencyUtils';
+import {
+  addSupportNote,
+  listPlatformOperators,
+  listPlatformTenantsSummary,
+  listSupportNotes,
+  PlatformOperator,
+  PlatformOperatorRole,
+  PlatformTenantSummary,
+  SupportNote,
+  SupportNoteCategory,
+  updatePlatformOperatorRole
+} from '../lib/platformSupportService';
 import { recordSystemAuditEvent } from '../lib/systemAuditService';
 import { SystemAuditLogPanel } from './SystemAuditLogPanel';
+import { AdminPosDeviceSurvey } from './PosDeviceSurvey';
+import SupportMessagingCenter from './SupportMessagingCenter';
+import { AdminInfrastructureTab } from './AdminInfrastructureTab';
+import { getSupabaseClient, getSupabaseConfig, syncSupabaseConfigWithServer } from '../lib/supabase';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
+
+const EngineeringRoadmap = lazyWithRetry(() =>
+  import('./RoadmapStudio').then(module => ({ default: module.RoadmapStudio }))
+);
+const EngineeringAgentsStudio = lazyWithRetry(() =>
+  import('./LiveAgentDiagnosticStudio').then(module => ({ default: module.LiveAgentDiagnosticStudio }))
+);
+const AdminLicenseManager = lazyWithRetry(() =>
+  import('./LicenseManager').then(module => ({ default: module.LicenseManager }))
+);
 import {
   ShieldAlert,
   ShieldCheck,
@@ -16,74 +42,110 @@ import {
   Users,
   Building2,
   Key,
-  Clock,
   CheckCircle2,
   AlertTriangle,
+  AlertTriangle as AlertTriangleIcon,
   RefreshCw,
   Phone,
   Mail,
   FileText,
   Layers,
   Wrench,
-  Download,
   Upload,
   ArrowRightLeft,
   Eye,
   Bot,
   Zap,
-  Activity,
   Database,
-  Calculator,
+  CreditCard,
   MessageSquare,
   Lock,
   Unlock,
   Radio,
   Send,
   Terminal,
-  HeartPulse,
   Sliders,
   ChevronRight,
-  ArrowUpRight,
+  Menu,
   Pencil,
   Save,
-  X
+  X,
+  Sun,
+  Moon,
+  LogOut
 } from 'lucide-react';
 
+const TENANTS_PAGE_SIZE = 25;
+
 interface HabinoAdminPanelProps {
-  onOpenLicenseManagement?: () => void;
+  onEnterTenantPreview?: () => void;
+  onExitAdmin?: () => void;
+  onOpenLogin?: () => void;
+  onLogout?: () => void;
 }
 
-export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicenseManagement }) => {
+export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
+  onEnterTenantPreview,
+  onExitAdmin,
+  onOpenLogin,
+  onLogout
+}) => {
   const {
     currentUser,
     activeTenant,
     availableTenants,
-    tenantUsers,
-    invoices,
-    clients,
-    checks,
-    transactions,
-    inventory,
-    accountingEntries,
-    license,
+    impersonationSession,
     switchTenant,
     updatePlatformTenantAccount,
-    extendTenantTrial,
-    hasAddon,
-    triggerManualBackup,
-    syncFromSupabase,
-    pushToSupabase,
     isOnline
   } = useAccounting();
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isPlatformSupport = currentUser?.role === 'hubino_support';
+  const adminTier: AdminTier = currentUser?.adminTier || (isSuperAdmin ? 'founder' : 'support');
+  const canViewSupportDesk = adminTier === 'founder' || adminTier === 'support';
+  const canViewBilling = adminTier === 'founder' || adminTier === 'billing';
+  const canViewInfraAndAudit = adminTier === 'founder' || adminTier === 'sre';
+  const canManageOperators = adminTier === 'founder';
 
   // Active Admin Sub-tab
-  const [activeTab, setActiveTab] = useState<'tenants' | 'rescue' | 'license' | 'outbox_telemetry' | 'notes' | 'audit'>('tenants');
+  type AdminPanelTab = 'tenants' | 'license' | 'notes' | 'audit' | 'pos_survey' | 'inbox' | 'super_admin' | 'infra' | 'rnd_lab' | 'guilds';
+  const [activeTab, setActiveTab] = useState<AdminPanelTab>(() =>
+    adminTier === 'support' ? 'inbox' : adminTier === 'sre' ? 'infra' : 'tenants'
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+  );
+
+  useEffect(() => {
+    const syncTheme = () => {
+      setIsDarkMode(document.documentElement.dataset.theme === 'dark');
+    };
+    syncTheme();
+    window.addEventListener('habino-theme-change', syncTheme);
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme']
+    });
+    return () => {
+      window.removeEventListener('habino-theme-change', syncTheme);
+      observer.disconnect();
+    };
+  }, []);
+
+  const toggleTheme = () => {
+    const preference = isDarkMode ? 'light' : 'dark';
+    localStorage.setItem('habino_desktop_theme', preference);
+    document.documentElement.dataset.theme = preference;
+    document.documentElement.style.colorScheme = preference;
+    window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
+  };
 
   // Search & Filters for Tenants
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [planFilter, setPlanFilter] = useState<string>('all');
+  const [tenantPage, setTenantPage] = useState(1);
   const [selectedTenantId, setSelectedTenantId] = useState<string>(activeTenant?.id || 'tenant-main');
   const [tenantEditOpen, setTenantEditOpen] = useState<boolean>(false);
   const [tenantEditForm, setTenantEditForm] = useState<{
@@ -102,22 +164,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
     status: activeTenant.status
   });
 
-  // Selected Tenant Object
-  const selectedTenant = useMemo(() => {
-    return availableTenants.find(t => t.id === selectedTenantId) || activeTenant;
-  }, [availableTenants, selectedTenantId, activeTenant]);
-
-  useEffect(() => {
-    setTenantEditForm({
-      name: selectedTenant.name,
-      ownerName: selectedTenant.ownerName,
-      ownerEmail: selectedTenant.ownerEmail,
-      ownerPhone: selectedTenant.ownerPhone || '',
-      guildType: selectedTenant.guildType,
-      status: selectedTenant.status
-    });
-  }, [selectedTenant]);
-
   // Action status messages
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -130,6 +176,164 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
 
   const [newNoteContent, setNewNoteContent] = useState<string>('');
   const [newNoteCategory, setNewNoteCategory] = useState<SupportNoteCategory>('onboarding');
+  const [platformTenantSummaries, setPlatformTenantSummaries] = useState<PlatformTenantSummary[]>([]);
+  const [tenantSummaryLoading, setTenantSummaryLoading] = useState(false);
+  const [tenantSummaryLoaded, setTenantSummaryLoaded] = useState(false);
+  const [tenantSummaryError, setTenantSummaryError] = useState<string | null>(null);
+  const [tenantSummaryRefreshKey, setTenantSummaryRefreshKey] = useState(0);
+  const [platformOperators, setPlatformOperators] = useState<PlatformOperator[]>([]);
+  const [operatorsLoading, setOperatorsLoading] = useState(false);
+  const [operatorsError, setOperatorsError] = useState<string | null>(null);
+  const [operatorActionLoading, setOperatorActionLoading] = useState(false);
+  const [newOperatorEmail, setNewOperatorEmail] = useState('');
+  const [pendingOperatorChange, setPendingOperatorChange] = useState<{
+    email: string;
+    role: PlatformOperatorRole;
+    adminTier: AdminTier | null;
+    tenantId?: string;
+  } | null>(null);
+  const [pendingImpersonationTenantId, setPendingImpersonationTenantId] = useState<string | null>(null);
+  const [impersonationReason, setImpersonationReason] = useState('');
+  const [pendingRoleChange, setPendingRoleChange] = useState<PlatformOperator | null>(null);
+  const [revokeTargetTenantId, setRevokeTargetTenantId] = useState<string>('');
+  const [newOperatorRoleSelection, setNewOperatorRoleSelection] = useState<AdminTier | 'tenant_owner'>('support');
+  const [newOperatorTenantId, setNewOperatorTenantId] = useState<string>('');
+  const [rndLabView, setRndLabView] = useState<'roadmap' | 'agents'>('roadmap');
+  const [hasLiveCloudSession, setHasLiveCloudSession] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe = () => {};
+    syncSupabaseConfigWithServer()
+      .then(async config => {
+        if (cancelled) return;
+        if (!config.isConfigured) {
+          setHasLiveCloudSession(false);
+          return;
+        }
+        const client = getSupabaseClient();
+        const { data } = await client.auth.getSession();
+        if (!cancelled) {
+          const active = Boolean(data.session?.access_token);
+          setHasLiveCloudSession(active);
+        }
+        const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+          if (cancelled) return;
+          const nextActive = Boolean(session?.access_token);
+          setHasLiveCloudSession(nextActive);
+          if (nextActive) {
+            setTenantSummaryRefreshKey(k => k + 1);
+            setResetRefreshKey(k => k + 1);
+          }
+        });
+        unsubscribe = () => subscription.unsubscribe();
+      })
+      .catch(() => {
+        if (!cancelled) setHasLiveCloudSession(false);
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  const tenantDirectory: Tenant[] = useMemo(
+    () => tenantSummaryLoaded
+      ? platformTenantSummaries.map(summary => ({
+          id: summary.id,
+          name: summary.name,
+          slug: summary.slug,
+          guildType: summary.guildType,
+          ownerEmail: summary.ownerEmail,
+          ownerName: summary.ownerName,
+          ownerPhone: summary.ownerPhone,
+          status: summary.status,
+          createdAt: summary.createdAt,
+          subscription: summary.subscription || undefined,
+          metadata: {
+            allowSupportReadOnlyAccess: summary.allowSupportReadOnlyAccess,
+            supportAccessGrantedUntil: summary.supportAccessGrantedUntil || undefined
+          }
+        }))
+      : isOnline
+        ? []
+        : availableTenants,
+    [tenantSummaryLoaded, platformTenantSummaries, isOnline, availableTenants]
+  );
+
+  const selectedTenant = useMemo(() => {
+    return tenantDirectory.find(t => t.id === selectedTenantId) || activeTenant;
+  }, [tenantDirectory, selectedTenantId, activeTenant]);
+
+  const selectedTenantConsentActive = Boolean(
+    selectedTenant &&
+    selectedTenant.id !== 'all' &&
+    selectedTenant.metadata?.allowSupportReadOnlyAccess === true &&
+    selectedTenant.metadata?.supportAccessGrantedUntil &&
+    new Date(selectedTenant.metadata.supportAccessGrantedUntil).getTime() > Date.now()
+  );
+
+  useEffect(() => {
+    setTenantEditForm({
+      name: selectedTenant.name,
+      ownerName: selectedTenant.ownerName,
+      ownerEmail: selectedTenant.ownerEmail,
+      ownerPhone: selectedTenant.ownerPhone || '',
+      guildType: selectedTenant.guildType,
+      status: selectedTenant.status
+    });
+  }, [selectedTenant]);
+
+  useEffect(() => {
+    if (!isSuperAdmin && !isPlatformSupport) return;
+    if (getSupabaseConfig().isConfigured && hasLiveCloudSession !== true) {
+      setTenantSummaryLoading(false);
+      setTenantSummaryError(null);
+      return;
+    }
+    let cancelled = false;
+    setTenantSummaryLoading(true);
+    setTenantSummaryError(null);
+    listPlatformTenantsSummary()
+      .then(rows => {
+        if (!cancelled) {
+          setPlatformTenantSummaries(rows);
+          setTenantSummaryLoaded(true);
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setPlatformTenantSummaries([]);
+          setTenantSummaryError(error instanceof Error ? error.message : 'بارگذاری فهرست مستأجران ناموفق بود.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTenantSummaryLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isSuperAdmin, isPlatformSupport, tenantSummaryRefreshKey, hasLiveCloudSession]);
+
+  useEffect(() => {
+    if (!canManageOperators || activeTab !== 'super_admin') return;
+    if (getSupabaseConfig().isConfigured && hasLiveCloudSession !== true) {
+      setOperatorsLoading(false);
+      setOperatorsError(null);
+      return;
+    }
+    let cancelled = false;
+    setOperatorsLoading(true);
+    setOperatorsError(null);
+    listPlatformOperators()
+      .then(rows => { if (!cancelled) setPlatformOperators(rows); })
+      .catch(error => {
+        if (!cancelled) {
+          setPlatformOperators([]);
+          setOperatorsError(error instanceof Error ? error.message : 'بارگذاری اپراتورهای پلتفرم ناموفق بود.');
+        }
+      })
+      .finally(() => { if (!cancelled) setOperatorsLoading(false); });
+    return () => { cancelled = true; };
+  }, [canManageOperators, activeTab, hasLiveCloudSession]);
 
   useEffect(() => {
     const handleFactoryReset = (event: Event) => {
@@ -143,7 +347,12 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
   }, [selectedTenantId]);
 
   useEffect(() => {
-    if (!isSuperAdmin && !isPlatformSupport) return;
+    if (!canViewSupportDesk) return;
+    if (getSupabaseConfig().isConfigured && hasLiveCloudSession !== true) {
+      setNotesLoading(false);
+      setNotesError(null);
+      return;
+    }
     let cancelled = false;
     setNotesLoading(true);
     setNotesError(null);
@@ -163,40 +372,11 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
     return () => {
       cancelled = true;
     };
-  }, [selectedTenantId, isSuperAdmin, isPlatformSupport, resetRefreshKey]);
-
-  useEffect(() => {
-    if ((!isSuperAdmin && (activeTab === 'rescue' || activeTab === 'license')) ||
-        ((!isSuperAdmin && !isPlatformSupport) && activeTab === 'audit')) {
-      setActiveTab('tenants');
-    }
-  }, [activeTab, isSuperAdmin, isPlatformSupport]);
-
-  // Instant Ledger Audit for Selected Tenant
-  const ledgerAudit = useMemo(() => {
-    if (selectedTenantId !== activeTenant.id) {
-      return { totalEntries: 0, totalDebit: 0, totalCredit: 0, discrepancy: 0, isBalanced: false };
-    }
-    const tenantEntries = accountingEntries.filter(e => e.tenantId === selectedTenantId);
-    let totalDebit = 0;
-    let totalCredit = 0;
-    tenantEntries.forEach(entry => {
-      totalDebit += entry.debit || 0;
-      totalCredit += entry.credit || 0;
-    });
-    const discrepancy = Math.abs(totalDebit - totalCredit);
-    return {
-      totalEntries: tenantEntries.length,
-      totalDebit,
-      totalCredit,
-      discrepancy,
-      isBalanced: discrepancy === 0
-    };
-  }, [accountingEntries, selectedTenantId, activeTenant.id]);
+  }, [selectedTenantId, canViewSupportDesk, resetRefreshKey, hasLiveCloudSession]);
 
   // Filtered tenants list
   const filteredTenants = useMemo(() => {
-    return availableTenants.filter(t => {
+    return tenantDirectory.filter(t => {
       const matchesSearch =
         t.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         t.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -205,23 +385,97 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
       const matchesPlan = planFilter === 'all' || t.subscription?.plan === planFilter;
       return matchesSearch && matchesPlan;
     });
-  }, [availableTenants, searchTerm, planFilter]);
+  }, [tenantDirectory, searchTerm, planFilter]);
+  const totalTenantPages = Math.max(1, Math.ceil(filteredTenants.length / TENANTS_PAGE_SIZE));
+  const paginatedTenants = useMemo(
+    () => filteredTenants.slice((tenantPage - 1) * TENANTS_PAGE_SIZE, tenantPage * TENANTS_PAGE_SIZE),
+    [filteredTenants, tenantPage]
+  );
+
+  useEffect(() => {
+    setTenantPage(1);
+  }, [searchTerm, planFilter]);
+
+  useEffect(() => {
+    setTenantPage(page => Math.min(page, totalTenantPages));
+  }, [totalTenantPages]);
 
   // Tenant specific notes
   const currentTenantNotes = useMemo(() => {
     return supportNotes.filter(n => n.tenantId === selectedTenantId);
   }, [supportNotes, selectedTenantId]);
 
-  // Handle Switch to Tenant in Impersonation Mode
-  const handleImpersonateTenant = async (tenantId: string) => {
-    if (!isSuperAdmin) {
-      setActionFeedback({ type: 'error', message: 'تغییر فضای کاری مستأجر فقط برای سوپرادمین مجاز است.' });
+  const adminSections = [
+    {
+      id: 'support',
+      title: adminTier === 'support' ? 'میز کار پشتیبانی مستأجران' : 'عملیات پشتیبانی مستأجران',
+      description: 'میز کار هدایت‌شدهٔ تیکت‌ها، تماس‌ها و پروندهٔ مستأجران.',
+      icon: Headphones,
+      visible: canViewSupportDesk,
+      tabs: [
+        { id: 'inbox' as const, label: 'میز کار پشتیبانی (تیکت و تماس)', icon: Headphones },
+        ...(adminTier === 'support'
+          ? [{ id: 'tenants' as const, label: `دایرکتوری مستأجران (${tenantDirectory.length})`, icon: Building2 }]
+          : [{ id: 'notes' as const, label: `یادداشت‌ها و سوابق تماس (${supportNotes.length})`, icon: MessageSquare }])
+      ]
+    },
+    {
+      id: 'billing',
+      title: 'مالی، لایسنس و پوز',
+      description: 'دایرکتوری مستأجران، لایسنس‌ها و نیازسنجی پوز.',
+      icon: Building2,
+      visible: canViewBilling,
+      tabs: [
+        { id: 'tenants' as const, label: `دایرکتوری مستأجران (${tenantDirectory.length})`, icon: Building2 },
+        { id: 'license' as const, label: 'صدور و تمدید لایسنس و افزونه', icon: Key },
+        { id: 'pos_survey' as const, label: 'نیازسنجی پوز بانکی', icon: CreditCard }
+      ]
+    },
+    {
+      id: 'operators',
+      title: 'حاکمیت سوپرادمین (فقط بنیان‌گذار)',
+      description: 'مدیریت نقش و سطح دسترسی اپراتورهای پلتفرم.',
+      icon: ShieldCheck,
+      visible: canManageOperators,
+      tabs: [
+        { id: 'super_admin' as const, label: 'مدیریت اپراتورها', icon: ShieldCheck },
+        { id: 'rnd_lab' as const, label: 'آزمایشگاه مهندسی و رودمپ', icon: Zap }
+      ]
+    },
+    {
+      id: 'audit',
+      title: 'زیرساخت، اصناف و ممیزی (SRE و بنیان‌گذار)',
+      description: 'لاگ‌های امنیتی مستأجر دارای مجوز ۳۰ دقیقه‌ای، اصناف و سلامت زیرساخت.',
+      icon: ShieldCheck,
+      visible: canViewInfraAndAudit,
+      tabs: [
+        { id: 'audit' as const, label: 'لاگ امنیتی مستأجر مجوزدار', icon: ShieldCheck },
+        { id: 'infra' as const, label: 'زیرساخت و سلامت سامانه', icon: Database },
+        { id: 'guilds' as const, label: 'استراتژی اصناف کسب‌وکار', icon: Layers }
+      ]
+    }
+  ].filter(section => section.visible);
+
+  const activeSection = adminSections.find(section =>
+    section.tabs.some(tab => tab.id === activeTab)
+  ) || adminSections[0];
+
+  useEffect(() => {
+    if (!adminSections.some(section => section.tabs.some(tab => tab.id === activeTab))) {
+      setActiveTab(adminSections[0].tabs[0].id);
+    }
+  }, [activeTab, adminTier]);
+
+  const handleImpersonateTenant = async (tenantId: string, reason?: string) => {
+    if (!canViewSupportDesk) {
+      setActionFeedback({ type: 'error', message: 'مشاهدهٔ فضای کاری فقط برای اپراتور پلتفرم مجاز است.' });
       return;
     }
     setIsProcessing(true);
-    setActionFeedback({ type: 'info', message: `در حال فعال‌سازی حالت ممیزی و انتقال به مستأجر ${tenantId}...` });
+    setActionFeedback({ type: 'info', message: `در حال فعال‌سازی مشاهدهٔ فقط‌خواندنی مستأجر ${tenantId}...` });
     try {
-      const result = await switchTenant(tenantId);
+      const targetTenant = tenantDirectory.find(tenant => tenant.id === tenantId);
+      const result = await switchTenant(tenantId, reason, targetTenant);
       if (!result.success) {
         void recordSystemAuditEvent({
           action: 'PLATFORM_IMPERSONATION_STARTED',
@@ -234,19 +488,15 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
         setActionFeedback({ type: 'error', message: result.message });
         return;
       }
-      void recordSystemAuditEvent({
-        action: 'PLATFORM_IMPERSONATION_STARTED',
-        tenantId,
-        resourceType: 'tenant',
-        resourceId: tenantId,
-        outcome: 'succeeded'
-      });
+      setPendingImpersonationTenantId(null);
+      setImpersonationReason('');
       setSelectedTenantId(tenantId);
       setActionFeedback({
         type: 'success',
-        message: `فضای کاری به مستأجر «${availableTenants.find(tenant => tenant.id === tenantId)?.name || tenantId}» منتقل شد.`
+        message: `مشاهدهٔ فقط‌خواندنی «${targetTenant?.name || tenantId}» آغاز شد و پس از ۳۰ دقیقه پایان می‌یابد.`
       });
-    } catch (err: any) {
+      onEnterTenantPreview?.();
+    } catch (err) {
       void recordSystemAuditEvent({
         action: 'PLATFORM_IMPERSONATION_STARTED',
         tenantId,
@@ -255,58 +505,84 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
         reasonCode: 'TENANT_SWITCH_FAILED',
         outcome: 'failed'
       });
-      setActionFeedback({ type: 'error', message: err.message || 'خطا در تعویض مستأجر' });
+      setActionFeedback({ type: 'error', message: err instanceof Error ? err.message : 'خطا در تعویض مستأجر' });
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // Handle Extend Trial
-  const handleExtendTrial = async (days: number) => {
-    setIsProcessing(true);
-    try {
-      const result = await extendTenantTrial(selectedTenantId, days);
-      if (result.success) {
-        void recordSystemAuditEvent({
-          action: 'TENANT_TRIAL_EXTENDED',
-          tenantId: selectedTenantId,
-          resourceType: 'tenant',
-          resourceId: selectedTenantId,
-          reasonCode: `DAYS_${days}`,
-          outcome: 'succeeded'
-        });
-      } else {
-        void recordSystemAuditEvent({
-          action: 'TENANT_TRIAL_EXTENDED',
-          tenantId: selectedTenantId,
-          resourceType: 'tenant',
-          resourceId: selectedTenantId,
-          reasonCode: 'TRIAL_EXTENSION_REJECTED',
-          outcome: 'failed'
-        });
-      }
+  const requestTenantObservation = (tenantId: string) => {
+    const summary = platformTenantSummaries.find(item => item.id === tenantId);
+    if (summary?.status === 'suspended') {
       setActionFeedback({
-        type: result.success ? 'success' : 'error',
-        message: result.message
+        type: 'error',
+        message: 'فضای کاری این مستأجر تعلیق شده است و مشاهدهٔ پنل آن مجاز نیست. ابتدا وضعیت آن را تغییر دهید.'
       });
-    } catch (err: any) {
-      void recordSystemAuditEvent({
-        action: 'TENANT_TRIAL_EXTENDED',
-        tenantId: selectedTenantId,
-        resourceType: 'tenant',
-        resourceId: selectedTenantId,
-        reasonCode: 'TRIAL_EXTENSION_FAILED',
-        outcome: 'failed'
-      });
-      setActionFeedback({ type: 'error', message: err.message || 'خطا در تمدید مهلت تست' });
-    } finally {
-      setIsProcessing(false);
+      return;
     }
+    const consentIsValid = summary?.allowSupportReadOnlyAccess === true &&
+      !!summary.supportAccessGrantedUntil &&
+      new Date(summary.supportAccessGrantedUntil).getTime() > Date.now();
+    if (consentIsValid || tenantId === currentUser?.tenantId) {
+      void handleImpersonateTenant(tenantId);
+      return;
+    }
+    setPendingImpersonationTenantId(tenantId);
+    setImpersonationReason('');
+  };
+
+  const handleUpdatePlatformRole = async (
+    email: string,
+    role: PlatformOperatorRole,
+    adminTier?: AdminTier | null,
+    tenantId?: string
+  ) => {
+    if (!canManageOperators || operatorActionLoading) return;
+    setOperatorActionLoading(true);
+    setOperatorsError(null);
+    try {
+      const operator = await updatePlatformOperatorRole(email, role, adminTier, tenantId);
+      setPlatformOperators(current => {
+        const remaining = current.filter(item => item.id !== operator.id);
+        return role === 'tenant_owner' ? remaining : [...remaining, operator];
+      });
+      setPendingRoleChange(null);
+      setPendingOperatorChange(null);
+      setRevokeTargetTenantId('');
+      setNewOperatorEmail('');
+      setTenantSummaryRefreshKey(key => key + 1);
+      setActionFeedback({ type: 'success', message: 'نقش کاربر با موفقیت به‌روزرسانی شد.' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تغییر نقش اپراتور ناموفق بود.';
+      setOperatorsError(message);
+      setActionFeedback({ type: 'error', message });
+    } finally {
+      setOperatorActionLoading(false);
+    }
+  };
+
+  const handleNewOperatorSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const email = newOperatorEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setOperatorsError('یک نشانی ایمیل معتبر وارد کنید.');
+      return;
+    }
+    if (newOperatorRoleSelection === 'tenant_owner') {
+      if (!newOperatorTenantId) {
+        setOperatorsError('برای اختصاص نقش مدیر مستأجر، سازمان (مستأجر) مقصد را انتخاب کنید.');
+        return;
+      }
+      setPendingOperatorChange({ email, role: 'tenant_owner', adminTier: null, tenantId: newOperatorTenantId });
+      return;
+    }
+    const role: PlatformOperatorRole = newOperatorRoleSelection === 'founder' ? 'super_admin' : 'hubino_support';
+    setPendingOperatorChange({ email, role, adminTier: newOperatorRoleSelection });
   };
 
   const handleSaveTenantAccount = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!isSuperAdmin) return;
+    if (!canManageOperators) return;
     setIsProcessing(true);
     setActionFeedback(null);
     try {
@@ -325,6 +601,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
         outcome: 'succeeded'
       });
       setTenantEditOpen(false);
+      setTenantSummaryRefreshKey(key => key + 1);
       setActionFeedback({ type: 'success', message: result.message });
     } catch (error) {
       setActionFeedback({
@@ -336,52 +613,10 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
     }
   };
 
-  // Handle Emergency Backup Export for customer
-  const handleExportEmergencyBackup = () => {
-    if (!isSuperAdmin || selectedTenantId !== activeTenant.id) {
-      setActionFeedback({ type: 'error', message: 'برای جلوگیری از خروجی اشتباه، ابتدا همان مستأجر را به‌عنوان فضای کاری فعال انتخاب کنید.' });
-      return;
-    }
-    try {
-      const snapshot = triggerManualBackup();
-      if (snapshot.tenantId !== selectedTenantId) {
-        throw new Error('شناسه مستأجر نسخه پشتیبان با مستأجر انتخاب‌شده همخوانی ندارد.');
-      }
-      void recordSystemAuditEvent({
-        action: 'TENANT_BACKUP_EXPORTED',
-        tenantId: selectedTenantId,
-        resourceType: 'tenant',
-        resourceId: selectedTenantId,
-        outcome: 'succeeded'
-      });
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(snapshot, null, 2));
-      const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `Habino-Support-EmergencyBackup-${selectedTenantId}-${Date.now()}.json`);
-      document.body.appendChild(downloadAnchor);
-      downloadAnchor.click();
-      downloadAnchor.remove();
-      setActionFeedback({
-        type: 'success',
-        message: `فایل بکاپ اضطراری مستأجر با موفقیت تولید و دانلود شد. می‌توانید این فایل را برای مشتری ایمیل یا واتساپ کنید.`
-      });
-    } catch (err: any) {
-      void recordSystemAuditEvent({
-        action: 'TENANT_BACKUP_EXPORTED',
-        tenantId: selectedTenantId,
-        resourceType: 'tenant',
-        resourceId: selectedTenantId,
-        reasonCode: 'BACKUP_EXPORT_FAILED',
-        outcome: 'failed'
-      });
-      setActionFeedback({ type: 'error', message: 'خطا در صدور فایل پشتیبان: ' + err.message });
-    }
-  };
-
   // Save Support Call Note
   const handleAddSupportNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNoteContent.trim() || (!isSuperAdmin && !isPlatformSupport)) return;
+    if (!newNoteContent.trim() || !canViewSupportDesk) return;
     try {
       const newNote = await addSupportNote(selectedTenantId, newNoteCategory, newNoteContent);
       void recordSystemAuditEvent({
@@ -410,6 +645,32 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
     }
   };
 
+  const handleQuickCreateSupportNote = async (
+    tenantId: string,
+    category: SupportNoteCategory,
+    content: string
+  ): Promise<SupportNote> => {
+    if (!canViewSupportDesk) throw new Error('ثبت یادداشت تماس برای این سطح دسترسی مجاز نیست.');
+    try {
+      const note = await addSupportNote(tenantId, category, content);
+      void recordSystemAuditEvent({
+        action: 'SUPPORT_NOTE_CREATED',
+        tenantId,
+        resourceType: 'platform_support_note',
+        resourceId: note.id,
+        reasonCode: category.toUpperCase(),
+        outcome: 'succeeded'
+      });
+      setSupportNotes(notes => [note, ...notes]);
+      setActionFeedback({ type: 'success', message: 'یادداشت تماس در پرونده مستأجر ثبت شد.' });
+      return note;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'ثبت یادداشت تماس ناموفق بود.';
+      setActionFeedback({ type: 'error', message });
+      throw error;
+    }
+  };
+
   if (!isSuperAdmin && !isPlatformSupport) {
     return (
       <div className="max-w-3xl mx-auto p-8 bg-rose-50 border border-rose-200 rounded-3xl text-rose-900" dir="rtl">
@@ -420,194 +681,286 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 font-sans space-y-6" dir="rtl">
-      {/* Top Banner & Security Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 rounded-3xl p-6 sm:p-8 text-white shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-lg border border-blue-400/40 shrink-0">
-              <Headphones className="w-8 h-8 text-white animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight">کنسول مدیریت و پشتیبانی پیشرفته هابینو</h1>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center gap-1">
-                  <Crown className="w-3 h-3" />
-                  دسترسی راهبردی
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                میزکار پشتیبانی؛ عملیات مالی و مدیریتی حساس فقط در اختیار سوپرادمین است.
-              </p>
-            </div>
-          </div>
-
-          <div className="bg-slate-800/80 px-4 py-3 rounded-2xl border border-slate-700/80 text-xs">
-            <span className="block text-slate-400 mb-1">اپراتور واردشده</span>
-            <span className="font-bold text-white">{currentUser?.fullName}</span>
-            <span className={`mr-2 px-2 py-0.5 rounded-md ${isSuperAdmin ? 'bg-amber-500/20 text-amber-300' : 'bg-teal-500/20 text-teal-200'}`}>
-              {isSuperAdmin ? 'سوپرادمین' : 'پشتیبانی فنی'}
+    <div className="min-h-screen bg-slate-50 font-sans lg:flex" dir="rtl">
+      <aside className={`sticky top-0 z-40 flex w-full flex-col border-l border-slate-800 bg-slate-900 text-white lg:sticky lg:h-screen lg:w-60 lg:shrink-0 ${mobileNavOpen ? 'min-h-screen' : 'h-14 lg:h-screen'}`}>
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-4">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-black">
+              {adminTier === 'support' ? 'میز کار پشتیبانی' : 'کنسول مدیریت هابینو'}
+            </p>
+            <span className={`text-[10px] ${adminTier === 'founder' ? 'text-amber-300' : 'text-teal-200'}`}>
+              {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[adminTier]}
             </span>
-          </div>
-        </div>
-
-        {/* Selected Tenant Quick Context Pill */}
-        <div className="mt-6 pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-400">مستأجر تحت ممیزی فعلی:</span>
-            <span className="font-bold text-white bg-slate-800 px-3 py-1 rounded-lg border border-slate-700 flex items-center gap-1.5">
-              <Building2 className="w-3.5 h-3.5 text-blue-400" />
-              {selectedTenant?.name} ({selectedTenant?.id})
-            </span>
-            <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-900/60 text-blue-200 border border-blue-700">
-              پلن: {selectedTenant?.subscription?.planNameFa || 'پایه'}
-            </span>
-          </div>
-
-          {isSuperAdmin && selectedTenantId === activeTenant.id && (
-          <div className="flex items-center gap-3 font-mono text-[11px]">
-            <span className="text-slate-400">وضعیت تراز دفاتر:</span>
-            <span className={`px-2 py-0.5 rounded font-bold ${ledgerAudit.isBalanced ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700' : 'bg-rose-900/60 text-rose-300 border border-rose-700'}`}>
-              {ledgerAudit.isBalanced ? 'کاملاً تراز (۰ ریال اختلاف) ✓' : `اختلاف: ${formatCurrency(ledgerAudit.discrepancy, 'IRT')}`}
-            </span>
-          </div>
-          )}
-        </div>
-      </div>
-
-      {/* Action Feedback Banner */}
-      {actionFeedback && (
-        <div className={`p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs sm:text-sm animate-fadeIn ${
-          actionFeedback.type === 'success'
-            ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-            : actionFeedback.type === 'error'
-            ? 'bg-rose-50 text-rose-900 border-rose-300'
-            : 'bg-blue-50 text-blue-900 border-blue-300'
-        }`}>
-          <div className="flex items-center gap-2">
-            {actionFeedback.type === 'success' && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
-            {actionFeedback.type === 'error' && <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />}
-            {actionFeedback.type === 'info' && <RefreshCw className="w-5 h-5 text-blue-600 shrink-0 animate-spin" />}
-            <span>{actionFeedback.message}</span>
           </div>
           <button
             type="button"
-            onClick={() => setActionFeedback(null)}
-            className="text-slate-500 hover:text-slate-700 text-xs underline cursor-pointer"
+            onClick={() => setMobileNavOpen(open => !open)}
+            aria-expanded={mobileNavOpen}
+            aria-controls="admin-sidebar-navigation"
+            aria-label={mobileNavOpen ? 'بستن ناوبری' : 'بازکردن ناوبری'}
+            className="rounded-lg p-2 text-slate-200 hover:bg-slate-800 lg:hidden"
           >
-            بستن
+            {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
+
+        <nav
+          id="admin-sidebar-navigation"
+          aria-label="ناوبری کنسول مدیریت"
+          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 space-y-4 overflow-y-auto p-3 lg:block`}
+        >
+          {adminSections.map(section => (
+            <section key={section.id} className="space-y-1">
+              <h2 className="px-2 text-[10px] font-bold text-slate-400">{section.title}</h2>
+              {section.tabs.map(tab => {
+                const TabIcon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setMobileNavOpen(false);
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors ${
+                      isActive ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <TabIcon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </section>
+          ))}
+        </nav>
+
+        <footer className={`${mobileNavOpen ? 'block' : 'hidden'} space-y-2 border-t border-slate-800 p-3 lg:block`}>
+          <div className="rounded-lg bg-slate-800/70 px-2.5 py-2">
+            <p className="truncate text-xs font-bold text-slate-100">{currentUser?.fullName}</p>
+            <p className="truncate text-[10px] text-slate-400 dir-ltr text-right">{currentUser?.email}</p>
+          </div>
+          {onOpenLogin && (
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600/90 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              <span>تغییر حساب / ورود با اکانت دیگر</span>
+            </button>
+          )}
+          {onExitAdmin && (
+            <button
+              type="button"
+              onClick={onExitAdmin}
+              className="w-full rounded-lg bg-white/10 px-3 py-2 text-center text-xs font-bold text-white hover:bg-white/20"
+            >
+              بازگشت به داشبورد مشاهده
+            </button>
+          )}
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/20"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>خروج از حساب</span>
+            </button>
+          )}
+        </footer>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
+          <h1 className="truncate text-sm font-black text-slate-800">{activeSection?.title || 'کنسول مدیریت'}</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[10px]">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                isDarkMode
+                  ? 'border-slate-700 bg-slate-800 text-amber-300 hover:bg-slate-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+              }`}
+              title={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
+              aria-label={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
+              aria-pressed={isDarkMode}
+            >
+              {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <span className="max-w-[40vw] truncate rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-700">
+              مستأجر انتخاب‌شده: {selectedTenant?.name || 'نامشخص'}
+            </span>
+            {canViewSupportDesk && selectedTenant?.id && selectedTenant.id !== 'all' && (
+              impersonationSession?.isActive ? (
+                <button
+                  type="button"
+                  onClick={onEnterTenantPreview}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-700"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>ورود به داشبورد مشاهده</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => requestTenantObservation(selectedTenant.id)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 font-bold text-white hover:bg-blue-700"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>مشاهده فضای کار</span>
+                </button>
+              )
+            )}
+            {onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                <span>تغییر حساب</span>
+              </button>
+            )}
+            <span className="shrink-0 rounded-lg bg-amber-50 px-2.5 py-1.5 font-bold text-amber-800">
+              فقط‌خواندنی / غیرمالی
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 space-y-4 p-4 sm:p-5">
+          {getSupabaseConfig().isConfigured && hasLiveCloudSession === false && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950" role="status">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+                <div>
+                  <p className="font-bold">نشست امنیتی مدیریت هنوز فعال نشده است</p>
+                  <p className="mt-0.5 leading-relaxed text-amber-900">
+                    اطلاعات فعلی فقط از حافظه مرورگر بازیابی شده‌اند و نشست ابری شما فعال یا معتبر نیست. برای مدیریت اپراتورها، مشاهده مستأجران و ثبت تغییرات، دوباره با ایمیل و رمز عبور خود وارد شوید.
+                  </p>
+                </div>
+              </div>
+              {onOpenLogin && (
+                <button
+                  type="button"
+                  onClick={onOpenLogin}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  <span>ورود و فعال‌سازی نشست مدیریت</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {actionFeedback && (
+            <div className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-xs animate-fadeIn ${
+              actionFeedback.type === 'success'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : actionFeedback.type === 'error'
+                  ? 'border-rose-300 bg-rose-50 text-rose-900'
+                  : 'border-blue-300 bg-blue-50 text-blue-900'
+            }`}>
+              <div className="flex items-center gap-2">
+                {actionFeedback.type === 'success' && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+                {actionFeedback.type === 'error' && <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />}
+                {actionFeedback.type === 'info' && <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-blue-600" />}
+                <span>{actionFeedback.message}</span>
+              </div>
+              <button type="button" onClick={() => setActionFeedback(null)} className="shrink-0 text-slate-500 underline">
+                بستن
+              </button>
+            </div>
+          )}
+
+      {activeTab === 'audit' && canViewInfraAndAudit && (
+        <SystemAuditLogPanel
+          tenantId={selectedTenant.id}
+          tenantName={selectedTenant.name}
+          consentActive={selectedTenantConsentActive}
+        />
       )}
 
-      {/* Sub Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('tenants')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'tenants'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>میزکار و دایرکتوری مستأجران ({availableTenants.length})</span>
-        </button>
+      {activeTab === 'infra' && canViewInfraAndAudit && (
+        <AdminInfrastructureTab />
+      )}
 
-        {isSuperAdmin && <button
-          type="button"
-          onClick={() => setActiveTab('rescue')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'rescue'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <HeartPulse className="w-4 h-4 text-rose-500" />
-          <span>امداد مالی و عیب‌یابی فوری مستأجر</span>
-        </button>}
+      {activeTab === 'guilds' && canViewInfraAndAudit && (
+        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5" dir="rtl">
+          <div>
+            <h2 className="font-black text-slate-900 text-sm">استراتژی اصناف کسب‌وکار</h2>
+            <p className="mt-1 text-xs text-slate-500">تنظیمات سرفصل‌های دفتر کل و نرخ‌های مالیاتی پیش‌فرض به تفکیک اصناف.</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(Object.keys(GUILD_STRATEGIES) as GuildType[]).map(key => {
+              const strategy = GUILD_STRATEGIES[key];
+              return (
+                <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+                  <h3 className="font-bold text-slate-900">{strategy.nameFa}</h3>
+                  <p className="text-slate-600 leading-relaxed">{strategy.description}</p>
+                  <p className="text-slate-700">نرخ پیش‌فرض ارزش افزوده: <strong>٪{toPersianDigits(strategy.defaultTaxRate)}</strong></p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-        {isSuperAdmin && <button
-          type="button"
-          onClick={() => setActiveTab('license')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'license'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <Key className="w-4 h-4 text-amber-500" />
-          <span>مدیریت یکپارچهٔ لایسنس و افزونه‌ها</span>
-        </button>}
+      {activeTab === 'rnd_lab' && canManageOperators && (
+        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5" dir="rtl">
+          <div>
+            <h2 className="font-black text-slate-900">آزمایشگاه مهندسی و رودمپ</h2>
+            <p className="mt-1 text-xs text-slate-500">ابزارهای مهندسی و نقشهٔ راه فقط در این فضای بنیان‌گذار در دسترس هستند.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setRndLabView('roadmap')} className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800">رودمپ</button>
+            <button type="button" onClick={() => setRndLabView('agents')} className="rounded-lg bg-violet-50 px-3 py-2 text-xs font-bold text-violet-800">استودیو ایجنت‌ها</button>
+            <button type="button" onClick={() => setActiveTab('infra')} className="rounded-lg bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800">پایش سلامت سامانه</button>
+            <button type="button" onClick={() => setActiveTab('audit')} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">گزارش‌های مهندسی</button>
+          </div>
+          <React.Suspense fallback={<p role="status" className="text-xs text-slate-500">در حال بارگذاری رودمپ مهندسی...</p>}>
+            {rndLabView === 'roadmap' ? <EngineeringRoadmap /> : <EngineeringAgentsStudio />}
+          </React.Suspense>
+        </section>
+      )}
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('outbox_telemetry')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'outbox_telemetry'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <Activity className="w-4 h-4 text-emerald-500" />
-          <span>صف آفلاین و تله‌متری سرور</span>
-        </button>
+      {activeTab === 'pos_survey' && canViewBilling && (
+        <AdminPosDeviceSurvey tenants={tenantDirectory} />
+      )}
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('notes')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'notes'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <MessageSquare className="w-4 h-4 text-indigo-500" />
-          <span>ثبت وقایع و یادداشت‌های تماس ({supportNotes.length})</span>
-        </button>
-
-        {(isSuperAdmin || isPlatformSupport) && <button
-          type="button"
-          onClick={() => setActiveTab('audit')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeTab === 'audit'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4 text-emerald-500" />
-          <span>ممیزی سراسری و امنیتی</span>
-        </button>}
-      </div>
-
-      {activeTab === 'audit' && (isSuperAdmin || isPlatformSupport) && (
-        <SystemAuditLogPanel tenantId={selectedTenantId} />
+      {activeTab === 'inbox' && canViewSupportDesk && (
+        <SupportMessagingCenter
+          mode="support"
+          tenants={tenantDirectory}
+          onRequestReadOnlyPreview={(tenantId, reason) => handleImpersonateTenant(tenantId, reason)}
+          onQuickCreateSupportNote={handleQuickCreateSupportNote}
+        />
       )}
 
       {/* TAB 1: Tenants Workdesk & Directory */}
-      {activeTab === 'tenants' && (
-        <div className="space-y-6">
-          {/* Search & Filter Bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3.5" />
+      {activeTab === 'tenants' && (canViewSupportDesk || canViewBilling) && (
+        <div className="space-y-3">
+          <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 lg:flex-row lg:items-center">
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                placeholder="جستجو بر اساس نام کسب‌وکار، شناسه، نام مدیر، شماره تماس..."
-                className="w-full pr-9 pl-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                onChange={event => setSearchTerm(event.target.value)}
+                placeholder="جستجو بر اساس نام، شناسه، مالک یا موبایل..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500"
               />
             </div>
-
             <div className="flex items-center gap-2">
-              <Filter className="w-4 h-4 text-slate-400" />
+              <Filter className="h-4 w-4 shrink-0 text-slate-400" />
               <select
                 value={planFilter}
-                onChange={e => setPlanFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+                onChange={event => setPlanFilter(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
               >
                 <option value="all">همه پلن‌ها</option>
                 <option value="starter">پایه (Starter)</option>
@@ -615,465 +968,400 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
                 <option value="enterprise">سازمانی (Enterprise)</option>
               </select>
             </div>
+            <button
+              type="button"
+              onClick={() => setTenantSummaryRefreshKey(key => key + 1)}
+              disabled={tenantSummaryLoading}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${tenantSummaryLoading ? 'animate-spin' : ''}`} />
+              تازه‌سازی
+            </button>
+            <span className="shrink-0 text-[11px] font-bold text-slate-500">
+              {toPersianDigits(filteredTenants.length)} مستأجر
+            </span>
           </div>
+          {tenantSummaryError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{tenantSummaryError}</p>}
+          {tenantSummaryLoading && <p role="status" className="text-xs text-slate-500">در حال دریافت خلاصهٔ غیرمالی مستأجران...</p>}
+          {!tenantSummaryLoading && tenantDirectory.length === 0 && !tenantSummaryError && (
+            <p className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500">مستأجری برای نمایش در دسترس نیست.</p>
+          )}
 
-          {/* Tenants Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredTenants.map(t => {
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[950px] border-collapse text-right text-xs">
+              <thead className="bg-slate-50 text-[10px] font-bold text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">کسب‌وکار / شناسه</th>
+                  <th className="px-3 py-2.5">مالک و تماس</th>
+                  <th className="px-3 py-2.5">پلن و وضعیت</th>
+                  <th className="px-3 py-2.5">مجوز مشاهده</th>
+                  <th className="px-3 py-2.5">اقدامات سریع</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {paginatedTenants.map(t => {
               const isSelected = t.id === selectedTenantId;
               const isCurrentActive = t.id === activeTenant.id;
               const sub = t.subscription;
               const isTrial = sub?.status === 'trial';
               const remainingTrial = sub?.trialDaysRemaining ?? 30;
+              const consentActive = t.metadata.allowSupportReadOnlyAccess === true &&
+                !!t.metadata.supportAccessGrantedUntil &&
+                new Date(t.metadata.supportAccessGrantedUntil).getTime() > Date.now();
 
               return (
-                <div
+                <tr
                   key={t.id}
                   onClick={() => setSelectedTenantId(t.id)}
-                  className={`bg-white rounded-3xl p-5 border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
-                    isSelected
-                      ? 'border-blue-600 shadow-lg ring-2 ring-blue-500/20'
-                      : 'border-slate-200 hover:border-slate-300 shadow-xs'
-                  }`}
+                  aria-selected={isSelected}
+                  className={`cursor-pointer transition-colors hover:bg-blue-50/50 ${isSelected ? 'bg-blue-50/70' : 'bg-white'}`}
                 >
-                  {isCurrentActive && (
-                    <span className="absolute top-3 left-3 bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                      مستأجر فعال مرورگر
+                  <td className="px-3 py-2.5">
+                    <p className="font-bold text-slate-900">{t.name}</p>
+                    <p className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-slate-500">
+                      <span>{t.id}</span>
+                      {isCurrentActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-sans font-bold text-emerald-800">فعال مرورگر</span>}
+                    </p>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <p className="font-semibold text-slate-800">{t.ownerName || 'ثبت‌نشده'}</p>
+                    {(canViewSupportDesk || canViewBilling || canManageOperators) && (
+                      <p className="mt-0.5 font-mono text-[10px] text-slate-500">{t.ownerPhone || '—'}</p>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <p className="font-bold text-indigo-700">{sub?.planNameFa || 'پایه'}</p>
+                    <span className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                      t.status === 'suspended' || sub?.isSuspended
+                        ? 'bg-rose-100 text-rose-800'
+                        : isTrial
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {t.status === 'suspended' || sub?.isSuspended
+                        ? 'معلق / قفل'
+                        : isTrial ? `تست ${toPersianDigits(remainingTrial)} روزه` : 'فعال'}
                     </span>
-                  )}
-
-                  <div>
-                    <div className="flex items-center gap-3 mb-3">
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 font-black text-sm shrink-0">
-                        {t.name[0]}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-bold text-slate-900 text-sm truncate">{t.name}</h3>
-                        <p className="text-[11px] text-slate-500 font-mono truncate">{t.id}</p>
-                      </div>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    {consentActive
+                      ? <span className="font-bold text-emerald-700">با رضایت</span>
+                      : <span className="font-bold text-amber-700">نیازمند دلیل</span>}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      {canManageOperators && (
+                        <button
+                          type="button"
+                          onClick={event => {
+                            event.stopPropagation();
+                            setSelectedTenantId(t.id);
+                            setTenantEditOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-bold text-amber-800 hover:bg-amber-100"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          ویرایش
+                        </button>
+                      )}
+                      {canViewSupportDesk && (
+                        <button
+                          type="button"
+                          onClick={event => {
+                            event.stopPropagation();
+                            requestTenantObservation(t.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-bold text-white hover:bg-blue-700"
+                        >
+                          <Eye className="h-3 w-3" />
+                          مشاهده
+                        </button>
+                      )}
+                      {canViewBilling && (
+                        <button
+                          type="button"
+                          onClick={event => {
+                            event.stopPropagation();
+                            setSelectedTenantId(t.id);
+                            setActiveTab('license');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <Key className="h-3 w-3" />
+                          لایسنس
+                        </button>
+                      )}
                     </div>
-
-                    <div className="space-y-1.5 text-xs text-slate-600 bg-slate-50 p-3 rounded-2xl mb-4">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400">مالک:</span>
-                        <span className="font-semibold text-slate-800">{t.ownerName || 'ثبت‌نشده'}</span>
-                      </div>
-                      {isSuperAdmin && <div className="flex items-center justify-between">
-                        <span className="text-slate-400">شماره تماس:</span>
-                        <span className="font-mono text-slate-800">{t.ownerPhone || '—'}</span>
-                      </div>}
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400">پلن و اشتراک:</span>
-                        <span className="font-bold text-indigo-700">{sub?.planNameFa || 'پایه'}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400">وضعیت لایسنس:</span>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                          t.status === 'suspended' || sub?.isSuspended
-                            ? 'bg-rose-100 text-rose-800'
-                            : isTrial
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}>
-                          {t.status === 'suspended' || sub?.isSuspended
-                            ? 'معلق / قفل'
-                            : isTrial ? `${toPersianDigits(remainingTrial)} روز تست` : 'لایسنس فعال'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
-                    {isSuperAdmin ? <>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedTenantId(t.id);
-                        setTenantEditOpen(true);
-                      }}
-                      className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-amber-200 cursor-pointer"
-                      title="ویرایش مشخصات یا تعلیق/فعال‌سازی فضای کاری"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      <span>ویرایش</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleImpersonateTenant(t.id);
-                      }}
-                      className="flex-1 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                      title="ورود به حساب مشتری در حالت فقط‌خواندنی برای راهنمایی تلفنی"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>مشاهده در نقش کاربر</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedTenantId(t.id);
-                        setActiveTab('rescue');
-                      }}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
-                      title="ابزارهای امداد مالی و تراز"
-                    >
-                      <HeartPulse className="w-3.5 h-3.5 text-rose-600" />
-                      <span>امداد</span>
-                    </button>
-                    </> : <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedTenantId(t.id);
-                        setActiveTab('notes');
-                      }}
-                      className="w-full px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>پرونده تماس‌ها</span>
-                    </button>}
-                  </div>
-                </div>
+                  </td>
+                </tr>
               );
             })}
+                {filteredTenants.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-8 text-center text-xs text-slate-500">مستأجری با این جستجو پیدا نشد.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
-        </div>
-      )}
-
-      {/* TAB 2: Financial Rescue & Instant Health Tools */}
-      {isSuperAdmin && activeTab === 'rescue' && (
-        <div className="space-y-6">
-          {/* Header Info */}
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <HeartPulse className="w-6 h-6 text-rose-600" />
-                <h2 className="text-base sm:text-lg font-black text-slate-900">
-                  جعبه‌ابزار امداد مالی و عیب‌یابی مستأجر: {selectedTenant?.name}
-                </h2>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                ابزارهای رفع ناترازی، تمدید مهلت تست، استخراج پشتیبان اضطراری و ممیزی عمیق دفاتر برای پاسخگویی به تماس کاربر
-              </p>
-            </div>
-
-            {/* Quick Impersonation Button */}
-            {selectedTenantId !== activeTenant.id && (
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <span className="text-[11px] font-semibold text-slate-600">
+              صفحه {toPersianDigits(tenantPage)} از {toPersianDigits(totalTenantPages)}
+            </span>
+            <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => handleImpersonateTenant(selectedTenantId)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                onClick={() => setTenantPage(page => Math.max(1, page - 1))}
+                disabled={tenantPage <= 1}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 disabled:opacity-40"
               >
-                <Eye className="w-4 h-4" />
-                <span>سوئیچ به این مستأجر در برنامه</span>
+                قبلی
               </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Column 1: Financial Balance & Zero Discrepancy Checker */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Calculator className="w-4 h-4 text-blue-600" />
-                  ممیزی تراز دفاتر دوبل مستأجر
-                </h3>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${ledgerAudit.isBalanced ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                  {ledgerAudit.isBalanced ? 'تراز ۱۰۰٪' : 'دارای ناترازی'}
-                </span>
-              </div>
-
-              <div className="bg-slate-50 p-4 rounded-2xl space-y-2 text-xs font-mono">
-                <div className="flex justify-between text-slate-600">
-                  <span>تعداد اسناد دوبل:</span>
-                  <span className="font-bold text-slate-900">{toPersianDigits(ledgerAudit.totalEntries)} سند</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>گردش کل بدهکار:</span>
-                  <span className="font-bold text-blue-800">{formatCurrency(ledgerAudit.totalDebit, 'IRT')}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>گردش کل بستانکار:</span>
-                  <span className="font-bold text-blue-800">{formatCurrency(ledgerAudit.totalCredit, 'IRT')}</span>
-                </div>
-                <div className="pt-2 border-t border-slate-200 flex justify-between font-bold">
-                  <span className="text-slate-700">انحراف ریالی:</span>
-                  <span className={ledgerAudit.discrepancy === 0 ? 'text-emerald-700' : 'text-rose-600'}>
-                    {formatCurrency(ledgerAudit.discrepancy, 'IRT')}
-                  </span>
-                </div>
-              </div>
-
-              <p className="text-[11px] leading-relaxed text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                ترمیم خودکار تا زمان پیاده‌سازی تراکنش اتمیک و گزارش تغییرات غیرفعال است؛ این بخش فقط وضعیت دفتر را نشان می‌دهد.
-              </p>
-            </div>
-
-            {/* Column 2: Extend Trial & Quick Subscription Unlock */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-amber-500" />
-                تمدید مهلت دوره آزمایشی و رفع تعلیق
-              </h3>
-
-              <p className="text-xs text-slate-500 leading-relaxed">
-                سوپرادمین می‌تواند با ثبت رویداد حسابرسی، مهلت آزمایشی مستأجر را تمدید کند:
-              </p>
-
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleExtendTrial(7)}
-                  disabled={isProcessing}
-                  className="py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer"
-                >
-                  <span>+۷ روز</span>
-                  <span className="text-[10px] text-amber-700 font-normal">تمدید فوری</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExtendTrial(14)}
-                  disabled={isProcessing}
-                  className="py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer"
-                >
-                  <span>+۱۴ روز</span>
-                  <span className="text-[10px] text-amber-700 font-normal">مهلت ارزیابی</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExtendTrial(30)}
-                  disabled={isProcessing}
-                  className="py-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer"
-                >
-                  <span>+۳۰ روز</span>
-                  <span className="text-[10px] text-emerald-700 font-normal">دوره کامل</span>
-                </button>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100">
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  ارتقای پلن با صدور و فعال‌سازی لایسنس سروری انجام می‌شود؛ از تب «لایسنس» برای صدور کلید مختص همین مستأجر استفاده کنید.
-                </p>
-              </div>
-            </div>
-
-            {/* Column 3: Emergency Backup & Data Rescue */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Download className="w-4 h-4 text-indigo-600" />
-                استخراج نسخه پشتیبان اضطراری (Rescue)
-              </h3>
-
-              <p className="text-xs text-slate-500 leading-relaxed">
-                خروجی کامل داده‌های مالی فقط برای سوپرادمین و فضای کاری فعال در دسترس است:
-              </p>
-
               <button
                 type="button"
-                onClick={handleExportEmergencyBackup}
-                disabled={selectedTenantId !== activeTenant.id || isProcessing}
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                onClick={() => setTenantPage(page => Math.min(totalTenantPages, page + 1))}
+                disabled={tenantPage >= totalTenantPages}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 disabled:opacity-40"
               >
-                <Download className="w-4 h-4" />
-                <span>دانلود فوری فایل پشتیبان JSON</span>
+                بعدی
               </button>
-
-              {selectedTenantId === activeTenant.id && (
-                <div className="bg-slate-50 p-3 rounded-2xl text-[11px] text-slate-600 space-y-1">
-                <div className="flex justify-between">
-                  <span>تعداد فاکتورها:</span>
-                  <span className="font-bold">{toPersianDigits(invoices.length)} فقره</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>تعداد طرف‌های حساب:</span>
-                  <span className="font-bold">{toPersianDigits(clients.length)} مخاطب</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>اقلام کالا و خدمات:</span>
-                  <span className="font-bold">{toPersianDigits(inventory.length)} قلم</span>
-                </div>
-                </div>
-              )}
-              {selectedTenantId !== activeTenant.id && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                  برای جلوگیری از تهیه بکاپ از مستأجر اشتباه، ابتدا همین مستأجر را در فضای کاری فعال کنید.
-                </p>
-              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 3: Centralized License Management */}
-      {isSuperAdmin && activeTab === 'license' && (
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
+{/* TAB 3: Centralized License Management */}
+      {canViewBilling && activeTab === 'license' && (
+        <div className="space-y-4">
+          <React.Suspense fallback={<div role="status" className="p-6 text-center text-sm text-slate-500" dir="rtl">در حال بارگذاری مدیریت لایسنس...</div>}>
+            <AdminLicenseManager defaultTab="master" tenantsOverride={tenantDirectory} initialTenantId={selectedTenantId} />
+          </React.Suspense>
+        </div>
+      )}
+
+      {/* TAB: Super Admin Management */}
+      {canManageOperators && activeTab === 'super_admin' && (
+        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-6">
           <div>
-            <h3 className="font-bold text-slate-900">مدیریت یکپارچهٔ اشتراک و لایسنس</h3>
+            <h3 className="font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-amber-600" />
+              مدیریت سوپر ادمینان پلتفرم
+            </h3>
             <p className="text-sm text-slate-500 mt-1">
-              صدور لایسنس پلن و افزونه در یک محل انجام می‌شود تا مستأجر مقصد، پلن و مدت اعتبار همیشه یکسان و روشن باشند.
+              تعریف، تغییر و لغو نقش سوپرادمین برای کاربران پلتفرم هابینو. فقط بنیان‌گذار مجاز به این عملیات است.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenLicenseManagement}
-            disabled={!onOpenLicenseManagement}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50"
-          >
-            رفتن به مدیریت لایسنس و خرید
-            <ArrowUpRight className="w-4 h-4" />
-          </button>
-          {!onOpenLicenseManagement && (
-            <p className="text-xs text-amber-700">مدیریت یکپارچهٔ لایسنس را از منوی «مدیریت لایسنس و خرید» باز کنید.</p>
+
+          {operatorsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{operatorsError}</p>}
+          {operatorsLoading ? (
+            <p role="status" className="text-xs text-slate-500">در حال بارگذاری اپراتورهای واقعی پلتفرم...</p>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 p-4">
+              <table className="w-full min-w-[700px] text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 font-medium">نام</th>
+                    <th className="pb-2 font-medium">ایمیل</th>
+                    <th className="pb-2 font-medium">سطح و نقش پایه</th>
+                    <th className="pb-2 font-medium">آخرین ورود</th>
+                    <th className="pb-2 font-medium">عملیات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {platformOperators.map(operator => (
+                    <tr key={operator.id} className="border-b border-slate-100">
+                      <td className="py-3 font-semibold text-slate-800">{operator.fullName || 'نام ثبت‌نشده'}</td>
+                      <td className="py-3 text-slate-600">{operator.email}</td>
+                      <td className="py-3">
+                        <span className={`rounded-md px-2 py-1 text-xs font-bold ${
+                          operator.adminTier === 'founder' ? 'bg-amber-100 text-amber-800'
+                            : operator.adminTier === 'billing' ? 'bg-indigo-100 text-indigo-800'
+                              : operator.adminTier === 'sre' ? 'bg-sky-100 text-sky-800'
+                                : 'bg-teal-100 text-teal-800'
+                        }`}>
+                          {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[operator.adminTier]}
+                        </span>
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          نقش پایه: {operator.role === 'super_admin' ? 'سوپرادمین' : 'اپراتور پلتفرم'}
+                        </p>
+                      </td>
+                      <td className="py-3 text-xs text-slate-500">{operator.lastSignInAt ? new Date(operator.lastSignInAt).toLocaleString('fa-IR') : 'ثبت نشده'}</td>
+                      <td className="py-3">
+                        {operator.email.toLowerCase() !== 'tehrani.smart51@gmail.com' && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingRoleChange(operator)}
+                            className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            لغو نقش اپراتور
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {!platformOperators.length && <tr><td colSpan={5} className="py-5 text-center text-xs text-slate-400">اپراتور پلتفرمی ثبت نشده است.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           )}
+
+          <form onSubmit={handleNewOperatorSubmit} className="rounded-2xl border border-slate-200 p-5">
+            <h4 className="mb-4 font-bold text-slate-900">تعیین نقش اپراتور پلتفرم یا اتصال مدیر مستأجر</h4>
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className="text-xs font-bold text-slate-700">
+                ایمیل کاربر
+                <input
+                  type="email"
+                  value={newOperatorEmail}
+                  onChange={event => setNewOperatorEmail(event.target.value)}
+                  required
+                  placeholder="example@habino.ir"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                سطح دسترسی
+                <select
+                  value={newOperatorRoleSelection}
+                  onChange={event => {
+                    setNewOperatorRoleSelection(event.target.value as AdminTier | 'tenant_owner');
+                  }}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                >
+                  <option value="founder">بنیان‌گذار (سوپرادمین)</option>
+                  <option value="support">پشتیبان مستأجران</option>
+                  <option value="billing">مالی و لایسنس</option>
+                  <option value="sre">زیرساخت و SRE</option>
+                  <option value="tenant_owner">مدیر مستأجر (اتصال به سازمان)</option>
+                </select>
+              </label>
+              {newOperatorRoleSelection === 'tenant_owner' && (
+                <label className="text-xs font-bold text-slate-700 md:col-span-2">
+                  مستأجر مقصد (برای تخصیص tenant_id و دسترسی مالک)
+                  <select
+                    value={newOperatorTenantId}
+                    onChange={event => setNewOperatorTenantId(event.target.value)}
+                    required
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                  >
+                    <option value="">انتخاب مستأجر...</option>
+                    {tenantDirectory.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} {t.ownerEmail ? `(${t.ownerEmail})` : '(بدون ایمیل مالک)'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={operatorActionLoading}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              اعمال تغییر نقش
+            </button>
+          </form>
+
+          {/* Important Notes */}
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5">
+            <h4 className="font-bold text-amber-900 mb-2">⚠️ نکات امنیتی مهم</h4>
+            <ul className="text-sm text-amber-800 space-y-1 list-disc pl-4">
+              <li>سوپرادمین دسترسی فراگیر به کل پلتفرم و تمام مستأجران دارد.</li>
+              <li>نمی‌توان آخرین سوپرادمین را بدون معرفی جایگزين تغییر نقش داد.</li>
+              <li>تقریرات هوش صوتی سیناپس: تغییر نقش نیازمند تأیید صوتی صریح بنیان‌گذار است.</li>
+              <li>تمام تغییرات در لاگ ممیزی سیستمی ثبت می‌شود.</li>
+              <li>ایمیل بنیان‌گذار <code className="font-mono text-xs bg-amber-200 px-1 py-0.5 rounded">tehrani.smart51@gmail.com</code> همواره به عنوان سوپرادمین حفظ می‌شود.</li>
+            </ul>
+          </div>
+</div>
+      )}
+
+      {pendingImpersonationTenantId && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+          <form
+            onSubmit={event => {
+              event.preventDefault();
+              if (!impersonationReason.trim()) return;
+              void handleImpersonateTenant(pendingImpersonationTenantId, impersonationReason.trim());
+            }}
+            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="impersonation-reason-title"
+            dir="rtl"
+          >
+            <h2 id="impersonation-reason-title" className="font-black text-slate-900">ثبت دلیل اضطراری مشاهده</h2>
+            <p className="text-xs leading-6 text-slate-600">
+              برای مستأجر «{tenantDirectory.find(tenant => tenant.id === pendingImpersonationTenantId)?.name || pendingImpersonationTenantId}» رضایت معتبر ثبت نشده است. دلیل مشاهده باید ثبت شود؛ دسترسی همچنان فقط‌خواندنی و حداکثر ۳۰ دقیقه است.
+            </p>
+            <textarea
+              value={impersonationReason}
+              onChange={event => setImpersonationReason(event.target.value)}
+              required
+              minLength={8}
+              maxLength={180}
+              rows={4}
+              autoFocus
+              placeholder="دلیل مشخص و مرتبط با درخواست پشتیبانی را بنویسید..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => { setPendingImpersonationTenantId(null); setImpersonationReason(''); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
+              <button type="submit" disabled={isProcessing || impersonationReason.trim().length < 8} className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">ثبت دلیل و شروع مشاهده</button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* TAB 4: Outbox Sync & Telemetry Inspector */}
-      {activeTab === 'outbox_telemetry' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-                <Radio className="w-6 h-6 animate-pulse" />
-              </div>
-              <div>
-                <span className="text-xs text-slate-400">وضعیت شبکه کلاینت</span>
-                <h4 className="text-base font-bold text-slate-900 flex items-center gap-1.5 mt-0.5">
-                  <span className={`w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                  {isOnline ? 'متصل به شبکه اینترنت' : 'حالت آفلاین (مستقل)'}
-                </h4>
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                <Database className="w-6 h-6" />
-              </div>
-              <div>
-                <span className="text-xs text-slate-400">مخزن محلی کلاینت</span>
-                <h4 className="text-base font-bold text-slate-900 mt-0.5">IndexedDB High-Capacity</h4>
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-600">
-                <Activity className="w-6 h-6" />
-              </div>
-              <div>
-                <span className="text-xs text-slate-400">پروتکل همروندی</span>
-                <h4 className="text-base font-bold text-slate-900 mt-0.5">Optimistic Version Lock</h4>
-              </div>
+      {pendingOperatorChange && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-change-title" dir="rtl">
+            <h2 id="operator-change-title" className="font-black text-slate-900">تأیید تغییر نقش کاربر</h2>
+            <p className="text-xs leading-6 text-slate-600">
+              {pendingOperatorChange.role === 'tenant_owner'
+                ? `نقش ${pendingOperatorChange.email} به «مدیر مستأجر» برای سازمان انتخاب‌شده تنظیم شود؟`
+                : `نقش ${pendingOperatorChange.email} به «${pendingOperatorChange.adminTier ? ({ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[pendingOperatorChange.adminTier]) : ''}» تغییر کند؟`}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPendingOperatorChange(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
+              <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingOperatorChange.email, pendingOperatorChange.role, pendingOperatorChange.adminTier, pendingOperatorChange.tenantId)} className="rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">تأیید تغییر</button>
             </div>
           </div>
+        </div>
+      )}
 
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">کنترل صف خروجی آفلاین و همگام‌سازی ابری</h3>
-                <p className="text-xs text-slate-500">عملیات ارسال و دریافت داده فقط در اختیار سوپرادمین است.</p>
-              </div>
-
-              {isSuperAdmin && <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setIsProcessing(true);
-                    void recordSystemAuditEvent({
-                      action: 'SUPABASE_PULL_REQUESTED',
-                      tenantId: selectedTenantId,
-                      resourceType: 'tenant',
-                      resourceId: selectedTenantId,
-                      outcome: 'started'
-                    });
-                    try {
-                      const res = await syncFromSupabase(selectedTenantId);
-                      void recordSystemAuditEvent({
-                        action: res.success ? 'SUPABASE_PULL_COMPLETED' : 'SUPABASE_PULL_FAILED',
-                        tenantId: selectedTenantId,
-                        resourceType: 'tenant',
-                        resourceId: selectedTenantId,
-                        reasonCode: res.success ? null : 'SYNC_RETURNED_FAILURE',
-                        outcome: res.success ? 'succeeded' : 'failed'
-                      });
-                      setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
-                    } catch (e: any) {
-                      void recordSystemAuditEvent({
-                        action: 'SUPABASE_PULL_FAILED',
-                        tenantId: selectedTenantId,
-                        resourceType: 'tenant',
-                        resourceId: selectedTenantId,
-                        reasonCode: 'SYNC_EXCEPTION',
-                        outcome: 'failed'
-                      });
-                      setActionFeedback({ type: 'error', message: e.message });
-                    } finally {
-                      setIsProcessing(false);
-                    }
-                  }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                  <span>دریافت مجدد از سوپابیس</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setIsProcessing(true);
-                    void recordSystemAuditEvent({
-                      action: 'SUPABASE_PUSH_REQUESTED',
-                      tenantId: selectedTenantId,
-                      resourceType: 'tenant',
-                      resourceId: selectedTenantId,
-                      outcome: 'started'
-                    });
-                    try {
-                      const res = await pushToSupabase();
-                      void recordSystemAuditEvent({
-                        action: res.success ? 'SUPABASE_PUSH_COMPLETED' : 'SUPABASE_PUSH_FAILED',
-                        tenantId: selectedTenantId,
-                        resourceType: 'tenant',
-                        resourceId: selectedTenantId,
-                        reasonCode: res.success ? null : 'SYNC_RETURNED_FAILURE',
-                        outcome: res.success ? 'succeeded' : 'failed'
-                      });
-                      setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
-                    } catch (e: any) {
-                      void recordSystemAuditEvent({
-                        action: 'SUPABASE_PUSH_FAILED',
-                        tenantId: selectedTenantId,
-                        resourceType: 'tenant',
-                        resourceId: selectedTenantId,
-                        reasonCode: 'SYNC_EXCEPTION',
-                        outcome: 'failed'
-                      });
-                      setActionFeedback({ type: 'error', message: e.message });
-                    } finally {
-                      setIsProcessing(false);
-                    }
-                  }}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>ارسال فوری صف به سرور ابری</span>
-                </button>
-              </div>}
+      {pendingRoleChange && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-revoke-title" dir="rtl">
+            <h2 id="operator-revoke-title" className="font-black text-slate-900">لغو نقش اپراتور</h2>
+            <p className="text-xs leading-6 text-slate-600">نقش پلتفرمی {pendingRoleChange.email} به مدیر مستأجر تغییر می‌کند. در صورت نداشتن مستأجر قبلی، سازمان مقصد را انتخاب کنید.</p>
+            <label className="block text-xs font-bold text-slate-700">
+              مستأجر مقصد (اختیاری در صورت داشتن سازمان قبلی)
+              <select
+                value={revokeTargetTenantId}
+                onChange={event => setRevokeTargetTenantId(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs font-normal"
+              >
+                <option value="">بازیابی خودکار سازمان قبلی کاربر</option>
+                {tenantDirectory.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} {t.ownerEmail ? `(${t.ownerEmail})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => { setPendingRoleChange(null); setRevokeTargetTenantId(''); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
+              <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingRoleChange.email, 'tenant_owner', null, revokeTargetTenantId || undefined)} className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">تأیید لغو نقش</button>
             </div>
-            {!isSuperAdmin && (
-              <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">
-                نمای پشتیبانی فقط‌خواندنی است و امکان دریافت، ارسال یا مشاهده اطلاعات مالی وجود ندارد.
-              </p>
-            )}
           </div>
         </div>
       )}
 
       {/* TAB 5: Support Notes & Call Logs */}
-      {activeTab === 'notes' && (
+      {canViewSupportDesk && activeTab === 'notes' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* New Note Form */}
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
@@ -1136,9 +1424,9 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
                 {notesError ? 'پرونده تماس از سرور دریافت نشد.' : 'هنوز یادداشتی برای این مستأجر ثبت نشده است.'}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
                 {currentTenantNotes.map(n => (
-                  <div key={n.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
+                  <div key={n.id} className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-3">
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-900">
@@ -1161,7 +1449,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
         </div>
       )}
 
-      {tenantEditOpen && isSuperAdmin && (
+      {tenantEditOpen && canManageOperators && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
           <form
             role="dialog"
@@ -1280,6 +1568,8 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({ onOpenLicens
           </form>
         </div>
       )}
+        </main>
+      </div>
     </div>
   );
 };

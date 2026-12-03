@@ -59,8 +59,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
   if (!isOpen) return null;
 
   const subscription = activeTenant?.subscription;
-  const isTrial = subscription?.status === 'trial' || license.tier === 'trial';
-  const remainingDays = subscription?.trialDaysRemaining ?? 30;
+  const hasActiveSubscription = subscription?.status === 'active';
+  const isTrial = !hasActiveSubscription && (subscription?.status === 'trial' || license.tier === 'trial');
+  const remainingDays = subscription?.trialEndsAt && Number.isFinite(Date.parse(subscription.trialEndsAt))
+    ? Math.max(0, Math.ceil((Date.parse(subscription.trialEndsAt) - Date.now()) / 86_400_000))
+    : (subscription?.trialDaysRemaining ?? 30);
   const activeAddonsList = (subscription?.activeAddons || []).filter(addonId =>
     HABINO_ADDONS.some(addon => addon.id === addonId && addon.status === 'available')
   );

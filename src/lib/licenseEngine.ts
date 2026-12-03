@@ -31,7 +31,8 @@ export const ADDON_CODES: Record<string, string> = {
   'ai_sales_agent': 'SLS',
   'financial_parser': 'OCR',
   'basket_optimizer': 'BSK',
-  'multiagent_orchestrator': 'AGNT'
+  'multiagent_orchestrator': 'AGNT',
+  'addon_geo_mapping': 'GEO'
 };
 
 /**
@@ -531,11 +532,20 @@ export async function verifyPurchaseMock(packageId: string, transactionId: strin
 /**
  * Calculate remaining subscription days
  */
-export function getRemainingDays(expiresAt: string): { days: number; isExpired: boolean; formatted: string } {
+export function getRemainingDays(expiresAt: string, isLifetime?: boolean): { days: number; isExpired: boolean; formatted: string } {
   try {
-    const expDate = new Date(expiresAt);
-    const now = new Date();
-    const diffTime = expDate.getTime() - now.getTime();
+    if (isLifetime || !expiresAt || expiresAt.startsWith('9999')) {
+      return { days: 9999, isExpired: false, formatted: 'نامحدود (مادام‌العمر)' };
+    }
+    if (/^1[34]\d{2}[\/-]/.test(expiresAt.trim())) {
+      return { days: 365, isExpired: false, formatted: `فعال تا ${expiresAt}` };
+    }
+    const expTime = Date.parse(expiresAt);
+    if (!Number.isFinite(expTime)) {
+      return { days: 365, isExpired: false, formatted: 'فعال' };
+    }
+    const now = Date.now();
+    const diffTime = expTime - now;
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
     if (diffDays <= 0) {

@@ -33,10 +33,19 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [checkToDelete, setCheckToDelete] = useState<Check | null>(null);
+  const [checkToClear, setCheckToClear] = useState<Check | null>(null);
+  const [checkToEndorse, setCheckToEndorse] = useState<Check | null>(null);
+  const [clearingBankAccountId, setClearingBankAccountId] = useState('');
+  const [endorseeClientId, setEndorseeClientId] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
+  const [endorsementError, setEndorsementError] = useState<string | null>(null);
   const [isDeletingCheck, setIsDeletingCheck] = useState(false);
+  const [isClearingCheck, setIsClearingCheck] = useState(false);
+  const [isEndorsingCheck, setIsEndorsingCheck] = useState(false);
   const [activeTypeFilter, setActiveTypeFilter] = useState<'all' | 'receivable' | 'payable'>('all');
-  const [activeStatusFilter, setActiveStatusFilter] = useState<'all' | 'pending' | 'cleared' | 'bounced'>('all');
+  const [activeStatusFilter, setActiveStatusFilter] = useState<'all' | 'pending' | 'cleared' | 'endorsed' | 'bounced'>('all');
 
   // Form State
   const [type, setType] = useState<CheckType>('receivable');
@@ -51,6 +60,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const payableBankAccounts = bankAccounts.filter(account =>
     account.accountType !== 'cash' &&
+    Boolean(account.accountCode) &&
+    (!account.tenantId || account.tenantId === activeTenant?.id)
+  );
+  const receivableSettlementAccounts = bankAccounts.filter(account =>
     Boolean(account.accountCode) &&
     (!account.tenantId || account.tenantId === activeTenant?.id)
   );
@@ -140,7 +153,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
       tenantId: activeTenant?.id
     });
     if (!clientValidation.isValid) {
-      alert(clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.');
+      setSubmitError(clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.');
       return;
     }
 
@@ -170,6 +183,33 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
     }
   };
 
+  const confirmCheckEndorsement = async () => {
+    if (!checkToEndorse || !endorseeClientId) return;
+    const endorsee = clients.find(client => client.id === endorseeClientId);
+    if (!endorsee) {
+      setEndorsementError('طرف‌حساب دریافت‌کننده چک را انتخاب کنید.');
+      return;
+    }
+    setIsEndorsingCheck(true);
+    setEndorsementError(null);
+    try {
+      await updateCheck(checkToEndorse.id, {
+        status: 'endorsed',
+        metadata: {
+          ...checkToEndorse.metadata,
+          endorsedToClientId: endorsee.id,
+          endorsedToClientName: endorsee.name,
+          endorsedAt: new Date().toISOString()
+        }
+      });
+      setCheckToEndorse(null);
+    } catch (error) {
+      setEndorsementError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsEndorsingCheck(false);
+    }
+  };
+
   const resetForm = () => {
     setCheckNumber('');
     setSayadNumber('');
@@ -182,7 +222,41 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
   };
 
   const handleStatusChange = (id: string, newStatus: CheckStatus) => {
-    updateCheck(id, { status: newStatus });
+    const check = checks.find(item => item.id === id);
+    setStatusError(null);
+    if (newStatus === 'cleared' && check?.type === 'receivable') {
+      setClearingBankAccountId(check.bankAccountId || '');
+      setClearError(null);
+      setCheckToClear(check);
+      return;
+    }
+    if (newStatus === 'endorsed' && check?.type === 'receivable') {
+      setEndorseeClientId('');
+      setEndorsementError(null);
+      setCheckToEndorse(check);
+      return;
+    }
+
+    updateCheck(id, { status: newStatus }).catch(error => {
+      setStatusError(error instanceof Error ? error.message : String(error));
+    });
+  };
+
+  const confirmCheckClearance = async () => {
+    if (!checkToClear || !clearingBankAccountId) return;
+    setIsClearingCheck(true);
+    setClearError(null);
+    try {
+      await updateCheck(checkToClear.id, {
+        status: 'cleared',
+        bankAccountId: clearingBankAccountId
+      });
+      setCheckToClear(null);
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsClearingCheck(false);
+    }
   };
 
   const confirmDeleteCheck = async () => {
@@ -347,6 +421,16 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
             وصول شده
           </button>
           <button
+            onClick={() => setActiveStatusFilter('endorsed')}
+            className={`px-2.5 py-1 rounded-lg text-[11px] transition-colors cursor-pointer ${
+              activeStatusFilter === 'endorsed'
+                ? 'bg-sky-100 text-sky-800 font-bold'
+                : 'text-slate-500 hover:bg-slate-100'
+            }`}
+          >
+            خرج‌شده
+          </button>
+          <button
             onClick={() => setActiveStatusFilter('bounced')}
             className={`px-2.5 py-1 rounded-lg text-[11px] transition-colors cursor-pointer ${
               activeStatusFilter === 'bounced'
@@ -357,6 +441,11 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
             برگشت خورده
           </button>
         </div>
+        {statusError && (
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+            تغییر وضعیت چک انجام نشد: {statusError}
+          </p>
+        )}
 
         {/* Global Search Box */}
         <div className="relative w-full md:w-80">
@@ -436,7 +525,14 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                     )}
                   </td>
                   <td className="p-4 text-slate-700 font-medium">{chk.bankName}</td>
-                  <td className="p-4 font-bold text-slate-900">{chk.clientName}</td>
+                  <td className="p-4 font-bold text-slate-900">
+                    {chk.clientName}
+                    {chk.status === 'endorsed' && chk.metadata?.endorsedToClientName && (
+                      <p className="mt-1 text-[10px] font-medium text-sky-700">
+                        خرج‌شده به: {chk.metadata.endorsedToClientName}
+                      </p>
+                    )}
+                  </td>
                   <td className="p-4 text-xs font-mono font-semibold text-slate-700">
                     <div>{chk.dueDate}</div>
                     <div className="mt-1 text-[10px] text-slate-500">ثبت: {formatDocumentTime(chk.created_at)}</div>
@@ -448,14 +544,29 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                       onChange={e => handleStatusChange(chk.id, e.target.value as CheckStatus)}
                       className={`text-xs font-semibold rounded-xl px-2.5 py-1.5 border transition-colors cursor-pointer ${
                         chk.status === 'cleared' ? 'bg-emerald-50 text-emerald-700 border-emerald-300' :
+                        chk.status === 'endorsed' ? 'bg-sky-50 text-sky-700 border-sky-300' :
                         chk.status === 'bounced' ? 'bg-rose-50 text-rose-700 border-rose-300' :
                         'bg-amber-50 text-amber-800 border-amber-300'
                       }`}
                     >
-                      <option value="pending">در جریان وصول</option>
-                      <option value="cleared">وصول و تسویه شده</option>
-                      <option value="bounced">برگشت خورده (عدم پاس)</option>
-                      <option value="cancelled">باطل / عودت داده شده</option>
+                      <option value={chk.status}>
+                        {chk.status === 'cleared' ? 'وصول و تسویه شده' :
+                         chk.status === 'endorsed' ? 'خرج‌شده به طرف‌حساب' :
+                         chk.status === 'bounced' ? 'برگشت خورده (عدم پاس)' :
+                         chk.status === 'cancelled' ? 'باطل / عودت داده شده' :
+                         'در جریان وصول'}
+                      </option>
+                      {chk.status === 'pending' && (
+                        <>
+                          <option value="cleared">وصول و تسویه شده</option>
+                          {chk.type === 'receivable' && <option value="endorsed">خرج‌شده به طرف‌حساب</option>}
+                          <option value="bounced">برگشت خورده (عدم پاس)</option>
+                          <option value="cancelled">باطل / عودت داده شده</option>
+                        </>
+                      )}
+                      {(chk.status === 'cleared' || chk.status === 'endorsed') && (
+                        <option value="bounced">برگشت خورده (عدم پاس)</option>
+                      )}
                     </select>
                   </td>
                   <td className="p-4 text-center">
@@ -691,6 +802,107 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
               >
                 {isDeletingCheck ? 'در حال حذف...' : 'حذف چک'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {checkToClear && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">وصول چک دریافتی</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              حساب بانکی‌ای را که مبلغ چک شماره «{checkToClear.checkNumber}» به آن واریز شده انتخاب کنید.
+            </p>
+            <label className="mt-4 block text-xs font-semibold text-slate-700" htmlFor="check-clearing-bank-account">
+              حساب بانکی مقصد *
+            </label>
+            <select
+              id="check-clearing-bank-account"
+              required
+              value={clearingBankAccountId}
+              onChange={event => setClearingBankAccountId(event.target.value)}
+              disabled={receivableSettlementAccounts.length === 0 || isClearingCheck}
+              className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs disabled:opacity-60"
+            >
+              <option value="">
+                {receivableSettlementAccounts.length ? 'انتخاب صندوق یا حساب بانکی...' : 'صندوق یا حساب متصل به دفتر کل تعریف نشده است'}
+              </option>
+              {receivableSettlementAccounts.map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.bankName} - {account.accountNumber || 'بدون شماره'} ({account.accountCode})
+                </option>
+              ))}
+            </select>
+            {receivableSettlementAccounts.length === 0 && (
+              <p className="mt-2 text-xs text-amber-700">
+                برای وصول چک، ابتدا یک صندوق یا حساب بانکی متصل به دفتر کل تعریف کنید.
+              </p>
+            )}
+            {clearError && (
+              <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                وصول چک انجام نشد: {clearError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={isClearingCheck}
+                onClick={() => setCheckToClear(null)}
+                className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-xs font-semibold disabled:opacity-50"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={!clearingBankAccountId || receivableSettlementAccounts.length === 0 || isClearingCheck}
+                onClick={confirmCheckClearance}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
+              >
+                {isClearingCheck ? 'در حال ثبت...' : 'تأیید وصول'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {checkToEndorse && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">خرج‌کردن چک دریافتی</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              چک شماره «{checkToEndorse.checkNumber}» به مبلغ{' '}
+              {formatCurrency(checkToEndorse.amount, settings.currency)} به طرف‌حساب انتخاب‌شده واگذار و بدهی او تسویه می‌شود.
+            </p>
+            <div className="mt-4">
+              <SearchableClientSelect
+                clients={clients.filter(client => client.id !== checkToEndorse.clientId)}
+                value={endorseeClientId}
+                onChange={setEndorseeClientId}
+                label="طرف‌حساب دریافت‌کننده چک *"
+                placeholder="جستجو و انتخاب طرف‌حساب..."
+              />
+            </div>
+            {endorsementError && (
+              <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                واگذاری چک انجام نشد: {endorsementError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={isEndorsingCheck}
+                onClick={() => setCheckToEndorse(null)}
+                className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-xs font-semibold disabled:opacity-50"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={!endorseeClientId || isEndorsingCheck}
+                onClick={confirmCheckEndorsement}
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
+              >
+                {isEndorsingCheck ? 'در حال ثبت...' : 'تأیید واگذاری چک'}
               </button>
             </div>
           </div>

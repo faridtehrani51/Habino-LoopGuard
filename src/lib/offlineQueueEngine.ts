@@ -738,6 +738,7 @@ export class HabinoOfflineQueue {
     options?: {
       chunkSize?: number;
       tenantId?: string;
+      entityType?: OfflineQueueItem['entityType'];
       onProgress?: (stats: {
         currentChunk: number;
         totalChunks: number;
@@ -775,7 +776,10 @@ export class HabinoOfflineQueue {
     let chunkDurations: number[] = [];
 
     try {
-      const items = await this.getAllItems(options?.tenantId);
+      const allItems = await this.getAllItems(options?.tenantId);
+      const items = options?.entityType
+        ? allItems.filter(item => item.entityType === options.entityType)
+        : allItems;
       if (items.length === 0) {
         return {
           processed: 0,

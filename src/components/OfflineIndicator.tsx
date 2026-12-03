@@ -7,16 +7,18 @@ import { IndexedDbStorageStats } from '../lib/indexedDbEngine';
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
-  const { getIndexedDbStats, persistToIndexedDbNow } = useAccounting();
+  const { getIndexedDbStats, persistToIndexedDbNow, impersonationSession } = useAccounting();
   const [stats, setStats] = useState<IndexedDbStorageStats | null>(null);
   const [isPersisting, setIsPersisting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
+  const isReadOnlySupport = Boolean(impersonationSession?.isActive && impersonationSession.readOnly);
+
   useEffect(() => {
-    if (!isOnline) {
+    if (!isOnline && !isReadOnlySupport) {
       getIndexedDbStats().then(setStats).catch(() => {});
     }
-  }, [isOnline]);
+  }, [isOnline, isReadOnlySupport]);
 
   const handleManualPersist = async () => {
     setIsPersisting(true);
@@ -31,7 +33,7 @@ export const OfflineIndicator: React.FC = () => {
     }
   };
 
-  if (isOnline) return null;
+  if (isOnline || isReadOnlySupport) return null;
 
   return (
     <aside

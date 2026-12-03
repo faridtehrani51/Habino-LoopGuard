@@ -861,7 +861,10 @@ export const OpenCommerceStudio: React.FC = () => {
                 انتقال مستقیم کدهای معین، تفصیلی، فاکتورهای فروش و اسناد دفتر روزنامه هابینو به نرم‌افزار حسابداری سپیدار بدون نیاز به ثبت دستی مجدد.
               </p>
               <button
-                onClick={() => alert('فایل استاندارد اسناد سپیدار با موفقیت در قالب JSON/Excel تولید گردید.')}
+                onClick={() => {
+                  setWooSimulationToast('فایل استاندارد اسناد سپیدار با موفقیت در قالب JSON/Excel تولید گردید.');
+                  setTimeout(() => setWooSimulationToast(null), 5000);
+                }}
                 className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors"
               >
                 تولید خروجی اسناد معین و تفصیلی سپیدار
@@ -882,7 +885,10 @@ export const OpenCommerceStudio: React.FC = () => {
                 ارسال خودکار مبلغ فاکتور به دستگاه کارتخوان با وب‌هوک محلی یا سوکت شبکه و تسویه آنی سند پس از دریافت کد پیگیری شاپرک.
               </p>
               <button
-                onClick={() => alert('وب‌هوک شنونده کارتخوان فروشگاهی فعال شد و روی پورت محلی آماده دریافت است.')}
+                onClick={() => {
+                  setWooSimulationToast('وب‌هوک شنونده کارتخوان فروشگاهی فعال شد و روی پورت محلی آماده دریافت است.');
+                  setTimeout(() => setWooSimulationToast(null), 5000);
+                }}
                 className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors"
               >
                 پیکربندی وب‌هوک محلی کارتخوان (Local POS Bridge)

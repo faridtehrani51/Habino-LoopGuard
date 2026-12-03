@@ -20,6 +20,7 @@ export const Installments: React.FC = () => {
   const canManageInstallments = hasPermission('accounting:manage_installments');
   const [searchQuery, setSearchQuery] = useState('');
   const [showPlanModal, setShowPlanModal] = useState(false);
+  const [pendingPlanConfirm, setPendingPlanConfirm] = useState(false);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [totalInstallments, setTotalInstallments] = useState(3);
   const [totalInterest, setTotalInterest] = useState(0);
@@ -66,6 +67,7 @@ export const Installments: React.FC = () => {
     setTotalServiceFee(0);
     setFirstDueDate(getCurrentJalaliDate());
     setPlanError('');
+    setPendingPlanConfirm(false);
     setShowPlanModal(true);
   };
 
@@ -76,20 +78,15 @@ export const Installments: React.FC = () => {
       return;
     }
 
+    if (!pendingPlanConfirm) {
+      setPlanError('');
+      setPendingPlanConfirm(true);
+      return;
+    }
+
     setIsSavingPlan(true);
     setPlanError('');
     try {
-      const total = Number(selectedInvoice.remainingAmount) + Number(totalInterest) + Number(totalServiceFee);
-      const confirmed = window.confirm(
-        `تأیید نهایی برنامه تقسیط فاکتور ${selectedInvoice.invoiceNumber}\n` +
-        `اصل بدهی: ${formatCurrency(selectedInvoice.remainingAmount, settings.currency)}\n` +
-        `بهره: ${formatCurrency(totalInterest, settings.currency)}\n` +
-        `کارمزد خدمات: ${formatCurrency(totalServiceFee, settings.currency)}\n` +
-        `جمع قابل وصول: ${formatCurrency(total, settings.currency)}\n\n` +
-        'با تأیید، برنامه به فاکتور و دفتر کل متصل می‌شود. مالیات برای بهره یا کارمزد به‌صورت خودکار افزوده نمی‌شود.'
-      );
-      if (!confirmed) return;
-
       await createInstallmentPlan({
         invoiceId: selectedInvoice.id,
         totalInstallments: Number(totalInstallments),
@@ -98,6 +95,7 @@ export const Installments: React.FC = () => {
         totalServiceFee: Number(totalServiceFee),
         approvedBy: currentUser?.id || currentUser?.email || ''
       });
+      setPendingPlanConfirm(false);
       setShowPlanModal(false);
       setNotice(`برنامه ${totalInstallments} قسطی برای فاکتور ${selectedInvoice.invoiceNumber} ثبت و تأیید شد.`);
     } catch (error) {
@@ -151,7 +149,7 @@ export const Installments: React.FC = () => {
             type="button"
             onClick={openPlanModal}
             disabled={eligibleInvoices.length === 0}
-            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-medium shadow-xs"
+            className="flex items-center gap-2 px-4 py-2.5 bg-[#76539b] hover:bg-[#60417f] disabled:bg-slate-300 text-white rounded-xl text-sm font-medium shadow-xs"
           >
             <Plus className="w-4 h-4" />
             ایجاد برنامه تقسیط
@@ -178,7 +176,7 @@ export const Installments: React.FC = () => {
           onChange={event => setSearchQuery(event.target.value)}
           placeholder="جستجو بر اساس فاکتور، طرف‌حساب یا سررسید..."
           aria-label="جستجو در اقساط"
-          className="w-full pl-9 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+          className="w-full pl-9 pr-9 py-2 bg-white border border-[#bde5de] rounded-xl text-xs focus:outline-hidden focus:ring-1 focus:ring-[#76539b]"
         />
         <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
         {searchQuery && (
@@ -276,8 +274,22 @@ export const Installments: React.FC = () => {
             <p className="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-800">
               ثبت این فرم به‌منزله تأیید مدیر مجاز است. بهره و کارمزد به‌صورت دستی و شفاف تعیین می‌شوند؛ مالیات به‌طور خودکار افزوده نمی‌شود.
             </p>
+            {pendingPlanConfirm && selectedInvoice && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1">
+                <p className="font-bold">خلاصه تأیید نهایی تقسیط فاکتور {selectedInvoice.invoiceNumber}:</p>
+                <p>اصل بدهی: {formatCurrency(selectedInvoice.remainingAmount, settings.currency)} | بهره: {formatCurrency(totalInterest, settings.currency)} | کارمزد: {formatCurrency(totalServiceFee, settings.currency)}</p>
+                <p className="font-bold">جمع قابل وصول: {formatCurrency(Number(selectedInvoice.remainingAmount) + Number(totalInterest) + Number(totalServiceFee), settings.currency)}</p>
+              </div>
+            )}
             {planError && <p role="alert" className="text-sm text-rose-700">{planError}</p>}
-            <ModalActions onCancel={() => setShowPlanModal(false)} submitting={isSavingPlan} submitText="تأیید و ثبت برنامه" />
+            <ModalActions
+              onCancel={() => {
+                if (pendingPlanConfirm) setPendingPlanConfirm(false);
+                else setShowPlanModal(false);
+              }}
+              submitting={isSavingPlan}
+              submitText={pendingPlanConfirm ? 'تأیید نهایی و ثبت در دفتر کل' : 'بررسی و ادامه'}
+            />
           </form>
         </Modal>
       )}
@@ -317,7 +329,7 @@ export const Installments: React.FC = () => {
               </label>
             )}
             {paymentError && <p role="alert" className="text-sm text-rose-700">{paymentError}</p>}
-            <p className="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800">وصول جزئی پشتیبانی می‌شود؛ سند دریافت و شناسایی متناسب بهره/کارمزد به‌صورت دوبل در دفتر کل ثبت خواهد شد.</p>
+            <p className="rounded-lg bg-[#f1eafa] p-3 text-xs text-[#60417f]">وصول جزئی پشتیبانی می‌شود؛ سند دریافت و شناسایی متناسب بهره/کارمزد به‌صورت دوبل در دفتر کل ثبت خواهد شد.</p>
             <ModalActions onCancel={() => setPaymentInstallment(null)} submitting={isSavingPayment} submitText="ثبت دریافت و سند حسابداری" />
           </form>
         </Modal>
@@ -338,7 +350,7 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
     <div className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
       <div className="flex items-center justify-between border-b pb-3">
         <h3 className="text-lg font-bold text-slate-900">{title}</h3>
-        <CalendarDays className="h-5 w-5 text-indigo-500" />
+        <CalendarDays className="h-5 w-5 text-[#76539b]" />
         <button type="button" onClick={onClose} aria-label="بستن" className="text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>
       </div>
       {children}
@@ -349,7 +361,7 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
 const ModalActions: React.FC<{ onCancel: () => void; submitting: boolean; submitText: string }> = ({ onCancel, submitting, submitText }) => (
   <div className="flex justify-end gap-2 border-t pt-4">
     <button type="button" disabled={submitting} onClick={onCancel} className="rounded-xl px-4 py-2 text-slate-500 hover:bg-slate-100">انصراف</button>
-    <button type="submit" disabled={submitting} className="rounded-xl bg-indigo-600 px-5 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+    <button type="submit" disabled={submitting} className="rounded-xl bg-[#76539b] px-5 py-2 font-semibold text-white hover:bg-[#60417f] disabled:opacity-60">
       {submitting ? 'در حال ثبت...' : submitText}
     </button>
   </div>

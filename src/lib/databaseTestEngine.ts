@@ -16,6 +16,7 @@ import { HabinoAccountingKernel } from './accountingKernel';
 import { SupabaseDiagnosticService } from './supabaseAgentQueries';
 import { HabinoOfflineQueue } from './offlineQueueEngine';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
+import { habinoErrorLogger } from './errorLogger';
 import { Invoice, AccountingEntry, Client, Transaction, Installment, Check, Project } from '../types';
 
 export interface DatabaseTestItem {
@@ -80,6 +81,8 @@ export class HabinoDatabaseTestEngine {
     const isLive = config.isConfigured;
     const client = getSupabaseClient();
     const tests: DatabaseTestItem[] = [];
+    habinoErrorLogger.beginSelfTestWarningSuppression();
+    try {
 
     // --------------------------------------------------------------------------
     // TEST 1: Ping & Connection Latency
@@ -432,8 +435,28 @@ export class HabinoDatabaseTestEngine {
         }]
       };
 
+      let unresolvedCheckBlockedDelete = false;
+      try {
+        HabinoAtomicTransactionWrapper.atomicDeleteInvoice(stateBeforeDelete, invId, false);
+      } catch (error: unknown) {
+        unresolvedCheckBlockedDelete =
+          error instanceof Error &&
+          error.message === 'فاکتور دارای چک مرتبط با قسط است؛ ابتدا چک را تعیین تکلیف کنید.';
+      }
+      if (!unresolvedCheckBlockedDelete) {
+        throw new Error('حذف فاکتور دارای چک وصول‌نشده باید تا تعیین تکلیف چک مسدود بماند.');
+      }
+
+      const stateAfterCheckResolution: FinancialStateSnapshot = {
+        ...stateBeforeDelete,
+        checks: stateBeforeDelete.checks.map(check =>
+          check.id === chkId
+            ? { ...check, status: 'cancelled', relatedInstallmentId: undefined }
+            : check
+        )
+      };
       const deleteResult = HabinoAtomicTransactionWrapper.atomicDeleteInvoice(
-        stateBeforeDelete,
+        stateAfterCheckResolution,
         invId,
         false
       );
@@ -446,7 +469,14 @@ export class HabinoDatabaseTestEngine {
       const transactionsGone = !deleteResult.transactions.some(t => t.relatedInvoiceId === invId);
       const clientBalanceZero = deleteResult.clients.find(c => c.id === clientId)?.balance === 0;
 
-      const allGone = invGone && entriesGone && installmentsGone && checksGone && transactionsGone && clientBalanceZero;
+      const allGone =
+        unresolvedCheckBlockedDelete &&
+        invGone &&
+        entriesGone &&
+        installmentsGone &&
+        checksGone &&
+        transactionsGone &&
+        clientBalanceZero;
 
       tests.push({
         id: 'rule-03-cascade-delete',
@@ -456,12 +486,13 @@ export class HabinoDatabaseTestEngine {
         descriptionFa: 'حذف کامل سند از جداول سندها، دفتر کل، حساب اشخاص، چک‌ها و اقساط با مکانیزم Rollback قطعی',
         status: allGone ? 'passed' : 'failed',
         latencyMs: Math.round(performance.now() - t4Start),
-        expectedBehavior: 'حذف ۱۰۰٪ تمام رکوردهای وابسته و اصلاح مانده‌حساب شخص بدون هیچ رکورد یتیم',
+        expectedBehavior: 'چک وصول‌نشده حذف را مسدود کند؛ پس از تعیین تکلیف چک، حذف آبشاری بدون رکورد یتیم انجام شود.',
         actualResult: allGone
-          ? 'تمام ۵ جدول وابسته همزمان و اتمیک پاکسازی شدند و مانده طرف‌حساب تسویه شد.'
+          ? 'چک وصول‌نشده به‌درستی حذف را متوقف کرد؛ پس از ابطال چک، رکوردهای وابسته اتمیک پاکسازی و مانده طرف‌حساب اصلاح شد.'
           : 'برخی رکوردهای وابسته در دیتابیس یتیم باقی ماندند!',
         queryType: 'ACID_STATE_SIM',
         subChecks: [
+          { label: 'جلوگیری از حذف فاکتور با چک وصول‌نشده', passed: unresolvedCheckBlockedDelete },
           { label: 'حذف از جدول فاکتورها', passed: invGone },
           { label: 'حذف از دفتر کل (accounting_entries)', passed: entriesGone },
           { label: 'حذف از اقساط مرتبط', passed: installmentsGone },
@@ -544,49 +575,45 @@ export class HabinoDatabaseTestEngine {
         projects: []
       };
 
-      // Edit invoice: Change client to client2 and grandTotal to 4,000,000
-      const editResult = HabinoAtomicTransactionWrapper.atomicUpdateInvoice(
-        stateWithOriginal,
-        sharedUuid,
-        {
-          clientId: client2,
-          clientName: 'مشتری ب',
-          grandTotal: 4000000,
-          subtotal: 4000000,
-          remainingAmount: 4000000,
-          amountPaid: 0,
-          items: [{ id: '1', description: 'آیتم ویرایش‌شده', quantity: 1, unitPrice: 4000000, discount: 0, taxRate: 0, total: 4000000 }]
-        },
-        tenantId
-      );
-
-      const uuidPreserved = editResult.invoice.id === sharedUuid;
-      const oldClientBalanceReset = editResult.nextState.clients.find(c => c.id === client1)?.balance === 0;
-      const newClientBalanceUpdated = editResult.nextState.clients.find(c => c.id === client2)?.balance === 4000000;
-      const newLedgerEntryCreated = editResult.nextState.accountingEntries.some(
-        e => e.referenceId === sharedUuid && (e.debit === 4000000 || e.credit === 4000000)
-      );
-
-      const passed = uuidPreserved && oldClientBalanceReset && newClientBalanceUpdated && newLedgerEntryCreated;
+      const stateBeforeEditAttempt = JSON.stringify(stateWithOriginal);
+      let editRejected = false;
+      try {
+        HabinoAtomicTransactionWrapper.atomicUpdateInvoice(
+          stateWithOriginal,
+          sharedUuid,
+          {
+            clientId: client2,
+            clientName: 'مشتری ب',
+            grandTotal: 4000000,
+            subtotal: 4000000,
+            remainingAmount: 4000000,
+            amountPaid: 0,
+            items: [{ id: '1', description: 'آیتم ویرایش‌شده', quantity: 1, unitPrice: 4000000, discount: 0, taxRate: 0, total: 4000000 }]
+          },
+          tenantId
+        );
+      } catch (error) {
+        editRejected = error instanceof Error && error.message.includes('اطلاعات مالی سند ثبت‌شده قفل است');
+      }
+      const stateUnchanged = JSON.stringify(stateWithOriginal) === stateBeforeEditAttempt;
+      const passed = editRejected && stateUnchanged;
 
       tests.push({
         id: 'rule-04-atomic-update',
         ruleCode: 'RULE-04-ATOMIC-UPDATE-SAME-UUID',
         category: 'nine_rules',
-        titleFa: 'قانون ۴: ویرایش اتمیک با حفظ قطعی شناسه یکتا (UUID) و نوسازی دفاتر',
-        descriptionFa: 'حذف کامل نسخه قبلی، حفظ همان UUID در سند جدید، بازسازی رکوردهای دفتر کل و انتقال حساب مخاطب',
+        titleFa: 'قانون ۴: قفل اطلاعات مالی سند ثبت‌شده',
+        descriptionFa: 'رد اتمیک تغییر محتوای سند ثبت‌شده بدون تغییر مانده طرف‌حساب یا دفتر کل',
         status: passed ? 'passed' : 'failed',
         latencyMs: Math.round(performance.now() - t5Start),
-        expectedBehavior: 'حفظ شناسه یکتای UUID و صفر شدن حساب شخص قبلی و شارژ حساب شخص جدید',
+        expectedBehavior: 'رد ویرایش محتوای سند و عدم تغییر وضعیت حسابداری',
         actualResult: passed
-          ? `شناسه ${sharedUuid} ثابت ماند، حساب مشتری الف صفر شد و ۴,۰۰۰,۰۰۰ تومان به حساب مشتری ب منتقل گردید.`
-          : 'ایراد در حفظ UUID یا عدم انتقال صحیح بین حساب‌های اشخاص!',
+          ? 'ویرایش محتوای سند رد شد و snapshot حسابداری بدون تغییر باقی ماند.'
+          : 'ویرایش رد نشد یا snapshot حسابداری تغییر کرد.',
         queryType: 'ACID_STATE_SIM',
         subChecks: [
-          { label: 'حفظ شناسه یکتای UUID سند', passed: uuidPreserved },
-          { label: 'تخلیه مانده از حساب مخاطب قبلی', passed: oldClientBalanceReset },
-          { label: 'اعمال مانده در حساب مخاطب جدید', passed: newClientBalanceUpdated },
-          { label: 'بازسازی سند متوازن در دفتر کل', passed: newLedgerEntryCreated }
+          { label: 'رد تغییر محتوای مالی سند ثبت‌شده', passed: editRejected },
+          { label: 'عدم تغییر اسناد، مانده‌ها و دفتر کل', passed: stateUnchanged }
         ]
       });
     } catch (e: any) {
@@ -594,11 +621,11 @@ export class HabinoDatabaseTestEngine {
         id: 'rule-04-atomic-update',
         ruleCode: 'RULE-04-ATOMIC-UPDATE-SAME-UUID',
         category: 'nine_rules',
-        titleFa: 'قانون ۴: ویرایش اتمیک با حفظ UUID',
-        descriptionFa: 'ارزیابی ویرایش اتمیک و حفظ یکپارچگی شناسه یکتا',
+        titleFa: 'قانون ۴: قفل اطلاعات مالی سند ثبت‌شده',
+        descriptionFa: 'ارزیابی رد ویرایش محتوای سند ثبت‌شده و حفظ اتمیک وضعیت حسابداری',
         status: 'failed',
         latencyMs: Math.round(performance.now() - t5Start),
-        expectedBehavior: 'ویرایش بدون تغییر UUID',
+        expectedBehavior: 'رد تغییر محتوای سند بدون تغییر state',
         actualResult: `خطا: ${e.message}`,
         queryType: 'ACID_STATE_SIM'
       });
@@ -1705,6 +1732,9 @@ export class HabinoDatabaseTestEngine {
       tests,
       moduleCoverage
     };
+    } finally {
+      habinoErrorLogger.endSelfTestWarningSuppression();
+    }
   }
 
   /**

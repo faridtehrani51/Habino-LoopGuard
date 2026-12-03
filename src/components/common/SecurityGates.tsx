@@ -20,6 +20,7 @@ interface SecurityGateProps {
   moduleTitleFa?: string;
   children: React.ReactNode;
   onNavigate?: (tab: string) => void;
+  onBackToAdmin?: () => void;
   onOpenLicenseModal?: () => void;
   onOpenLoginModal?: () => void;
 }
@@ -29,16 +30,45 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
   moduleTitleFa,
   children,
   onNavigate,
+  onBackToAdmin,
   onOpenLicenseModal,
   onOpenLoginModal
 }) => {
-  const { currentUser, activeTenant, canAccessModule } = useAccounting();
+  const { currentUser, activeTenant, impersonationSession, canAccessModule } = useAccounting();
+  const isReadOnlyImpersonation = impersonationSession?.isActive === true && impersonationSession.readOnly;
 
-  if (currentUser?.role === 'hubino_support' && moduleId !== 'admin_panel') {
+  const handleReturnToSupportDesk = () => {
+    if (onBackToAdmin) {
+      onBackToAdmin();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/admin');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+    onNavigate?.('admin_panel');
+  };
+
+  if (
+    currentUser?.role === 'hubino_support' &&
+    moduleId !== 'admin_panel' &&
+    !isReadOnlyImpersonation &&
+    !(currentUser.adminTier === 'billing' && moduleId === 'license')
+  ) {
     return (
-      <div className="max-w-3xl mx-auto p-8 bg-rose-50 border border-rose-200 rounded-3xl text-rose-900" dir="rtl">
-        <h2 className="font-black text-lg">این ماژول در نقش پشتیبانی در دسترس نیست</h2>
-        <p className="text-sm mt-2">حساب پشتیبانی فقط به میزکار پشتیبانی محدود است و به داده‌ها یا ابزارهای مشتری دسترسی ندارد.</p>
+      <div className="max-w-3xl mx-auto p-8 bg-rose-50 border border-rose-200 rounded-3xl text-rose-900 space-y-4" dir="rtl">
+        <div>
+          <h2 className="font-black text-lg">این ماژول در نقش پشتیبانی در دسترس نیست</h2>
+          <p className="text-sm mt-2">حساب پشتیبانی فقط به میزکار پشتیبانی محدود است و به داده‌ها یا ابزارهای مشتری دسترسی ندارد.</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleReturnToSupportDesk}
+          className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+        >
+          <ArrowRight className="w-4 h-4" />
+          <span>بازگشت به میزکار پشتیبانی</span>
+        </button>
       </div>
     );
   }

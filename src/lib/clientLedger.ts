@@ -1,7 +1,7 @@
 import { AccountingEntry, Invoice } from '../types';
 import { getInvoiceBalanceDelta } from './invoiceBalance';
 
-const CLIENT_CONTROL_ACCOUNT_CODES = new Set(['10201', '10401', '10402', '20101', '20201']);
+export const CLIENT_CONTROL_ACCOUNT_CODES = new Set(['10201', '10401', '10402', '20101', '20201']);
 
 const normalizeOpeningReference = (value: string): string =>
   value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -47,10 +47,12 @@ export interface ClientLedgerSummary {
 export const getClientLedgerSummary = (
   entries: AccountingEntry[],
   clientId: string,
-  clientName?: string
+  clientName?: string,
+  tenantId?: string
 ): ClientLedgerSummary => {
   const clientEntries = entries.filter(
     entry =>
+      (!tenantId || tenantId === 'all' || !entry.tenantId || entry.tenantId === tenantId) &&
       CLIENT_CONTROL_ACCOUNT_CODES.has(entry.accountCode) &&
       (
         entry.clientId === clientId ||
@@ -72,9 +74,10 @@ export const getClientAccountBalance = (
   entries: AccountingEntry[],
   clientId: string,
   fallbackBalance: number,
-  clientName?: string
+  clientName?: string,
+  tenantId?: string
 ): number => {
-  const ledger = getClientLedgerSummary(entries, clientId, clientName);
+  const ledger = getClientLedgerSummary(entries, clientId, clientName, tenantId);
   return ledger.entries.length > 0 ? ledger.balance : Number(fallbackBalance) || 0;
 };
 
@@ -84,7 +87,7 @@ export const getClientBalanceBeforeInvoice = (
   fallbackBalance: number,
   clientName?: string
 ): number => {
-  const clientLedger = getClientLedgerSummary(entries, invoice.clientId, clientName || invoice.clientName);
+  const clientLedger = getClientLedgerSummary(entries, invoice.clientId, clientName || invoice.clientName, invoice.tenantId);
   const invoiceDocumentNumber = `DOC-INV-${invoice.invoiceNumber}`;
   const isInvoiceEntry = (entry: AccountingEntry) =>
     entry.referenceId === invoice.id || entry.documentNumber === invoiceDocumentNumber;

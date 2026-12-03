@@ -52,6 +52,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
   const [showSignModal, setShowSignModal] = useState<boolean>(false);
   const [isSubmittingSignature, setIsSubmittingSignature] = useState<boolean>(false);
   const [signatureSuccessToast, setSignatureSuccessToast] = useState<string | null>(null);
+  const [signatureErrorToast, setSignatureErrorToast] = useState<string | null>(null);
 
   // Sharing feedback
   const [copied, setCopied] = useState<boolean>(false);
@@ -186,7 +187,8 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
       setSignatureSuccessToast('امضا و تاییدیه رسمی پیش‌فاکتور با موفقیت در پایگاه داده ثبت گردید.');
       setTimeout(() => setSignatureSuccessToast(null), 6000);
     } catch (err: any) {
-      alert(err.message || 'خطا در ارسال امضا.');
+      setSignatureErrorToast(err.message || 'خطا در ارسال امضا.');
+      setTimeout(() => setSignatureErrorToast(null), 6000);
     } finally {
       setIsSubmittingSignature(false);
     }
@@ -255,6 +257,15 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-100 py-6 px-3 sm:px-6 font-sans text-slate-800" dir="rtl">
+      {signatureErrorToast && (
+        <div className="max-w-4xl mx-auto mb-3 no-print bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl shadow-sm flex items-center justify-between text-xs font-medium">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{signatureErrorToast}</span>
+          </div>
+          <button type="button" onClick={() => setSignatureErrorToast(null)} className="text-rose-500 hover:text-rose-700 font-bold px-2">✕</button>
+        </div>
+      )}
       {/* Fixed Actions Header (Hidden in Print) */}
       <div className="max-w-4xl mx-auto mb-5 no-print">
         <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">

@@ -1,19 +1,51 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { AccountingProvider, useAccounting } from './lib/store';
 import { SiraFlowProvider } from './lib/siraflowStore';
 import { Dashboard } from './components/Dashboard';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OutboxSyncBadge } from './components/OutboxSyncBadge';
-import { DataSourceSyncBadge } from './components/DataSourceSyncBadge';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PlatformImpersonationBanner } from './components/PlatformImpersonationBanner';
 import { LoginModal } from './components/LoginModal';
 import { UpgradeModal } from './components/UpgradeModal';
 import { HabinoLandingPage } from './components/HabinoLandingPage';
-import { BazaarOnboardingModal } from './components/BazaarOnboardingModal';
 import { SecurityGate } from './components/common/SecurityGates';
-import { FUTURE_RELEASE_MODULES, PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from './lib/authEngine';
+import { FUTURE_RELEASE_MODULES, HabinoAuthEngine, PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from './lib/authEngine';
+import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+
+const ISOLATED_ENGINEERING_MODULES = new Set([
+  'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'agents_studio'
+]);
+
+const ThemeSynchronizer: React.FC = () => {
+  useEffect(() => {
+    const applyTheme = () => {
+      const preference = localStorage.getItem('habino_desktop_theme');
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const hour = new Date().getHours();
+      const isDark = preference === 'dark' || (
+        preference !== 'light' && (systemDark || hour >= 19 || hour < 7)
+      );
+      document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+      document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    };
+
+    applyTheme();
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const timer = window.setInterval(applyTheme, 60_000);
+    const handleThemeChange = () => applyTheme();
+    mediaQuery.addEventListener?.('change', applyTheme);
+    window.addEventListener('habino-theme-change', handleThemeChange);
+    return () => {
+      window.clearInterval(timer);
+      mediaQuery.removeEventListener?.('change', applyTheme);
+      window.removeEventListener('habino-theme-change', handleThemeChange);
+    };
+  }, []);
+
+  return null;
+};
 
 // Lazy-loaded core tabs & heavy studios with resilient auto-retry
 const Invoices = lazyWithRetry(() => import('./components/Invoices').then(m => ({ default: m.Invoices })));
@@ -25,6 +57,7 @@ const Installments = lazyWithRetry(() => import('./components/Installments').the
 const Banks = lazyWithRetry(() => import('./components/Banks').then(m => ({ default: m.Banks })));
 const FinancialProjects = lazyWithRetry(() => import('./components/FinancialProjects').then(m => ({ default: m.FinancialProjects })));
 const Ledger = lazyWithRetry(() => import('./components/Ledger').then(m => ({ default: m.Ledger })));
+const EquityCapitalManagement = lazyWithRetry(() => import('./components/EquityCapitalManagement').then(m => ({ default: m.EquityCapitalManagement })));
 const Settings = lazyWithRetry(() => import('./components/Settings').then(m => ({ default: m.Settings })));
 const SynapseVoiceChat = lazyWithRetry(() => import('./components/SynapseVoiceChat').then(m => ({ default: m.SynapseVoiceChat })));
 const AppHub = lazyWithRetry(() => import('./components/AppHub').then(m => ({ default: m.AppHub })));
@@ -82,15 +115,19 @@ import {
   ScanLine,
   Cpu,
   LogIn,
-  Crown,
   AlertTriangle,
   ShieldAlert,
   Zap,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Sun,
+  Moon
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+  );
   const [publicInvoiceToken, setPublicInvoiceToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -109,23 +146,66 @@ const MainLayout: React.FC = () => {
   });
 
   const [viewMode, setViewMode] = useState<'landing' | 'desktop' | 'classic'>(() => {
-    return (localStorage.getItem('habino_view_mode') as 'landing' | 'desktop' | 'classic') || 'landing';
+    const stored = (localStorage.getItem('habino_view_mode') as 'landing' | 'desktop' | 'classic') || 'landing';
+    return stored === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : stored;
   });
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [hasDismissedAdminRoute, setHasDismissedAdminRoute] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
+  const [loginModalInitialMode, setLoginModalInitialMode] = useState<'login' | 'profile' | undefined>(undefined);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
-  const [bazaarOnboardingOpen, setBazaarOnboardingOpen] = useState<boolean>(false);
   const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
     return localStorage.getItem('habino_show_advanced_studios') === 'true';
   });
-  const { settings, isOnline, currentUser, activeTenant, license } = useAccounting();
+  const { currentUser, activeTenant, license, impersonationSession, logout } = useAccounting();
   const isPlatformAdmin = currentUser?.role === 'super_admin';
-  const canOpenAdminPanel = isPlatformAdmin || currentUser?.role === 'hubino_support';
+  const isPlatformOperator = currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
+  const checkIsAdminUrl = () =>
+    typeof window !== 'undefined' && (
+      window.location.pathname === '/admin' ||
+      window.location.pathname.startsWith('/admin/') ||
+      new URLSearchParams(window.location.search).get('view') === 'admin'
+    );
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminUrl);
 
-  const isTrial = activeTenant?.subscription?.status === 'trial' || license.tier === 'trial';
-  const trialDaysRemaining = activeTenant?.subscription?.trialDaysRemaining ?? 30;
-  const isSuspended = activeTenant?.subscription?.isSuspended || (isTrial && trialDaysRemaining <= 0);
+  useEffect(() => {
+    const syncAdminRouteFromLocation = () => {
+      setIsAdminRoute(checkIsAdminUrl());
+    };
+    window.addEventListener('popstate', syncAdminRouteFromLocation);
+    return () => window.removeEventListener('popstate', syncAdminRouteFromLocation);
+  }, []);
+
+  useEffect(() => {
+    const syncTheme = () => {
+      setIsDarkMode(document.documentElement.dataset.theme === 'dark');
+    };
+    syncTheme();
+    window.addEventListener('habino-theme-change', syncTheme);
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => {
+      window.removeEventListener('habino-theme-change', syncTheme);
+      observer.disconnect();
+    };
+  }, []);
+
+  const toggleWebTheme = () => {
+    const preference = isDarkMode ? 'light' : 'dark';
+    localStorage.setItem('habino_desktop_theme', preference);
+    document.documentElement.dataset.theme = preference;
+    document.documentElement.style.colorScheme = preference;
+    window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
+  };
+
+  const hasActiveSubscription = activeTenant?.subscription?.status === 'active';
+  const isTrial = !hasActiveSubscription && (activeTenant?.subscription?.status === 'trial' || license.tier === 'trial');
+  const computedTrialRemaining = activeTenant?.subscription?.trialEndsAt && Number.isFinite(Date.parse(activeTenant.subscription.trialEndsAt))
+    ? Math.max(0, Math.ceil((Date.parse(activeTenant.subscription.trialEndsAt) - Date.now()) / 86_400_000))
+    : (activeTenant?.subscription?.trialDaysRemaining ?? 30);
+  const trialDaysRemaining = computedTrialRemaining;
+  const isSuspended = !isPlatformOperator && (Boolean(activeTenant?.subscription?.isSuspended) || (isTrial && trialDaysRemaining <= 0));
   const currentOrigin = typeof window !== 'undefined' ? new URL(window.location.href) : null;
   const isLanIpOrigin = !!currentOrigin && /^(10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})$/.test(currentOrigin.hostname);
   const stableLocalOrigin = isLanIpOrigin && currentOrigin
@@ -133,9 +213,74 @@ const MainLayout: React.FC = () => {
     : '';
 
   const handleToggleViewMode = (mode: 'landing' | 'desktop' | 'classic') => {
-    setViewMode(mode);
-    localStorage.setItem('habino_view_mode', mode);
+    const effectiveMode = mode === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : mode;
+    setViewMode(effectiveMode);
+    localStorage.setItem('habino_view_mode', effectiveMode);
   };
+
+  const wasImpersonatingRef = useRef(impersonationSession?.isActive === true);
+  const switchedAccountFromAdminRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let reloaded = false;
+    const handleControllerChange = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+  }, []);
+
+  useEffect(() => {
+    const isImpersonating = impersonationSession?.isActive === true;
+    if (wasImpersonatingRef.current && !isImpersonating && isPlatformOperator) {
+      setHasDismissedAdminRoute(false);
+    }
+    wasImpersonatingRef.current = isImpersonating;
+  }, [isPlatformOperator, impersonationSession?.isActive]);
+
+  const navigateToAdminRoute = () => {
+    setHasDismissedAdminRoute(false);
+    if (typeof window !== 'undefined' && !checkIsAdminUrl()) {
+      window.history.pushState({}, '', '/admin');
+    }
+    setIsAdminRoute(true);
+    setActiveTab('admin_panel');
+    handleToggleViewMode('classic');
+  };
+
+  const navigateToWorkspaceRoute = (targetMode: 'classic' | 'landing' = currentUser ? 'classic' : 'landing') => {
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', '/');
+    }
+    setIsAdminRoute(false);
+    setActiveTab('dashboard');
+    handleToggleViewMode(targetMode);
+  };
+
+  useEffect(() => {
+    if (!isAdminRoute || !currentUser || isPlatformOperator) return;
+    const delayMs = switchedAccountFromAdminRef.current ? 0 : 1800;
+    switchedAccountFromAdminRef.current = false;
+    const redirectTimer = window.setTimeout(() => {
+      navigateToWorkspaceRoute('classic');
+    }, delayMs);
+    return () => window.clearTimeout(redirectTimer);
+  }, [isAdminRoute, currentUser?.id, isPlatformOperator]);
+
+  const hasAuthCallbackInUrl = typeof window !== 'undefined' && (() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const authType = searchParams.get('auth') || searchParams.get('type') || hashParams.get('type');
+    return authType === 'recovery' || authType === 'invite' || searchParams.has('code') || hashParams.has('access_token');
+  })();
+
+  useEffect(() => {
+    if (!isPlatformOperator || isAdminRoute || impersonationSession?.isActive || hasAuthCallbackInUrl) return;
+    navigateToAdminRoute();
+  }, [isPlatformOperator, isAdminRoute, impersonationSession?.isActive, hasAuthCallbackInUrl]);
 
   // If a public link token is present in the URL, render Public Invoice View directly (No login required)
   if (publicInvoiceToken) {
@@ -156,11 +301,79 @@ const MainLayout: React.FC = () => {
     );
   }
 
+  if (isPlatformOperator && !isAdminRoute && !impersonationSession?.isActive && !hasAuthCallbackInUrl) {
+    return <div className="flex min-h-screen items-center justify-center text-sm text-slate-600" dir="rtl">در حال ورود به کنسول مدیریت...</div>;
+  }
+
+  if (isAdminRoute) {
+    const leaveAdminRoute = () => {
+      if (isPlatformOperator && !impersonationSession?.isActive) {
+        setHasDismissedAdminRoute(false);
+        return;
+      }
+      setHasDismissedAdminRoute(true);
+      navigateToWorkspaceRoute(currentUser ? 'classic' : 'landing');
+    };
+    const enterTenantPreview = () => {
+      if (!impersonationSession?.isActive) return;
+      setHasDismissedAdminRoute(true);
+      navigateToWorkspaceRoute('classic');
+    };
+    if (isPlatformOperator) {
+      return (
+        <div className="min-h-screen bg-slate-50">
+          <PlatformImpersonationBanner
+            onShowTenantPreview={enterTenantPreview}
+            onBackToAdmin={navigateToAdminRoute}
+          />
+          <Suspense fallback={<div className="flex min-h-[50vh] items-center justify-center text-sm text-slate-500">در حال بارگذاری کنسول مدیریت...</div>}>
+            <HabinoAdminPanel
+              onExitAdmin={impersonationSession?.isActive ? leaveAdminRoute : undefined}
+              onEnterTenantPreview={enterTenantPreview}
+              onOpenLogin={() => {
+                switchedAccountFromAdminRef.current = true;
+                setLoginModalInitialMode('login');
+                setLoginModalOpen(true);
+              }}
+              onLogout={() => {
+                void logout().finally(() => {
+                  setHasDismissedAdminRoute(true);
+                  navigateToWorkspaceRoute('landing');
+                });
+              }}
+            />
+          </Suspense>
+          <LoginModal
+            isOpen={loginModalOpen}
+            initialMode={loginModalInitialMode}
+            onClose={() => {
+              setLoginModalOpen(false);
+              setLoginModalInitialMode(undefined);
+            }}
+            onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6" dir="rtl">
+        <section className="max-w-lg rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm">
+          <h1 className="font-black text-rose-900">{currentUser ? 'دسترسی به کنسول مدیریت مجاز نیست' : 'برای ورود به کنسول ابتدا وارد شوید'}</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">پنل مدیریت فقط برای سوپرادمین و کارشناسان احراز‌شدهٔ پشتیبانی هابینو در دسترس است.</p>
+          <button type="button" onClick={leaveAdminRoute} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">بازگشت به فضای کار</button>
+          {!currentUser && (
+            <LoginModal isOpen={true} onClose={leaveAdminRoute} onOpenUpgradeModal={() => setUpgradeModalOpen(true)} />
+          )}
+        </section>
+      </div>
+    );
+  }
+
   if (viewMode === 'landing') {
     return (
       <>
         <HabinoLandingPage
-          onEnterAccounting={(module, targetMode = 'desktop') => {
+          onEnterAccounting={(module, targetMode = ENABLE_OS_DESKTOP ? 'desktop' : 'classic') => {
             if (module) setActiveTab(module);
             handleToggleViewMode(targetMode);
           }}
@@ -176,7 +389,7 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  if (viewMode === 'desktop') {
+  if (ENABLE_OS_DESKTOP && viewMode === 'desktop') {
     return (
       <>
         {stableLocalOrigin && <StableLocalPwaNotice stableLocalOrigin={stableLocalOrigin} />}
@@ -184,6 +397,7 @@ const MainLayout: React.FC = () => {
           <HabinoDesktop
             onSwitchToClassicView={() => handleToggleViewMode('classic')}
             onSwitchToLandingView={() => handleToggleViewMode('landing')}
+            onBackToAdmin={navigateToAdminRoute}
           />
           <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />
         </Suspense>
@@ -212,6 +426,7 @@ const MainLayout: React.FC = () => {
     { id: 'banks', label: 'بانک‌ها و صندوق', icon: Landmark },
     { id: 'projects', label: 'پروژه‌ها و مناقصات', icon: FolderKanban },
     { id: 'ledger', label: 'دفتر کل و روزنامه', icon: BookOpen },
+    { id: 'equity', label: 'سرمایه و شرکا', icon: Scale },
     { id: 'reports', label: 'صورت‌های مالی و تراز', icon: BarChart3 },
   ];
 
@@ -227,6 +442,20 @@ const MainLayout: React.FC = () => {
     { id: 'backup', label: 'پشتیبان‌گیری محلی و ابری', icon: Database },
     { id: 'user_management', label: 'مدیریت کاربران و نقش‌ها (RBAC)', icon: ShieldCheck },
   ];
+
+  const isImpersonatingReadOnly = impersonationSession?.isActive === true && impersonationSession.readOnly;
+  const canShowNavModule = (moduleId: string): boolean => {
+    if (!currentUser) {
+      return !PLATFORM_ONLY_MODULES.has(moduleId) && !FUTURE_RELEASE_MODULES.has(moduleId);
+    }
+    return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant, {
+      isImpersonatingReadOnly
+    }).allowed;
+  };
+
+  const visibleCoreNavItems = coreNavItems.filter(item => canShowNavModule(item.id));
+  const visibleModularHubItems = modularHubItems.filter(item => canShowNavModule(item.id));
+  const visibleSettingsNavItems = settingsNavItems.filter(item => canShowNavModule(item.id));
 
   // ۴. افزونه‌ها و استودیوهای پیشرفته تخصصی (Advanced Studios & Add-ons)
   const advancedStudioItems = [
@@ -245,26 +474,44 @@ const MainLayout: React.FC = () => {
     { id: 'roadmap', label: 'رودمپ و تصمیمات مهندسی', icon: Sparkles, tag: 'سند' },
   ];
   const visibleAdvancedStudioItems = advancedStudioItems.filter(item => {
+    const infrastructureToolIds = new Set([
+      'accounting_verification',
+      'pre_launch_qa',
+      'stress_test',
+      'tenant_isolation',
+      'diagnostics'
+    ]);
+    if (infrastructureToolIds.has(item.id) && !import.meta.env.DEV) return false;
+    if (ISOLATED_ENGINEERING_MODULES.has(item.id)) return false;
+    if (item.id === 'admin_panel') return isPlatformOperator;
     if (PLATFORM_ONLY_MODULES.has(item.id) || FUTURE_RELEASE_MODULES.has(item.id)) {
-      return isPlatformAdmin;
+      return false;
     }
-    return true;
+    return canShowNavModule(item.id);
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
+    <div className={`min-h-screen flex flex-col font-sans transition-colors ${
+      isDarkMode ? 'bg-[#0d1d22] text-[#e4f4f1]' : 'bg-slate-50 text-slate-800'
+    }`} dir="rtl">
+      <PlatformImpersonationBanner onBackToAdmin={navigateToAdminRoute} />
       {/* Top Navbar */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-40 no-print">
+      <header className={`border-b sticky top-0 z-40 no-print ${
+        isDarkMode ? 'bg-[#12272d] border-[#28545a]' : 'bg-white border-slate-200'
+      }`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={mobileMenuOpen ? 'بستن منوی ناوبری' : 'باز کردن منوی ناوبری'}
+              aria-expanded={mobileMenuOpen}
               className="lg:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-xl"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 bg-blue-600 rounded-xl flex items-center justify-center text-white font-bold text-lg shadow-sm">
+              <div className="w-9 h-9 bg-[#2aa99d] rounded-xl flex items-center justify-center text-white font-bold text-lg shadow-sm">
                 هـ
               </div>
               <div>
@@ -274,127 +521,59 @@ const MainLayout: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Always-on Upgrade / Purchase Button */}
+          <div className="flex min-w-0 items-center gap-2">
+            {isPlatformOperator && (
+              <button
+                type="button"
+                onClick={navigateToAdminRoute}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
+                title="بازگشت به پنل پشتیبانی و کنسول مدیریت"
+              >
+                <Headphones className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">بازگشت به پنل پشتیبانی</span>
+              </button>
+            )}
+            {!(impersonationSession?.isActive && impersonationSession.readOnly) && (
+              <OutboxSyncBadge compact />
+            )}
             <button
-              onClick={() => setUpgradeModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold rounded-xl text-xs shadow-xs transition-all cursor-pointer"
-              title="خرید یا ارتقای اشتراک هابینو"
-            >
-              <Crown className="w-3.5 h-3.5 text-slate-950" />
-              <span className="hidden sm:inline">خرید و ارتقای اشتراک</span>
-              <span className="sm:hidden">ارتقا</span>
-              {isTrial && (
-                <span className="bg-amber-950/20 text-slate-950 text-[10px] px-1.5 py-0.2 rounded-full font-medium hidden md:inline">
-                  {trialDaysRemaining} روز هدیه
-                </span>
-              )}
-            </button>
-
-            {/* PWA In-App Install Button */}
-            <PWAInstallButton variant="compact" />
-
-            {/* Offline Outbox Sync Live Badge */}
-            <OutboxSyncBadge />
-
-            {/* Live Data Source & Cloud Synchronization Badge */}
-            <DataSourceSyncBadge />
-
-            {/* Supabase Live Connection Quick Badge/Button */}
-            {isPlatformAdmin && <button
-              onClick={() => setActiveTab('diagnostics')}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
-              title="تست زنده اتصال سوپابیس و دریافت داده‌های کلود"
-            >
-              <Database className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="hidden md:inline">تست زنده سوپابیس</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            </button>}
-
-            {/* Admin & Support Master Console Quick Access Button */}
-            {canOpenAdminPanel && <button
-              onClick={() => setActiveTab('admin_panel')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer ${
-                activeTab === 'admin_panel'
-                  ? 'bg-slate-900 text-amber-300 ring-2 ring-amber-400/50'
-                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200'
+              type="button"
+              onClick={toggleWebTheme}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+                isDarkMode
+                  ? 'border-[#76539b] bg-[#24343b] text-[#d4bd70] hover:bg-[#30434b]'
+                  : 'border-[#bde5de] bg-[#f8fcfb] text-[#76539b] hover:bg-[#e8f7f5]'
               }`}
-              title="کنسول مدیریت کلان و ابزارهای پشتیبانی اصناف هابینو"
+              title={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
+              aria-label={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
             >
-              <Headphones className="w-3.5 h-3.5 text-indigo-600" />
-              <span className="hidden lg:inline">پنل پشتیبانی و ادمین</span>
-              <span className="lg:hidden">ادمین</span>
-            </button>}
-
-            {/* Auth & RBAC Profile Button */}
+              {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
             <button
               onClick={() => setLoginModalOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200/80 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+              aria-label={currentUser ? `پروفایل ${currentUser.fullName}` : 'ورود یا ثبت‌نام'}
+              className="flex max-w-48 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 cursor-pointer"
               title={currentUser ? 'مشاهده حساب کاربری' : 'ورود یا ثبت‌نام در سامانه'}
             >
               {currentUser ? (
                 <>
-                  <div className="w-5 h-5 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">
-                    {currentUser.fullName[0]}
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e8f7f5] text-[11px] font-bold text-[#238e83]">
+                    {currentUser.fullName?.[0] || 'هـ'}
                   </div>
-                  <div className="text-right hidden md:block">
-                    <span className="block text-[11px] font-bold leading-none">{currentUser.fullName}</span>
-                    <span className="text-[9px] text-blue-600/80 leading-none">
+                  <div className="hidden min-w-0 text-right sm:block">
+                    <span className="block truncate text-[11px] font-bold leading-tight">{currentUser.fullName}</span>
+                    <span className="block truncate text-[9px] leading-tight text-slate-500">
                       {activeTenant?.name || 'سازمان'}
                     </span>
                   </div>
                 </>
               ) : (
                 <>
-                  <LogIn className="w-3.5 h-3.5 text-blue-600" />
-                  <span>ورود / ثبت‌نام</span>
+                  <LogIn className="h-4 w-4 text-[#2aa99d]" />
+                  <span className="hidden sm:inline">ورود / ثبت‌نام</span>
                 </>
               )}
             </button>
-
-            {/* Switch to Landing Page */}
-            <button
-              onClick={() => handleToggleViewMode('landing')}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold shadow-xs transition-colors"
-              title="مشاهده صفحه فرود و پورتال اصلی هابینو"
-            >
-              <Globe className="w-4 h-4 text-cyan-600" />
-              <span>صفحه فرود</span>
-            </button>
-
-            {/* Launch Bazaar Onboarding Tour */}
-            <button
-              onClick={() => setBazaarOnboardingOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80 rounded-xl text-xs font-semibold shadow-xs transition-colors"
-              title="تور هوشمند آنبوردینگ و راه‌اندازی سریع اولیه برای اصناف بازار"
-            >
-              <Compass className="w-4 h-4 text-amber-600" />
-              <span>تور بازار</span>
-            </button>
-
-            {/* Switch to Desktop OS View */}
-            <button
-              onClick={() => handleToggleViewMode('desktop')}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
-              title="ورود به میزکار دسکتاپ چند پنجره‌ای هابینو"
-            >
-              <Monitor className="w-4 h-4 text-blue-400" />
-              <span>میزکار دسکتاپ</span>
-            </button>
-
-            {isPlatformAdmin && (
-              <button
-                onClick={() => setActiveTab('synapse')}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
-                title="ابزار داخلی آزمایشی سایرافلو"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-                <span>سایرافلو (داخلی)</span>
-              </button>
-            )}
-            <div className="hidden sm:flex items-center gap-2 text-xs bg-slate-100 px-3 py-1.5 rounded-xl text-slate-700">
-              <span className="font-semibold">{settings.name}</span>
-            </div>
           </div>
         </div>
       </header>
@@ -434,20 +613,22 @@ const MainLayout: React.FC = () => {
             </button>
           </div>
 
-          <div className="mb-3 px-1">
-            <button
-              onClick={() => handleToggleViewMode('desktop')}
-              className="w-full flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-slate-900 to-indigo-950 text-white text-xs font-semibold shadow-sm hover:from-slate-800 hover:to-indigo-900 transition-all group"
-            >
-              <div className="flex items-center gap-2">
-                <Monitor className="w-4 h-4 text-blue-400 group-hover:scale-110 transition-transform" />
-                <span>میزکار دسکتاپ هابینو</span>
-              </div>
-              <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded border border-blue-400/30">
-                OS
-              </span>
-            </button>
-          </div>
+          {ENABLE_OS_DESKTOP && (
+            <div className="mb-3 px-1">
+              <button
+                onClick={() => handleToggleViewMode('desktop')}
+                className="w-full flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-[#b79a4a] to-[#2aa99d] text-white text-xs font-semibold shadow-sm hover:from-[#9f8439] hover:to-[#238e83] transition-all group"
+              >
+                <div className="flex items-center gap-2">
+                  <Monitor className="w-4 h-4 text-white group-hover:scale-110 transition-transform" />
+                  <span>میزکار دسکتاپ هابینو</span>
+                </div>
+                <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded border border-white/40">
+                  OS
+                </span>
+              </button>
+            </div>
+          )}
 
           <nav className="space-y-4">
             {/* ۱. عملیات پایه و هسته حسابداری */}
@@ -455,7 +636,7 @@ const MainLayout: React.FC = () => {
               <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
                 عملیات پایه حسابداری
               </span>
-              {coreNavItems.map(item => {
+              {visibleCoreNavItems.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
@@ -467,11 +648,11 @@ const MainLayout: React.FC = () => {
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                       isActive
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                        ? 'bg-[#2aa99d] text-white shadow-xs'
+                        : 'text-[#496b72] hover:bg-[#e8f7f5] hover:text-[#238e83]'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#7e9a9d]'}`} />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -479,78 +660,82 @@ const MainLayout: React.FC = () => {
             </div>
 
             {/* ۲. مرکز افزونه‌ها و لایسنسینگ */}
-            <div className="space-y-1 pt-2 border-t border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
-                افزونه‌ها و اشتراک
-              </span>
-              {modularHubItems.map(item => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : item.id === 'hub'
-                        ? 'bg-indigo-50/80 text-indigo-900 hover:bg-indigo-100/80 border border-indigo-200/60'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : item.id === 'hub' ? 'text-indigo-600' : 'text-slate-400'}`} />
-                      <span>{item.label}</span>
-                    </div>
-                    {item.badge && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-amber-400 text-slate-950">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {visibleModularHubItems.length > 0 && (
+              <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
+                <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
+                  افزونه‌ها و اشتراک
+                </span>
+                {visibleModularHubItems.map(item => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-[#2aa99d] text-white shadow-xs'
+                          : item.id === 'hub'
+                          ? 'bg-[#fbf4df] text-[#7d672b] hover:bg-[#f5eac5] border border-[#eee0ae]'
+                          : 'text-[#496b72] hover:bg-[#e8f7f5] hover:text-[#238e83]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Icon className={`w-4 h-4 ${isActive ? 'text-white' : item.id === 'hub' ? 'text-[#b79a4a]' : 'text-[#7e9a9d]'}`} />
+                        <span>{item.label}</span>
+                      </div>
+                      {item.badge && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-[#b79a4a] text-white">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* ۳. تنظیمات و مدیریت */}
-            <div className="space-y-1 pt-2 border-t border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
-                مدیریت سیستم
-              </span>
-              {settingsNavItems.map(item => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {visibleSettingsNavItems.length > 0 && (
+              <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
+                <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">
+                  مدیریت سیستم
+                </span>
+                {visibleSettingsNavItems.map(item => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-[#2aa99d] text-white shadow-xs'
+                          : 'text-[#496b72] hover:bg-[#e8f7f5] hover:text-[#238e83]'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#7e9a9d]'}`} />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* ۴. افزونه‌ها و استودیوهای پیشرفته (Collapsible Accordion) */}
-            <div className="space-y-1 pt-2 border-t border-slate-200/70">
+            <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
               <button
                 onClick={toggleAdvancedStudios}
-                className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-[#71858a] hover:text-[#238e83] hover:bg-[#e8f7f5] rounded-lg transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#b79a4a]" />
                   <span>استودیوها و افزونه‌ها ({visibleAdvancedStudioItems.length})</span>
                 </div>
                 {showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab) ? (
@@ -569,22 +754,27 @@ const MainLayout: React.FC = () => {
                       <button
                         key={item.id}
                         onClick={() => {
+                          if (item.id === 'admin_panel') {
+                            setMobileMenuOpen(false);
+                            navigateToAdminRoute();
+                            return;
+                          }
                           setActiveTab(item.id);
                           setMobileMenuOpen(false);
                         }}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-slate-900 text-amber-300 font-bold shadow-xs'
-                            : 'text-slate-500 hover:bg-white hover:text-slate-900'
+                            ? 'bg-[#b79a4a] text-white font-bold shadow-xs'
+                            : 'text-[#71858a] hover:bg-[#e8f7f5] hover:text-[#238e83]'
                         }`}
                       >
                         <div className="flex items-center gap-2 truncate">
-                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-amber-400' : 'text-slate-400'}`} />
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-[#7e9a9d]'}`} />
                           <span className="truncate">{item.label}</span>
                         </div>
                         {item.tag && (
                           <span className={`text-[9px] px-1 py-0.2 rounded shrink-0 ${
-                            isActive ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-500'
+                            isActive ? 'bg-white/25 text-white' : 'bg-[#edf6f5] text-[#71858a]'
                           }`}>
                             {item.tag}
                           </span>
@@ -603,6 +793,7 @@ const MainLayout: React.FC = () => {
           <SecurityGate
             moduleId={activeTab}
             onNavigate={(tab) => setActiveTab(tab)}
+            onBackToAdmin={navigateToAdminRoute}
             onOpenLoginModal={() => setLoginModalOpen(true)}
             onOpenLicenseModal={() => setUpgradeModalOpen(true)}
           >
@@ -639,6 +830,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'open_commerce' && <OpenCommerceStudio />}
               {activeTab === 'payroll' && <PayrollStudio />}
               {activeTab === 'ledger' && <Ledger />}
+              {activeTab === 'equity' && <EquityCapitalManagement />}
               {activeTab === 'reports' && <Reports />}
               {activeTab === 'synapse' && <SynapseVoiceChat />}
               {activeTab === 'diagnostics' && <DiagnosticModule />}
@@ -646,7 +838,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'accounting_verification' && <AccountingVerificationStudio standalone={true} />}
               {activeTab === 'stress_test' && <StressTestEngineStudio standalone={true} />}
               {activeTab === 'agents_studio' && <LiveAgentDiagnosticStudio />}
-              {activeTab === 'admin_panel' && <HabinoAdminPanel onOpenLicenseManagement={() => setActiveTab('license')} />}
+              {activeTab === 'admin_panel' && <HabinoAdminPanel />}
               {activeTab === 'user_management' && <UserManagementView />}
               {activeTab === 'tenant_isolation' && <TenantIsolationVerificationStudio />}
               {activeTab === 'license' && <LicenseManager />}
@@ -658,8 +850,8 @@ const MainLayout: React.FC = () => {
         </main>
       </div>
 
-      {/* Floating SiraFlow Voice Assistant Trigger (Visible when not on synapse tab) */}
-      {isPlatformAdmin && activeTab !== 'synapse' && (
+      {/* Floating SiraFlow Voice Assistant Trigger (Visible only when explicitly allowed) */}
+      {HabinoAuthEngine.canAccessModule(currentUser, 'synapse', activeTenant, { isImpersonatingReadOnly }).allowed && activeTab !== 'synapse' && (
         <button
           onClick={() => setActiveTab('synapse')}
           className="fixed bottom-6 left-6 z-40 p-3 bg-gradient-to-tr from-slate-900 via-indigo-950 to-blue-900 hover:from-blue-600 hover:to-indigo-600 text-white rounded-full shadow-2xl border border-blue-400/40 hover:scale-110 active:scale-95 transition-all duration-200 group flex items-center gap-2.5 pr-4 pl-3"
@@ -680,15 +872,13 @@ const MainLayout: React.FC = () => {
         </button>
       )}
 
-      <BazaarOnboardingModal
-        isOpen={bazaarOnboardingOpen}
-        onClose={() => setBazaarOnboardingOpen(false)}
-        onOpenModule={(tabId) => setActiveTab(tabId)}
-      />
-
       <LoginModal
         isOpen={loginModalOpen}
-        onClose={() => setLoginModalOpen(false)}
+        initialMode={loginModalInitialMode}
+        onClose={() => {
+          setLoginModalOpen(false);
+          setLoginModalInitialMode(undefined);
+        }}
         onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
       />
       <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />
@@ -727,6 +917,7 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <AccountingProvider>
         <SiraFlowProvider>
+          <ThemeSynchronizer />
           <MainLayout />
         </SiraFlowProvider>
       </AccountingProvider>

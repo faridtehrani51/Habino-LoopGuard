@@ -44,6 +44,7 @@ import { BazaarLaunchFastTrackView } from './BazaarLaunchFastTrackView';
 import { VisualRoadmapTimeline } from './VisualRoadmapTimeline';
 import { MultiAgentChatRoom } from './MultiAgentChatRoom';
 import { DeveloperEngineeringHandbook } from './DeveloperEngineeringHandbook';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 export const RoadmapStudio: React.FC = () => {
   const [milestones, setMilestones] = useState<Milestone[]>(() => getStoredRoadmapMilestones());
@@ -66,6 +67,7 @@ export const RoadmapStudio: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isNewAdrModalOpen, setIsNewAdrModalOpen] = useState(false);
   const [editingMilestoneId, setEditingMilestoneId] = useState<string | null>(null);
+  const [showResetDefaultsConfirm, setShowResetDefaultsConfirm] = useState(false);
 
   // New Milestone Form State
   const [newTitle, setNewTitle] = useState('');
@@ -234,11 +236,14 @@ export const RoadmapStudio: React.FC = () => {
 
   // Reset to Defaults
   const handleResetToDefaults = () => {
-    if (window.confirm('آیا از بازنشانی مایلستون‌ها و تصمیمات معماری به تنظیمات اولیه کارخانه اطمینان دارید؟')) {
-      localStorage.removeItem('habino_engineering_roadmap_v2');
-      localStorage.removeItem('habino_engineering_adrs_v2');
-      window.location.reload();
-    }
+    setShowResetDefaultsConfirm(true);
+  };
+
+  const executeResetToDefaults = () => {
+    localStorage.removeItem('habino_engineering_roadmap_v2');
+    localStorage.removeItem('habino_engineering_adrs_v2');
+    setShowResetDefaultsConfirm(false);
+    window.location.reload();
   };
 
   // Export Summary as JSON
@@ -1327,6 +1332,16 @@ export const RoadmapStudio: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={showResetDefaultsConfirm}
+        title="بازنشانی نقشه راه مهندسی"
+        message="آیا از بازنشانی مایلستون‌ها و تصمیمات معماری به تنظیمات اولیه کارخانه اطمینان دارید؟"
+        tone="danger"
+        confirmText="بله، بازنشانی شود"
+        onConfirm={executeResetToDefaults}
+        onCancel={() => setShowResetDefaultsConfirm(false)}
+      />
     </div>
   );
 };

@@ -157,10 +157,29 @@ export class HabinoConflictResolutionEngine {
           };
           conflictedFields.push('balance', 'contact_info');
         } else if (entityType === 'check') {
-          // در مورد چک، وضعیت‌های قطعی (cleared یا bounced) هرگز به pending برنمی‌گردند
-          const isServerCleared = serverRecord.status === 'cleared' || serverRecord.status === 'passed';
-          const isClientCleared = clientRecord.status === 'cleared' || clientRecord.status === 'passed';
-          const finalStatus = (isServerCleared || isClientCleared) ? 'cleared' : (serverRecord.status || clientRecord.status);
+          const statusPriority: Record<string, number> = {
+            pending: 0,
+            cleared: 1,
+            passed: 1,
+            endorsed: 1,
+            transferred: 1,
+            cancelled: 2,
+            bounced: 3
+          };
+          const serverStatus = serverRecord.status || 'pending';
+          const clientStatus = clientRecord.status || 'pending';
+          const serverPriority = statusPriority[serverStatus] || 0;
+          const clientPriority = statusPriority[clientStatus] || 0;
+          const clientIsNewer = Date.parse(clientRecord.updated_at || '') > Date.parse(serverRecord.updated_at || '');
+          const chosenStatus = clientPriority > serverPriority ||
+            (clientPriority === serverPriority && clientIsNewer)
+            ? clientStatus
+            : serverStatus;
+          const finalStatus = chosenStatus === 'passed'
+            ? 'cleared'
+            : chosenStatus === 'transferred'
+              ? 'endorsed'
+              : chosenStatus;
 
           merged = {
             ...serverRecord,

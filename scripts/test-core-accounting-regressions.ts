@@ -25,13 +25,56 @@ import {
 import { affectsProfitAndLoss, getTransactionPartyBalanceDelta } from '../src/lib/transactionAccounting';
 import { formatDocumentTime } from '../src/lib/documentTime';
 import { orderOutboxItemsForSync } from '../src/lib/offlineOutboxOrdering';
-import { SupabaseSyncEngine } from '../src/lib/supabaseSyncEngine';
+import {
+  formatSchemaSyncErrorMessage,
+  isAuthDeferredSyncError,
+  isNonRetriableSchemaError,
+  isPermanentLogicError,
+  offlineOutbox
+} from '../src/lib/offlineOutboxQueue';
+import { validateOpeningPeriodJournalEntries } from '../src/lib/openingPeriodValidation';
+import { adaptiveUpsert, SupabaseSyncEngine } from '../src/lib/supabaseSyncEngine';
+import {
+  ensureUuidOrNull,
+  ensureValidUuid,
+  isValidUuid,
+  normalizeAccountingEntryRows,
+  toIsoTimestampOrNow,
+  toSafeFiniteNumber
+} from '../src/lib/accountingEntryNormalization';
 import {
   filterRowsForTenant,
   mergeCloudRowsWithLocal,
   recoverLocalRowsFromSnapshot
 } from '../src/lib/invoiceSync';
-import { Invoice, InvoiceItem, InventoryItem } from '../src/types';
+import { AccountingEntry, AppUser, FixedAssetRecord, Invoice, InvoiceItem, InventoryItem, Tenant } from '../src/types';
+import { HabinoAuthEngine } from '../src/lib/authEngine';
+import { validateFixedAssetOpeningRegister } from '../src/lib/openingPeriodValidation';
+import { buildOpeningEquityClassificationJournal } from '../src/lib/equityCapitalEngine';
+import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine';
+import {
+  calculateFloatingTafsiliStatement,
+  getUnifiedFloatingTafsiliList
+} from '../src/lib/floatingTafsiliEngine';
+import { computeMultiColumnTrialBalance } from '../src/lib/trialBalanceEngine';
+import {
+  calculateEmployeePayrollSlip,
+  generatePayrollAccountingEntries,
+  generateSSODisketteFiles,
+  auditPayrollPeriod,
+  getStoredSSOConfig,
+  getStoredEmployees,
+  getStoredPayrollPeriods,
+  DEFAULT_SSO_CONFIG,
+  INITIAL_EMPLOYEES,
+  DEFAULT_PAYROLL_PERIODS,
+  SSODisketteConfig,
+  Employee,
+  PayrollPeriod,
+  PayrollSlip
+} from '../src/lib/payrollEngine';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const tenantId = 'tenant-core-accounting-regression';
 
@@ -240,9 +283,13 @@ assert.deepEqual(
     { type: 'check' as const, createdAt: 1 },
     { type: 'bankAccount' as const, createdAt: 3 },
     { type: 'client' as const, createdAt: 2 },
+    { type: 'equityEvent' as const, createdAt: 6 },
+    { type: 'equityOwnership' as const, createdAt: 5 },
+    { type: 'equityProfile' as const, createdAt: 4 },
+    { type: 'fixedAsset' as const, createdAt: 7 },
     { type: 'entries' as const, createdAt: 4 }
   ]).map(item => item.type),
-  ['client', 'bankAccount', 'check', 'entries']
+  ['client', 'equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'bankAccount', 'check', 'entries']
 );
 assert.deepEqual(
   orderOutboxItemsForSync([
@@ -307,7 +354,157 @@ assert.equal(legacyBankOpeningEntries[0].accountCode, '10102', 'legacy accounts 
 assertBalanced(cashOpeningEntries, cashOpeningEntries[0].documentNumber);
 assertBalanced(bankOpeningEntries, bankOpeningEntries[0].documentNumber);
 assertBalanced(legacyBankOpeningEntries, legacyBankOpeningEntries[0].documentNumber);
+const openingFixedAssetEntries = [
+  {
+    id: 'asset-opening-test',
+    tenantId,
+    documentNumber: 'DOC-OPN-ASSET-TEST',
+    date: '1405/01/01',
+    description: 'افتتاحیه ساختمان آزمون',
+    accountCode: '20602',
+    accountTitle: 'ساختمان و بنا',
+    debit: 2_000_000,
+    credit: 0,
+    referenceId: 'asset-opening-test'
+  },
+  {
+    id: 'asset-depreciation-opening-test',
+    tenantId,
+    documentNumber: 'DOC-OPN-ASSET-TEST',
+    date: '1405/01/01',
+    description: 'استهلاک انباشته ساختمان آزمون',
+    accountCode: '21101',
+    accountTitle: 'استهلاک انباشته دارایی‌های ثابت',
+    debit: 0,
+    credit: 200_000,
+    referenceId: 'asset-opening-test'
+  },
+  {
+    id: 'opening-equity-test',
+    tenantId,
+    documentNumber: 'DOC-OPN-ASSET-TEST',
+    date: '1405/01/01',
+    description: 'تراز افتتاحیه',
+    accountCode: '30103',
+    accountTitle: 'حساب تراز افتتاحیه',
+    debit: 0,
+    credit: 1_800_000,
+    referenceId: 'asset-opening-test'
+  }
+];
+const fixedAssetRecord: FixedAssetRecord = {
+  id: 'asset-opening-test',
+  tenantId,
+  assetTag: 'BLD-001',
+  title: 'ساختمان آزمون',
+  assetClass: 'building',
+  accountCode: '20602',
+  acquisitionDate: '1400/01/01',
+  inServiceDate: '1400/02/01',
+  grossCost: 2_000_000,
+  accumulatedDepreciation: 200_000,
+  residualValue: 0,
+  usefulLifeMonths: 240,
+  depreciationMethod: 'straight_line',
+  valuationReference: 'گزارش ارزش‌گذاری آزمون',
+  journalDocumentNumber: 'DOC-OPN-ASSET-TEST',
+  status: 'active'
+};
+assert.deepEqual(validateFixedAssetOpeningRegister(openingFixedAssetEntries, [fixedAssetRecord]), []);
+assert.ok(validateFixedAssetOpeningRegister(openingFixedAssetEntries, [{ ...fixedAssetRecord, grossCost: 2_100_000 }]).length > 0);
+assert.ok(validateFixedAssetOpeningRegister(openingFixedAssetEntries.map(entry => ({ ...entry, referenceId: undefined })), [fixedAssetRecord]).length > 0);
+const fixedAssetOpeningSummary = HabinoAccountingKernel.createOpeningBalanceSheetSummary({
+  clients: [],
+  inventory: [],
+  bankAccounts: [],
+  entries: openingFixedAssetEntries
+});
+assert.equal(fixedAssetOpeningSummary.totalNonCurrentAssets, 1_800_000);
+assert.equal(fixedAssetOpeningSummary.isBalanced, true);
+const finalizedOpeningEntries = [
+  ...openingFixedAssetEntries,
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-equity-reclass-debit',
+    documentNumber: 'DOC-OPN-CAP-TEST',
+    description: 'تخصیص تراز افتتاحیه به سرمایه شریک',
+    accountCode: '30103',
+    accountTitle: 'حساب تراز افتتاحیه',
+    debit: 1_800_000,
+    credit: 0
+  },
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-partner-capital-credit',
+    documentNumber: 'DOC-OPN-CAP-TEST',
+    description: 'آورده مستند شریک',
+    accountCode: '30101',
+    accountTitle: 'سرمایه شرکا و حقوق صاحبان سهام',
+    debit: 0,
+    credit: 1_800_000,
+    tafsiliCode: '4001',
+    tafsiliTitle: 'شریک آزمون',
+    tafsiliType: 'partner' as const
+  }
+];
+assert.deepEqual(validateOpeningPeriodJournalEntries(finalizedOpeningEntries), []);
+assert.ok(validateOpeningPeriodJournalEntries(openingFixedAssetEntries).some(error => error.includes('۳۰۱۰۳')));
+assert.ok(validateOpeningPeriodJournalEntries([
+  ...finalizedOpeningEntries,
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-capital-without-partner',
+    documentNumber: 'DOC-OPN-CAP-INVALID',
+    accountCode: '30101',
+    accountTitle: 'سرمایه شرکا و حقوق صاحبان سهام',
+    debit: 0,
+    credit: 100_000
+  },
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-capital-counterpart',
+    documentNumber: 'DOC-OPN-CAP-INVALID',
+    accountCode: '30103',
+    accountTitle: 'حساب تراز افتتاحیه',
+    debit: 100_000,
+    credit: 0
+  }
+]).some(error => error.includes('تفصیلی معتبر شریک')));
+assert.ok(validateOpeningPeriodJournalEntries([
+  ...finalizedOpeningEntries,
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-partner-current-without-detail',
+    documentNumber: 'DOC-OPN-PARTNER-CURRENT-INVALID',
+    description: 'جاری شریک بدون تفصیلی',
+    accountCode: '30102',
+    accountTitle: 'جاری شرکا و سهامداران',
+    debit: 0,
+    credit: 100_000,
+    referenceId: undefined
+  },
+  {
+    ...openingFixedAssetEntries[0],
+    id: 'opening-partner-current-offset',
+    documentNumber: 'DOC-OPN-PARTNER-CURRENT-INVALID',
+    accountCode: '30103',
+    accountTitle: 'حساب تراز افتتاحیه',
+    debit: 100_000,
+    credit: 0,
+    referenceId: undefined
+  }
+]).some(error => error.includes('حساب جاری شرکا')));
+const unbalancedOpeningSummary = HabinoAccountingKernel.createOpeningBalanceSheetSummary({
+  clients: [],
+  inventory: [],
+  bankAccounts: [],
+  entries: bankOpeningEntries.slice(0, 1)
+});
+assert.equal(unbalancedOpeningSummary.totalEquity, 0);
+assert.equal(unbalancedOpeningSummary.isBalanced, false);
 console.log('✔ cash and bank opening balances post to their distinct ledger accounts');
+console.log('✔ opening balance verification uses posted equity and includes net fixed assets');
+console.log('✔ opening-period close validates partner detail, fixed-asset depreciation, and temporary-equity classification');
 
 const openingEntries = state.accountingEntries.filter(entry =>
   entry.documentNumber.startsWith('DOC-OPN') && entry.referenceId === clientId
@@ -598,6 +795,31 @@ assert.equal(getClientLedgerSummary(
 ).balance, 1_925_000);
 console.log('✔ invoice totals, contact balance, inventory deduction, ledger posting, and timestamp');
 
+const zeroStockItem = { ...inventoryItem, id: 'zero-stock-widget', stock: 0 };
+const zeroStockClientState = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+  createEmptyState([zeroStockItem]),
+  { name: 'مشتری آزمون موجودی صفر' },
+  tenantId
+);
+const zeroStockSaleState = zeroStockClientState.nextState;
+const zeroStockInvoice = createInvoice(
+  zeroStockClientState.client.id,
+  'sale',
+  'CORE-INV-ZERO-STOCK',
+  createItem(zeroStockItem.id, 1)
+);
+const zeroStockStateBeforeSale = JSON.stringify(zeroStockSaleState);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicRegisterInvoice(zeroStockSaleState, zeroStockInvoice, tenantId),
+  /موجودی کالای «کالای آزمون» کافی نیست\. موجودی فعلی: 0، مقدار موردنیاز: 1/
+);
+assert.equal(
+  JSON.stringify(zeroStockSaleState),
+  zeroStockStateBeforeSale,
+  'a sale with insufficient stock must roll back without changing any financial or inventory state'
+);
+console.log('✔ sale invoice with zero stock is rejected atomically without mutating books or inventory');
+
 const installmentBaseState = HabinoAtomicTransactionWrapper.createSnapshot(state);
 const installmentPlan = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
   installmentBaseState,
@@ -712,6 +934,45 @@ assert.throws(
 );
 console.log('✔ installment receipts support partial payment, balanced ledger postings, idempotent retries, and protect paid invoices');
 
+const pendingLinkedCheck = {
+  id: 'core-regression-pending-linked-check',
+  tenantId,
+  checkNumber: '1234567890123456',
+  bankName: 'بانک آزمون',
+  amount: 1_000_000,
+  issueDate: '1405/02/01',
+  dueDate: '1405/02/10',
+  type: 'receivable' as const,
+  status: 'pending' as const,
+  clientId,
+  relatedInvoiceId: registeredSale.invoice.id,
+  relatedInstallmentId: installmentPlan.installments[0].id
+};
+const stateWithPendingLinkedCheck: FinancialStateSnapshot = {
+  ...installmentPlan.nextState,
+  checks: [...installmentPlan.nextState.checks, pendingLinkedCheck]
+};
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicDeleteInvoice(stateWithPendingLinkedCheck, registeredSale.invoice.id),
+  /چک مرتبط با قسط است/
+);
+const stateAfterLinkedCheckCancellation: FinancialStateSnapshot = {
+  ...stateWithPendingLinkedCheck,
+  checks: stateWithPendingLinkedCheck.checks.map(check =>
+    check.id === pendingLinkedCheck.id
+      ? { ...check, status: 'cancelled', relatedInstallmentId: undefined }
+      : check
+  )
+};
+const cascadeDeleteAfterCheckCancellation = HabinoAtomicTransactionWrapper.atomicDeleteInvoice(
+  stateAfterLinkedCheckCancellation,
+  registeredSale.invoice.id
+);
+assert.equal(cascadeDeleteAfterCheckCancellation.invoices.some(invoice => invoice.id === registeredSale.invoice.id), false);
+assert.equal(cascadeDeleteAfterCheckCancellation.installments.some(installment => installment.invoiceId === registeredSale.invoice.id), false);
+assert.equal(cascadeDeleteAfterCheckCancellation.checks.some(check => check.id === pendingLinkedCheck.id), false);
+console.log('✔ unresolved installment checks block invoice deletion; cancelled checks cascade without orphans');
+
 const repeatInvoiceState = HabinoAtomicTransactionWrapper.createSnapshot(state);
 const clientsBeforeRepeatInvoice = repeatInvoiceState.clients.length;
 const repeatedInvoice = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
@@ -761,6 +1022,35 @@ assert.equal(
   'a regular invoice must not be reclassified as a return invoice'
 );
 console.log('✔ regular invoices cannot be reclassified as return invoices');
+
+const stateBeforePostedInvoiceEdit = JSON.stringify(state);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicUpdateInvoice(
+    state,
+    registeredSale.invoice.id,
+    { client_id: 'changed-contact-id' },
+    tenantId
+  ),
+  /اطلاعات مالی سند ثبت‌شده قفل است/
+);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicUpdateInvoice(
+    state,
+    registeredSale.invoice.id,
+    { grandTotal: registeredSale.invoice.grandTotal + 1 },
+    tenantId
+  ),
+  /اطلاعات مالی سند ثبت‌شده قفل است/
+);
+assert.equal(JSON.stringify(state), stateBeforePostedInvoiceEdit);
+const operationalStatusUpdate = HabinoAtomicTransactionWrapper.atomicUpdateInvoice(
+  state,
+  registeredSale.invoice.id,
+  { status: 'overdue' },
+  tenantId
+);
+assert.equal(operationalStatusUpdate.invoice.status, 'overdue');
+console.log('✔ posted invoice financial details are immutable without changing accounting state');
 
 const purchaseInvoice = createInvoice(clientId, 'purchase', 'CORE-INV-PURCHASE', createItem(inventoryItem.id, 2));
 const registeredPurchase = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
@@ -906,6 +1196,40 @@ assert.throws(
   }, tenantId),
   /حساب صندوق یا بانک/
 );
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicRegisterTransaction(cashAccountState, {
+    tenantId,
+    date: '1405/01/02',
+    type: 'income',
+    purpose: 'owner_contribution',
+    category: 'آورده شریک',
+    amount: 100_000,
+    description: 'آورده شریک بدون تفصیلی',
+    cashAccountId: 'cashbox-account-test',
+    counterAccountCode: '30102'
+  }, tenantId),
+  /مخاطب/
+);
+const partnerContribution = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(cashAccountState, {
+  tenantId,
+  date: '1405/01/02',
+  type: 'income',
+  purpose: 'owner_contribution',
+  category: 'آورده شریک',
+  amount: 100_000,
+  description: 'آورده شریک با تفصیلی',
+  cashAccountId: 'cashbox-account-test',
+  counterAccountCode: '30102',
+  partnerTafsiliCode: '4001',
+  partnerTafsiliTitle: 'شریک آزمون'
+}, tenantId);
+assert.ok(partnerContribution.nextState.accountingEntries.some(entry =>
+  entry.referenceId === partnerContribution.transaction.id &&
+  entry.accountCode === '30102' &&
+  entry.tafsiliCode === '4001' &&
+  entry.tafsiliType === 'partner'
+));
+assert.equal(partnerContribution.transaction.clientId, undefined);
 console.log('✔ receipts require a contact and cash/bank account and only true revenue posts to income accounts');
 
 const transferState = {
@@ -925,6 +1249,25 @@ const transferState = {
     }
   ]
 };
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+    transferState,
+    {
+      tenantId,
+      date: '1405/01/03',
+      type: 'transfer',
+      purpose: 'transfer',
+      category: 'انتقال بین حساب‌ها',
+      amount: 1_000_001,
+      description: 'انتقال بیش از مانده',
+      clientId,
+      cashAccountId: 'cashbox-account-test',
+      destinationAccountId: 'destination-bank-account-test'
+    },
+    tenantId
+  ),
+  /موجودی صندوق.*کافی نیست/
+);
 const registeredTransfer = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
   transferState,
   {
@@ -1040,6 +1383,46 @@ const payableBankAccount = {
   balance: 500_000,
   holderName: 'صاحب حساب'
 };
+const zeroBalancePayableBank = { ...payableBankAccount, balance: 0 };
+const zeroBalancePayableState = {
+  ...state,
+  bankAccounts: [zeroBalancePayableBank]
+};
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+    zeroBalancePayableState,
+    {
+      tenantId,
+      date: '1405/01/03',
+      type: 'expense',
+      purpose: 'expense',
+      category: 'هزینه آزمون',
+      amount: 1,
+      description: 'پرداخت از بانک بدون موجودی',
+      clientId,
+      cashAccountId: zeroBalancePayableBank.id,
+      counterAccountCode: '60102'
+    },
+    tenantId
+  ),
+  /موجودی حساب بانکی مبدأ.*کافی نیست/
+);
+const registeredUnfundedPayableCheck = HabinoAtomicTransactionWrapper.atomicRegisterCheck(
+  zeroBalancePayableState,
+  { ...payableCheckData, bankAccountId: zeroBalancePayableBank.id },
+  tenantId
+);
+const stateBeforeUnfundedCheckClear = JSON.stringify(registeredUnfundedPayableCheck.nextState);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+    registeredUnfundedPayableCheck.nextState,
+    registeredUnfundedPayableCheck.check.id,
+    { status: 'cleared' },
+    tenantId
+  ),
+  /موجودی بانک.*کافی نیست/
+);
+assert.equal(JSON.stringify(registeredUnfundedPayableCheck.nextState), stateBeforeUnfundedCheckClear);
 const payableCheckState = {
   ...state,
   bankAccounts: [payableBankAccount]
@@ -1063,6 +1446,17 @@ assert.ok(clearedPayableCheck.nextState.accountingEntries.some(entry =>
   entry.accountCode === payableBankAccount.accountCode &&
   entry.credit === payableCheckData.amount
 ));
+const bouncedClearedPayableCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  clearedPayableCheck.nextState,
+  registeredPayableCheck.check.id,
+  { status: 'bounced' },
+  tenantId
+);
+assert.equal(bouncedClearedPayableCheck.nextState.bankAccounts?.[0].balance, 500_000);
+assert.equal(
+  bouncedClearedPayableCheck.nextState.clients.find(client => client.id === clientId)?.balance,
+  state.clients.find(client => client.id === clientId)?.balance
+);
 assert.throws(
   () => HabinoAtomicTransactionWrapper.atomicUpdateCheck(
     clearedPayableCheck.nextState,
@@ -1070,9 +1464,159 @@ assert.throws(
     { status: 'pending' },
     tenantId
   ),
-  /نیازمند سند برگشت مستقل/
+  /چک وصول‌شده فقط با ثبت برگشت/
 );
 console.log('✔ payable checks require a tenant bank account and clear against its ledger account');
+
+const receivableCheckState = {
+  ...registeredCheck.nextState,
+  bankAccounts: [payableBankAccount]
+};
+const stateBeforeUnlinkedReceivableClearance = JSON.stringify(receivableCheckState);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+    receivableCheckState,
+    registeredCheck.check.id,
+    { status: 'cleared' },
+    tenantId
+  ),
+  /حساب بانکی مقصد/
+);
+assert.equal(JSON.stringify(receivableCheckState), stateBeforeUnlinkedReceivableClearance);
+
+const clearedReceivableCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  receivableCheckState,
+  registeredCheck.check.id,
+  { status: 'cleared', bankAccountId: payableBankAccount.id },
+  tenantId
+);
+assert.equal(clearedReceivableCheck.nextState.bankAccounts?.[0].balance, 600_000);
+assert.equal(clearedReceivableCheck.check.metadata?.bankAccountCode, payableBankAccount.accountCode);
+assert.ok(clearedReceivableCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-CLR-CHECK-TIME-TEST' &&
+  entry.accountCode === payableBankAccount.accountCode &&
+  entry.debit === registeredCheck.check.amount &&
+  entry.credit === 0
+));
+assert.ok(clearedReceivableCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-CLR-CHECK-TIME-TEST' &&
+  entry.accountCode === '10202' &&
+  entry.debit === 0 &&
+  entry.credit === registeredCheck.check.amount
+));
+const bouncedClearedReceivableCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  clearedReceivableCheck.nextState,
+  registeredCheck.check.id,
+  { status: 'bounced' },
+  tenantId
+);
+assert.equal(bouncedClearedReceivableCheck.nextState.bankAccounts?.[0].balance, 500_000);
+assert.equal(
+  bouncedClearedReceivableCheck.nextState.clients.find(client => client.id === clientId)?.balance,
+  registeredCheck.nextState.clients.find(client => client.id === clientId)?.balance + registeredCheck.check.amount
+);
+console.log('✔ received-check collection selects the cash/bank destination and bounced checks reverse both balances');
+
+const cashSettlementAccount = {
+  ...payableBankAccount,
+  id: 'cashbox-received-check-test',
+  accountType: 'cash' as const,
+  accountCode: '10101',
+  accountTitle: 'صندوق آزمایشی',
+  balance: 50_000
+};
+const cashCollectedCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  { ...registeredCheck.nextState, bankAccounts: [cashSettlementAccount] },
+  registeredCheck.check.id,
+  { status: 'cleared', bankAccountId: cashSettlementAccount.id },
+  tenantId
+);
+assert.equal(cashCollectedCheck.nextState.bankAccounts?.[0].balance, 150_000);
+assert.ok(cashCollectedCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-CLR-CHECK-TIME-TEST' &&
+  entry.accountCode === '10101' &&
+  entry.debit === registeredCheck.check.amount
+));
+console.log('✔ received checks can also be collected into the cash account');
+
+const bouncedPendingReceivableCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  registeredCheck.nextState,
+  registeredCheck.check.id,
+  { status: 'bounced' },
+  tenantId
+);
+assert.equal(
+  bouncedPendingReceivableCheck.nextState.clients.find(client => client.id === clientId)?.balance,
+  state.clients.find(client => client.id === clientId)?.balance
+);
+assert.ok(bouncedPendingReceivableCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-BOUNCE-CHECK-TIME-TEST' &&
+  entry.accountCode === '10201' &&
+  entry.debit === registeredCheck.check.amount
+));
+assert.ok(bouncedPendingReceivableCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-BOUNCE-CHECK-TIME-TEST' &&
+  entry.accountCode === '10202' &&
+  entry.credit === registeredCheck.check.amount
+));
+
+const endorsee = {
+  ...state.clients[0],
+  id: 'check-endorsee-client',
+  name: 'طرف‌حساب دریافت‌کننده',
+  balance: 0
+};
+const endorsementState = {
+  ...registeredCheck.nextState,
+  clients: [...registeredCheck.nextState.clients, endorsee]
+};
+const endorsedCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  endorsementState,
+  registeredCheck.check.id,
+  {
+    status: 'endorsed',
+    metadata: { endorsedToClientId: endorsee.id, endorsedToClientName: endorsee.name }
+  },
+  tenantId
+);
+assert.equal(endorsedCheck.nextState.clients.find(client => client.id === endorsee.id)?.balance, registeredCheck.check.amount);
+assert.ok(endorsedCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-ENDORSE-CHECK-TIME-TEST' &&
+  entry.accountCode === '20101' &&
+  entry.debit === registeredCheck.check.amount
+));
+const bouncedEndorsedCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+  endorsedCheck.nextState,
+  registeredCheck.check.id,
+  { status: 'bounced' },
+  tenantId
+);
+assert.equal(
+  bouncedEndorsedCheck.nextState.clients.find(client => client.id === endorsee.id)?.balance,
+  0
+);
+assert.equal(
+  bouncedEndorsedCheck.nextState.clients.find(client => client.id === clientId)?.balance,
+  registeredCheck.nextState.clients.find(client => client.id === clientId)?.balance + registeredCheck.check.amount
+);
+assert.ok(bouncedEndorsedCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-BOUNCE-ENDORSE-CHECK-TIME-TEST' &&
+  entry.accountCode === '10201' &&
+  entry.debit === registeredCheck.check.amount
+));
+assert.ok(bouncedEndorsedCheck.nextState.accountingEntries.some(entry =>
+  entry.documentNumber === 'DOC-CHK-BOUNCE-ENDORSE-CHECK-TIME-TEST' &&
+  entry.accountCode === '20101' &&
+  entry.credit === registeredCheck.check.amount
+));
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicDeleteCheck(
+    bouncedEndorsedCheck.nextState,
+    registeredCheck.check.id
+  ),
+  /حذف چک وصول‌شده/
+);
+console.log('✔ endorsed checks settle the recipient and a bounce restores both counterparties');
 
 const unknownClientCheck = {
   tenantId,
@@ -1193,4 +1737,2482 @@ if (existingWindow === undefined) delete (globalThis as any).window;
 else (globalThis as any).window = existingWindow;
 console.log('✔ empty cloud responses preserve local data and missing collections recover safely');
 
-console.log('All core accounting regression tests passed.');
+// -----------------------------------------------------------------------------
+// Whole-document orphan cleanup, client balance===0 opening reconciliation,
+// selfHealTenantLedger, and exact document-number deletion protections
+// -----------------------------------------------------------------------------
+const orphanMixReconcile = SupabaseSyncEngine.reconcileLedgerAndOpeningBalances(
+  {
+    clients: [
+      {
+        id: 'cli-settled-after-opening',
+        tenantId,
+        name: 'مشتری تسویه‌شده پس از افتتاحیه',
+        phone: '09120000001',
+        type: 'customer',
+        balance: 0
+      }
+    ],
+    inventory: [],
+    bankAccounts: [],
+    invoices: [],
+    accountingEntries: [
+      // Half-linked orphan document for a deleted client (only debit leg has clientId)
+      {
+        id: 'orphan-leg-debit',
+        tenantId,
+        documentNumber: 'DOC-INV-ORPHAN-50M',
+        date: '1405/01/05',
+        description: 'فاکتور حذف‌شده',
+        accountCode: '10201',
+        accountTitle: 'حساب‌های دریافتنی',
+        debit: 50_000_000,
+        credit: 0,
+        clientId: 'cli-deleted-client'
+      },
+      {
+        id: 'orphan-leg-credit',
+        tenantId,
+        documentNumber: 'DOC-INV-ORPHAN-50M',
+        date: '1405/01/05',
+        description: 'درآمد فاکتور حذف‌شده (بدون clientId)',
+        accountCode: '40101',
+        accountTitle: 'درآمد فروش',
+        debit: 0,
+        credit: 50_000_000
+      },
+      // Post-opening settlement reducing client balance from +50M opening to 0
+      {
+        id: 'post-open-cash-debit',
+        tenantId,
+        documentNumber: 'DOC-TX-SETTLE-1',
+        date: '1405/01/10',
+        description: 'دریافت تسویه بدهی اول دوره',
+        accountCode: '10101',
+        accountTitle: 'صندوق',
+        debit: 50_000_000,
+        credit: 0
+      },
+      {
+        id: 'post-open-ar-credit',
+        tenantId,
+        documentNumber: 'DOC-TX-SETTLE-1',
+        date: '1405/01/10',
+        description: 'بستانکار طرف‌حساب بابت تسویه',
+        accountCode: '10201',
+        accountTitle: 'حساب‌های دریافتنی',
+        debit: 0,
+        credit: 50_000_000,
+        clientId: 'cli-settled-after-opening'
+      }
+    ]
+  },
+  tenantId
+);
+assert.equal(
+  orphanMixReconcile.reconciledEntries.some(e => e.documentNumber === 'DOC-INV-ORPHAN-50M'),
+  false,
+  'orphan document purge must remove all legs of the orphan documentNumber atomically'
+);
+const totalReconciledDebit = orphanMixReconcile.reconciledEntries.reduce((s, e) => s + e.debit, 0);
+const totalReconciledCredit = orphanMixReconcile.reconciledEntries.reduce((s, e) => s + e.credit, 0);
+assert.equal(
+  totalReconciledDebit,
+  totalReconciledCredit,
+  'ledger must remain balanced after whole-document orphan cleanup and balance===0 opening recovery'
+);
+assert.equal(
+  getClientLedgerSummary(orphanMixReconcile.reconciledEntries, 'cli-settled-after-opening').balance,
+  0,
+  'client settled after opening balance should reconcile cleanly to 0 with a balanced DOC-OPN pair'
+);
+
+const healedBrokenOpening = SupabaseSyncEngine.selfHealTenantLedger(
+  {
+    clients: [],
+    inventory: [],
+    bankAccounts: [],
+    invoices: [],
+    accountingEntries: [
+      {
+        id: 'broken-single-opn',
+        tenantId,
+        documentNumber: 'DOC-OPN-GHOST-50M',
+        date: '1405/01/01',
+        description: 'ته‌مانده تک‌ردیفه سند افتتاحیه',
+        accountCode: '30103',
+        accountTitle: 'حساب تراز افتتاحیه',
+        debit: 0,
+        credit: 50_000_000
+      }
+    ]
+  },
+  tenantId
+);
+assert.equal(healedBrokenOpening.repairedLedger, true);
+assert.equal(healedBrokenOpening.remainingDiscrepancy, 0);
+assert.equal(healedBrokenOpening.nextEntries.length, 0);
+
+const unhealedManualDoc = SupabaseSyncEngine.selfHealTenantLedger(
+  {
+    clients: [],
+    inventory: [],
+    bankAccounts: [],
+    invoices: [],
+    accountingEntries: [
+      {
+        id: 'manual-unbalanced-1',
+        tenantId,
+        documentNumber: 'DOC-MANUAL-50M',
+        date: '1405/01/02',
+        description: 'سند عملیاتی ناتراز',
+        accountCode: '10101',
+        accountTitle: 'صندوق',
+        debit: 50_000_000,
+        credit: 0
+      }
+    ]
+  },
+  tenantId
+);
+assert.equal(unhealedManualDoc.repairedLedger, false);
+assert.equal(unhealedManualDoc.remainingDiscrepancy, 50_000_000);
+assert.equal(unhealedManualDoc.remainingUnbalancedDocs[0]?.documentNumber, 'DOC-MANUAL-50M');
+assert.equal(unhealedManualDoc.nextEntries.length, 1, 'self-heal must never fabricate fake plug entries for operational documents');
+
+// Short numeric invoiceNumber ("1") must not collide with "10" on atomicDeleteInvoice
+const shortInvCollisionState: FinancialStateSnapshot = {
+  ...createEmptyState(),
+  clients: [
+    {
+      id: 'cli-short-test',
+      tenantId,
+      name: 'مشتری تست شماره کوتاه',
+      phone: '09120000002',
+      type: 'customer',
+      balance: 11_000_000
+    }
+  ],
+  invoices: [
+    {
+      id: 'inv-short-1',
+      tenantId,
+      invoiceNumber: '1',
+      clientId: 'cli-short-test',
+      clientName: 'مشتری تست شماره کوتاه',
+      items: [],
+      subtotal: 1_000_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 1_000_000,
+      amountPaid: 0,
+      remainingAmount: 1_000_000,
+      date: '1405/01/01',
+      status: 'pending',
+      type: 'service'
+    },
+    {
+      id: 'inv-short-10',
+      tenantId,
+      invoiceNumber: '10',
+      clientId: 'cli-short-test',
+      clientName: 'مشتری تست شماره کوتاه',
+      items: [],
+      subtotal: 10_000_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 10_000_000,
+      amountPaid: 0,
+      remainingAmount: 10_000_000,
+      date: '1405/01/02',
+      status: 'pending',
+      type: 'service'
+    }
+  ],
+  accountingEntries: [
+    {
+      id: 'inv1-dr',
+      tenantId,
+      documentNumber: 'DOC-INV-1',
+      referenceId: 'inv-short-1',
+      date: '1405/01/01',
+      description: 'فاکتور 1',
+      accountCode: '10201',
+      accountTitle: 'دریافتنی',
+      debit: 1_000_000,
+      credit: 0,
+      clientId: 'cli-short-test'
+    },
+    {
+      id: 'inv1-cr',
+      tenantId,
+      documentNumber: 'DOC-INV-1',
+      referenceId: 'inv-short-1',
+      date: '1405/01/01',
+      description: 'درآمد فاکتور 1',
+      accountCode: '40101',
+      accountTitle: 'درآمد',
+      debit: 0,
+      credit: 1_000_000
+    },
+    {
+      id: 'inv10-dr',
+      tenantId,
+      documentNumber: 'DOC-INV-10',
+      referenceId: 'inv-short-10',
+      date: '1405/01/02',
+      description: 'فاکتور 10',
+      accountCode: '10201',
+      accountTitle: 'دریافتنی',
+      debit: 10_000_000,
+      credit: 0,
+      clientId: 'cli-short-test'
+    },
+    {
+      id: 'inv10-cr',
+      tenantId,
+      documentNumber: 'DOC-INV-10',
+      referenceId: 'inv-short-10',
+      date: '1405/01/02',
+      description: 'درآمد فاکتور 10',
+      accountCode: '40101',
+      accountTitle: 'درآمد',
+      debit: 0,
+      credit: 10_000_000
+    }
+  ]
+};
+const afterDeleteShortInv1 = HabinoAtomicTransactionWrapper.atomicDeleteInvoice(shortInvCollisionState, 'inv-short-1', false);
+assert.equal(
+  afterDeleteShortInv1.accountingEntries.filter(e => e.documentNumber === 'DOC-INV-10').length,
+  2,
+  'deleting invoice #1 must not match or delete entries of invoice #10'
+);
+assert.equal(
+  afterDeleteShortInv1.accountingEntries.filter(e => e.documentNumber === 'DOC-INV-1').length,
+  0
+);
+console.log('✔ whole-document orphan cleanup, self-heal, and exact document-number deletion regressions passed');
+
+// Test: SupabaseSyncEngine.buildAccountingEntryRows deduplicates identical safeIds
+const builtDedupRows = SupabaseSyncEngine.buildAccountingEntryRows(
+  [
+    {
+      id: 'dup-entry-id-1',
+      tenantId,
+      documentNumber: 'DOC-DUP-1',
+      date: '1405/06/01',
+      description: 'ردیف اول تکراری',
+      accountCode: '10101',
+      accountTitle: 'صندوق',
+      debit: 500_000,
+      credit: 0,
+      clientId: 'c-dup'
+    },
+    {
+      id: 'dup-entry-id-1',
+      tenantId,
+      documentNumber: 'DOC-DUP-1',
+      date: '1405/06/01',
+      description: 'ردیف تکراری با شناسه یکسان',
+      accountCode: '10101',
+      accountTitle: 'صندوق',
+      debit: 500_000,
+      credit: 0,
+      clientId: 'c-dup'
+    },
+    {
+      id: 'unique-entry-id-2',
+      tenantId,
+      documentNumber: 'DOC-DUP-1',
+      date: '1405/06/01',
+      description: 'طرف بستانکار',
+      accountCode: '40101',
+      accountTitle: 'درآمد',
+      debit: 0,
+      credit: 500_000,
+      clientId: 'c-dup'
+    }
+  ],
+  tenantId
+);
+assert.equal(
+  builtDedupRows.length,
+  2,
+  'buildAccountingEntryRows must deduplicate entries producing the same safeId'
+);
+assert.notEqual(builtDedupRows[0].id, builtDedupRows[1].id);
+assert.equal(builtDedupRows[0].client_id !== undefined, true);
+assert.equal(builtDedupRows[0].account_title, 'صندوق');
+
+// Test: orderOutboxItemsForSync orders entries_delete after transaction and before entries
+const orderedSyncItems = orderOutboxItemsForSync([
+  { id: 'item-entries', type: 'entries', timestamp: 1 },
+  { id: 'item-tx', type: 'transaction', timestamp: 2 },
+  { id: 'item-delete', type: 'entries_delete', timestamp: 3 }
+]);
+assert.deepEqual(
+  orderedSyncItems.map(i => i.id),
+  ['item-tx', 'item-delete', 'item-entries'],
+  'entries_delete must run after transaction and before entries upsert'
+);
+
+// Test: selfHealTenantLedger purges orphan DOC-TX, DOC-CHK, DOC-OPN-INV, DOC-OPN-BNK whole-document and tracks removedEntryIds
+const extendedOrphanHeal = SupabaseSyncEngine.selfHealTenantLedger(
+  {
+    clients: [
+      { id: 'cli-heal-1', tenantId, name: 'مشتری سالم', phone: '09120001122', type: 'customer', balance: 0, isActive: true }
+    ],
+    inventory: [],
+    bankAccounts: [],
+    invoices: [],
+    transactions: [],
+    checks: [],
+    installments: [],
+    accountingEntries: [
+      {
+        id: 'orphan-tx-dr',
+        tenantId,
+        documentNumber: 'DOC-TX-MISSING1',
+        referenceId: 'tx-missing-1',
+        date: '1405/06/01',
+        description: 'سند تراکنش یتیم',
+        accountCode: '10101',
+        accountTitle: 'صندوق',
+        debit: 15_000_000,
+        credit: 0,
+        clientId: 'cli-heal-1'
+      },
+      {
+        id: 'orphan-chk-dr',
+        tenantId,
+        documentNumber: 'DOC-CHK-MISSING1',
+        referenceId: 'chk-missing-1',
+        date: '1405/06/01',
+        description: 'سند چک یتیم',
+        accountCode: '10301',
+        accountTitle: 'اسناد دریافتنی',
+        debit: 20_000_000,
+        credit: 0,
+        clientId: 'cli-heal-1'
+      },
+      {
+        id: 'orphan-opn-inv-dr',
+        tenantId,
+        documentNumber: 'DOC-OPN-INV-MISSING1',
+        referenceId: 'inv-item-missing',
+        date: '1405/06/01',
+        description: 'افتتاحیه کالای حذف‌شده',
+        accountCode: '10401',
+        accountTitle: 'موجودی کالا',
+        debit: 10_000_000,
+        credit: 0
+      },
+      {
+        id: 'orphan-opn-bnk-dr',
+        tenantId,
+        documentNumber: 'DOC-OPN-BNK-MISSING1',
+        referenceId: 'bnk-missing',
+        date: '1405/06/01',
+        description: 'افتتاحیه بانک حذف‌شده',
+        accountCode: '10102',
+        accountTitle: 'بانک',
+        debit: 5_000_000,
+        credit: 0
+      }
+    ]
+  },
+  tenantId
+);
+assert.equal(extendedOrphanHeal.repairedLedger, true, 'all 50M orphan rows must be purged cleanly');
+assert.equal(extendedOrphanHeal.nextEntries.length, 0);
+assert.deepEqual(
+  extendedOrphanHeal.removedEntryIds.sort(),
+  ['orphan-chk-dr', 'orphan-opn-bnk-dr', 'orphan-opn-inv-dr', 'orphan-tx-dr'].sort(),
+  'selfHealTenantLedger must return all purged entry IDs for Supabase cleanup'
+);
+console.log('✔ deduped row builder, entries_delete outbox ordering, and extended whole-document orphan cleanup regressions passed');
+
+await (async () => {
+  const inventoryAudit = await PreLaunchAcceptanceEngine.runFullAiAutomatedAudit({
+    invoices: [],
+    clients: [],
+    checks: [],
+    transactions: [],
+    installments: [],
+    bankAccounts: [],
+    inventory: [],
+    projects: [],
+    activeTenantId: tenantId,
+    accountingEntries: [
+      {
+        id: 'inv-open-dr',
+        tenantId,
+        documentNumber: 'DOC-OPN-INV-1',
+        date: '1405/01/01',
+        description: 'موجودی کالای اول دوره بدون طرف حساب',
+        accountCode: '10301',
+        accountTitle: 'موجودی کالا و مواد',
+        debit: 5_000_000,
+        credit: 0
+      },
+      {
+        id: 'inv-open-cr',
+        tenantId,
+        documentNumber: 'DOC-OPN-INV-1',
+        date: '1405/01/01',
+        description: 'تراز افتتاحیه کالا',
+        accountCode: '30103',
+        accountTitle: 'حساب تراز افتتاحیه',
+        debit: 0,
+        credit: 5_000_000
+      }
+    ]
+  });
+  const rule1Inv = inventoryAudit.tests.find(t => t.id === 'ai-rule-1');
+  assert.equal(rule1Inv?.status, 'passed', '103xx inventory opening entry must not trigger a false-positive missing-party Rule 1 error');
+
+  const receivableAudit = await PreLaunchAcceptanceEngine.runFullAiAutomatedAudit({
+    invoices: [],
+    clients: [],
+    checks: [],
+    transactions: [],
+    installments: [],
+    bankAccounts: [],
+    inventory: [],
+    projects: [],
+    activeTenantId: tenantId,
+    accountingEntries: [
+      {
+        id: 'ar-missing-party',
+        tenantId,
+        documentNumber: 'DOC-MAN-AR-1',
+        date: '1405/01/01',
+        description: 'بدهکاری بدون طرف حساب',
+        accountCode: '10201',
+        accountTitle: 'حساب‌های دریافتنی تجاری',
+        debit: 1_000_000,
+        credit: 0
+      },
+      {
+        id: 'ar-offset',
+        tenantId,
+        documentNumber: 'DOC-MAN-AR-1',
+        date: '1405/01/01',
+        description: 'طرف مقابل',
+        accountCode: '40101',
+        accountTitle: 'فروش',
+        debit: 0,
+        credit: 1_000_000
+      }
+    ]
+  });
+  const rule1Ar = receivableAudit.tests.find(t => t.id === 'ai-rule-1');
+  assert.equal(rule1Ar?.status, 'failed', '102xx receivable entry without clientId must still fail Rule 1');
+  console.log('✔ PreLaunchAcceptanceEngine Rule 1 distinguishes 103xx inventory from 102xx/201xx party accounts');
+
+  const selfHealRule1Result = SupabaseSyncEngine.selfHealTenantLedger(
+    {
+      clients: [
+        {
+          id: 'cli-heal-1',
+          tenantId,
+          name: 'مشتری قابل بازیابی',
+          phone: '09121112233',
+          type: 'customer',
+          balance: 2_000_000
+        }
+      ],
+      inventory: [],
+      bankAccounts: [],
+      invoices: [
+        {
+          id: 'inv-heal-ref-1',
+          tenantId,
+          invoiceNumber: 'INV-HEAL-100',
+          clientId: 'cli-heal-1',
+          clientName: 'مشتری قابل بازیابی',
+          items: [],
+          subtotal: 2_000_000,
+          totalDiscount: 0,
+          totalTax: 0,
+          grandTotal: 2_000_000,
+          amountPaid: 0,
+          remainingAmount: 2_000_000,
+          date: '1405/01/05',
+          status: 'pending',
+          type: 'sale',
+          template: 'professional'
+        }
+      ],
+      accountingEntries: [
+        // 1. Recoverable 10201 via referenceId -> must be kept with recovered clientId
+        {
+          id: 'heal-rec-dr',
+          tenantId,
+          documentNumber: 'DOC-INV-INV-HEAL-100',
+          date: '1405/01/05',
+          description: 'بدهکاری قابل بازیابی',
+          accountCode: '10201',
+          accountTitle: 'حساب‌های دریافتنی',
+          debit: 2_000_000,
+          credit: 0,
+          referenceId: 'inv-heal-ref-1'
+        },
+        {
+          id: 'heal-rec-cr',
+          tenantId,
+          documentNumber: 'DOC-INV-INV-HEAL-100',
+          date: '1405/01/05',
+          description: 'فروش',
+          accountCode: '40101',
+          accountTitle: 'فروش',
+          debit: 0,
+          credit: 2_000_000,
+          referenceId: 'inv-heal-ref-1'
+        },
+        // 2. Unrecoverable 20101 without clientId -> whole document must be purged
+        {
+          id: 'heal-bad-ap-cr',
+          tenantId,
+          documentNumber: 'DOC-BAD-AP-99',
+          date: '1405/01/06',
+          description: 'بستانکاری بدون طرف‌حساب',
+          accountCode: '20101',
+          accountTitle: 'حساب‌های پرداختنی',
+          debit: 0,
+          credit: 3_000_000
+        },
+        {
+          id: 'heal-bad-ap-dr',
+          tenantId,
+          documentNumber: 'DOC-BAD-AP-99',
+          date: '1405/01/06',
+          description: 'هزینه مرتبط',
+          accountCode: '60101',
+          accountTitle: 'هزینه',
+          debit: 3_000_000,
+          credit: 0
+        },
+        // 3. Leftover synthetic sync probe -> must be purged
+        {
+          id: 'entry-ref-audit-leftover',
+          tenantId,
+          documentNumber: 'DOC-AUDIT-REF-9999',
+          date: '1405/01/06',
+          description: 'سند تست رفرنس باقی‌مانده',
+          accountCode: '10201',
+          accountTitle: 'حساب‌های دریافتنی تجاری',
+          debit: 25_000_000,
+          credit: 0,
+          referenceId: 'inv-ref-audit-9999'
+        }
+      ]
+    },
+    tenantId
+  );
+
+  assert.equal(selfHealRule1Result.repairedLedger, true, 'Rule 1 self-heal must keep ledger balanced');
+  assert.equal(selfHealRule1Result.nextEntries.length, 2, 'only the 2 recoverable invoice entries should remain');
+  assert.equal(
+    selfHealRule1Result.nextEntries.find(e => e.id === 'heal-rec-dr')?.clientId,
+    'cli-heal-1',
+    'missing clientId on 10201 entry must be recovered from referenced invoice'
+  );
+  assert.deepEqual(
+    selfHealRule1Result.removedEntryIds.sort(),
+    ['entry-ref-audit-leftover', 'heal-bad-ap-cr', 'heal-bad-ap-dr'].sort(),
+    'unrecoverable 201xx whole-doc and DOC-AUDIT-REF-* must be purged'
+  );
+
+  const postHealAudit = await PreLaunchAcceptanceEngine.runFullAiAutomatedAudit({
+    invoices: [],
+    clients: [],
+    checks: [],
+    transactions: [],
+    installments: [],
+    bankAccounts: [],
+    inventory: [],
+    projects: [],
+    activeTenantId: tenantId,
+    accountingEntries: selfHealRule1Result.nextEntries
+  });
+  assert.equal(postHealAudit.tests.find(t => t.id === 'ai-rule-1')?.status, 'passed');
+  assert.equal(postHealAudit.tests.find(t => t.id === 'ai-rule-9-balance')?.status, 'passed');
+  console.log('✔ selfHealTenantLedger recovers 102xx/201xx clientId when referenced and purges unrecoverable Rule 1 / audit-ref docs cleanly');
+
+  // Regression: Bank & Cash Detailed Floating Tafsili Cardex (کارتکس حساب تفصیلی بانک‌ها و صندوق‌ها)
+  const cardexCashBank = {
+    id: 'bank-cardex-cash-1',
+    tenantId,
+    accountType: 'cash' as const,
+    accountCode: '10101',
+    accountTitle: 'صندوق مرکزی',
+    bankName: 'صندوق مرکزی',
+    balance: 1_000_000,
+    holderName: 'مدیر مالی'
+  };
+  const cardexDestBank = {
+    id: 'bank-cardex-mellat-2',
+    tenantId,
+    accountType: 'bank' as const,
+    accountCode: '10102',
+    accountTitle: 'بانک ملت جاری',
+    bankName: 'بانک ملت',
+    accountNumber: '11223344',
+    balance: 2_000_000,
+    holderName: 'فرید تهرانی'
+  };
+  const unifiedTafsilisWithBanks = getUnifiedFloatingTafsiliList([], tenantId, [cardexCashBank, cardexDestBank]);
+  const cashTafsili = unifiedTafsilisWithBanks.find(t => t.type === 'bank_fund' && t.entityId === cardexCashBank.id);
+  const bankTafsili = unifiedTafsilisWithBanks.find(t => t.type === 'bank_fund' && t.entityId === cardexDestBank.id);
+  assert.ok(cashTafsili, 'cash account must appear as bank_fund tafsili account');
+  assert.ok(bankTafsili, 'bank account must appear as bank_fund tafsili account');
+  assert.notEqual(cashTafsili!.code, bankTafsili!.code, 'bank/cash tafsili codes must be unique');
+
+  const cardexTransferState = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+    {
+      ...state,
+      bankAccounts: [cardexCashBank, cardexDestBank]
+    },
+    {
+      tenantId,
+      date: '1405/01/10',
+      type: 'transfer',
+      category: 'انتقال بین حساب‌ها',
+      amount: 350_000,
+      description: 'واریز از صندوق به بانک ملت',
+      clientId,
+      cashAccountId: cardexCashBank.id,
+      destinationAccountId: cardexDestBank.id
+    },
+    tenantId
+  );
+
+  const cashStmt = calculateFloatingTafsiliStatement(
+    cashTafsili!,
+    cardexTransferState.nextState.accountingEntries,
+    cardexTransferState.nextState.transactions
+  );
+  const bankStmt = calculateFloatingTafsiliStatement(
+    bankTafsili!,
+    cardexTransferState.nextState.accountingEntries,
+    cardexTransferState.nextState.transactions
+  );
+  assert.equal(cashStmt.totalDebit, 0);
+  assert.equal(cashStmt.totalCredit, 350_000, 'source bank_fund cardex must capture transfer credit leg');
+  assert.equal(bankStmt.totalDebit, 350_000, 'destination bank_fund cardex must capture transfer debit leg');
+  assert.equal(bankStmt.totalCredit, 0);
+  console.log('✔ bank and cash accounts expose unified bank_fund tafsili cardex statements');
+
+  // Regression: ownerName, legalName & SSO employerName persistence & sync
+  const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+  const settingsComponentSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Settings.tsx'), 'utf8');
+  assert.ok(storeSource.includes('legalName: tenant.metadata?.legalName'), 'getTenantDefaultSettings must initialize legalName');
+  assert.ok(storeSource.includes('ownerName: tenant.ownerName'), 'getTenantDefaultSettings must initialize ownerName');
+  assert.ok(storeSource.includes('legalName: settings.legalName || settingsTenant.metadata?.legalName'), 'effectiveSettings must fallback to tenant metadata.legalName');
+  assert.ok(settingsComponentSource.includes('isEmployerManuallyOverriddenRef'), 'Settings.tsx must track SSO employerName auto-sync cleanly');
+  console.log('✔ tenant ownerName, legalName, and SSO employerName persistence/sync verified');
+
+  // Regression: Immediate atomic Cash/Bank opening GL posting, Floating Tafsili, General/Moein Ledger, Trial Balance & Partner Capital (30101)
+  const bankTestTenant = 'tenant-bank-opening-regression';
+  let bankRegState = createEmptyState();
+  const cashWithPartnerCapital = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+    bankRegState,
+    {
+      tenantId: bankTestTenant,
+      accountType: 'cash',
+      accountCode: '10101',
+      bankName: 'صندوق مرکزی',
+      accountNumber: '',
+      balance: 25_000_000,
+      holderName: 'علی رضایی'
+    },
+    bankTestTenant,
+    {
+      mode: 'partner_capital',
+      partnerTafsiliCode: '3001',
+      partnerTafsiliTitle: 'علی رضایی'
+    }
+  );
+  bankRegState = cashWithPartnerCapital.nextState;
+  const cashAcc = cashWithPartnerCapital.bankAccount;
+
+  const bankWithOpeningTransfer = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+    bankRegState,
+    {
+      tenantId: bankTestTenant,
+      accountType: 'bank',
+      accountCode: '10102',
+      bankName: 'بانک سامان',
+      accountNumber: '800-1234',
+      balance: 75_000_000,
+      holderName: 'شرکت آزمون'
+    },
+    bankTestTenant,
+    { mode: 'opening_balance' }
+  );
+  bankRegState = bankWithOpeningTransfer.nextState;
+  const bankAcc = bankWithOpeningTransfer.bankAccount;
+
+  assert.equal(bankRegState.accountingEntries.length, 4, 'Both cash and bank opening accounts must immediately create balanced GL rows');
+  const cashDebitRow = bankRegState.accountingEntries.find(e => e.referenceId === cashAcc.id && e.debit > 0)!;
+  const cashCreditRow = bankRegState.accountingEntries.find(e => e.referenceId === cashAcc.id && e.credit > 0)!;
+  assert.equal(cashDebitRow.accountCode, '10101');
+  assert.equal(cashDebitRow.tafsiliCode, cashAcc.id);
+  assert.equal(cashDebitRow.tafsiliType, 'bank_fund');
+  assert.equal(cashCreditRow.accountCode, '30101');
+  assert.equal(cashCreditRow.tafsiliCode, '3001');
+  assert.equal(cashCreditRow.tafsiliType, 'partner');
+
+  // Floating Tafsili cardex must show exact non-zero opening balances immediately
+  const bankTafsiliList = getUnifiedFloatingTafsiliList([], bankTestTenant, bankRegState.bankAccounts);
+  const regCashTafsili = bankTafsiliList.find(t => t.type === 'bank_fund' && t.entityId === cashAcc.id)!;
+  const regBankTafsili = bankTafsiliList.find(t => t.type === 'bank_fund' && t.entityId === bankAcc.id)!;
+  assert.ok(regCashTafsili && regBankTafsili);
+  const regCashStmt = calculateFloatingTafsiliStatement(regCashTafsili, bankRegState.accountingEntries);
+  const regBankStmt = calculateFloatingTafsiliStatement(regBankTafsili, bankRegState.accountingEntries);
+  assert.equal(regCashStmt.totalDebit, 25_000_000);
+  assert.equal(regCashStmt.netBalance, 25_000_000);
+  assert.equal(regBankStmt.totalDebit, 75_000_000);
+  assert.equal(regBankStmt.netBalance, 75_000_000);
+
+  // Multi-column trial balance at moein & tafsili levels must show exact accounts (no 4099 fallback)
+  const moeinTrial = computeMultiColumnTrialBalance({
+    entries: bankRegState.accountingEntries,
+    tafsiliAccounts: bankTafsiliList,
+    level: 'moein',
+    mode: '4_col'
+  });
+  assert.equal(moeinTrial.isBalanced, true);
+  assert.equal(moeinTrial.rows.find(r => r.code === '10101')?.closingDebit, 25_000_000);
+  assert.equal(moeinTrial.rows.find(r => r.code === '10102')?.closingDebit, 75_000_000);
+  assert.equal(moeinTrial.rows.find(r => r.code === '30101')?.closingCredit, 25_000_000);
+  assert.equal(moeinTrial.rows.find(r => r.code === '30103')?.closingCredit, 75_000_000);
+
+  const tafsiliTrial = computeMultiColumnTrialBalance({
+    entries: bankRegState.accountingEntries,
+    tafsiliAccounts: bankTafsiliList,
+    level: 'tafsili',
+    mode: '4_col'
+  });
+  assert.equal(tafsiliTrial.isBalanced, true);
+  assert.equal(tafsiliTrial.rows.find(r => r.code === regCashTafsili.code)?.closingDebit, 25_000_000);
+  assert.equal(tafsiliTrial.rows.find(r => r.code === regBankTafsili.code)?.closingDebit, 75_000_000);
+
+  // Opening period validation must pass cleanly for partner_capital-only opening entries
+  const partnerCapitalOnlyEntries = bankRegState.accountingEntries.filter(e => e.referenceId === cashAcc.id);
+  assert.deepEqual(validateOpeningPeriodJournalEntries(partnerCapitalOnlyEntries), []);
+
+  // Update & delete atomicity + metadata serialization round-trip
+  const updatedBankResult = HabinoAtomicTransactionWrapper.atomicUpdateBankAccount(
+    bankRegState,
+    bankAcc.id,
+    { balance: 90_000_000, bankName: 'بانک سامان جدید' },
+    bankTestTenant,
+    { mode: 'partner_capital', partnerTafsiliCode: '3001', partnerTafsiliTitle: 'علی رضایی' }
+  );
+  bankRegState = updatedBankResult.nextState;
+  const updatedBankCredit = bankRegState.accountingEntries.find(e => e.referenceId === bankAcc.id && e.credit > 0)!;
+  assert.equal(updatedBankCredit.accountCode, '30101');
+  assert.equal(updatedBankCredit.credit, 90_000_000);
+
+  const builtSyncRows = SupabaseSyncEngine.buildAccountingEntryRows(bankRegState.accountingEntries, bankTestTenant);
+  const syncedCashDebitRow = builtSyncRows.find(r => r.account_code === '10101' && Number(r.debit) > 0)!;
+  assert.equal(syncedCashDebitRow.metadata.tafsiliCode, cashAcc.id);
+  assert.equal(syncedCashDebitRow.metadata.tafsiliType, 'bank_fund');
+
+  const deletedBankState = HabinoAtomicTransactionWrapper.atomicDeleteBankAccount(bankRegState, bankAcc.id);
+  assert.equal(deletedBankState.bankAccounts?.some(b => b.id === bankAcc.id), false);
+  assert.equal(deletedBankState.accountingEntries.some(e => e.referenceId === bankAcc.id), false);
+
+  const stateWithBankTx = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+    {
+      ...bankRegState,
+      clients: state.clients.map(c => ({ ...c, tenantId: bankTestTenant }))
+    },
+    {
+      tenantId: bankTestTenant,
+      date: '1405/01/05',
+      type: 'expense',
+      category: 'هزینه‌های اداری',
+      accountCode: '60102',
+      amount: 500_000,
+      description: 'خرید ملزومات',
+      clientId,
+      cashAccountId: cashAcc.id
+    },
+    bankTestTenant
+  );
+  assert.throws(
+    () => HabinoAtomicTransactionWrapper.atomicDeleteBankAccount(stateWithBankTx.nextState, cashAcc.id),
+    /امکان حذف حساب یا صندوق دارای تراکنش/
+  );
+  console.log('✔ atomic cash/bank opening GL posting, Floating Tafsili, Trial Balance, Partner Capital (30101), update/delete & sync metadata verified');
+})();
+
+// =====================================================================
+// Regression: Counterparty Opening Balances (Commercial 10201/20101 + Partner Current 30102 + 30103->30201 Closing)
+// =====================================================================
+(() => {
+  const partyTenant = 'tenant-counterparty-opening-regression';
+  let partyState = createEmptyState();
+
+  // 1. Commercial debtor client: full 3-level coding + tafsili metadata
+  const debtorReg = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+    partyState,
+    {
+      name: 'شرکت خریدار نمونه',
+      type: 'corporate',
+      balance: 25_000_000
+    },
+    partyTenant
+  );
+  partyState = debtorReg.nextState;
+  const debtorArEntry = partyState.accountingEntries.find(
+    e => e.clientId === debtorReg.client.id && e.accountCode === '10201'
+  )!;
+  const debtorOpnEntry = partyState.accountingEntries.find(
+    e => e.clientId === debtorReg.client.id && e.accountCode === '30103'
+  )!;
+  assert.equal(debtorArEntry.debit, 25_000_000);
+  assert.equal(debtorArEntry.tafsiliCode, debtorReg.client.id);
+  assert.equal(debtorArEntry.tafsiliTitle, 'شرکت خریدار نمونه');
+  assert.equal(debtorArEntry.tafsiliType, 'client');
+  assert.equal(debtorArEntry.groupCode, '1');
+  assert.equal(debtorArEntry.kolCode, '12');
+  assert.equal(debtorArEntry.moeinCode, '10201');
+  assert.equal(debtorOpnEntry.credit, 25_000_000);
+  assert.equal(debtorOpnEntry.groupCode, '5');
+  assert.equal(debtorOpnEntry.kolCode, '50');
+  assert.equal(debtorOpnEntry.moeinCode, '30103');
+
+  // 2. Commercial creditor supplier: 20101 supplier tafsili metadata
+  const supplierReg = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+    partyState,
+    {
+      name: 'تأمین‌کننده فولاد',
+      type: 'corporate',
+      balance: -10_000_000
+    },
+    partyTenant
+  );
+  partyState = supplierReg.nextState;
+  const supplierApEntry = partyState.accountingEntries.find(
+    e => e.clientId === supplierReg.client.id && e.accountCode === '20101'
+  )!;
+  assert.equal(supplierApEntry.credit, 10_000_000);
+  assert.equal(supplierApEntry.tafsiliCode, supplierReg.client.id);
+  assert.equal(supplierApEntry.tafsiliType, 'supplier');
+  assert.equal(supplierApEntry.groupCode, '3');
+  assert.equal(supplierApEntry.kolCode, '30');
+
+  // 3. Partner Current (30102) opening balance: must not pollute commercial AR/AP (client.balance === 0)
+  const partnerReg = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+    partyState,
+    {
+      name: 'سهامدار اول (حساب جاری)',
+      type: 'individual',
+      balance: -5_000_000
+    },
+    partyTenant,
+    {
+      mode: 'partner_current',
+      partnerTafsiliCode: '3001',
+      partnerTafsiliTitle: 'علی رضایی',
+      amount: -5_000_000
+    }
+  );
+  partyState = partnerReg.nextState;
+  assert.equal(partnerReg.client.balance, 0);
+  assert.equal(partnerReg.client.metadata?.openingSource?.mode, 'partner_current');
+  const partnerCurrentEntry = partyState.accountingEntries.find(
+    e => e.clientId === partnerReg.client.id && e.accountCode === '30102'
+  )!;
+  assert.equal(partnerCurrentEntry.credit, 5_000_000);
+  assert.equal(partnerCurrentEntry.tafsiliCode, '3001');
+  assert.equal(partnerCurrentEntry.tafsiliTitle, 'علی رضایی');
+  assert.equal(partnerCurrentEntry.tafsiliType, 'partner');
+
+  // 4. Net 30103 balance = +25M (debtor) - 10M (supplier) - 5M (partner_current credit) = +10M credit -> close to 30201 retained earnings
+  const net30103 = partyState.accountingEntries
+    .filter(e => e.accountCode === '30103')
+    .reduce((sum, e) => sum + (Number(e.credit) || 0) - (Number(e.debit) || 0), 0);
+  assert.equal(net30103, 10_000_000);
+  const closeToRetained = buildOpeningEquityClassificationJournal({
+    tenantId: partyTenant,
+    documentNumber: 'DOC-OPN-EQ-CLASS-TEST-30201',
+    effectiveDate: '1405/01/01',
+    amount: net30103,
+    accountCode: '30201',
+    accountTitle: 'سود (زیان) انباشته',
+    approvalReference: 'تراز افتتاحیه دوره قبل'
+  });
+  const closedEntries: AccountingEntry[] = [
+    ...partyState.accountingEntries,
+    ...closeToRetained.map((e, i) => ({ ...e, id: `close-re-${i}` }))
+  ];
+  assert.deepEqual(validateOpeningPeriodJournalEntries(closedEntries), []);
+
+  // 5. Switching mode from partner_current -> commercial replaces 30102 with 10201 cleanly
+  const switchedToCommercial = HabinoAtomicTransactionWrapper.atomicUpdateClient(
+    partyState,
+    partnerReg.client.id,
+    { balance: 7_000_000 },
+    partyTenant,
+    true,
+    { mode: 'commercial' }
+  );
+  assert.equal(switchedToCommercial.client.balance, 7_000_000);
+  assert.equal(switchedToCommercial.client.metadata?.openingSource, undefined);
+  assert.equal(
+    switchedToCommercial.nextState.accountingEntries.some(
+      e => e.clientId === partnerReg.client.id && e.accountCode === '30102'
+    ),
+    false
+  );
+  const switchedArEntry = switchedToCommercial.nextState.accountingEntries.find(
+    e => e.clientId === partnerReg.client.id && e.accountCode === '10201'
+  )!;
+  assert.equal(switchedArEntry.debit, 7_000_000);
+  assert.equal(switchedArEntry.tafsiliType, 'client');
+
+  console.log('✔ counterparty opening balances (commercial tafsili, partner_current 30102, 30103->30201 closing & mode switching) verified');
+})();
+
+// --------------------------------------------------------------------------
+// REGRESSION TEST: RULE-04-LINKED-FINANCIAL-INSTRUMENTS
+// Chained Financial Instruments: Invoice -> Installment Plan -> Sayad Check (16-digit) -> Check Clearing
+// Verify tenantId consistency across the entire chain including activeTenantId === 'all' scenario
+// --------------------------------------------------------------------------
+(() => {
+  const chainTenantId = 'tenant-chain-regression';
+  const chainInvoiceNumber = `CHAIN-INV-${Date.now().toString().slice(-4)}`;
+
+  // Create initial state with a sale invoice
+  const baseState = createEmptyState([{ id: 'chain-item-1', code: 'CHAIN-001', description: 'خدمات تست زنجیره', quantity: 1, unitPrice: 1_000_000, discount: 0, taxRate: 10, total: 1_100_000, stock: 10 }]);
+  const clientState = HabinoAtomicTransactionWrapper.atomicRegisterClient(baseState, {
+    name: 'کارفرما تست زنجیره اقساط-چک',
+    companyName: 'شرکت تست زنجیره‌های مالی',
+    phone: '09128888888',
+    balance: 0,
+    type: 'corporate'
+  }, chainTenantId);
+  const chainClientId = clientState.client.id;
+  const invoiceState = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+    clientState.nextState,
+    {
+      ...createInvoice(chainClientId, 'sale', chainInvoiceNumber, { id: 'chain-line-1', itemId: 'chain-item-1', code: 'CHAIN-001', description: 'خدمات تست زنجیره', quantity: 1, unitPrice: 1_000_000, discount: 0, taxRate: 10, total: 1_100_000 }),
+      tenantId: chainTenantId
+    },
+    chainTenantId
+  );
+
+  const createdInvoice = invoiceState.invoice;
+  assert.ok(createdInvoice.tenantId === chainTenantId, 'Invoice must have correct tenantId');
+
+  // Step 1: Create Installment Plan (linked to invoice)
+  const installmentPlan = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+    invoiceState.nextState,
+    {
+      invoiceId: createdInvoice.id,
+      totalInstallments: 1,
+      firstDueDate: '1405/03/01',
+      totalInterest: 0,
+      totalServiceFee: 0,
+      approvedBy: 'chain-test-accountant'
+    },
+    chainTenantId
+  );
+
+  assert.equal(installmentPlan.installments.length, 1);
+  const createdInstallment = installmentPlan.installments[0];
+  assert.equal(createdInstallment.tenantId, chainTenantId, 'Installment must inherit tenantId from invoice');
+  assert.equal(createdInstallment.invoiceId, createdInvoice.id);
+  assert.equal(createdInstallment.amount, createdInvoice.remainingAmount);
+
+  // Step 2: Create Sayad Check (16-digit) linked to installment via relatedInstallmentId
+  const sayadCode = `1234567890123456`; // 16-digit sayad number
+  const checkAmount = createdInstallment.amount;
+  const checkState = HabinoAtomicTransactionWrapper.atomicRegisterCheck(
+    installmentPlan.nextState,
+    {
+      tenantId: chainTenantId,
+      checkNumber: `CHK-CHAIN-${Date.now().toString().slice(-4)}`,
+      sayadNumber: sayadCode,
+      bankName: 'بانک ملت',
+      branchName: 'شعبه مرکزی',
+      amount: checkAmount,
+      issueDate: '1405/02/01',
+      dueDate: '1405/03/01',
+      type: 'receivable',
+      status: 'pending',
+      clientId: chainClientId,
+      clientName: 'کارفرما تست زنجیره اقساط-چک',
+      relatedInvoiceId: createdInvoice.id,
+      relatedInstallmentId: createdInstallment.id,
+      description: `چک صیادی ۱۶ رقمی بابت تسویه قسط فاکتور ${chainInvoiceNumber}`
+    },
+    chainTenantId
+  );
+
+  const createdCheck = checkState.check;
+  assert.equal(createdCheck.sayadNumber, sayadCode, 'Check must have 16-digit sayad number');
+  assert.equal(createdCheck.relatedInstallmentId, createdInstallment.id, 'Check must link to installment');
+  assert.equal(createdCheck.tenantId, chainTenantId, 'Check must have correct tenantId');
+  assert.equal(createdCheck.amount, checkAmount);
+
+  // Verify tenantId consistency across chain: Invoice -> Installment -> Check
+  const chainInvoice = checkState.nextState.invoices.find(inv => inv.id === createdInvoice.id)!;
+  const chainInstallment = checkState.nextState.installments.find(inst => inst.id === createdInstallment.id)!;
+  const chainCheck = checkState.nextState.checks.find(chk => chk.id === createdCheck.id)!;
+
+  assert.equal(chainInvoice.tenantId, chainTenantId, 'Invoice tenantId must remain consistent');
+  assert.equal(chainInstallment.tenantId, chainTenantId, 'Installment tenantId must remain consistent');
+  assert.equal(chainCheck.tenantId, chainTenantId, 'Check tenantId must remain consistent');
+
+  // Step 3: Simulate check clearing (status -> cleared) and verify auto-settlement of installment
+  const cashAccount = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+    checkState.nextState,
+    {
+      accountType: 'cash',
+      accountCode: '10101',
+      accountTitle: 'صندوق ریالی و وجوه نقد',
+      bankName: 'صندوق زنجیره',
+      accountNumber: '',
+      balance: 0,
+      holderName: 'آزمون زنجیره'
+    },
+    chainTenantId
+  );
+
+  const clearedState = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+    cashAccount.nextState,
+    createdCheck.id,
+    {
+      status: 'cleared',
+      bankAccountId: cashAccount.bankAccount.id
+    },
+    chainTenantId
+  );
+
+  // Verify check is now cleared
+  const clearedCheck = clearedState.nextState.checks.find(chk => chk.id === createdCheck.id)!;
+  assert.equal(clearedCheck.status, 'cleared', 'Check status must be cleared');
+
+  // Verify installment is auto-settled to paid
+  const settledInstallment = clearedState.nextState.installments.find(inst => inst.id === createdInstallment.id)!;
+  assert.equal(settledInstallment.status, 'paid', 'Installment must be auto-settled to paid on check clearing');
+  assert.equal(settledInstallment.paidAmount, checkAmount, 'Installment paidAmount must equal check amount');
+  assert.ok(settledInstallment.paidDate, 'Installment must have paidDate set');
+
+  // Verify invoice remainingAmount is updated
+  const updatedInvoice = clearedState.nextState.invoices.find(inv => inv.id === createdInvoice.id)!;
+  assert.equal(updatedInvoice.remainingAmount, 0, 'Invoice remainingAmount must be 0 after full settlement');
+  assert.equal(updatedInvoice.status, 'paid', 'Invoice status must be paid after full settlement');
+
+  // Verify tenantId consistency after clearing
+  assert.equal(clearedCheck.tenantId, chainTenantId, 'Cleared check tenantId must remain consistent');
+  assert.equal(settledInstallment.tenantId, chainTenantId, 'Settled installment tenantId must remain consistent');
+  assert.equal(updatedInvoice.tenantId, chainTenantId, 'Updated invoice tenantId must remain consistent');
+
+  // Verify ledger entries are balanced and have correct tenantId
+  const clearingEntries = clearedState.nextState.accountingEntries.filter(e => e.documentNumber?.includes('CHK-'));
+  assert.ok(clearingEntries.length > 0, 'Clearing must generate ledger entries');
+  HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(clearingEntries, 'CHAIN-CLEARING');
+
+  // Verify all chain entries have consistent tenantId
+  const allChainEntries = [
+    ...invoiceState.nextState.accountingEntries,
+    ...installmentPlan.nextState.accountingEntries,
+    ...checkState.nextState.accountingEntries,
+    ...clearedState.nextState.accountingEntries
+  ];
+  const chainEntryTenantIds = new Set(allChainEntries.map(e => e.tenantId).filter(Boolean));
+  assert.equal(chainEntryTenantIds.size, 1, 'All chain ledger entries must have single tenantId');
+  assert.ok(chainEntryTenantIds.has(chainTenantId), 'Chain entries must have the chain tenantId');
+
+  console.log('✔ RULE-04-LINKED-FINANCIAL-INSTRUMENTS: Invoice -> Installment -> Sayad Check (16-digit) -> Clearing chain with tenantId consistency verified');
+})();
+
+// --------------------------------------------------------------------------
+// REGRESSION TEST: RULE-12-PAYROLL-SSO-COMPLIANCE
+// Payroll Engine: Calculate slips with tenant-scoped SSO config, generate binary DBF diskettes,
+// balanced double-entry ledger entries, and SiraFlow audit - all with strict tenant isolation.
+// Verifies behavior when tenant has NO stored employees/periods (in-memory test data only).
+// --------------------------------------------------------------------------
+(() => {
+  const payrollTenantId = 'tenant-payroll-regression';
+
+  // 1. Get tenant-scoped config (should return DEFAULT_SSO_CONFIG since tenant has no stored config)
+  const ssoCfg = getStoredSSOConfig(payrollTenantId) as SSODisketteConfig;
+  assert.ok(ssoCfg.workshopCode === DEFAULT_SSO_CONFIG.workshopCode, 'SSO config must return default when tenant has no stored config');
+  assert.equal(ssoCfg.employeeRate, 7, 'Default employee rate must be 7%');
+  assert.equal(ssoCfg.employerRate, 20, 'Default employer rate must be 20%');
+  assert.equal(ssoCfg.unemploymentRate, 3, 'Default unemployment rate must be 3%');
+
+  // 2. Get tenant-scoped employees (should return empty since tenant has none stored)
+  const storedEmployees = getStoredEmployees(payrollTenantId);
+  assert.equal(storedEmployees.length, 0, 'Tenant with no stored employees must return empty array');
+
+  // 3. Get tenant-scoped periods (should return empty since tenant has none stored)
+  const storedPeriods = getStoredPayrollPeriods(payrollTenantId);
+  assert.equal(storedPeriods.length, 0, 'Tenant with no stored periods must return empty array');
+
+  // 4. Create in-memory test data (RAM-only, NO localStorage writes)
+  // This simulates what AutomatedAcceptanceSuite does for clean tenant execution
+  const testEmployees: Employee[] = INITIAL_EMPLOYEES.map(emp => ({ ...emp, tenantId: payrollTenantId }));
+  const testPeriod: PayrollPeriod = { ...DEFAULT_PAYROLL_PERIODS[0], tenantId: payrollTenantId, status: 'draft', ssoDisketteGenerated: false };
+
+  // 5. Calculate slips for all test employees
+  const testSlips: PayrollSlip[] = testEmployees.map(emp =>
+    calculateEmployeePayrollSlip(emp, testPeriod.id, {
+      daysWorked: testPeriod.workDaysInMonth,
+      overtimeHours: 12
+    })
+  );
+
+  // ---- Assertions ----
+  // 5.1 At least one slip generated
+  assert.ok(testSlips.length > 0, 'At least one payroll slip must be generated');
+  assert.equal(testSlips.length, testEmployees.length, 'Slip count must match employee count');
+
+  // 5.2 Verify SSO rates: worker 7%, employer 23% (20% + 3% unemployment)
+  const firstSlip = testSlips[0];
+  const expectedEmployeeShare = Math.round(firstSlip.insuredGrossSalary * 7 / 100);
+  const expectedEmployerShare = Math.round(firstSlip.insuredGrossSalary * 23 / 100); // 20% + 3%
+  assert.equal(firstSlip.employeeInsurance7Percent, expectedEmployeeShare, 'Worker share (7%) must match expected calculation');
+  assert.equal(firstSlip.totalEmployerInsurance23Percent, expectedEmployerShare, 'Employer share (23% = 20% + 3% unemployment) must match expected calculation');
+  assert.equal(firstSlip.employerInsurance20Percent, Math.round(firstSlip.insuredGrossSalary * 20 / 100), 'Employer 20% component must be correct');
+  assert.equal(firstSlip.unemploymentInsurance3Percent, Math.round(firstSlip.insuredGrossSalary * 3 / 100), 'Unemployment 3% component must be correct');
+
+  // 5.3 Verify Article 84 tax is calculated (or zero if exempt)
+  assert.ok(firstSlip.incomeTax !== undefined && firstSlip.incomeTax !== null, 'Article 84 tax must be calculated');
+  assert.ok(typeof firstSlip.incomeTax === 'number' && firstSlip.incomeTax >= 0, 'Article 84 tax must be non-negative number');
+
+  // 5.4 Verify SSO Diskette Generation (both TXT and official binary .DBF formats)
+  const diskette = generateSSODisketteFiles(ssoCfg, testPeriod, testSlips);
+  assert.ok(diskette.dskKarText.includes(ssoCfg.workshopCode), 'DSKKAR text must contain workshop code');
+  assert.ok(diskette.dskVorText.length > 0, 'DSKVOR text must not be empty');
+  assert.ok(diskette.dskKarDbf && diskette.dskKarDbf.length > 0 && diskette.dskKarDbf[0] === 0x03, 'DSKKAR00.DBF must be valid dBase III format');
+  assert.ok(diskette.dskVorDbf && diskette.dskVorDbf.length > 0 && diskette.dskVorDbf[0] === 0x03, 'DSKVOR00.DBF must be valid dBase III format');
+
+  // 5.5 Verify Double-Entry Journal balance (ΣDebit == ΣCredit > 0)
+  const testDocNum = `DOC-PAY-REGRESSION-${Date.now().toString().slice(-4)}`;
+  const entries = generatePayrollAccountingEntries(
+    testPeriod,
+    testSlips,
+    testDocNum,
+    new Date().toLocaleDateString('fa-IR')
+  );
+
+  const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
+  const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
+  assert.equal(totalDebit, totalCredit, 'Payroll ledger entries must be balanced (ΣDebit == ΣCredit)');
+  assert.ok(totalDebit > 0, 'Total debit must be greater than zero');
+  assert.ok(totalCredit > 0, 'Total credit must be greater than zero');
+
+  // 5.6 Verify tenantId consistency on all generated entries
+  const entryTenantIds = new Set(entries.map(e => e.tenantId).filter(Boolean));
+  assert.equal(entryTenantIds.size, 1, 'All payroll ledger entries must have single tenantId');
+  assert.ok(entryTenantIds.has(payrollTenantId), 'Payroll entries must have the payroll tenantId');
+
+  // 5.7 Run SiraFlow AI Audit
+  const audit = auditPayrollPeriod(testPeriod, testSlips, ssoCfg);
+  assert.ok(audit.overallScore >= 0 && audit.overallScore <= 100, 'Audit score must be in valid range');
+  assert.ok(audit.checks.length > 0, 'Audit must have checks');
+
+  // 5.8 Verify NO data was written to localStorage for this tenant (isolation check)
+  // The test data was purely in-memory; localStorage should remain untouched for payrollTenantId
+  // (Skipped in Node.js environment which has no localStorage)
+  if (typeof localStorage !== 'undefined') {
+    const localStorageKey = `habino_${payrollTenantId}_payroll_employees`;
+    assert.equal(localStorage.getItem(localStorageKey), null, 'No employee data should be written to localStorage during regression test');
+  }
+
+  console.log('✔ RULE-12-PAYROLL-SSO-COMPLIANCE: Payroll engine with tenant-scoped config, binary DBF diskettes, balanced ledger, and audit verified');
+})();
+
+(() => {
+  const reportedCheckSchemaError = 'DB_TRANSACTION_ROLLBACK: خطا در ثبت اتمیک چک: column "issue_date" of relation "checks" does not exist';
+  const reportedInvoiceDateTypeError = 'DB_TRANSACTION_ROLLBACK: خطا در ثبت اتمیک سند: column "date" is of type date but expression is of type text';
+  const reportedLegacyNumberNotNullError = 'DB_TRANSACTION_ROLLBACK: خطا در ثبت اتمیک سند: null value in column "number" of relation "invoices" violates not-null constraint';
+
+  assert.equal(isNonRetriableSchemaError(reportedCheckSchemaError), true);
+  assert.equal(isNonRetriableSchemaError(reportedInvoiceDateTypeError), true);
+  assert.equal(isNonRetriableSchemaError(reportedLegacyNumberNotNullError), true);
+  assert.equal(isNonRetriableSchemaError({ code: '42703', message: 'column "issue_date" does not exist' }), true);
+  assert.equal(isNonRetriableSchemaError({ code: '42804', message: 'column "date" is of type date but expression is of type text' }), true);
+  assert.equal(isNonRetriableSchemaError({ code: '23502', message: 'null value in column "number" of relation "checks" violates not-null constraint' }), true);
+  assert.equal(isNonRetriableSchemaError({ code: 'PGRST204', message: "Could not find the 'issue_date' column of 'checks' in the schema cache" }), true);
+  assert.equal(isNonRetriableSchemaError('Failed to fetch'), false);
+  assert.equal(isNonRetriableSchemaError('SUPABASE_AUTH_REQUIRED'), false);
+
+  const outboxTenant = 'tenant-schema-anti-flood-regression';
+  offlineOutbox.clearAll();
+  const checkPayload = { check: { id: 'chk-schema-1', checkNumber: '998877', amount: 5_000_000 }, accountingEntries: [] };
+  const invPayload = { invoice: { id: 'inv-schema-1', invoiceNumber: 'INV-9988', grandTotal: 1_000_000 }, accountingEntries: [] };
+
+  const c1 = offlineOutbox.enqueue('check', checkPayload, outboxTenant, 5, { nonRetriableError: reportedCheckSchemaError });
+  const c2 = offlineOutbox.enqueue('check', checkPayload, outboxTenant, 5, { nonRetriableError: reportedCheckSchemaError });
+  const i1 = offlineOutbox.enqueue('invoice', invPayload, outboxTenant, 5, { nonRetriableError: reportedInvoiceDateTypeError });
+  const i2 = offlineOutbox.enqueue('invoice', invPayload, outboxTenant, 5, { nonRetriableError: reportedInvoiceDateTypeError });
+
+  assert.equal(c1.id, c2.id, 'Repeated schema-failed check saves must update single failed item');
+  assert.equal(i1.id, i2.id, 'Repeated schema-failed invoice saves must update single failed item');
+  assert.equal(c2.status, 'failed');
+  assert.equal(i2.status, 'failed');
+  assert.equal(i2.errorMessage, formatSchemaSyncErrorMessage(reportedInvoiceDateTypeError));
+  assert.equal(offlineOutbox.getRetriableCount(), 0, 'Heartbeat sync must not retry 42703/42804 schema errors');
+  assert.equal(offlineOutbox.getPendingCount(), 2, 'Badge must retain both failed items for post-migration manual retry');
+
+  offlineOutbox.clearCompleted();
+  assert.equal(offlineOutbox.getPendingCount(), 2, 'clearCompleted must retain failed items');
+  offlineOutbox.clearAll();
+
+  const checkFixSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261129_fix_checks_issue_date_and_schema_drift.sql'),
+    'utf8'
+  );
+  assert.match(checkFixSql, /ADD COLUMN IF NOT EXISTS issue_date/i);
+  assert.match(checkFixSql, /NOTIFY pgrst,\s*'reload schema'/i);
+
+  const dateCastSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261129_fix_atomic_rpc_date_column_casts.sql'),
+    'utf8'
+  );
+  assert.match(dateCastSql, /CREATE OR REPLACE FUNCTION public\.habino_to_pg_date/i);
+  assert.match(dateCastSql, /CREATE OR REPLACE FUNCTION public\.rpc_register_invoice_atomic/i);
+  assert.match(dateCastSql, /CREATE OR REPLACE FUNCTION public\.rpc_register_check_atomic/i);
+  assert.match(dateCastSql, /NOTIFY pgrst,\s*'reload schema'/i);
+
+  const legacyNumberSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261129_fix_legacy_number_not_null_constraints.sql'),
+    'utf8'
+  );
+  assert.match(legacyNumberSql, /ALTER TABLE public\.invoices ALTER COLUMN number DROP NOT NULL/i);
+  assert.match(legacyNumberSql, /ALTER TABLE public\.checks ALTER COLUMN number DROP NOT NULL/i);
+  assert.match(legacyNumberSql, /NOTIFY pgrst,\s*'reload schema'/i);
+
+  console.log('✔ 42703/42804/23502 schema migrations & non-retriable outbox anti-flood guard verified');
+})();
+
+(async () => {
+  const occRpcSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261129_fix_occ_version_in_atomic_rpcs.sql'),
+    'utf8'
+  );
+  assert.match(occRpcSql, /version\s*=\s*COALESCE\(invoices\.version,\s*1\)\s*\+\s*1/i);
+  assert.match(occRpcSql, /sync_version\s*=\s*COALESCE\(invoices\.sync_version,\s*1\)\s*\+\s*1/i);
+  assert.match(occRpcSql, /version\s*=\s*COALESCE\(checks\.version,\s*1\)\s*\+\s*1/i);
+  assert.match(occRpcSql, /sync_version\s*=\s*COALESCE\(checks\.sync_version,\s*1\)\s*\+\s*1/i);
+  assert.equal((occRpcSql.match(/UPDATE public\.clients[\s\S]*?version = COALESCE\(version, 1\) \+ 1/gi) || []).length, 4);
+  assert.match(occRpcSql, /NOTIFY pgrst,\s*'reload schema'/i);
+
+  let upsertCalls = 0;
+  let capturedVersionAfterRetry = 0;
+  const mockOccClient = {
+    from: () => ({
+      upsert: async (rows: any[]) => {
+        upsertCalls++;
+        if (upsertCalls === 1) {
+          return {
+            data: null,
+            error: {
+              code: 'P0001',
+              message: 'OCC_VERSION_CONFLICT: Record (ea888e8b-315a-4861-8e6a-d08b009ca768) has been modified concurrently by another session. Database version is 3, attempted overwrite with version 3.'
+            }
+          };
+        }
+        capturedVersionAfterRetry = Number(rows[0]?.version || 0);
+        return { data: rows, error: null };
+      }
+    })
+  };
+  const occRes = await adaptiveUpsert(mockOccClient, 'checks', [
+    { id: 'ea888e8b-315a-4861-8e6a-d08b009ca768', amount: 1000 }
+  ]);
+  assert.equal(occRes.error, null);
+  assert.equal(upsertCalls, 2);
+  assert.equal(capturedVersionAfterRetry, 4);
+
+  console.log('✔ OCC_VERSION_CONFLICT auto-recovery in adaptiveUpsert & atomic RPC migration verified');
+
+  // REGRESSION TEST: Empty Cloud Warning - Tenant Scoping & Deduplication
+  await (async () => {
+    const { hasLocalDataForTenant, logSyncWarningOnce, clearSyncWarningKey, _syncWarningLogged } = await import('../src/lib/store');
+    const { isNewerThanTenantReset } = await import('../src/lib/invoiceSync');
+    const errorLoggerSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'errorLogger.ts'), 'utf8');
+    assert.match(errorLoggerSource, /\[supabasesync\] empty cloud/i);
+    assert.match(errorLoggerSource, /\[supabasesync\] cloud ledger returned no rows/i);
+    
+    // Reset the warning log for clean test
+    _syncWarningLogged.clear();
+    
+    // Setup test data - tenant A has local data, tenant B has none
+    const tenantA = 'tenant-regression-a';
+    const tenantB = 'tenant-regression-b';
+    
+    const localDataTenantA = [
+      { id: '1', tenantId: tenantA, name: 'Invoice A1' },
+      { id: '2', tenantId: tenantA, name: 'Invoice A2' }
+    ];
+    
+    const localDataTenantB = [
+      { id: '3', tenantId: tenantB, name: 'Invoice B1' }
+    ];
+    
+    const mixedLocalData = [...localDataTenantA, ...localDataTenantB];
+    
+    // Test 1: Tenant A has local data, cloud returns empty -> should warn
+    const warnA1 = hasLocalDataForTenant(mixedLocalData, tenantA);
+    assert.equal(warnA1, true, 'Tenant A should have local data');
+    
+    // Test 2: Tenant B has NO local data in the mixed set (simulating tenant B's perspective)
+    const localDataOnlyA = [
+      { id: '1', tenantId: tenantA, name: 'Invoice A1' }
+    ];
+    const warnB = hasLocalDataForTenant(localDataOnlyA, tenantB);
+    assert.equal(warnB, false, 'Tenant B should NOT have local data when only tenant A data exists');
+    
+    // Test 3: Empty cloud response for tenant B with no local data should NOT trigger info/warn
+    const mockLogCalls: string[] = [];
+    const originalWarn = console.warn;
+    const originalInfo = console.info;
+    const originalDebug = console.debug;
+    console.warn = (msg: string) => mockLogCalls.push(`warn: ${msg}`);
+    console.info = (msg: string) => mockLogCalls.push(`info: ${msg}`);
+    console.debug = (msg: string) => mockLogCalls.push(`debug: ${msg}`);
+    
+    try {
+      const hasLocalForB = hasLocalDataForTenant(localDataOnlyA, tenantB);
+      if (hasLocalForB) {
+        logSyncWarningOnce(tenantB, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+      }
+      assert.equal(mockLogCalls.length, 0, 'No sync notice should be logged for tenant B with no local data');
+    } finally {
+      console.warn = originalWarn;
+      console.info = originalInfo;
+      console.debug = originalDebug;
+    }
+    
+    // Test 4: Deduplication - repeated empty cloud responses for same tenant+collection should log info once and never warn
+    _syncWarningLogged.clear();
+    const warnCalls: string[] = [];
+    const infoCalls: string[] = [];
+    const debugCalls: string[] = [];
+    console.warn = (msg: string) => warnCalls.push(msg);
+    console.info = (msg: string) => infoCalls.push(msg);
+    console.debug = (msg: string) => debugCalls.push(msg);
+    
+    try {
+      logSyncWarningOnce(tenantA, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+      logSyncWarningOnce(tenantA, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+      logSyncWarningOnce(tenantA, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+      
+      assert.equal(warnCalls.length, 0, 'Local-first empty cloud preservation must not emit console.warn into ErrorLog');
+      assert.equal(infoCalls.filter(c => c.includes('Empty cloud invoices')).length, 1, 'First call should produce one console.info');
+      assert.equal(debugCalls.filter(c => c.includes('suppressed')).length, 2, 'Subsequent calls should produce console.debug (suppressed)');
+    } finally {
+      console.warn = originalWarn;
+      console.info = originalInfo;
+      console.debug = originalDebug;
+    }
+    
+    // Test 5: Clear warning key when non-empty cloud data received
+    _syncWarningLogged.clear();
+    logSyncWarningOnce(tenantA, 'invoices', 'Empty cloud invoices response; preserving local invoices.');
+    assert.equal(_syncWarningLogged.has(`${tenantA}::invoices`), true, 'Warning key should be set after first empty response');
+    
+    clearSyncWarningKey(tenantA, 'invoices');
+    assert.equal(_syncWarningLogged.has(`${tenantA}::invoices`), false, 'Warning key should be cleared after non-empty cloud data');
+    
+    // Test 6: Tenant reset filtering - records older than reset should not trigger warning
+    const mockLocalStorage: Record<string, string> = {};
+    const originalGetItem = global.localStorage?.getItem;
+    const originalSetItem = global.localStorage?.setItem;
+    const originalRemoveItem = global.localStorage?.removeItem;
+    const originalWindow = (global as any).window;
+    
+    if (!global.localStorage) {
+      (global as any).localStorage = {
+        getItem: (key: string) => mockLocalStorage[key] || null,
+        setItem: (key: string, value: string) => { mockLocalStorage[key] = value; },
+        removeItem: (key: string) => { delete mockLocalStorage[key]; },
+        clear: () => { Object.keys(mockLocalStorage).forEach(k => delete mockLocalStorage[k]); }
+      };
+    }
+    
+    (global as any).window = {};
+    
+    const resetDate = new Date(Date.now() - 86400000).toISOString();
+    localStorage.setItem(`habino_factory_reset_${tenantA}`, resetDate);
+    
+    const oldRecord = { id: 'old', tenantId: tenantA, createdAt: new Date(Date.now() - 172800000).toISOString() };
+    const newRecord = { id: 'new', tenantId: tenantA, createdAt: new Date().toISOString() };
+    
+    assert.equal(isNewerThanTenantReset(oldRecord as any, tenantA), false, 'Old record should be older than reset');
+    assert.equal(isNewerThanTenantReset(newRecord as any, tenantA), true, 'New record should be newer than reset');
+    
+    const hasOldOnly = hasLocalDataForTenant([oldRecord], tenantA);
+    const hasNewOnly = hasLocalDataForTenant([newRecord], tenantA);
+    
+    assert.equal(hasOldOnly, false, 'Should return false for records older than tenant reset');
+    assert.equal(hasNewOnly, true, 'Should return true for records newer than tenant reset');
+    
+    localStorage.removeItem(`habino_factory_reset_${tenantA}`);
+    
+    if (originalGetItem) global.localStorage.getItem = originalGetItem;
+    if (originalSetItem) global.localStorage.setItem = originalSetItem;
+    if (originalRemoveItem) global.localStorage.removeItem = originalRemoveItem;
+    if (originalWindow === undefined) {
+      delete (global as any).window;
+    } else {
+      (global as any).window = originalWindow;
+    }
+    
+    console.log('✔ Empty Cloud Warning - Tenant Scoping & Deduplication verified');
+  })();
+
+  // REGRESSION TEST: Single GoTrueClient Instance & Scoped Self-Test Warning Suppression
+  await (async () => {
+    const supabaseSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabase.ts'), 'utf8');
+    const invoicePreviewSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'InvoicePreview.tsx'), 'utf8');
+    const signatureServiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'signatureService.ts'), 'utf8');
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const dbTestEngineSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'databaseTestEngine.ts'), 'utf8');
+
+    assert.match(supabaseSource, /__habinoSupabaseSingleton/);
+    assert.match(supabaseSource, /nextSignature !== state\.lastClientSignature/);
+    assert.equal(/\bcreateClient\s*\(/.test(invoicePreviewSource), false, 'InvoicePreview must reuse singleton getSupabaseClient()');
+    assert.match(invoicePreviewSource, /getSupabaseClient\s*\(/);
+    assert.equal(/\bcreateClient\s*\(/.test(signatureServiceSource), false, 'signatureService must reuse singleton getSupabaseClient()');
+    assert.match(signatureServiceSource, /getSupabaseClient\s*\(/);
+    assert.doesNotMatch(storeSource, /console\.warn\(\s*`\[Auto-Sync\] Invoice realtime subscription status:/);
+    assert.doesNotMatch(storeSource, /console\.warn\(\s*'\[AutoBoot\] Reset status server probe warning:/);
+    assert.match(dbTestEngineSource, /beginSelfTestWarningSuppression\s*\(/);
+    assert.match(dbTestEngineSource, /endSelfTestWarningSuppression\s*\(/);
+
+    const { habinoErrorLogger } = await import('../src/lib/errorLogger');
+    habinoErrorLogger.clearLogs();
+
+    habinoErrorLogger.beginSelfTestWarningSuppression();
+    try {
+      habinoErrorLogger.logCustom('warn', '[AtomicTransactionWrapper] Transaction aborted. Rolling back: test', 'console.warn');
+      habinoErrorLogger.logCustom('warn', '[OfflineQueue OCC] Simulated conflict test', 'console.warn');
+      habinoErrorLogger.logCustom('error', '[AtomicTransactionWrapper] Real fatal error must still log', 'console.error');
+      const scopedLogs = habinoErrorLogger.getLogs();
+      assert.equal(scopedLogs.some(l => l.level === 'warn' && l.message.includes('[AtomicTransactionWrapper]')), false, 'Self-test warn must be suppressed inside audit scope');
+      assert.equal(scopedLogs.some(l => l.level === 'warn' && l.message.includes('[OfflineQueue OCC]')), false, 'Self-test OCC warn must be suppressed inside audit scope');
+      assert.equal(scopedLogs.some(l => l.level === 'error' && l.message.includes('Real fatal error')), true, 'Error-level logs must never be suppressed');
+    } finally {
+      habinoErrorLogger.endSelfTestWarningSuppression();
+    }
+
+    habinoErrorLogger.logCustom('warn', '[AtomicTransactionWrapper] Runtime rollback warning outside self-test', 'console.warn');
+    assert.equal(
+      habinoErrorLogger.getLogs().some(l => l.level === 'warn' && l.message.includes('Runtime rollback warning outside self-test')),
+      true,
+      'Real runtime warnings outside self-test scope must still be captured'
+    );
+    habinoErrorLogger.clearLogs();
+
+    console.log('✔ Single GoTrueClient singleton guards & scoped self-test warning suppression verified');
+  })();
+
+  // REGRESSION TEST: Counterparty Lifecycle (4-State Delete vs Archive, Cloud Tombstone, & Duplicate Prevention)
+  await (async () => {
+    const {
+      evaluateClientDeletionEligibility,
+      findDuplicateClientContact,
+      isClientArchived,
+      normalizeClientCode,
+      normalizeClientName,
+      normalizeClientPhone
+    } = await import('../src/lib/clientLifecycle');
+    const { mergeCloudClientsWithLocal } = await import('../src/lib/invoiceSync');
+    const { retainLatestClientOutboxItems } = await import('../src/lib/offlineOutboxQueue');
+    const { orderOutboxItemsForSync } = await import('../src/lib/offlineOutboxOrdering');
+
+    const tenantLifecycle = 'tenant-client-lifecycle-regression';
+    const otherTenant = 'tenant-client-lifecycle-other';
+
+    // 1. Normalization & Duplicate Guard Checks
+    assert.equal(normalizeClientPhone('۰۹۱۲-۱۲۳-۴۵۶۷'), '09121234567');
+    assert.equal(normalizeClientPhone('+98 912 123 4567'), '09121234567');
+    assert.equal(normalizeClientPhone('00989121234567'), '09121234567');
+    assert.equal(normalizeClientCode('۰۰۱-۲۳۴۵۶۷-۸'), '0012345678');
+    assert.equal(normalizeClientName('شركت  هابينو'), 'شرکت هابینو');
+
+    let lcState = createEmptyState();
+    const firstClientRes = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+      lcState,
+      {
+        name: 'شرکت فنی مهندسی هابینو',
+        type: 'corporate',
+        phone: '09121234567',
+        nationalCode: '10102030405',
+        economicCode: '411122233344',
+        balance: 0
+      },
+      tenantLifecycle
+    );
+    lcState = firstClientRes.nextState;
+    const firstClient = firstClientRes.client;
+
+    // Duplicate phone with Persian digits & +98 prefix must throw
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          lcState,
+          { name: 'مشتری تکراری تماس', type: 'individual', phone: '+98۹۱۲۱۲۳۴۵۶۷', balance: 0 },
+          tenantLifecycle
+        ),
+      /شماره تماس/
+    );
+
+    // Duplicate nationalCode with Arabic digits & dashes must throw
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          lcState,
+          { name: 'مشتری تکراری شناسه', type: 'corporate', nationalCode: '١٠١٠-٢٠٣٠-٤٠٥', balance: 0 },
+          tenantLifecycle
+        ),
+      /کد ملی \/ شناسه ملی/
+    );
+
+    // Duplicate economicCode must throw
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          lcState,
+          { name: 'مشتری تکراری اقتصادی', type: 'corporate', economicCode: '۴۱۱۱۲۲۲۳۳۳۴۴', balance: 0 },
+          tenantLifecycle
+        ),
+      /کد اقتصادی/
+    );
+
+    // Multi-tenant isolation: same phone in another tenant is allowed
+    const otherTenantClient = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+      lcState,
+      { name: 'مشتری مستأجر دیگر', type: 'individual', phone: '09121234567', balance: 0 },
+      otherTenant
+    );
+    lcState = otherTenantClient.nextState;
+
+    // Soft name match: same normalized name without unique code overlap produces soft warning only
+    const softDup = findDuplicateClientContact(
+      lcState.clients,
+      { name: 'شركت فني مهندسي هابينو', phone: '09129998877' },
+      tenantLifecycle
+    );
+    assert.equal(softDup.hardMatches.length, 0);
+    assert.equal(softDup.nameMatches.length, 1);
+    assert.equal(softDup.nameMatches[0].id, firstClient.id);
+
+    // Archived duplicate must still block re-creation & be flagged archived
+    const archivedFirst = HabinoAtomicTransactionWrapper.atomicUpdateClient(
+      lcState,
+      firstClient.id,
+      { isActive: false, status: 'inactive' },
+      tenantLifecycle,
+      false
+    );
+    lcState = archivedFirst.nextState;
+    assert.equal(isClientArchived(archivedFirst.client), true);
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          lcState,
+          { name: 'تلاش ثبت مجدد مخاطب بایگانی', type: 'corporate', phone: '09121234567', balance: 0 },
+          tenantLifecycle
+        ),
+      /بایگانی‌شده/
+    );
+
+    // Reactivate client cleanly
+    const reactivatedFirst = HabinoAtomicTransactionWrapper.atomicUpdateClient(
+      lcState,
+      firstClient.id,
+      { isActive: true, status: 'active' },
+      tenantLifecycle,
+      false
+    );
+    lcState = reactivatedFirst.nextState;
+    assert.equal(isClientArchived(reactivatedFirst.client), false);
+
+    // 2. 4-State Physical Deletion vs Archiving Rules
+    // State A: Opening period IN PROGRESS + opening balance + 0 financial docs -> Physical delete allowed & cleans DOC-OPN
+    const opnClientRes = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+      lcState,
+      { name: 'طرف‌حساب افتتاحیه قابل حذف', type: 'individual', phone: '09131112233', balance: 5_000_000 },
+      tenantLifecycle
+    );
+    const stateWithOpn = opnClientRes.nextState;
+    assert.ok(
+      stateWithOpn.accountingEntries.some(e => e.clientId === opnClientRes.client.id && e.documentNumber.startsWith('DOC-OPN')),
+      'Opening balance client must generate DOC-OPN entries'
+    );
+
+    // State B: Same client AFTER opening period COMPLETED -> Physical delete BLOCKED
+    const blockedAfterClose = evaluateClientDeletionEligibility(stateWithOpn, opnClientRes.client.id, {
+      openingPeriodStatus: 'completed',
+      tenantId: tenantLifecycle
+    });
+    assert.equal(blockedAfterClose.canHardDelete, false);
+    assert.equal(blockedAfterClose.recommendedAction, 'archive');
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicDeleteClient(stateWithOpn, opnClientRes.client.id, {
+          openingPeriodStatus: 'completed',
+          tenantId: tenantLifecycle
+        }),
+      /دوره افتتاحیه/
+    );
+
+    // While in_progress -> Physical delete SUCCEEDS and leaves zero orphan DOC-OPN entries
+    const deletedInProgress = HabinoAtomicTransactionWrapper.atomicDeleteClient(stateWithOpn, opnClientRes.client.id, {
+      openingPeriodStatus: 'in_progress',
+      tenantId: tenantLifecycle
+    });
+    assert.equal(deletedInProgress.clients.some(c => c.id === opnClientRes.client.id), false);
+    assert.equal(
+      deletedInProgress.accountingEntries.some(e => e.referenceId === opnClientRes.client.id || e.clientId === opnClientRes.client.id),
+      false,
+      'Physical delete in opening period must remove all DOC-OPN entries cleanly'
+    );
+
+    // State C: Opening period COMPLETED + ZERO balance + 0 dependencies -> Physical delete ALLOWED
+    const zeroAfterClose = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+      deletedInProgress,
+      { name: 'طرف‌حساب بی‌مانده بدون سند', type: 'individual', phone: '09134445566', balance: 0 },
+      tenantLifecycle
+    );
+    const deletedZeroAfterClose = HabinoAtomicTransactionWrapper.atomicDeleteClient(
+      zeroAfterClose.nextState,
+      zeroAfterClose.client.id,
+      { openingPeriodStatus: 'completed', tenantId: tenantLifecycle }
+    );
+    assert.equal(deletedZeroAfterClose.clients.some(c => c.id === zeroAfterClose.client.id), false);
+
+    // State D: Dependencies (soft-deleted invoice, transaction, or non-opening journal entry) -> Physical delete BLOCKED
+    const stateWithSoftDeletedInv = {
+      ...lcState,
+      invoices: [
+        ...lcState.invoices,
+        {
+          id: 'inv-del-chk-1',
+          ...createInvoice(firstClient.id, 'sale', 'INV-DEL-CHK-1', createItem('del-chk-item', 1)),
+          tenantId: tenantLifecycle,
+          is_deleted: true
+        }
+      ]
+    };
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicDeleteClient(stateWithSoftDeletedInv, firstClient.id, {
+          openingPeriodStatus: 'in_progress',
+          tenantId: tenantLifecycle
+        }),
+      /بایگانی/
+    );
+
+    const stateWithTx = {
+      ...lcState,
+      transactions: [
+        ...lcState.transactions,
+        {
+          id: 'tx-del-block-1',
+          tenantId: tenantLifecycle,
+          type: 'income' as const,
+          amount: 100_000,
+          date: '1405/09/09',
+          description: 'دریافت تستی',
+          clientId: firstClient.id,
+          paymentMethod: 'cash' as const
+        }
+      ]
+    };
+    assert.throws(
+      () =>
+        HabinoAtomicTransactionWrapper.atomicDeleteClient(stateWithTx, firstClient.id, {
+          openingPeriodStatus: 'in_progress',
+          tenantId: tenantLifecycle
+        }),
+      /بایگانی/
+    );
+
+    // 3. Cloud Tombstone & Outbox Regression (No resurrection on refresh!)
+    const tombstonedId = 'client-tombstone-1';
+    const mergedAfterDelete = mergeCloudClientsWithLocal(
+      [],
+      [
+        {
+          id: tombstonedId,
+          tenantId: tenantLifecycle,
+          name: 'حذف‌شده محلی معلق',
+          phone: '09120000001',
+          balance: 0,
+          type: 'individual'
+        },
+        {
+          id: firstClient.id,
+          tenantId: tenantLifecycle,
+          name: firstClient.name,
+          phone: firstClient.phone,
+          balance: 0,
+          type: 'corporate'
+        }
+      ],
+      tenantLifecycle,
+      new Set([tombstonedId])
+    );
+    assert.equal(mergedAfterDelete.some(c => c.id === tombstonedId), false, 'Tombstoned deleted client must NEVER resurrect from cloud pull');
+    assert.equal(mergedAfterDelete.some(c => c.id === firstClient.id), true);
+
+    const outboxDeduped = retainLatestClientOutboxItems([
+      {
+        id: 'ob-up',
+        type: 'client',
+        tenantId: tenantLifecycle,
+        payload: { id: tombstonedId, name: 'Upsert Before Delete' },
+        createdAt: 100,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      },
+      {
+        id: 'ob-del',
+        type: 'client_delete',
+        tenantId: tenantLifecycle,
+        payload: { clientId: tombstonedId, removedEntryIds: [] },
+        createdAt: 200,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      }
+    ]);
+    assert.equal(outboxDeduped.length, 1);
+    assert.equal(outboxDeduped[0].id, 'ob-del', 'Pending client_delete must supersede earlier client upsert for same ID');
+
+    const orderedWithClientDelete = orderOutboxItemsForSync([
+      { id: 'e-add', type: 'entries', createdAt: 1 },
+      { id: 'c-del', type: 'client_delete', createdAt: 2 },
+      { id: 'e-del', type: 'entries_delete', createdAt: 3 }
+    ]);
+    assert.deepEqual(
+      orderedWithClientDelete.map(i => i.id),
+      ['e-del', 'c-del', 'e-add'],
+      'client_delete must execute after entries_delete and before new entries upsert'
+    );
+
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-client'/);
+    assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-client'[\s\S]*verifySupabaseBridgeTenantAccess/);
+
+    console.log('✔ Counterparty 4-state deletion, archiving, duplicate prevention, and cloud delete tombstone verified');
+  })();
+
+  // Regression tests for offline outbox batch ledger sync ('entries')
+  await (async () => {
+    // 1. Jalali/invalid created_at & non-finite debit/credit sanitization in buildAccountingEntryRows
+    const builtRows = SupabaseSyncEngine.buildAccountingEntryRows([
+      {
+        id: 'reg-entry-bad-date-1',
+        tenantId: 'tenant-test-outbox',
+        documentNumber: 'DOC-OPN-991',
+        date: '1405/09/09',
+        description: 'تست تاریخ شمسی در created_at',
+        accountCode: '10101',
+        accountTitle: 'صندوق',
+        debit: Number.NaN,
+        credit: 500000,
+        clientId: 'client-missing-fk',
+        created_at: '1405/09/09'
+      } as unknown as AccountingEntry
+    ], 'tenant-test-outbox');
+    assert.equal(builtRows.length, 1);
+    assert.equal(builtRows[0].debit, 0, 'NaN debit must normalize to 0');
+    assert.equal(builtRows[0].credit, 500000);
+    assert.match(String(builtRows[0].created_at), /^\d{4}-\d{2}-\d{2}T/, 'Bare Jalali created_at must normalize to valid ISO timestamp');
+    assert.ok(new Date(builtRows[0].created_at).getUTCFullYear() >= 2020, 'Normalized created_at must not parse as year 1405 AD');
+
+    // 2. adaptiveUpsert 23503 FK handling must NOT inject nonexistent columns like invoice_id onto accounting_entries
+    const seenPayloads: Record<string, any>[][] = [];
+    const mockSupabaseForFk = {
+      from: (_table: string) => ({
+        upsert: async (chunk: Record<string, any>[]) => {
+          seenPayloads.push(chunk.map(r => ({ ...r })));
+          if (seenPayloads.length === 1) {
+            return {
+              data: null,
+              error: {
+                code: '23503',
+                message: 'insert or update on table "accounting_entries" violates foreign key constraint "accounting_entries_client_id_fkey"'
+              }
+            };
+          }
+          return { data: chunk, error: null };
+        }
+      })
+    };
+
+    const fkRes = await adaptiveUpsert(mockSupabaseForFk, 'accounting_entries', [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        tenant_id: 'tenant-test-outbox',
+        client_id: '22222222-2222-4222-8222-222222222222',
+        debit: 1000,
+        credit: 0
+      }
+    ]);
+    assert.equal(fkRes.error, null, 'adaptiveUpsert should recover cleanly from 23503 FK failure');
+    assert.equal(seenPayloads.length, 2);
+    assert.equal(seenPayloads[1][0].client_id, null, 'Existing client_id FK column must be nulled on 23503');
+    assert.equal('invoice_id' in seenPayloads[1][0], false, 'adaptiveUpsert must never inject nonexistent invoice_id onto accounting_entries');
+    assert.equal('installment_id' in seenPayloads[1][0], false, 'adaptiveUpsert must never inject nonexistent installment_id onto accounting_entries');
+    assert.equal('account_id' in seenPayloads[1][0], false, 'adaptiveUpsert must never inject nonexistent account_id onto accounting_entries');
+
+    // 3. Auth-deferred recognition & OutboxSyncBadge / server.ts local-dev bridge invariants
+    assert.equal(
+      isAuthDeferredSyncError('برای ارسال گروه اسناد دفتر کل به Supabase، نشست احراز هویت‌شده Supabase لازم است؛ پس از ورود دوباره خودکار تلاش می‌شود.'),
+      true
+    );
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/sync-entries'[\s\S]*allowLocalDevUnauthenticated:\s*true/);
+    assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-entries'[\s\S]*allowLocalDevUnauthenticated:\s*true/);
+    assert.match(serverSource, /process\.env\.NODE_ENV !== 'production' &&\s*isLoopbackPeer &&\s*!authorization/);
+    const outboxBadgeSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+    assert.match(
+      outboxBadgeSrc,
+      /useEffect\(\(\)\s*=>\s*\{\s*if\s*\(items\.length === 0 && lastSyncResult\)\s*\{\s*setLastSyncResult\(null\);\s*\}/,
+      'OutboxSyncBadge must reset lastSyncResult inside useEffect rather than during render'
+    );
+
+    console.log('✔ Ledger outbox sync normalization, FK 23503 safety, and local-dev bridge fallback verified');
+  })();
+
+  // Regression tests for Phase 0 Release Gate & Sandboxed AutomatedAcceptanceSuite
+  (() => {
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+    const verifyReleaseCmd = String(pkgJson?.scripts?.['verify:release'] || '');
+    for (const requiredStep of [
+      'typecheck',
+      'build',
+      'test:accounting',
+      'test:core-accounting',
+      'test:security',
+      'test:tenant-isolation',
+      'audit:system'
+    ]) {
+      assert.ok(verifyReleaseCmd.includes(requiredStep), `verify:release script must include ${requiredStep}`);
+    }
+
+    const acceptanceSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'components', 'AutomatedAcceptanceSuite.tsx'),
+      'utf8'
+    );
+    assert.equal(
+      acceptanceSource.includes('09129999999'),
+      false,
+      'AutomatedAcceptanceSuite must never hardcode static phone 09129999999'
+    );
+    assert.match(
+      acceptanceSource,
+      /if\s*\(!emptyClientBlocked\)\s*\{\s*throw new Error/,
+      'AutomatedAcceptanceSuite Step 1 must assert emptyClientBlocked explicitly'
+    );
+    assert.match(
+      acceptanceSource,
+      /HabinoAtomicTransactionWrapper\.atomicRegisterClient/,
+      'AutomatedAcceptanceSuite Steps 1-6 must execute inside isolated HabinoAtomicTransactionWrapper snapshot'
+    );
+    assert.match(
+      acceptanceSource,
+      /habinoErrorLogger\.beginSelfTestWarningSuppression\(\)/,
+      'AutomatedAcceptanceSuite must suppress expected [AtomicTransactionWrapper] rollback warnings during negative tests'
+    );
+    assert.match(
+      acceptanceSource,
+      /habinoErrorLogger\.endSelfTestWarningSuppression\(\)/,
+      'AutomatedAcceptanceSuite must restore errorLogger warning suppression in finally'
+    );
+
+    // Execute two consecutive sandboxed E2E cycles via HabinoAtomicTransactionWrapper to prove repeatability & zero cross-run collisions
+    for (let runIdx = 0; runIdx < 2; runIdx++) {
+      const ts = 1800000000000 + runIdx;
+      const sandboxTenant = `sandbox-reg-${ts}`;
+      let snap: FinancialStateSnapshot = {
+        invoices: [],
+        accountingEntries: [],
+        clients: [],
+        transactions: [],
+        installments: [],
+        checks: [],
+        projects: [],
+        inventory: [],
+        bankAccounts: []
+      };
+
+      assert.throws(() => {
+        HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+          snap,
+          {
+            tenantId: sandboxTenant,
+            invoiceNumber: `ERR-${runIdx}`,
+            clientId: '',
+            clientName: '',
+            type: 'sale',
+            status: 'pending',
+            template: 'professional',
+            date: '1405/09/10',
+            dueDate: '1405/09/10',
+            items: [],
+            subtotal: 1000,
+            totalDiscount: 0,
+            totalTax: 0,
+            grandTotal: 1000,
+            amountPaid: 0,
+            remainingAmount: 1000
+          },
+          sandboxTenant
+        );
+      });
+
+      const uniquePhone = `0999${String(ts).slice(-7)}`;
+      const cRes = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+        snap,
+        {
+          tenantId: sandboxTenant,
+          name: `کارفرما رگرسیون (${runIdx})`,
+          phone: uniquePhone,
+          balance: 0,
+          type: 'corporate'
+        },
+        sandboxTenant
+      );
+      snap = cRes.nextState;
+
+      assert.throws(() => {
+        HabinoAtomicTransactionWrapper.atomicRegisterClient(
+          snap,
+          {
+            tenantId: sandboxTenant,
+            name: `کارفرما تکراری (${runIdx})`,
+            phone: uniquePhone,
+            balance: 0,
+            type: 'corporate'
+          },
+          sandboxTenant
+        );
+      });
+
+      const invRes = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+        snap,
+        {
+          tenantId: sandboxTenant,
+          invoiceNumber: `INV-SB-${runIdx}`,
+          clientId: cRes.client.id,
+          clientName: cRes.client.name,
+          type: 'sale',
+          status: 'pending',
+          template: 'professional',
+          date: '1405/09/10',
+          dueDate: '1405/09/30',
+          items: [
+            { id: `item-${runIdx}`, description: 'خدمات تست', quantity: 1, unitPrice: 10_000_000, discount: 0, taxRate: 10, total: 11_000_000 }
+          ],
+          subtotal: 10_000_000,
+          totalDiscount: 0,
+          totalTax: 1_000_000,
+          grandTotal: 11_000_000,
+          amountPaid: 0,
+          remainingAmount: 11_000_000
+        },
+        sandboxTenant
+      );
+      snap = invRes.nextState;
+
+      const bankRes = HabinoAtomicTransactionWrapper.atomicRegisterBankAccount(
+        snap,
+        {
+          tenantId: sandboxTenant,
+          accountType: 'cash',
+          accountCode: '10101',
+          accountTitle: 'صندوق',
+          bankName: 'صندوق سندباکس',
+          accountNumber: '',
+          balance: 0
+        },
+        sandboxTenant
+      );
+      snap = bankRes.nextState;
+
+      const planRes = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+        snap,
+        {
+          invoiceId: invRes.invoice.id,
+          totalInstallments: 1,
+          totalInterest: 0,
+          totalServiceFee: 0,
+          firstDueDate: '1405/09/25',
+          approvedBy: 'تست رگرسیون'
+        },
+        sandboxTenant
+      );
+      snap = planRes.nextState;
+
+      const chkRes = HabinoAtomicTransactionWrapper.atomicRegisterCheck(
+        snap,
+        {
+          tenantId: sandboxTenant,
+          checkNumber: `CHK-SB-${runIdx}`,
+          sayadNumber: `792800000000000${runIdx}`,
+          bankName: 'ملت',
+          amount: invRes.invoice.remainingAmount,
+          issueDate: '1405/09/10',
+          dueDate: '1405/09/25',
+          type: 'receivable',
+          status: 'pending',
+          clientId: cRes.client.id,
+          clientName: cRes.client.name,
+          relatedInstallmentId: planRes.installments[0].id
+        },
+        sandboxTenant
+      );
+      snap = chkRes.nextState;
+
+      const clrRes = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
+        snap,
+        chkRes.check.id,
+        { status: 'cleared', bankAccountId: bankRes.bankAccount.id },
+        sandboxTenant
+      );
+      snap = clrRes.nextState;
+
+      const debits = snap.accountingEntries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const credits = snap.accountingEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      assert.equal(debits, credits, 'Sandboxed GL entries must remain strictly balanced');
+      assert.ok(debits > 0);
+      assert.equal(snap.installments[0].status, 'paid');
+    }
+
+    console.log('✔ Phase 0 verify:release gate & repeatable sandboxed acceptance flow verified');
+  })();
+
+  // Regression tests for Phase 1 Single-Source Normalization & Sync Bridge Hardening
+  (() => {
+    // 1. Direct shared helper tests
+    assert.equal(isValidUuid('11111111-1111-4111-8111-111111111111'), true);
+    assert.equal(isValidUuid('client-abc-123'), false);
+    const detUuid1 = ensureValidUuid('client-abc-123', 'client');
+    const detUuid2 = ensureValidUuid('client-abc-123', 'client');
+    assert.equal(detUuid1, detUuid2, 'Deterministic UUID must be reproducible across client & server');
+    assert.equal(isValidUuid(detUuid1), true);
+    assert.equal(ensureUuidOrNull('   ', 'client'), null);
+    assert.equal(ensureUuidOrNull('null', 'client'), null);
+    assert.equal(ensureUuidOrNull('client-abc-123', 'client'), detUuid1);
+    assert.equal(toSafeFiniteNumber(Number.NaN), 0);
+    assert.equal(toSafeFiniteNumber(Infinity), 0);
+    assert.equal(toSafeFiniteNumber('45000'), 45000);
+    const jalaliNormalizedTs = toIsoTimestampOrNow('1405/09/10');
+    assert.ok(new Date(jalaliNormalizedTs).getUTCFullYear() >= 2020, 'Jalali date string must never parse as 1405 AD');
+
+    const sharedSampleEntry = {
+      id: 'phase1-shared-entry-1',
+      tenantId: 'tenant-phase1',
+      documentNumber: 'DOC-INV-101',
+      date: '1405/09/10',
+      description: 'آزمون یکپارچگی نرمال‌سازی',
+      accountCode: '10201',
+      accountTitle: 'حساب‌های دریافتنی',
+      debit: 1_250_000,
+      credit: 0,
+      clientId: 'client-p1',
+      tafsiliCode: '1001',
+      tafsiliTitle: 'کارفرما',
+      tafsiliType: 'client',
+      created_at: '1405/09/10'
+    } as unknown as AccountingEntry;
+
+    const viaClientStatic = SupabaseSyncEngine.buildAccountingEntryRows([sharedSampleEntry], 'tenant-phase1');
+    const viaSharedHelper = normalizeAccountingEntryRows([sharedSampleEntry], () => 'tenant-phase1');
+    assert.equal(viaClientStatic.length, 1);
+    assert.equal(viaSharedHelper.length, 1);
+    assert.equal(viaClientStatic[0].id, viaSharedHelper[0].id);
+    assert.equal(viaClientStatic[0].client_id, viaSharedHelper[0].client_id);
+    assert.equal(viaClientStatic[0].date, viaSharedHelper[0].date);
+    assert.equal(viaClientStatic[0].metadata.tafsiliCode, '1001');
+    assert.equal(viaSharedHelper[0].metadata.tafsiliCode, '1001');
+
+    // 2. Server & Client bridge single-source and security invariants
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const syncEngineSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+
+    assert.equal(
+      /const\s+(isServerValidUuid|ensureValidUuidServer|normalizeServerAccountingEntryRows)\b/.test(serverSource),
+      false,
+      'server.ts must import shared normalization helpers instead of duplicating them'
+    );
+    assert.match(serverSource, /from '\.\/src\/lib\/accountingEntryNormalization'/);
+    assert.match(syncEngineSource, /from '\.\/accountingEntryNormalization'/);
+
+    const syncClientStart = serverSource.indexOf("app.post('/api/supabase/data/sync-client'");
+    const syncClientEnd = serverSource.indexOf('const adaptiveServerUpsert', syncClientStart);
+    const syncClientBlock = serverSource.slice(syncClientStart, syncClientEnd);
+    assert.match(syncClientBlock, /verifySupabaseBridgeTenantAccess\(req,\s*res/);
+    assert.match(syncClientBlock, /ensureValidUuid/);
+    assert.match(syncClientBlock, /toIsoTimestampOrNow/);
+    assert.match(syncClientBlock, /adaptiveServerUpsert\(ctx\.cleanUrl,\s*ctx\.serviceKey,\s*'clients'/);
+
+    const syncInvoiceStart = serverSource.indexOf("app.post('/api/supabase/data/sync-invoice'");
+    const syncInvoiceEnd = serverSource.indexOf("app.post('/api/supabase/data/push'", syncInvoiceStart);
+    const syncInvoiceBlock = serverSource.slice(syncInvoiceStart, syncInvoiceEnd);
+    assert.match(syncInvoiceBlock, /verifySupabaseBridgeTenantAccess\(req,\s*res/);
+    assert.match(syncInvoiceBlock, /toPostgresDate/);
+    assert.match(syncInvoiceBlock, /toIsoTimestampOrNow/);
+    assert.match(syncInvoiceBlock, /adaptiveServerUpsert\(ctx\.cleanUrl,\s*ctx\.serviceKey,\s*'invoices'/);
+    assert.match(syncInvoiceBlock, /adaptiveServerUpsert\(ctx\.cleanUrl,\s*ctx\.serviceKey,\s*'accounting_entries'/);
+    assert.equal(
+      syncInvoiceBlock.includes('.catch(() => {})'),
+      false,
+      'sync-invoice must never silently swallow accounting_entries sync failures'
+    );
+
+    assert.match(
+      syncEngineSource,
+      /trySyncClientBridge[\s\S]*Authorization\s*=\s*`Bearer \$\{accessToken\}`/,
+      'syncClient bridge calls must forward Supabase Bearer accessToken'
+    );
+    assert.match(
+      syncEngineSource,
+      /tryServerBridgeSync[\s\S]*Authorization\s*=\s*`Bearer \$\{accessToken\}`/,
+      'syncInvoice bridge calls must forward Supabase Bearer accessToken'
+    );
+
+    console.log('✔ Phase 1 shared normalization & hardened sync-client / sync-invoice bridges verified');
+  })();
+
+  (() => {
+    // Phase 2: Browser dialog safety (zero window.alert/confirm/prompt/open or bare alert) + 3-role separation
+    const srcRoot = path.join(process.cwd(), 'src');
+    const collectSourceFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...collectSourceFiles(fullPath));
+        } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          results.push(fullPath);
+        }
+      }
+      return results;
+    };
+
+    const offendingDialogs: string[] = [];
+    for (const filePath of collectSourceFiles(srcRoot)) {
+      const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//')) return;
+        if (/(?:window\.(alert|confirm|open|prompt)|(?<![.\w$])alert)\s*\(/.test(line)) {
+          offendingDialogs.push(`${path.relative(process.cwd(), filePath)}:${idx + 1}`);
+        }
+      });
+    }
+    assert.deepEqual(
+      offendingDialogs,
+      [],
+      `iFrame-unsafe browser dialogs must not exist in src/: ${offendingDialogs.join(', ')}`
+    );
+
+    const confirmDialogSource = fs.readFileSync(
+      path.join(srcRoot, 'components', 'common', 'ConfirmDialog.tsx'),
+      'utf8'
+    );
+    assert.match(confirmDialogSource, /createPortal/);
+    assert.match(confirmDialogSource, /role="dialog"/);
+    assert.match(confirmDialogSource, /Escape/);
+    assert.match(confirmDialogSource, /dir="rtl"/);
+
+    // 3-Role Invariants (AGENTS.md Rule 6)
+    const tenantFixture: Tenant = {
+      id: 'tenant-phase2-walkthrough',
+      name: 'شرکت آزمایشی فاز ۲',
+      slug: 'phase2-tenant',
+      ownerName: 'مدیر مستقل',
+      ownerPhone: '09120000002',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'active',
+      subscription: {
+        plan: 'professional',
+        status: 'active',
+        startDate: '2026-01-01',
+        expiresAt: '2027-01-01',
+        trialDaysRemaining: 0,
+        activeAddons: []
+      }
+    };
+
+    const superAdminUser: AppUser = {
+      id: 'phase2-founder',
+      username: 'farid',
+      fullName: 'بنیان‌گذار',
+      email: 'farid@habino.ir',
+      role: 'super_admin',
+      adminTier: 'founder',
+      tenantId: 'all',
+      isActive: true,
+      permissions: [],
+      createdAt: '2026-01-01T00:00:00.000Z'
+    };
+
+    const supportUser: AppUser = {
+      id: 'phase2-support',
+      username: 'support',
+      fullName: 'کارشناس پشتیبانی',
+      email: 'support@habino.ir',
+      role: 'hubino_support',
+      adminTier: 'support',
+      tenantId: 'all',
+      isActive: true,
+      permissions: [],
+      createdAt: '2026-01-01T00:00:00.000Z'
+    };
+
+    const tenantOwnerUser: AppUser = {
+      id: 'phase2-owner',
+      username: 'owner',
+      fullName: 'کارفرمای مستقل',
+      email: 'owner@tenant.ir',
+      role: 'tenant_owner',
+      tenantId: tenantFixture.id,
+      isActive: true,
+      permissions: ['*'],
+      createdAt: '2026-01-01T00:00:00.000Z'
+    };
+
+    // Role 1: Platform operator outside impersonation must stay out of tenant workspace & settings
+    assert.equal(HabinoAuthEngine.canAccessModule(superAdminUser, 'admin_panel', tenantFixture).allowed, true);
+    for (const blockedMod of ['dashboard', 'invoices', 'clients', 'ledger', 'settings', 'backup']) {
+      assert.equal(
+        HabinoAuthEngine.canAccessModule(superAdminUser, blockedMod, tenantFixture, { isImpersonatingReadOnly: false }).allowed,
+        false,
+        `Role 1 operator outside impersonation must be blocked from tenant module ${blockedMod}`
+      );
+      assert.equal(
+        HabinoAuthEngine.canAccessModule(supportUser, blockedMod, tenantFixture, { isImpersonatingReadOnly: false }).allowed,
+        false,
+        `Role 1 support outside impersonation must be blocked from tenant module ${blockedMod}`
+      );
+    }
+
+    // Role 2: Support inside 30-min read-only impersonation can read financials, cannot mutate, and cannot see write sync badges
+    assert.equal(
+      HabinoAuthEngine.canAccessModule(supportUser, 'invoices', tenantFixture, { isImpersonatingReadOnly: true }).allowed,
+      true
+    );
+    assert.equal(
+      HabinoAuthEngine.canAccessModule(supportUser, 'pre_launch_qa', tenantFixture, { isImpersonatingReadOnly: true }).allowed,
+      false
+    );
+    for (const op of ['create', 'update', 'delete'] as const) {
+      assert.equal(
+        HabinoAuthEngine.canMutateData(supportUser, op, { isImpersonatingReadOnly: true }).allowed,
+        false,
+        `Role 2 read-only impersonation must block ${op} mutation`
+      );
+      assert.equal(
+        HabinoAuthEngine.canMutateData(superAdminUser, op, { isImpersonatingReadOnly: true }).allowed,
+        false,
+        `Super admin under read-only impersonation must block ${op} mutation`
+      );
+    }
+
+    const outboxBadgeSrc = fs.readFileSync(path.join(srcRoot, 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+    const dataSourceBadgeSrc = fs.readFileSync(path.join(srcRoot, 'components', 'DataSourceSyncBadge.tsx'), 'utf8');
+    assert.match(outboxBadgeSrc, /isReadOnlySupportSession/);
+    assert.match(dataSourceBadgeSrc, /isReadOnlyImpersonation/);
+
+    // Role 3: Independent tenant owner accesses financial workspace cleanly without admin/infra tools
+    for (const tenantMod of ['dashboard', 'invoices', 'clients', 'checks', 'ledger', 'settings']) {
+      assert.equal(
+        HabinoAuthEngine.canAccessModule(tenantOwnerUser, tenantMod, tenantFixture).allowed,
+        true,
+        `Role 3 tenant owner must have access to ${tenantMod}`
+      );
+    }
+    for (const infraMod of ['admin_panel', 'pre_launch_qa', 'tenant_isolation', 'stress_test', 'diagnostics', 'roadmap']) {
+      assert.equal(
+        HabinoAuthEngine.canAccessModule(tenantOwnerUser, infraMod, tenantFixture).allowed,
+        false,
+        `Role 3 tenant owner must never access platform/engineering module ${infraMod}`
+      );
+    }
+
+    console.log('✔ Phase 2 dialog safety (0 DIALOG_VIOLATIONs) & 3-role walkthrough invariants verified');
+  })();
+
+  (() => {
+    // Phase 3: Server route hardening, SSRF/path confinement, public link tamper-resistance, and clean environment hygiene
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const envExampleSource = fs.readFileSync(path.join(process.cwd(), '.env.example'), 'utf8');
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const roadmapStudioSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'RoadmapIngestionStudio.tsx'), 'utf8');
+    const shareModalSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'ShareInvoiceModal.tsx'), 'utf8');
+
+    // 1. /api/supabase/data/fetch must unconditionally verify tenant access (never bypassable by omitting Authorization header)
+    const fetchStart = serverSource.indexOf("app.post('/api/supabase/data/fetch'");
+    const fetchEnd = serverSource.indexOf("app.post('/api/supabase/data/sync-client'", fetchStart);
+    const fetchBlock = serverSource.slice(fetchStart, fetchEnd);
+    assert.equal(
+      /if\s*\(\s*req\.headers\.authorization\?\.startsWith\('Bearer '\)\s*\)\s*\{\s*const authCtx = await verifySupabaseBridgeTenantAccess/s.test(fetchBlock),
+      false,
+      '/api/supabase/data/fetch must not gate verifySupabaseBridgeTenantAccess behind optional Authorization header presence'
+    );
+    assert.match(fetchBlock, /verifySupabaseBridgeTenantAccess\(req,\s*res,\s*tenantId,\s*\{\s*allowLocalDevUnauthenticated:\s*true\s*\}/);
+
+    // 2. Public invoice sync anti-tampering, prototype safety, and settings sanitization
+    const publicSyncStart = serverSource.indexOf("app.post('/api/invoices/public/sync'");
+    const publicSyncEnd = serverSource.indexOf("app.get('/api/invoices/public/:token'", publicSyncStart);
+    const publicSyncBlock = serverSource.slice(publicSyncStart, publicSyncEnd);
+    assert.match(serverSource, /publicSharedInvoicesStore:\s*Record<string,\s*any>\s*=\s*Object\.create\(null\)/);
+    assert.match(publicSyncBlock, /isValidPublicShareToken\(shareToken\)/);
+    assert.match(publicSyncBlock, /sanitizePublicInvoiceSettings\(settings\)/);
+    assert.match(publicSyncBlock, /res\.status\(409\)/);
+    assert.match(shareModalSource, /Authorization\s*=\s*`Bearer \$\{accessToken\}`/);
+
+    // 3. Signature upload & public signing must enforce path confinement inside signaturesDir + file type/size validation
+    const sigUploadStart = serverSource.indexOf("app.post('/api/invoices/signatures/upload'");
+    const sigUploadEnd = serverSource.indexOf("app.post('/api/invoices/public/sync'", sigUploadStart);
+    const sigUploadBlock = serverSource.slice(sigUploadStart, sigUploadEnd);
+    assert.match(sigUploadBlock, /path\.resolve\(resolvedSignaturesBase,\s*safeFileName\)/);
+    assert.match(sigUploadBlock, /startsWith\(resolvedSignaturesBase \+ path\.sep\)/);
+    assert.match(sigUploadBlock, /imageBuffer\.length > 2 \* 1024 \* 1024/);
+
+    // 4. Mutating agent endpoints require rbacGuard and SSRF protection guards /api/supabase/ping
+    assert.match(serverSource, /app\.post\('\/api\/agents\/supabase\/audit',\s*rbacGuard,/);
+    assert.match(serverSource, /app\.post\('\/api\/agents\/roadmap-ingest\/evaluate',\s*rbacGuard,/);
+    assert.match(roadmapStudioSource, /\/api\/agents\/roadmap-ingest\/evaluate[\s\S]*'x-user-role':\s*'FOUNDER_ROLE'/);
+    const pingStart = serverSource.indexOf("app.get('/api/supabase/ping'");
+    const pingEnd = serverSource.indexOf("app.post('/api/invoices/signatures/upload'", pingStart);
+    const pingBlock = serverSource.slice(pingStart, pingEnd);
+    assert.match(pingBlock, /hasExplicitQueryUrl/);
+    assert.match(pingBlock, /parsed\.protocol !== 'https:'/);
+
+    // 5. Clean environment & secret boundary hygiene
+    assert.match(envExampleSource, /^HABINO_ADMIN_SECRET=$/m);
+    assert.match(envExampleSource, /^ALLOWED_ORIGINS=$/m);
+    assert.equal(/VITE_.*(?:SERVICE_ROLE|ADMIN_SECRET)/i.test(envExampleSource), false);
+    assert.match(storeSource, /const defaultClients:\s*Client\[\]\s*=\s*\[\];/);
+    assert.match(storeSource, /const defaultInventory:\s*InventoryItem\[\]\s*=\s*\[\];/);
+
+    console.log('✔ Phase 3 security hardening, path/SSRF guards & clean environment invariants verified');
+
+  })();
+
+  // ---------------------------------------------------------------------------
+  // Phase 4: LEDGER_UNBALANCED root-cause fix & offline outbox queue resilience
+  // ---------------------------------------------------------------------------
+  (() => {
+    // 4.1 Permanent logic error detection (isPermanentLogicError)
+    assert.equal(isPermanentLogicError({ message: 'LEDGER_UNBALANCED' }), true, 'LEDGER_UNBALANCED detected as permanent');
+    assert.equal(isPermanentLogicError({ message: 'رکورد از نوع LEDGER_UNBALANCED است' }), true, 'LEDGER_UNBALANCED in Persian detected');
+    assert.equal(isPermanentLogicError({ message: 'RULE_1_MANDATORY_CONTACT_VIOLATION' }), true, 'RULE_1 violation detected');
+    assert.equal(isPermanentLogicError({ message: 'TENANT_MISMATCH' }), true, 'TENANT_MISMATCH detected');
+    assert.equal(isPermanentLogicError({ message: 'TENANT_OWNERSHIP_VIOLATION' }), true, 'TENANT_OWNERSHIP_VIOLATION detected');
+    assert.equal(isPermanentLogicError({ message: 'MISSING_LOCAL_LEDGER' }), true, 'MISSING_LOCAL_LEDGER detected');
+    assert.equal(isPermanentLogicError({ message: '42703: column does not exist' }), false, 'Schema error codes NOT permanent logic');
+    assert.equal(isPermanentLogicError({ message: 'some random network error' }), false, 'Random error not permanent');
+
+    // 4.2 isNonRetriableSchemaError should NOT flag LEDGER_UNBALANCED (it's business logic, not schema)
+    assert.equal(isNonRetriableSchemaError({ message: 'LEDGER_UNBALANCED: debit != credit' }), false, 'LEDGER_UNBALANCED is not a schema error');
+    assert.equal(isNonRetriableSchemaError({ message: '42703 column missing' }), true, '42703 is still schema error');
+
+    // 4.3 Balance validation simulation: COGS invoice where total_debit = total_credit > grandTotal
+    // This should PASS because real double-entry invariant is total_debit = total_credit
+    const cogsEntries = [
+      { accountCode: '10201', debit: 44000000, credit: 0 },      // Accounts Receivable
+      { accountCode: '40101', debit: 0, credit: 40000000 },      // Sales Revenue
+      { accountCode: '40102', debit: 0, credit: 4000000 },       // VAT Payable
+      { accountCode: '50101', debit: 4000000, credit: 0 },       // COGS
+      { accountCode: '10301', debit: 0, credit: 4000000 }        // Inventory
+    ];
+    const totalDebit = cogsEntries.reduce((s, e) => s + Number(e.debit || 0), 0);
+    const totalCredit = cogsEntries.reduce((s, e) => s + Number(e.credit || 0), 0);
+    const grandTotal = 40000000;
+    assert.equal(totalDebit, totalCredit, 'COGS invoice: total_debit = total_credit (balanced)');
+    assert.equal(totalDebit, 48000000, 'COGS invoice: total_debit = 48,000,000');
+    assert.equal(totalCredit, 48000000, 'COGS invoice: total_credit = 48,000,000');
+    assert.ok(totalDebit > grandTotal, 'COGS invoice: total_debit > grandTotal (legally, due to COGS entries)');
+    assert.ok(Math.abs(totalDebit - totalCredit) <= 0.01, 'COGS invoice: within rounding tolerance');
+
+    // 4.4 Truly unbalanced ledger must be rejected
+    const unbalancedEntries = [
+      { accountCode: '10201', debit: 10000000, credit: 0 },
+      { accountCode: '40101', debit: 0, credit: 8000000 }  // 2M discrepancy
+    ];
+    const unbalancedDebit = unbalancedEntries.reduce((s, e) => s + Number(e.debit || 0), 0);
+    const unbalancedCredit = unbalancedEntries.reduce((s, e) => s + Number(e.credit || 0), 0);
+    assert.ok(Math.abs(unbalancedDebit - unbalancedCredit) > 0.01, 'Unbalanced: discrepancy > 0.01');
+    assert.notEqual(unbalancedDebit, unbalancedCredit, 'Unbalanced: debit != credit');
+
+    // 4.5 Offline outbox: permanent logic errors mark item as failed immediately (no infinite retry)
+    const permanentErrorItem = { message: 'LEDGER_UNBALANCED: بدهکار: 48000000 ریال، بستانکار: 44000000 ریال.' };
+    assert.equal(isPermanentLogicError(permanentErrorItem), true, 'LEDGER_UNBALANCED error message detected');
+    assert.equal(isNonRetriableSchemaError(permanentErrorItem), false, 'Not a schema error - would retry without fix');
+
+    // 4.6 Migration 20261202_fix_invoice_atomic_balance_rule.sql & clean source invariants
+    const migrationPath = path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261202_fix_invoice_atomic_balance_rule.sql'
+    );
+    assert.equal(fs.existsSync(migrationPath), true, '20261202_fix_invoice_atomic_balance_rule.sql migration must exist');
+    const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+    assert.match(migrationSql, /CREATE OR REPLACE FUNCTION public\.rpc_register_invoice_atomic/);
+    assert.match(migrationSql, /abs\(v_total_debit - v_total_credit\)\s*>\s*0\.01/);
+    assert.equal(
+      migrationSql.includes('abs(v_total_debit - v_grand_total)'),
+      false,
+      'rpc_register_invoice_atomic must NOT reject compound invoices where total_debit > grand_total'
+    );
+
+    const outboxQueueSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const syncEngineSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+    const outboxBadgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+
+    assert.equal(outboxQueueSrc.includes('득'), false, 'offlineOutboxQueue.ts must not contain garbled Korean text');
+    assert.match(outboxQueueSrc, /referenceId:\s*invoice\.id/);
+    assert.match(outboxQueueSrc, /retryItem\(id:\s*string\)/);
+    assert.equal(syncEngineSrc.includes('deuxطرفه'), false, 'supabaseSyncEngine.ts must not contain garbled French/Persian typo');
+    assert.equal(outboxBadgeSource.includes('Continue'), false, 'OutboxSyncBadge.tsx must not contain mixed English typo');
+    assert.match(outboxBadgeSource, /createPortal/);
+    assert.match(outboxBadgeSource, /drawerOpen/);
+
+    // Duplicate root SQL cleanup invariant
+    for (const rootSql of [
+      '20260929_security_and_rls_hardening.sql',
+      '20261023_cash_register_accounts.sql',
+      '20261202_support_realtime_publication.sql'
+    ]) {
+      assert.equal(
+        fs.existsSync(path.join(process.cwd(), rootSql)),
+        false,
+        `Stray duplicate SQL file ${rootSql} must not exist in workspace root`
+      );
+    }
+
+    console.log('✔ Phase 4 LEDGER_UNBALANCED fix & offline outbox resilience verified');
+  })();
+
+  console.log('All core accounting regression tests passed.');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+
+
+

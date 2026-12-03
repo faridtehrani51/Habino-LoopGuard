@@ -1,6 +1,22 @@
+# Dependencies
 node_modules/
+bun.lock
+package-lock.json
+
+# Environment & Secrets
+.env
+.env.*
+ca.crt
+ca.key
+cert.crt
+cert.key
+
+# Build outputs
 dist/
 dev-dist/
-.env
-.dev.env.json
-*.local
+
+# IDE & OS files
+.vscode/
+.kilo/
+*.jpg
+*.code-workspace

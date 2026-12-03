@@ -34,11 +34,14 @@ export function lazyWithRetry<T extends React.ComponentType<any>>(
               );
               setTimeout(() => attempt(attemptNumber + 1), delayMs);
             } else {
-              // If it's a dynamic module fetch failure after all retries, reload the page once to pull the fresh bundle
-              if (
-                typeof window !== 'undefined' &&
-                error?.message?.includes('Failed to fetch dynamically imported module')
-              ) {
+              const errMsg = String(error?.message || error || '');
+              const isChunkError =
+                errMsg.includes('Failed to fetch dynamically imported module') ||
+                errMsg.includes('Importing a module script failed') ||
+                errMsg.includes('error loading dynamically imported module') ||
+                errMsg.includes('ChunkLoadError') ||
+                errMsg.includes('Loading chunk');
+              if (typeof window !== 'undefined' && isChunkError) {
                 const retryKey = 'habino_chunk_reload_lock';
                 const lastRetry = sessionStorage.getItem(retryKey);
                 if (!lastRetry || Date.now() - Number(lastRetry) > 15000) {

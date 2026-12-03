@@ -497,6 +497,7 @@ export class PreLaunchAcceptanceEngine {
     let purgedInvoices = 0;
     let purgedEntries = 0;
     try {
+      const purgedInvoiceIds = new Set<string>();
       const invRaw = localStorage.getItem('habino_invoices');
       if (invRaw) {
         const invList: any[] = JSON.parse(invRaw);
@@ -506,7 +507,10 @@ export class PreLaunchAcceptanceEngine {
             if (isProforma) return true;
             const cid = inv.clientId || inv.client_id;
             const isValid = cid && String(cid).trim() !== '' && cid !== 'null' && cid !== 'undefined';
-            if (!isValid) purgedInvoices++;
+            if (!isValid) {
+              purgedInvoices++;
+              if (inv.id) purgedInvoiceIds.add(String(inv.id));
+            }
             return isValid;
           });
           localStorage.setItem('habino_invoices', JSON.stringify(cleaned));
@@ -517,10 +521,39 @@ export class PreLaunchAcceptanceEngine {
       if (entriesRaw) {
         const entryList: any[] = JSON.parse(entriesRaw);
         if (Array.isArray(entryList)) {
+          const isMissingCounterparty = (e: any): boolean => {
+            const docNum = String(e?.documentNumber || '').trim();
+            const entryId = String(e?.id || '').trim();
+            if (entryId.startsWith('entry-ref-audit-') || docNum.startsWith('DOC-AUDIT-REF-')) {
+              return true;
+            }
+            const requiresParty =
+              e?.ruleCode === 'RULE_1_MANDATORY_CONTACT' ||
+              String(e?.accountCode || '').startsWith('102') ||
+              String(e?.accountCode || '').startsWith('201');
+            if (!requiresParty) return false;
+            const cid = e?.clientId || e?.partyId || e?.client_id;
+            return !cid || String(cid).trim() === '' || cid === 'null' || cid === 'undefined';
+          };
+
+          const docNumbersToPurge = new Set<string>();
+          entryList.forEach(e => {
+            if (!e) return;
+            const isInvalidRule1 = isMissingCounterparty(e);
+            const isOrphanPurgedInv = e.referenceId && purgedInvoiceIds.has(String(e.referenceId));
+            if (isInvalidRule1 || isOrphanPurgedInv) {
+              const docNum = String(e.documentNumber || '').trim();
+              if (docNum) docNumbersToPurge.add(docNum);
+            }
+          });
           const cleaned = entryList.filter(e => {
-            const isOrphan = e.ruleCode === 'RULE_1_MANDATORY_CONTACT' && (!e.partyId || String(e.partyId).trim() === '' || e.partyId === 'null');
-            if (isOrphan) purgedEntries++;
-            return !isOrphan;
+            if (!e) return false;
+            const isInvalidRule1 = isMissingCounterparty(e);
+            const isOrphanPurgedInv = e.referenceId && purgedInvoiceIds.has(String(e.referenceId));
+            const docNum = String(e.documentNumber || '').trim();
+            const shouldRemove = isInvalidRule1 || isOrphanPurgedInv || Boolean(docNum && docNumbersToPurge.has(docNum));
+            if (shouldRemove) purgedEntries++;
+            return !shouldRemove;
           });
           localStorage.setItem('habino_entries', JSON.stringify(cleaned));
         }
@@ -564,11 +597,18 @@ export class PreLaunchAcceptanceEngine {
     let t1Passed = true;
     let t1Details = '';
 
-    // پاکسازی داده‌های نامعتبر پیشین قبل از ممیزی
-    this.purgeInvalidAndTestInvoices();
+    const safeInvoices = Array.isArray(context.invoices) ? context.invoices : [];
+    const safeEntries = Array.isArray(context.accountingEntries) ? context.accountingEntries : [];
+    const safeClients = Array.isArray(context.clients) ? context.clients : [];
+    const safeChecks = Array.isArray(context.checks) ? context.checks : [];
+    const safeTransactions = Array.isArray(context.transactions) ? context.transactions : [];
+    const safeInstallments = Array.isArray(context.installments) ? context.installments : [];
+    const safeBankAccounts = Array.isArray(context.bankAccounts) ? context.bankAccounts : [];
+    const safeInventory = Array.isArray(context.inventory) ? context.inventory : [];
+    const safeProjects = Array.isArray(context.projects) ? context.projects : [];
 
     // بررسی اسناد ثبت شده برای اطمینان از نداشتن طرف‌حساب خالی (اسناد قطعی و رسمی حسابداری)
-    const activeInvoices = (context.invoices || []).filter(inv => !inv.is_deleted && inv.status !== 'cancelled');
+    const activeInvoices = safeInvoices.filter(inv => inv && !inv.is_deleted && inv.status !== 'cancelled');
     const orphanClientInvoices = activeInvoices.filter(inv => {
       const isProforma = inv.type === 'proforma' || inv.type === 'proforma_sale' || inv.type === 'proforma_purchase';
       if (isProforma) return false;
@@ -577,9 +617,10 @@ export class PreLaunchAcceptanceEngine {
       return !cid || String(cid).trim() === '' || cid === 'null' || cid === 'undefined';
     });
 
-    const orphanClientEntries = (context.accountingEntries || []).filter(entry => {
-      // Only accounts that track customer/vendor debit/credit (103/201) mandate party identification
-      const isPartyAccount = entry.accountCode?.startsWith('103') || entry.accountCode?.startsWith('201') || entry.ruleCode === 'RULE_1_MANDATORY_CONTACT';
+    const orphanClientEntries = safeEntries.filter(entry => {
+      if (!entry) return false;
+      // Only accounts that track customer/vendor debit/credit (102 Receivables / 201 Payables) mandate party identification
+      const isPartyAccount = entry.accountCode?.startsWith('102') || entry.accountCode?.startsWith('201') || entry.ruleCode === 'RULE_1_MANDATORY_CONTACT';
       if (!isPartyAccount) return false;
       const cid = entry.clientId || (entry as any).partyId || (entry as any).client_id;
       return !cid || String(cid).trim() === '' || cid === 'null' || cid === 'undefined';
@@ -587,7 +628,18 @@ export class PreLaunchAcceptanceEngine {
 
     if (orphanClientInvoices.length > 0 || orphanClientEntries.length > 0) {
       t1Passed = false;
-      t1Details = `خطای نقض قانون ۱: تعداد ${orphanClientInvoices.length} فاکتور و ${orphanClientEntries.length} سند بدون طرف‌حساب یافت شد.`;
+      const sampleEntries = orphanClientEntries
+        .slice(0, 3)
+        .map(e => `#${e.documentNumber || e.id} (${e.accountCode || '---'})`)
+        .join('، ');
+      const sampleInvoices = orphanClientInvoices
+        .slice(0, 3)
+        .map(inv => `#${inv.invoiceNumber || inv.id}`)
+        .join('، ');
+      const samples = [sampleInvoices && `فاکتور: ${sampleInvoices}`, sampleEntries && `سند: ${sampleEntries}`]
+        .filter(Boolean)
+        .join(' | ');
+      t1Details = `خطای نقض قانون ۱: تعداد ${orphanClientInvoices.length} فاکتور و ${orphanClientEntries.length} سند بدون طرف‌حساب یافت شد.${samples ? ` (${samples})` : ''}`;
     } else {
       t1Details = `تطابق ۱۰۰٪: کلیه ${activeInvoices.length} فاکتور موجود دارای طرف‌حساب معتبر هستند و گیت امنیتی فعال است.`;
     }
@@ -602,7 +654,7 @@ export class PreLaunchAcceptanceEngine {
       status: t1Passed ? 'passed' : 'failed',
       executionTimeMs: Math.round(performance.now() - t1Start),
       outputDetails: t1Details,
-      diagnosticAdvice: t1Passed ? undefined : 'گیت امنیتی کامپوننت Invoices را بررسی کرده و فیلد clientId را قبل از ثبت اعتبارسنجی کنید.'
+      diagnosticAdvice: t1Passed ? undefined : 'گیت امنیتی ثبت سند و فاکتور را بررسی کرده یا با دکمه «اجرای خودترمیمی دفتر کل» اسناد ۱۰۲/۲۰۱ فاقد طرف‌حساب را بازیابی یا پاکسازی کنید.'
     });
 
     // ----------------------------------------------------
@@ -611,12 +663,33 @@ export class PreLaunchAcceptanceEngine {
     const t2Start = performance.now();
     let totalDebit = 0;
     let totalCredit = 0;
-    context.accountingEntries.forEach(e => {
-      totalDebit += Number(e.debit || 0);
-      totalCredit += Number(e.credit || 0);
+    const docTotals = new Map<string, { debit: number; credit: number; count: number }>();
+    safeEntries.forEach(e => {
+      if (!e) return;
+      const debit = Number(e.debit || 0);
+      const credit = Number(e.credit || 0);
+      totalDebit += debit;
+      totalCredit += credit;
+      const docKey = String(e.documentNumber || e.id || 'NO-DOC').trim();
+      const prev = docTotals.get(docKey) || { debit: 0, credit: 0, count: 0 };
+      prev.debit += debit;
+      prev.credit += credit;
+      prev.count += 1;
+      docTotals.set(docKey, prev);
+    });
+    const unbalancedDocs: Array<{ docNumber: string; diff: number; debit: number; credit: number; count: number }> = [];
+    docTotals.forEach((totals, docNumber) => {
+      const diff = Math.abs(totals.debit - totals.credit);
+      if (diff > 0.01) {
+        unbalancedDocs.push({ docNumber, diff, debit: totals.debit, credit: totals.credit, count: totals.count });
+      }
     });
     const discrepancy = Math.abs(totalDebit - totalCredit);
-    const t2Passed = discrepancy === 0;
+    const t2Passed = discrepancy <= 0.01 && unbalancedDocs.length === 0;
+    const unbalancedSummary = unbalancedDocs
+      .slice(0, 5)
+      .map(item => `#${item.docNumber} (بدهکار: ${item.debit.toLocaleString('fa-IR')} / بستانکار: ${item.credit.toLocaleString('fa-IR')} / اختلاف: ${item.diff.toLocaleString('fa-IR')})`)
+      .join(' | ');
 
     results.push({
       id: 'ai-rule-9-balance',
@@ -629,16 +702,18 @@ export class PreLaunchAcceptanceEngine {
       executionTimeMs: Math.round(performance.now() - t2Start),
       outputDetails: t2Passed
         ? `تراز کامل: جمع بدهکار = ${totalDebit.toLocaleString('fa-IR')} ریال | جمع بستانکار = ${totalCredit.toLocaleString('fa-IR')} ریال (اختلاف صفر)`
-        : `ناترازی کشف شد: انحراف به مبلغ ${discrepancy.toLocaleString('fa-IR')} ریال بین بدهکار و بستانکار.`,
-      diagnosticAdvice: t2Passed ? undefined : 'ماژول عیب‌یاب ترازنامه را اجرا کرده و اسناد ویرایش‌شده دستی را اصلاح فرمایید.'
+        : `ناترازی کشف شد: انحراف به مبلغ ${discrepancy.toLocaleString('fa-IR')} ریال بین بدهکار و بستانکار. اسناد ناتراز (${unbalancedDocs.length}): ${unbalancedSummary}`,
+      diagnosticAdvice: t2Passed
+        ? undefined
+        : `ماژول عیب‌یاب ترازنامه (خودترمیمی و پاکسازی ساختار) را اجرا کنید تا اسناد افتتاحیه یا یتیم نیمه‌کاره (${unbalancedDocs.map(d => `#${d.docNumber}`).slice(0, 5).join('، ')}) بازسازی یا اصلاح شوند.`
     });
 
     // ----------------------------------------------------
     // آزمون ۳: قانون ۲ و ۶ (پروژه صرفاً برچسب است و حساب دفتر کل مجزا ندارد)
     // ----------------------------------------------------
     const t3Start = performance.now();
-    const hasProjectAsAccount = context.accountingEntries.some(
-      entry => entry.accountCode && String(entry.accountCode).startsWith('PRJ_')
+    const hasProjectAsAccount = safeEntries.some(
+      entry => entry?.accountCode && String(entry.accountCode).startsWith('PRJ_')
     );
     const t3Passed = !hasProjectAsAccount;
 
@@ -663,9 +738,28 @@ export class PreLaunchAcceptanceEngine {
     const t4Start = performance.now();
     const normalizeTenant = (t?: string) => (!t || t === 'tenant-main' || t === 'tenant_default' || t === 'default-tenant' || t === 'default_tenant' || t === 'all') ? 'tenant-main' : t;
     const activeTenant = normalizeTenant(context.activeTenantId);
-    const leakedInvoices = context.invoices.filter(inv => inv.tenantId && normalizeTenant(inv.tenantId) !== activeTenant);
-    const leakedEntries = context.accountingEntries.filter(entry => entry.tenantId && normalizeTenant(entry.tenantId) !== activeTenant);
-    const t4Passed = leakedInvoices.length === 0 && leakedEntries.length === 0;
+    const hasForeignTenant = (row: { tenantId?: string; tenant_id?: string }) => {
+      if (!row) return false;
+      const rowTenant = row.tenantId || row.tenant_id;
+      return Boolean(rowTenant && normalizeTenant(rowTenant) !== activeTenant);
+    };
+    const leakedBreakdown: Record<string, number> = {
+      invoices: safeInvoices.filter(hasForeignTenant).length,
+      accountingEntries: safeEntries.filter(hasForeignTenant).length,
+      clients: safeClients.filter(hasForeignTenant).length,
+      checks: safeChecks.filter(hasForeignTenant).length,
+      transactions: safeTransactions.filter(hasForeignTenant).length,
+      installments: safeInstallments.filter(hasForeignTenant).length,
+      bankAccounts: safeBankAccounts.filter(hasForeignTenant).length,
+      inventory: safeInventory.filter(hasForeignTenant).length,
+      projects: safeProjects.filter(hasForeignTenant).length
+    };
+    const leakedCount = Object.values(leakedBreakdown).reduce((sum, count) => sum + count, 0);
+    const leakedDetails = Object.entries(leakedBreakdown)
+      .filter(([, count]) => count > 0)
+      .map(([name, count]) => `${name}: ${count}`)
+      .join('، ');
+    const t4Passed = leakedCount === 0;
 
     results.push({
       id: 'ai-rls-isolation',
@@ -678,7 +772,7 @@ export class PreLaunchAcceptanceEngine {
       executionTimeMs: Math.round(performance.now() - t4Start),
       outputDetails: t4Passed
         ? `ایزولاسیون ۱۰۰٪ تضمین شده: کلیه داده‌های بارگذاری شده متعلق به مستأجر فعال (${activeTenant}) هستند.`
-        : `نشت داده کشف شد: تعداد ${leakedInvoices.length + leakedEntries.length} رکورد متعلق به سازمان دیگر مشاهده شد.`,
+        : `نشت داده کشف شد: تعداد ${leakedCount} رکورد متعلق به سازمان دیگر مشاهده شد.${leakedDetails ? ` (${leakedDetails})` : ''}`,
       diagnosticAdvice: t4Passed ? undefined : 'کوئری‌های بازیابی اطلاعات را بررسی کرده و فیلتر tenant_id را در بند WHERE اجباری کنید.'
     });
 
@@ -831,8 +925,8 @@ export class PreLaunchAcceptanceEngine {
     // ----------------------------------------------------
     const t10Start = performance.now();
     // ۱. بررسی عدم وجود فاکتور قطعی بدون طرف‌حساب در داده‌های سیستم
-    const invalidClientInvoices = context.invoices.filter(inv => {
-      if (inv.is_deleted || inv.status === 'cancelled') return false;
+    const invalidClientInvoices = safeInvoices.filter(inv => {
+      if (!inv || inv.is_deleted || inv.status === 'cancelled') return false;
       const isProforma = inv.type === 'proforma' || inv.type === 'proforma_sale' || inv.type === 'proforma_purchase';
       if (isProforma) return false;
       const cid = inv.clientId || inv.client_id;
@@ -841,13 +935,13 @@ export class PreLaunchAcceptanceEngine {
     });
 
     // ۲. اجرای تست سنتتیک اعتبارسنجی حضور و فرمت
-    const testEmptyPresence = validateInvoiceClientId('', context.clients);
-    const testNullPresence = validateInvoiceClientId(null, context.clients);
-    const testFakeLiteral = validateInvoiceClientId('null', context.clients);
-    const testMaliciousChars = validateInvoiceClientId("c-101' OR 1=1 --", context.clients);
-    const testInvalidFormat = validateInvoiceClientId("invalid@#$*&^", context.clients);
+    const testEmptyPresence = validateInvoiceClientId('', safeClients);
+    const testNullPresence = validateInvoiceClientId(null, safeClients);
+    const testFakeLiteral = validateInvoiceClientId('null', safeClients);
+    const testMaliciousChars = validateInvoiceClientId("c-101' OR 1=1 --", safeClients);
+    const testInvalidFormat = validateInvoiceClientId("invalid@#$*&^", safeClients);
 
-    const syntheticCheckPassed = 
+    const syntheticCheckPassed =
       !testEmptyPresence.isValid &&
       !testNullPresence.isValid &&
       !testFakeLiteral.isValid &&
@@ -866,7 +960,7 @@ export class PreLaunchAcceptanceEngine {
       status: t10Passed ? 'passed' : 'failed',
       executionTimeMs: Math.round(performance.now() - t10Start),
       outputDetails: t10Passed
-        ? `گیت اعتبارسنجی حضور و صحت فرمت فیلد client_id با موفقیت آزموده شد: مقادیر خالی، مقادیر فیک متنی، کاراکترهای مخرب و فرمت‌های غیرمجاز مسدود شده و تمام ${context.invoices.length} فاکتور معتبر هستند.`
+        ? `گیت اعتبارسنجی حضور و صحت فرمت فیلد client_id با موفقیت آزموده شد: مقادیر خالی، مقادیر فیک متنی، کاراکترهای مخرب و فرمت‌های غیرمجاز مسدود شده و تمام ${safeInvoices.length} فاکتور معتبر هستند.`
         : `خطای اعتبارسنجی client_id: ${invalidClientInvoices.length} فاکتور نامعتبر یا عدم انسداد مقادیر نامعتبر در تست سنتتیک!`,
       diagnosticAdvice: t10Passed ? undefined : 'گیت امنیتی کامپوننت Invoices.tsx و تابع validateInvoiceClientId را بازبینی نمایید.'
     });

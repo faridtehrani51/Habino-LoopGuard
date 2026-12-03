@@ -36,7 +36,7 @@ export function computeMultiColumnTrialBalance(params: {
   level: TrialBalanceLevel;
   startDate?: string;
   endDate?: string;
-  tafsiliAccounts?: { code: string; title: string; entityId?: string }[];
+  tafsiliAccounts?: { code: string; title: string; entityId?: string; type?: string }[];
 }): MultiColumnTrialBalanceResult {
   const { entries, mode, level, startDate, endDate, tafsiliAccounts = [] } = params;
   const allMoeins = getAllAccountMoeins();
@@ -142,6 +142,26 @@ export function computeMultiColumnTrialBalance(params: {
       // تفصیلی شناور
       let tCode = e.tafsiliCode;
       let tTitle = e.tafsiliTitle;
+
+      if (tCode) {
+        const matchedByCodeOrEntity = tafsiliAccounts.find(
+          t => t.code === tCode || (t.entityId && t.entityId === tCode)
+        );
+        if (matchedByCodeOrEntity) {
+          tCode = matchedByCodeOrEntity.code;
+          tTitle = matchedByCodeOrEntity.title;
+        }
+      }
+
+      if (!tCode && e.referenceId && mCode.startsWith('101')) {
+        const foundBank = tafsiliAccounts.find(
+          t => (!t.type || t.type === 'bank_fund') && (t.entityId === e.referenceId || t.code === e.referenceId)
+        );
+        if (foundBank) {
+          tCode = foundBank.code;
+          tTitle = foundBank.title;
+        }
+      }
 
       if (!tCode && e.clientId) {
         const found = tafsiliAccounts.find(t => t.entityId === e.clientId || t.code === e.clientId);

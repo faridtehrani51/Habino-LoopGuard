@@ -73,6 +73,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     return currentUser ? 'profile' : 'login';
   });
   const [recoveryMode, setRecoveryMode] = useState<boolean>(() => getAuthCallbackType() !== null);
+  const [keepOpenAfterRecovery, setKeepOpenAfterRecovery] = useState<boolean>(false);
   const [inviteSetupMode, setInviteSetupMode] = useState<boolean>(() => getAuthCallbackType() === 'invite');
   const [authSessionReady, setAuthSessionReady] = useState<boolean>(false);
   const [recoveryEmail, setRecoveryEmail] = useState<string>('');
@@ -102,6 +103,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [regGuildCategory, setRegGuildCategory] = useState<string>('خدمات تخصصی و مشاوره');
 
   useEffect(() => {
+    if (!isOpen || recoveryMode) return;
+    setViewMode(initialMode || (currentUser ? 'profile' : 'login'));
+    setErrorMsg('');
+    setSuccessMsg('');
+  }, [isOpen, initialMode, recoveryMode]);
+
+  useEffect(() => {
     let cancelled = false;
     let unsubscribe = () => {};
 
@@ -125,9 +133,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         return;
       }
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-        if (event === 'SIGNED_IN' && getAuthCallbackType() === 'invite') {
+        const callbackType = getAuthCallbackType();
+        if (event === 'SIGNED_IN' && callbackType === 'invite') {
           handleInviteLink(session?.user.email);
-        } else if (event === 'PASSWORD_RECOVERY') {
+        } else if (
+          event === 'PASSWORD_RECOVERY' ||
+          (event === 'SIGNED_IN' && callbackType === 'recovery')
+        ) {
           setRecoveryEmail(session?.user.email || '');
           setRecoveryMode(true);
           setInviteSetupMode(false);
@@ -147,6 +159,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         return;
       }
       const callbackType = getAuthCallbackType();
+      const hasAuthCode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('code');
       if (callbackType === 'invite') {
         handleInviteLink(session?.user.email);
       } else if (callbackType === 'recovery') {
@@ -154,7 +167,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setRecoveryMode(true);
         setInviteSetupMode(false);
         setAuthSessionReady(Boolean(session?.user));
-        if (!session) setErrorMsg('پیوند بازیابی معتبر نیست یا منقضی شده است؛ دوباره درخواست بازیابی رمز بدهید.');
+        if (!session && !hasAuthCode) {
+          setErrorMsg('پیوند بازیابی معتبر نیست یا منقضی شده است؛ دوباره درخواست بازیابی رمز بدهید.');
+        }
       }
     }).catch(error => {
       if (getAuthCallbackType() === 'invite') {
@@ -171,10 +186,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     };
   }, []);
 
-  if (!isOpen && !recoveryMode) return null;
+  if (!isOpen && !recoveryMode && !keepOpenAfterRecovery) return null;
 
   const handlePasswordResetRequest = async () => {
-    const email = identifier.trim().toLowerCase();
+    const email = identifier
+      .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+      .trim()
+      .toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setErrorMsg('برای بازیابی رمز، ابتدا ایمیل ثبت‌شده خود را وارد کنید.');
       return;
@@ -197,11 +215,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
       if (configuredAppUrl) {
         const parsedAppUrl = new URL(configuredAppUrl);
-        if (parsedAppUrl.protocol !== 'https:' && parsedAppUrl.hostname !== 'localhost' && parsedAppUrl.hostname !== '127.0.0.1') {
-          throw new Error('آدرس عمومی برنامه در تنظیمات سرور معتبر نیست.');
+        const isSupabaseHost =
+          parsedAppUrl.origin === config.url ||
+          parsedAppUrl.hostname.toLowerCase().endsWith('.supabase.co');
+        if (!isSupabaseHost) {
+          if (parsedAppUrl.protocol !== 'https:' && parsedAppUrl.hostname !== 'localhost' && parsedAppUrl.hostname !== '127.0.0.1') {
+            throw new Error('آدرس عمومی برنامه در تنظیمات سرور معتبر نیست.');
+          }
+          recoveryOrigin = parsedAppUrl.origin;
         }
-        recoveryOrigin = parsedAppUrl.origin;
-      } else {
+      }
+
+      if (recoveryOrigin === window.location.origin) {
         const hostname = window.location.hostname.toLowerCase();
         const localOrPrivateHost =
           hostname === 'localhost' ||
@@ -222,7 +247,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const redirectTo = redirectUrl.toString();
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
       if (error) {
-        setErrorMsg(`ارسال لینک بازیابی انجام نشد: ${error.message}`);
+        const translatedError = /rate limit/i.test(error.message)
+          ? 'تعداد درخواست بازیابی ایمیلی به سقف مجاز رسید؛ لطفاً چند دقیقه صبر کنید و دوباره امتحان کنید.'
+          : error.message;
+        setErrorMsg(`ارسال لینک بازیابی انجام نشد: ${translatedError}`);
         return;
       }
 
@@ -261,6 +289,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
       const { error: signOutError } = await supabase.auth.signOut();
       setRecoveryMode(false);
+      setKeepOpenAfterRecovery(true);
       setInviteSetupMode(false);
       setNewPassword('');
       setConfirmNewPassword('');
@@ -270,6 +299,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const callbackUrl = new URL(window.location.href);
       callbackUrl.searchParams.delete('auth');
       callbackUrl.searchParams.delete('type');
+      callbackUrl.searchParams.delete('code');
       callbackUrl.hash = '';
       window.history.replaceState({}, '', `${callbackUrl.pathname}${callbackUrl.search}`);
       setSuccessMsg(
@@ -290,6 +320,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleClose = () => {
     setRecoveryMode(false);
+    setKeepOpenAfterRecovery(false);
     setInviteSetupMode(false);
     setAuthSessionReady(false);
     onClose();
@@ -314,6 +345,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const res = await login(identifier.trim(), password);
       if (res.success) {
         setSuccessMsg(res.message);
+        setKeepOpenAfterRecovery(false);
         onSuccess?.();
         onClose();
       } else {

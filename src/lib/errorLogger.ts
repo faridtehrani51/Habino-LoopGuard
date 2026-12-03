@@ -42,6 +42,7 @@ export type FinancialAuditEventType =
   | 'OFFLINE_QUEUE_SYNCED'
   | 'BALANCE_INVARIANT_PASSED'
   | 'BALANCE_INVARIANT_VIOLATION'
+  | 'CROSS_MODULE_DRIFT_DETECTED'
   | 'FISCAL_YEAR_CLOSED'
   | 'PROJECT_PROFIT_CLOSED';
 
@@ -168,6 +169,8 @@ class HabinoErrorLogger {
   private initialized: boolean = false;
   private lastRemoteRuntimeErrorAt = 0;
 
+  private suppressSelfTestWarningsDepth: number = 0;
+
   private constructor() {
     this.loadPersistedLogs();
     this.initGlobalWatchdog();
@@ -180,8 +183,26 @@ class HabinoErrorLogger {
     return HabinoErrorLogger.instance;
   }
 
-  private shouldIgnoreError(entry: { message?: string; source?: string; stack?: string }): boolean {
+  public beginSelfTestWarningSuppression(): void {
+    this.suppressSelfTestWarningsDepth++;
+  }
+
+  public endSelfTestWarningSuppression(): void {
+    this.suppressSelfTestWarningsDepth = Math.max(0, this.suppressSelfTestWarningsDepth - 1);
+  }
+
+  private shouldIgnoreError(entry: { level?: string; message?: string; source?: string; stack?: string }): boolean {
     const raw = `${entry.message || ''} ${entry.source || ''} ${entry.stack || ''}`.toLowerCase();
+    if (
+      this.suppressSelfTestWarningsDepth > 0 &&
+      entry.level === 'warn' &&
+      (
+        raw.includes('[atomictransactionwrapper]') ||
+        raw.includes('[offlinequeue occ]')
+      )
+    ) {
+      return true;
+    }
     return (
       raw.includes('[vite]') ||
       raw.includes('websocket') ||
@@ -192,7 +213,9 @@ class HabinoErrorLogger {
       raw.includes('vite:not-found') ||
       raw.includes('hmr') ||
       raw.includes('chrome-extension://') ||
-      raw.includes('moz-extension://')
+      raw.includes('moz-extension://') ||
+      raw.includes('[supabasesync] empty cloud') ||
+      raw.includes('[supabasesync] cloud ledger returned no rows')
     );
   }
 
@@ -263,18 +286,55 @@ class HabinoErrorLogger {
     const originalConsoleError = console.error.bind(console);
     const originalConsoleWarn = console.warn.bind(console);
 
+    const formatConsoleArgs = (args: any[]): { msg: string; stack?: string } => {
+      const primary = args[0];
+      let stack: string | undefined = primary instanceof Error ? primary.stack : undefined;
+      for (const arg of args) {
+        if (!stack && arg instanceof Error && arg.stack) {
+          stack = arg.stack;
+          break;
+        }
+      }
+
+      const formatArgSummary = (val: any): string => {
+        if (val instanceof Error) return val.message || val.name;
+        if (typeof val === 'string') return val;
+        const sanitized = sanitizeLogDetails(val);
+        try {
+          const text = JSON.stringify(sanitized);
+          return text.length > 220 ? `${text.slice(0, 220)}...` : text;
+        } catch {
+          return String(sanitized);
+        }
+      };
+
+      if (typeof primary === 'string') {
+        let argIdx = 1;
+        let formatted = primary.replace(/%[soOidfc]/g, token => {
+          if (argIdx >= args.length) return '';
+          const next = args[argIdx++];
+          return token === '%c' ? '' : formatArgSummary(next);
+        }).trim();
+        if (argIdx < args.length) {
+          const rest = args.slice(argIdx).map(formatArgSummary).filter(Boolean).join(' ');
+          if (rest) {
+            formatted = formatted ? `${formatted} ${rest}` : rest;
+          }
+        }
+        return { msg: formatted || primary, stack };
+      }
+
+      const fallbackMsg = primary instanceof Error
+        ? primary.message
+        : typeof primary === 'object'
+          ? JSON.stringify(sanitizeLogDetails(primary))
+          : String(primary);
+      return { msg: fallbackMsg, stack };
+    };
+
     console.error = (...args: any[]) => {
       try {
-        const primary = args[0];
-        const msg = typeof primary === 'string' 
-          ? primary 
-          : primary instanceof Error 
-            ? primary.message 
-            : typeof primary === 'object' 
-              ? JSON.stringify(sanitizeLogDetails(primary)) 
-              : String(primary);
-
-        const stack = primary instanceof Error ? primary.stack : undefined;
+        const { msg, stack } = formatConsoleArgs(args);
         this.logInternal({
           level: 'error',
           message: msg || 'خطای ثبت‌شده در کنسول',

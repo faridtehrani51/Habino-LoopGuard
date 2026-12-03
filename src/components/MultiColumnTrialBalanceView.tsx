@@ -106,6 +106,14 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
     document.body.removeChild(link);
   };
 
+  const handlePrintReport = () => {
+    const cleanup = () => document.body.classList.remove('habino-trial-balance-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-trial-balance-print');
+    window.print();
+    window.setTimeout(cleanup, 60_000);
+  };
+
   return (
     <div className="space-y-4">
       {/* Header & Balance Status */}
@@ -149,7 +157,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
           </button>
 
           <button
-            onClick={() => window.print()}
+            onClick={handlePrintReport}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
@@ -286,7 +294,18 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
       </div>
 
       {/* Trial Balance Multi-Column Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div id="trial-balance-print-content" className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+        <div className="trial-balance-print-header">
+          <h1>گزارش رسمی تراز آزمایشی هابینو</h1>
+          <p>
+            {columnMode === '2_col' ? 'تراز ۲ ستونی' : columnMode === '4_col' ? 'تراز ۴ ستونی' : 'تراز ۶ ستونی'}
+            {' | '}
+            {level === 'group' ? 'سطح گروه' : level === 'kol' ? 'سطح کل' : level === 'moein' ? 'سطح معین' : 'سطح تفصیلی شناور'}
+          </p>
+          {(startDate || endDate) && (
+            <p>بازه گزارش: {startDate || 'ابتدای دوره'} تا {endDate || 'انتهای دوره'}</p>
+          )}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right border-collapse text-xs">
             <thead>

@@ -41,17 +41,8 @@ import {
   CheckCircle2,
   HelpCircle,
   Download,
-  Info,
-  Wifi,
-  WifiOff,
-  Database,
-  Zap,
-  Copy,
-  Check,
-  FileCode
+  Info
 } from 'lucide-react';
-import { HabinoOfflineQueue, OfflineQueueItem } from '../lib/offlineQueueEngine';
-import { SupabaseSyncEngine } from '../lib/supabaseSyncEngine';
 import { getTransactionPurpose } from '../lib/transactionAccounting';
 
 const PERSIAN_MONTHS = [
@@ -113,7 +104,8 @@ const EXPENSE_CATEGORIES_COLORS = [
 export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: string) => void }> = ({
   onNavigateToModule
 }) => {
-  const { invoices, transactions, settings, activeTenantId, isSupabaseLive, getIndexedDbStats } = useAccounting();
+  const { invoices, transactions, settings, getIndexedDbStats, currentUser, activeTenantId, impersonationSession } = useAccounting();
+  const isPlatformAdmin = (currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support') && !impersonationSession?.readOnly;
 
   // State Filters
   const [selectedYear, setSelectedYear] = useState<string>('1403');
@@ -121,123 +113,6 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
   const [chartViewMode, setChartViewMode] = useState<'composed' | 'bars' | 'trend' | 'breakdown'>('composed');
   const [useSimulatedData, setUseSimulatedData] = useState<boolean>(false);
   const [selectedMetricFocus, setSelectedMetricFocus] = useState<'all' | 'income' | 'expense' | 'netProfit'>('all');
-
-  // Offline Resilience & Queue State
-  const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
-  const [queueCount, setQueueCount] = useState<number>(0);
-  const [queueItems, setQueueItems] = useState<OfflineQueueItem[]>([]);
-  const [isFlushingQueue, setIsFlushingQueue] = useState<boolean>(false);
-  const [flushReport, setFlushReport] = useState<{
-    processed: number;
-    failed: number;
-    remaining: number;
-    totalChunks: number;
-    durationMs: number;
-    latencySavingsPercent: number;
-  } | null>(null);
-
-  // Migration SQL State
-  const [migrationModalOpen, setMigrationModalOpen] = useState<boolean>(false);
-  const [migrationSql, setMigrationSql] = useState<string>('');
-  const [copiedMigrationSql, setCopiedMigrationSql] = useState<boolean>(false);
-  const [schemaStatus, setSchemaStatus] = useState<any>(null);
-  const [isVerifyingSchema, setIsVerifyingSchema] = useState<boolean>(false);
-
-  // Monitor network status & queue depth
-  React.useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    const updateQueue = async () => {
-      try {
-        const queueTenantId = activeTenantId === 'all' ? undefined : activeTenantId;
-        const items = await HabinoOfflineQueue.getAllItems(queueTenantId);
-        setQueueItems(items);
-        setQueueCount(items.length);
-      } catch {
-        // Fallback queue check
-      }
-    };
-    updateQueue();
-    const interval = setInterval(updateQueue, 8000);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      clearInterval(interval);
-    };
-  }, [activeTenantId]);
-
-  // Fetch Migration SQL when modal opens
-  const openMigrationModal = async () => {
-    setMigrationModalOpen(true);
-    if (!migrationSql) {
-      try {
-        const res = await fetch('/api/admin/migration/sql');
-        const data = await res.json();
-        if (data.success) {
-          setMigrationSql(data.sql);
-        }
-      } catch (err) {
-        console.warn('Error fetching migration SQL from server:', err);
-      }
-    }
-    verifySchemaHealth();
-  };
-
-  const verifySchemaHealth = async () => {
-    setIsVerifyingSchema(true);
-    try {
-      const clientCheck = await SupabaseSyncEngine.verifySchemaColumns();
-      setSchemaStatus(clientCheck);
-    } catch (err: any) {
-      setSchemaStatus({
-        isStabilized: false,
-        messageFa: 'خطا در برقراری ارتباط با دیتابیس ریموت: ' + (err.message || 'نامشخص')
-      });
-    } finally {
-      setIsVerifyingSchema(false);
-    }
-  };
-
-  const handleCopyMigrationSql = () => {
-    if (!migrationSql) return;
-    navigator.clipboard.writeText(migrationSql);
-    setCopiedMigrationSql(true);
-    setTimeout(() => setCopiedMigrationSql(false), 3000);
-  };
-
-  // Trigger Chunked Flush in Batches of 50
-  const handleChunkedFlush = async () => {
-    if (isFlushingQueue) return;
-    setIsFlushingQueue(true);
-    setFlushReport(null);
-
-    try {
-      const queueTenantId = activeTenantId === 'all' ? undefined : activeTenantId;
-      const result = await SupabaseSyncEngine.flushOfflineQueue(queueTenantId, {
-        chunkSize: 50
-      });
-
-      const updatedCount = await HabinoOfflineQueue.getCount(queueTenantId);
-      setQueueCount(updatedCount);
-      setQueueItems(await HabinoOfflineQueue.getAllItems(queueTenantId));
-      setFlushReport({
-        processed: result.processed,
-        failed: result.failed,
-        remaining: updatedCount,
-        totalChunks: result.totalChunks || 1,
-        durationMs: result.durationMs || 0,
-        latencySavingsPercent: result.networkLatencySavingsPercent || 75
-      });
-    } catch (err) {
-      console.warn('Flush error:', err);
-    } finally {
-      setIsFlushingQueue(false);
-    }
-  };
 
   // Parse Year & Month from Persian/Gregorian date strings
   const parseDateToMonthIndex = (dateStr: string): { year: string; monthIndex: number } | null => {
@@ -253,6 +128,21 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       }
     }
     return null;
+  };
+
+  const isInSelectedPeriod = (dateStr: string): boolean => {
+    const parsed = parseDateToMonthIndex(dateStr);
+    if (!parsed || (selectedYear !== 'all' && parsed.year !== selectedYear)) return false;
+    if (activeSeason === 'all') return true;
+
+    const season = parsed.monthIndex < 3
+      ? 'بهار'
+      : parsed.monthIndex < 6
+        ? 'تابستان'
+        : parsed.monthIndex < 9
+          ? 'پاییز'
+          : 'زمستان';
+    return season === activeSeason;
   };
 
   // Determine available years
@@ -334,7 +224,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       let exp = slots[idx].expense;
 
       // In simulated mode, overlay realistic business figures while preserving any real records
-      if (shouldUseSim) {
+      if (shouldUseSim && isPlatformAdmin) {
         inc += SIMULATED_MONTHLY_DEFAULTS[idx].income;
         exp += SIMULATED_MONTHLY_DEFAULTS[idx].expense;
       }
@@ -369,7 +259,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
     }
 
     return result;
-  }, [invoices, transactions, selectedYear, activeSeason, useSimulatedData]);
+  }, [invoices, transactions, selectedYear, activeSeason, useSimulatedData, isPlatformAdmin]);
 
   // High-level Year/Period KPIs
   const kpis = useMemo(() => {
@@ -408,41 +298,69 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
     };
   }, [monthlyData]);
 
-  // Expense Categories for Donut Chart
+  // Breakdown charts use only source records; simulated KPI baselines are never presented as ledger categories.
   const expenseCategoriesData = useMemo(() => {
     const map: Record<string, number> = {};
     transactions
-      .filter(tx => getTransactionPurpose(tx) === 'expense')
+      .filter(tx => getTransactionPurpose(tx) === 'expense' && isInSelectedPeriod(tx.date))
       .forEach(tx => {
         const cat = tx.category || 'هزینه‌های عمومی';
         map[cat] = (map[cat] || 0) + (tx.amount || 0);
       });
 
-    // If transactions are few, add realistic categories based on total expense
-    if (Object.keys(map).length < 2) {
-      const totalExp = kpis.totalExpense || 100000000;
-      return [
-        { name: 'حقوق، دستمزد و پاداش پرسنل', value: Math.round(totalExp * 0.42) },
-        { name: 'اجاره‌بها و هزینه‌های دفتری', value: Math.round(totalExp * 0.22) },
-        { name: 'زیرساخت سرور، ابری و اینترنت', value: Math.round(totalExp * 0.14) },
-        { name: 'بازاریابی، تبلیغات و وب‌سایت', value: Math.round(totalExp * 0.12) },
-        { name: 'ملزومات، استهلاک و متفرقه', value: Math.round(totalExp * 0.10) }
-      ];
-    }
+    invoices
+      .filter(inv => inv.status !== 'cancelled' && inv.type === 'purchase' && isInSelectedPeriod(inv.date))
+      .forEach(inv => {
+        const category = 'خرید کالا و خدمات';
+        map[category] = (map[category] || 0) + (inv.grandTotal || inv.subtotal || 0);
+      });
 
     return Object.entries(map).map(([name, value]) => ({ name, value }));
-  }, [transactions, kpis.totalExpense]);
+  }, [transactions, invoices, selectedYear, activeSeason]);
 
-  // Income Sources Breakdown for Pie Chart
+  // Income sources are grouped from actual invoices and unlinked revenue transactions.
   const incomeSourcesData = useMemo(() => {
-    const totalInc = kpis.totalIncome || 100000000;
-    return [
-      { name: 'فروش خدمات نرم‌افزاری و وب', value: Math.round(totalInc * 0.52) },
-      { name: 'قراردادهای پشتیبانی ماهانه', value: Math.round(totalInc * 0.28) },
-      { name: 'مشاوره و پروژه‌های سفارشی', value: Math.round(totalInc * 0.15) },
-      { name: 'سایر درآمدهای عملیاتی', value: Math.round(totalInc * 0.05) }
-    ];
-  }, [kpis.totalIncome]);
+    const map: Record<string, number> = {};
+    invoices
+      .filter(inv => inv.status !== 'cancelled' && inv.type !== 'purchase' && isInSelectedPeriod(inv.date))
+      .forEach(inv => {
+        const category = inv.type === 'service'
+          ? 'درآمد خدمات'
+          : inv.type === 'sale'
+            ? 'فروش کالا'
+            : 'سایر اسناد فروش';
+        map[category] = (map[category] || 0) + (inv.grandTotal || inv.subtotal || 0);
+      });
+
+    transactions
+      .filter(tx =>
+        getTransactionPurpose(tx) === 'revenue' &&
+        !tx.relatedInvoiceId &&
+        isInSelectedPeriod(tx.date)
+      )
+      .forEach(tx => {
+        const category = tx.category || 'درآمد ثبت‌شده';
+        map[category] = (map[category] || 0) + (tx.amount || 0);
+      });
+
+    return Object.entries(map).map(([name, value]) => ({ name, value }));
+  }, [invoices, transactions, selectedYear, activeSeason]);
+
+  React.useEffect(() => {
+    if (!isPlatformAdmin) setUseSimulatedData(false);
+  }, [isPlatformAdmin]);
+
+  React.useEffect(() => {
+    const handleFactoryReset = (event: Event) => {
+      const tenantId = (event as CustomEvent<{ tenantId?: string }>).detail?.tenantId;
+      if (!tenantId || activeTenantId === 'all' || tenantId === activeTenantId) {
+        setUseSimulatedData(false);
+      }
+    };
+
+    window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
+    return () => window.removeEventListener('habino_factory_reset_occurred', handleFactoryReset);
+  }, [activeTenantId]);
 
   // Custom Recharts Tooltip for Persian currency
   const CustomTooltip = ({ active, payload, label }: any) => {
@@ -493,13 +411,33 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
   };
 
   const handlePrint = () => {
+    const cleanup = () => document.body.classList.remove('habino-analytics-print');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    document.body.classList.add('habino-analytics-print');
     window.print();
+    window.setTimeout(cleanup, 60_000);
   };
 
   return (
     <div className="space-y-6 pb-12" id="financial-analytics-dashboard" dir="rtl">
+      <div className="analytics-print-header">
+        <h1>گزارش تحلیلی مالی ماهانه هابینو</h1>
+        <p>
+          سال: {selectedYear === 'all' ? 'همه سال‌ها' : toPersianDigits(selectedYear)}
+          {' | '}
+          فصل: {activeSeason === 'all' ? 'کل سال' : activeSeason}
+          {' | '}
+          نما: {
+            chartViewMode === 'composed' ? 'نمودار ترکیبی عملکرد مالی' :
+              chartViewMode === 'bars' ? 'مقایسه ستونی درآمد و هزینه' :
+                chartViewMode === 'trend' ? 'روند سود خالص و سود انباشته' :
+                  'تفکیک اقلام درآمد و هزینه'
+          }
+          {useSimulatedData && isPlatformAdmin ? ' | شامل داده نمونه مدیریتی' : ''}
+        </p>
+      </div>
       {/* Header & Controls Bar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4 analytics-print-exclude">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
             <div className="p-2.5 bg-gradient-to-tr from-blue-600 to-indigo-600 text-white rounded-2xl shadow-sm">
@@ -520,7 +458,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
         </div>
 
         {/* Filter Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 analytics-print-exclude">
           {/* Year Selector */}
           <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-500 mr-1.5 ml-1" />
@@ -558,18 +496,18 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
           </div>
 
           {/* Toggle Simulated Baseline */}
-          <button
+          {isPlatformAdmin && <button
             onClick={() => setUseSimulatedData(!useSimulatedData)}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
               useSimulatedData
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-300 shadow-xs'
                 : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
             }`}
-            title="نمایش داده‌های تکمیلی ۱۲ ماهه هوشمند برای تحلیل کامل دوره‌ای"
+            title="داده‌های نمونه برای آزمایش مدیریتی؛ این ارقام در دفاتر ثبت نمی‌شوند"
           >
             <Sparkles className={`w-3.5 h-3.5 ${useSimulatedData ? 'text-emerald-600' : 'text-slate-400'}`} />
-            <span>{useSimulatedData ? 'داده‌های ۱۲ ماهه هوشمند (فعال)' : 'داده‌های واقعی دفاتر'}</span>
-          </button>
+            <span>{useSimulatedData ? 'داده‌های نمونه (فعال)' : 'نمایش داده‌های نمونه'}</span>
+          </button>}
 
           {/* Print Report Button */}
           <button
@@ -581,93 +519,6 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
             <Printer className="w-4 h-4" />
           </button>
         </div>
-      </div>
-
-      {/* OFFLINE RESILIENCE & DATABASE STABILIZATION BAR */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-4 rounded-3xl border border-indigo-900/60 shadow-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className={`p-2.5 rounded-2xl ${isOnline && isSupabaseLive ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'}`}>
-              {isOnline && isSupabaseLive ? <Wifi className="w-5 h-5" /> : <WifiOff className="w-5 h-5" />}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-200">
-                  {isOnline && isSupabaseLive ? 'ارتباط زنده با ابر سوپابیس' : 'حالت آفلاین محلی (کش امن IndexedDB)'}
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 flex items-center gap-1 font-mono">
-                  <Database className="w-3 h-3" />
-                  Local Cache Active
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                عملکرد کلیه نمودارها، گزارش‌های سود و زیان و ترازهای مالی با اتصال به پایگاه داده محلی (IndexedDB) تضمین‌شده و ضدقطعی است.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
-            {/* Chunked Offline Queue Button */}
-            {queueCount > 0 && (
-              <button
-                onClick={handleChunkedFlush}
-                disabled={isFlushingQueue}
-                className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50"
-                title="ارسال عملیات همگام‌سازی معوق در بسته‌های ۵۰تایی"
-              >
-                <Zap className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-spin' : ''}`} />
-                <span>
-                  {isFlushingQueue
-                    ? 'در حال ارسال بسته‌های ۵۰ تایی...'
-                    : `همگام‌سازی (${toPersianDigits(queueCount)} عملیات معوق)`}
-                </span>
-              </button>
-            )}
-
-            {/* Master Database Migration Button */}
-            <button
-              onClick={openMigrationModal}
-              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all border border-indigo-400/40 shadow-xs cursor-pointer"
-            >
-              <FileCode className="w-3.5 h-3.5 text-indigo-200" />
-              <span>تثبیت ستون‌های دیتابیس (Migration SQL)</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Flush Report Notification if executed */}
-        {queueItems.some(item => item.lastError) && (
-          <details className="mt-3 rounded-xl border border-amber-700/50 bg-slate-950/40 p-3 text-xs text-amber-100">
-            <summary className="cursor-pointer font-bold">
-              جزئیات خطای عملیات صف ({toPersianDigits(queueItems.filter(item => item.lastError).length)})
-            </summary>
-            <div className="mt-2 max-h-56 space-y-2 overflow-y-auto">
-              {queueItems.filter(item => item.lastError).map(item => (
-                <div key={item.id} className="rounded-lg bg-slate-950/60 p-2">
-                  <p className="font-semibold">
-                    {item.entityType === 'check' ? `چک ${item.payload?.check?.checkNumber || item.payload?.checkNumber || item.id}` : `${item.entityType} · ${item.id}`}
-                  </p>
-                  <p className="mt-1 break-words text-[11px] text-amber-200">{item.lastError}</p>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        {flushReport && (
-          <div className="mt-3 pt-3 border-t border-indigo-900/50 flex items-center justify-between text-xs text-indigo-200">
-            <span className="flex items-center gap-1.5">
-              {flushReport.failed === 0 && flushReport.remaining === 0
-                ? <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                : <AlertTriangle className="w-4 h-4 text-amber-400" />}
-              {toPersianDigits(flushReport.processed)} عملیات همگام شد؛
-              {' '}{toPersianDigits(flushReport.failed)} ناموفق و
-              {' '}{toPersianDigits(flushReport.remaining)} عملیات در صف باقی مانده است.
-            </span>
-            <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">
-              صرفه‌جویی Latency: ~{toPersianDigits(flushReport.latencySavingsPercent)}٪ ({toPersianDigits(flushReport.durationMs)} میلی‌ثانیه)
-            </span>
-          </div>
-        )}
       </div>
 
       {/* KPI Cards Grid */}
@@ -750,7 +601,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       </div>
 
       {/* Chart View Switcher Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200 pb-3 flex-wrap gap-2">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-3 flex-wrap gap-2 analytics-print-exclude">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setChartViewMode('composed')}
@@ -815,7 +666,7 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       </div>
 
       {/* Main Chart Area */}
-      <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-4">
+      <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-4 analytics-print-chart">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -984,26 +835,32 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
                   ترکیب سرفصل هزینه‌های عملیاتی
                 </h4>
                 <div className="w-full h-52">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={expenseCategoriesData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={75}
-                        paddingAngle={4}
-                        dataKey="value"
-                      >
-                        {expenseCategoriesData.map((_, index) => (
-                          <Cell key={`exp-${index}`} fill={EXPENSE_CATEGORIES_COLORS[index % EXPENSE_CATEGORIES_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(value: any) => [formatCurrency(Number(value), settings.currency), 'مبلغ']}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  {expenseCategoriesData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={expenseCategoriesData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={50}
+                          outerRadius={75}
+                          paddingAngle={4}
+                          dataKey="value"
+                        >
+                          {expenseCategoriesData.map((_, index) => (
+                            <Cell key={`exp-${index}`} fill={EXPENSE_CATEGORIES_COLORS[index % EXPENSE_CATEGORIES_COLORS.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value: any) => [formatCurrency(Number(value), settings.currency), 'مبلغ']}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                      هزینه‌ای در این بازه ثبت نشده است.
+                    </div>
+                  )}
                 </div>
                 <div className="w-full space-y-1 mt-2 text-[11px]">
                   {expenseCategoriesData.slice(0, 4).map((cat, idx) => (
@@ -1028,26 +885,32 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
                   تفکیک منابع و کانال‌های درآمدی
                 </h4>
                 <div className="w-full h-52">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={incomeSourcesData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={75}
-                        paddingAngle={4}
-                        dataKey="value"
-                      >
-                        {incomeSourcesData.map((_, index) => (
-                          <Cell key={`inc-${index}`} fill={['#10b981', '#06b6d4', '#6366f1', '#f59e0b'][index % 4]} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(value: any) => [formatCurrency(Number(value), settings.currency), 'مبلغ']}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  {incomeSourcesData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={incomeSourcesData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={50}
+                          outerRadius={75}
+                          paddingAngle={4}
+                          dataKey="value"
+                        >
+                          {incomeSourcesData.map((_, index) => (
+                            <Cell key={`inc-${index}`} fill={['#10b981', '#06b6d4', '#6366f1', '#f59e0b'][index % 4]} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value: any) => [formatCurrency(Number(value), settings.currency), 'مبلغ']}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                      درآمدی در این بازه ثبت نشده است.
+                    </div>
+                  )}
                 </div>
                 <div className="w-full space-y-1 mt-2 text-[11px]">
                   {incomeSourcesData.map((src, idx) => (
@@ -1070,39 +933,41 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
       </div>
 
       {/* AI Synapse CFO Advisory Widget */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-sm border border-indigo-900/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div className="flex items-start gap-4">
-          <div className="p-3.5 bg-indigo-500/20 text-indigo-300 rounded-2xl border border-indigo-400/30 shrink-0">
-            <Sparkles className="w-6 h-6 text-amber-300 animate-pulse" />
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                تحلیل هوشمند جریان مالی سیناپس (Synapse CFO Advisor)
-              </h3>
-              <span className="text-[10px] bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded-full border border-indigo-400/30">
-                شاخص بهره‌وری و ثبات
-              </span>
+      {isPlatformAdmin && (
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-sm border border-indigo-900/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 analytics-print-exclude">
+          <div className="flex items-start gap-4">
+            <div className="p-3.5 bg-indigo-500/20 text-indigo-300 rounded-2xl border border-indigo-400/30 shrink-0">
+              <Sparkles className="w-6 h-6 text-amber-300 animate-pulse" />
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
-              نسبت میانگین سود خالص به درآمد (حاشیه سود) در سطح{' '}
-              <strong className="text-emerald-400 font-mono">٪{toPersianDigits(kpis.overallMarginPercent)}</strong> ارزیابی می‌شود.{' '}
-              {kpis.totalNetProfit >= 0
-                ? 'کسب‌وکار در حاشیه امن سودآوری عملیاتی قرار دارد. بیشترین بازدهی مربوط به ماه ' + (kpis.bestMonth?.monthName || 'شهریور') + ' است.'
-                : 'هشدار کنترل هزینه: مجموع هزینه‌های دوره از درآمدها پیشی گرفته و نیازمند بازنگری در بهای تمام‌شده است.'}
-            </p>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                  تحلیل هوشمند جریان مالی سیناپس (Synapse CFO Advisor)
+                </h3>
+                <span className="text-[10px] bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded-full border border-indigo-400/30">
+                  شاخص بهره‌وری و ثبات
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
+                نسبت میانگین سود خالص به درآمد (حاشیه سود) در سطح{' '}
+                <strong className="text-emerald-400 font-mono">٪{toPersianDigits(kpis.overallMarginPercent)}</strong> ارزیابی می‌شود.{' '}
+                {kpis.totalNetProfit >= 0
+                  ? 'کسب‌وکار در حاشیه امن سودآوری عملیاتی قرار دارد. بیشترین بازدهی مربوط به ماه ' + (kpis.bestMonth?.monthName || 'شهریور') + ' است.'
+                  : 'هشدار کنترل هزینه: مجموع هزینه‌های دوره از درآمدها پیشی گرفته و نیازمند بازنگری در بهای تمام‌شده است.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => onNavigateToModule?.('reports')}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            >
+              مشاهده صورت سود و زیان رسمی
+            </button>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => onNavigateToModule?.('reports')}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-          >
-            مشاهده صورت سود و زیان رسمی
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Monthly Financial Breakdown Data Table */}
       <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
@@ -1204,145 +1069,6 @@ export const FinancialAnalyticsDashboard: React.FC<{ onNavigateToModule?: (mod: 
           </table>
         </div>
       </div>
-
-      {/* MASTER DATABASE MIGRATION MODAL */}
-      {migrationModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
-            <div className="p-5 bg-gradient-to-r from-slate-900 to-indigo-950 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-2xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-                  <Database className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-slate-100 flex items-center gap-2">
-                    تثبیت ستون‌های فیزیکی دیتابیس ریموت سوپابیس
-                    <span className="text-[10px] bg-indigo-500/30 text-indigo-300 px-2 py-0.5 rounded font-mono">v2.5.0</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    حل دائمی خطای PGRST204 (ستون‌های amount_paid، remaining_amount و تازه‌سازی کش PostgREST)
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setMigrationModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs text-slate-700">
-              {/* Schema Health Status Banner */}
-              <div className={`p-4 rounded-2xl border flex items-start gap-3 ${schemaStatus?.isStabilized ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
-                {schemaStatus?.isStabilized ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1">
-                  <div className="font-bold flex items-center gap-2">
-                    وضعیت فعلی ستون‌های دیتابیس ریموت:
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/80 border border-current">
-                      {isVerifyingSchema ? 'در حال بررسی...' : (schemaStatus?.isStabilized ? 'تثبیت‌شده و فعال' : 'نیازمند اجرای اسکریپت')}
-                    </span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed">
-                    {schemaStatus?.messageFa || 'برای تثبیت قطعی ستون amount_paid، اسکریپت مهاجرت جامع زیر را یک‌بار در SQL Editor اجرا فرمایید.'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Execution Steps */}
-              <div className="space-y-2 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <div className="font-bold text-slate-900 flex items-center gap-2">
-                  <Info className="w-4 h-4 text-blue-600" />
-                  مراحل اجرای مستقیم در پنل مدیریت Supabase (ویژه ادمین پروژه):
-                </div>
-                <ol className="list-decimal list-inside space-y-1.5 text-[11px] text-slate-600 leading-relaxed pr-1">
-                  <li>روی دکمه <strong>«کپی کامل اسکریپت SQL»</strong> در پایین کلیک کنید.</li>
-                  <li>وارد داشبورد پروژه Supabase شده و به بخش <strong>SQL Editor</strong> بروید.</li>
-                  <li>کد کپی‌شده را Paste نموده و دکمه <strong>Run</strong> را بزنید.</li>
-                  <li>دستور پایانی <code className="bg-slate-200 px-1 py-0.5 rounded font-mono text-indigo-700">NOTIFY pgrst, &apos;reload schema&apos;;</code> فوراً کش اسکیما را بدون نیاز به ری‌استارت رفرش می‌نماید.</li>
-                </ol>
-              </div>
-
-              {/* SQL Preview Snippet */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
-                  <span>پیش‌نمایش بخش‌های تثبیت‌کننده ستون‌های فیزیکی:</span>
-                  <span className="font-mono text-[10px] text-slate-400">supabase_master_production_migration.sql</span>
-                </div>
-                <div className="bg-slate-900 text-slate-200 p-3.5 rounded-2xl font-mono text-[11px] leading-relaxed overflow-x-auto max-h-48 border border-slate-800" dir="ltr">
-                  <pre>{`-- 9. IDEMPOTENT COLUMN STABILIZATION & POSTGREST SCHEMA CACHE REFRESH
-ALTER TABLE IF EXISTS public.invoices ADD COLUMN IF NOT EXISTS amount_paid NUMERIC(18, 2) DEFAULT 0.00;
-ALTER TABLE IF EXISTS public.invoices ADD COLUMN IF NOT EXISTS remaining_amount NUMERIC(18, 2) DEFAULT 0.00;
-ALTER TABLE IF EXISTS public.invoices ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
-ALTER TABLE IF EXISTS public.invoices ADD COLUMN IF NOT EXISTS sync_version INT DEFAULT 1;
-ALTER TABLE IF EXISTS public.clients ADD COLUMN IF NOT EXISTS balance NUMERIC(18, 2) DEFAULT 0.00;
-
--- Immediate Cache Refresh for PostgREST
-NOTIFY pgrst, 'reload schema';`}</pre>
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <button
-                onClick={verifySchemaHealth}
-                disabled={isVerifyingSchema}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isVerifyingSchema ? 'animate-spin text-blue-600' : 'text-slate-500'}`} />
-                <span>{isVerifyingSchema ? 'در حال ارزیابی ستون‌ها...' : 'ارزیابی مجدد سلامت دیتابیس'}</span>
-              </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    const blob = new Blob([migrationSql], { type: 'text/sql;charset=utf-8;' });
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.setAttribute('download', 'supabase_master_production_migration.sql');
-                    document.body.appendChild(link);
-                    link.click();
-                    document.body.removeChild(link);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>دانلود فایل SQL</span>
-                </button>
-
-                <button
-                  onClick={handleCopyMigrationSql}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
-                    copiedMigrationSql
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                  }`}
-                >
-                  {copiedMigrationSql ? (
-                    <>
-                      <Check className="w-4 h-4" />
-                      <span>کد SQL کپی شد!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>کپی کامل کد SQL اسکریپت</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

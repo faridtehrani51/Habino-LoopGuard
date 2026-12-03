@@ -1,11 +1,66 @@
 import { HabinoSynapseReasoningEngine } from '../lib/agents/synapseReasoningEngine';
+import { getSupabaseClient, getSupabaseConfig } from '../lib/supabase';
 
-export async function getCashflowInsights(summaryData: any): Promise<{ insights: string; suggestions?: string[] }> {
+const getAiRequestHeaders = async (): Promise<Record<string, string>> => {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!getSupabaseConfig().isConfigured) return headers;
+
+  const { data, error } = await getSupabaseClient().auth.getSession();
+  if (error) throw new Error(`بازیابی نشست برای سرویس هوش مصنوعی ناموفق بود: ${error.message}`);
+  const accessToken = data.session?.access_token;
+  if (!accessToken) throw new Error('برای استفاده از سرویس هوش مصنوعی، نشست معتبر لازم است.');
+  return { ...headers, Authorization: `Bearer ${accessToken}` };
+};
+
+export type AiProviderPreference = 'auto' | 'kilo' | 'omni_route' | 'gemini';
+
+const AI_PROVIDER_PREF_KEY = 'habino_ai_provider_pref';
+const AI_KILO_MODEL_PREF_KEY = 'habino_ai_kilo_model';
+
+export interface AiRoutingPreference {
+  preferredProvider: AiProviderPreference;
+  preferredModel?: string;
+}
+
+export const getAiRoutingPreference = (): AiRoutingPreference => {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { preferredProvider: 'auto' };
+  }
+  const rawProvider = (localStorage.getItem(AI_PROVIDER_PREF_KEY) || 'auto').trim().toLowerCase();
+  const preferredProvider: AiProviderPreference =
+    rawProvider === 'kilo' || rawProvider === 'omni_route' || rawProvider === 'gemini'
+      ? rawProvider
+      : 'auto';
+  const rawModel = (localStorage.getItem(AI_KILO_MODEL_PREF_KEY) || '').trim();
+  const preferredModel = /^[A-Za-z0-9._:/-]{1,120}$/.test(rawModel) ? rawModel : undefined;
+  return {
+    preferredProvider,
+    ...(preferredProvider === 'kilo' && preferredModel ? { preferredModel } : {})
+  };
+};
+
+export const setAiRoutingPreference = (provider: AiProviderPreference, kiloModel?: string): AiRoutingPreference => {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localStorage.setItem(AI_PROVIDER_PREF_KEY, provider);
+    if (typeof kiloModel === 'string' && /^[A-Za-z0-9._:/-]{1,120}$/.test(kiloModel.trim())) {
+      localStorage.setItem(AI_KILO_MODEL_PREF_KEY, kiloModel.trim());
+    } else if (kiloModel === '') {
+      localStorage.removeItem(AI_KILO_MODEL_PREF_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('habino_ai_preference_changed', {
+      detail: { preferredProvider: provider, preferredModel: kiloModel }
+    }));
+  }
+  return getAiRoutingPreference();
+};
+
+export async function getCashflowInsights(summaryData: any): Promise<{ insights: string; suggestions?: string[]; modelUsed?: string; provider?: string }> {
   try {
+    const routing = getAiRoutingPreference();
     const response = await fetch('/api/gemini/cashflow-insights', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summaryData })
+      headers: await getAiRequestHeaders(),
+      body: JSON.stringify({ summaryData, ...routing })
     });
     if (!response.ok) throw new Error('خطا در دریافت تحلیل جریان نقدی');
     return await response.json();
@@ -22,10 +77,11 @@ export async function getCashflowInsights(summaryData: any): Promise<{ insights:
 
 export async function categorizeTransaction(description: string, amount: number, type: string): Promise<string> {
   try {
+    const routing = getAiRoutingPreference();
     const response = await fetch('/api/gemini/categorize-transaction', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ description, amount, type })
+      headers: await getAiRequestHeaders(),
+      body: JSON.stringify({ description, amount, type, ...routing })
     });
     if (!response.ok) throw new Error('خطا در دسته‌بندی');
     const data = await response.json();
@@ -76,10 +132,11 @@ export async function chatWithSiraFlow(
       }
     }
 
+    const routing = getAiRoutingPreference();
     const response = await fetch('/api/gemini/voice-synapse', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      headers: await getAiRequestHeaders(),
+      body: JSON.stringify({ ...payload, ...routing })
     });
     if (!response.ok) throw new Error('خطا در ارتباط با سایرافلو');
     const data = await response.json();
@@ -88,7 +145,7 @@ export async function chatWithSiraFlow(
       modelUsed: data.modelUsed,
       agent: data.agent,
       voiceAuthStatus: data.voiceAuthStatus || data.newAuthStatus,
-      newAuthStatus: data.newAuthStatus,
+      newAuthStatus: data.newAuthStatus || data.voiceAuthStatus,
       requiresConfirmation: !!data.pendingAction,
       pendingAction: data.pendingAction,
       executedAction: data.executedAction,
@@ -96,20 +153,32 @@ export async function chatWithSiraFlow(
     };
   } catch (error) {
     const fallbackCtx = optionsOrContext?.context || optionsOrContext || {};
-    const isSuperAdmin = optionsOrContext?.voiceAuthStatus === 'authenticated' || 
-      fallbackCtx?.userRole === 'super_admin' || 
-      fallbackCtx?.isSuperAdmin === true;
+    let authenticatedRole: string | null = null;
+    if (getSupabaseConfig().isConfigured) {
+      try {
+        const { data, error: authError } = await getSupabaseClient().auth.getUser();
+        if (authError) throw authError;
+        authenticatedRole = data.user?.app_metadata?.role === 'super_admin' ? 'super_admin' : null;
+      } catch (authError) {
+        console.error('[Voice Synapse] Failed to verify fallback user role:', authError);
+      }
+    }
+    const isSuperAdmin = authenticatedRole === 'super_admin' &&
+      optionsOrContext?.voiceAuthStatus === 'authenticated';
+    const fallbackVoiceAuthStatus = isSuperAdmin ? 'authenticated' : 'locked';
 
     const dynamicReply = HabinoSynapseReasoningEngine.generateVoiceResponse(message, {
       ...fallbackCtx,
+      userRole: authenticatedRole || 'tenant_owner',
       isSuperAdmin,
-      voiceAuthStatus: optionsOrContext?.voiceAuthStatus || (isSuperAdmin ? 'authenticated' : 'locked')
+      voiceAuthStatus: fallbackVoiceAuthStatus
     });
 
     return {
       reply: dynamicReply,
       modelUsed: 'synapse_neural_engine_offline',
-      voiceAuthStatus: isSuperAdmin ? 'authenticated' : 'locked'
+      voiceAuthStatus: fallbackVoiceAuthStatus,
+      newAuthStatus: fallbackVoiceAuthStatus
     };
   }
 }
@@ -141,10 +210,11 @@ export async function chatWithAgentRoundtable(
   context?: any
 ): Promise<RoundtableResponse> {
   try {
+    const routing = getAiRoutingPreference();
     const response = await fetch('/api/agents/roundtable-chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, selectedAgentTarget, context })
+      body: JSON.stringify({ query, selectedAgentTarget, context, ...routing })
     });
 
     if (!response.ok) {
@@ -190,7 +260,35 @@ export async function runAiDiagnostics(context?: any): Promise<any> {
   }
 }
 
+export interface KiloModelCatalogItem {
+  id: string;
+  name: string;
+  provider: string;
+  isFree: boolean;
+  contextLength?: number;
+  description?: string;
+}
+
+export interface KiloModelsCatalogResponse {
+  success: boolean;
+  configured: boolean;
+  available: boolean;
+  baseUrl: string;
+  defaultModel: string;
+  source: 'live' | 'curated';
+  models: KiloModelCatalogItem[];
+  timestamp?: string;
+}
+
 export interface AiEngineStatus {
+  kiloConfigured?: boolean;
+  kiloAvailable?: boolean;
+  kiloCooldown?: boolean;
+  kiloLastError?: string | null;
+  kiloCooldownRemaining?: number;
+  kiloBaseUrl?: string;
+  kiloModel?: string;
+  primaryProviderConfigured?: AiProviderPreference;
   openaiConfigured?: boolean;
   openaiAvailable?: boolean;
   openaiCooldown?: boolean;
@@ -218,11 +316,36 @@ export async function getAiStatus(): Promise<AiEngineStatus> {
   } catch {
     return {
       hasGemini: false,
+      kiloConfigured: false,
       openaiConfigured: false,
       engine: 'SYNAPSE_DOMAIN_REASONING',
       provider: 'synapse_local',
       model: 'HabinoSynapseReasoningEngine-v2.5',
       primaryModel: 'HabinoSynapseReasoningEngine-v2.5'
+    };
+  }
+}
+
+export async function getKiloModelsCatalog(forceRefresh = false): Promise<KiloModelsCatalogResponse> {
+  try {
+    const url = forceRefresh ? '/api/ai/kilo/models?refresh=1' : '/api/ai/kilo/models';
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('kilo catalog call failed');
+    return await response.json();
+  } catch {
+    return {
+      success: false,
+      configured: false,
+      available: false,
+      baseUrl: 'https://ai-gateway.kilo.ai/api/v1',
+      defaultModel: 'kilo-auto/free',
+      source: 'curated',
+      models: [
+        { id: 'kilo-auto/free', name: 'Kilo Auto Free (مسیریاب هوشمند رایگان)', provider: 'kilo', isFree: true },
+        { id: 'kilo/auto', name: 'Kilo Auto (مسیریاب هوشمند پیشرفته)', provider: 'kilo', isFree: false },
+        { id: 'anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5 (via Kilo)', provider: 'anthropic', isFree: false },
+        { id: 'openai/gpt-4o', name: 'GPT-4o (via Kilo)', provider: 'openai', isFree: false }
+      ]
     };
   }
 }
@@ -233,6 +356,7 @@ export interface OmniChatOptions {
   temperature?: number;
   maxTokens?: number;
   responseFormatJson?: boolean;
+  preferredProvider?: AiProviderPreference;
 }
 
 export async function callOmniRoute(options: OmniChatOptions): Promise<{
@@ -242,18 +366,23 @@ export async function callOmniRoute(options: OmniChatOptions): Promise<{
   provider: string;
 }> {
   try {
+    const routing = getAiRoutingPreference();
     const response = await fetch('/api/ai/omni', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options)
+      headers: await getAiRequestHeaders(),
+      body: JSON.stringify({
+        ...options,
+        preferredProvider: options.preferredProvider || routing.preferredProvider,
+        model: options.model || routing.preferredModel
+      })
     });
     if (!response.ok) throw new Error('خطا در ارتباط با مسیر Omni');
     return await response.json();
   } catch (err: any) {
     const lastUserMsg = [...options.messages].reverse().find(m => m.role === 'user')?.content || '';
     const fallbackText = HabinoSynapseReasoningEngine.generateVoiceResponse(lastUserMsg, {
-      userRole: 'super_admin',
-      voiceAuthStatus: 'authenticated'
+      userRole: 'tenant_owner',
+      voiceAuthStatus: 'locked'
     });
     return {
       success: true,
@@ -263,5 +392,29 @@ export async function callOmniRoute(options: OmniChatOptions): Promise<{
     };
   }
 }
+
+export async function callKiloRoute(options: Omit<OmniChatOptions, 'preferredProvider'>): Promise<{
+  success: boolean;
+  text: string;
+  modelUsed: string;
+  provider: string;
+}> {
+  try {
+    const routing = getAiRoutingPreference();
+    const response = await fetch('/api/ai/kilo/chat', {
+      method: 'POST',
+      headers: await getAiRequestHeaders(),
+      body: JSON.stringify({
+        ...options,
+        model: options.model || routing.preferredModel || 'kilo-auto/free'
+      })
+    });
+    if (!response.ok) throw new Error('خطا در ارتباط با درگاه Kilo AI');
+    return await response.json();
+  } catch {
+    return callOmniRoute({ ...options, preferredProvider: 'kilo' });
+  }
+}
+
 
 

@@ -45,7 +45,8 @@ import {
   History,
   PenTool,
   Share2,
-  ShieldCheck
+  ShieldCheck,
+  Lock
 } from 'lucide-react';
 import { exportInvoicesListToCsv, exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { InvoicePreview } from './InvoicePreview';
@@ -61,6 +62,7 @@ import { HabinoDistributedLockManager } from '../lib/distributedLockEngine';
 import { HabinoJsonbSchemaValidator } from '../lib/jsonbSchemaValidator';
 import { PhysicalSignatureCanvas } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import { uploadAndRecordSignature } from '../lib/signatureService';
 import { habinoErrorLogger } from '../lib/errorLogger';
 import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
@@ -287,6 +289,17 @@ export const INVOICE_TYPE_METADATA: Record<InvoiceType, {
   }
 };
 
+const normalizeClientNameForMatch = (value: string) =>
+  value.trim().normalize('NFKC').toLocaleLowerCase().replace(/[\s\u200c]+/g, '');
+
+const normalizeClientPhoneForMatch = (value: string) =>
+  value
+    .replace(/[۰-۹٠-٩]/g, digit => {
+      const persianIndex = '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit);
+      return String(persianIndex >= 0 ? persianIndex : '٠١٢٣٤٥٦٧٨٩'.indexOf(digit));
+    })
+    .replace(/\D/g, '');
+
 export const Invoices: React.FC = () => {
   const {
     invoices,
@@ -309,6 +322,21 @@ export const Invoices: React.FC = () => {
     isSupabaseLive,
     isOnline
   } = useAccounting();
+  const recentClientIds = useMemo(() => {
+    const activity = new Map<string, { count: number; lastInvoiceIndex: number }>();
+    invoices.forEach((invoice, index) => {
+      if (!invoice.clientId) return;
+      const current = activity.get(invoice.clientId);
+      activity.set(invoice.clientId, {
+        count: (current?.count || 0) + 1,
+        lastInvoiceIndex: index
+      });
+    });
+    return [...activity.entries()]
+      .sort(([, a], [, b]) => b.count - a.count || b.lastInvoiceIndex - a.lastInvoiceIndex)
+      .slice(0, 5)
+      .map(([clientId]) => clientId);
+  }, [invoices]);
 
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
@@ -369,6 +397,21 @@ export const Invoices: React.FC = () => {
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [actionFeedback, setActionFeedback] = useState<{ text: string; isError: boolean } | null>(null);
   const [unauthorizedDeleteInvoice, setUnauthorizedDeleteInvoice] = useState<Invoice | null>(null);
+  const [confirmDialogState, setConfirmDialogState] = useState<{
+    title: string;
+    message: string;
+    tone?: 'danger' | 'warning' | 'info';
+    confirmText?: string;
+    isLoading?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+
+  const showFeedback = (text: string, isError = false, durationMs = isError ? 6000 : 4500) => {
+    setActionFeedback({ text, isError });
+    setTimeout(() => {
+      setActionFeedback(prev => (prev?.text === text ? null : prev));
+    }, durationMs);
+  };
 
   // One-Click Return Wizard State (ویزارد ۱-کلیکه برگشت و ابطال برای کلیه انواع فاکتور)
   const [returnWizardInvoice, setReturnWizardInvoice] = useState<Invoice | null>(null);
@@ -418,6 +461,20 @@ export const Invoices: React.FC = () => {
   const [quickClientBalanceType, setQuickClientBalanceType] = useState<'zero' | 'debtor' | 'creditor'>('zero');
   const [quickClientBalance, setQuickClientBalance] = useState<number>(0);
   const [isSavingQuickClient, setIsSavingQuickClient] = useState<boolean>(false);
+  const [allowQuickClientDuplicate, setAllowQuickClientDuplicate] = useState(false);
+  const quickClientMatches = useMemo(() => {
+    const normalizedName = normalizeClientNameForMatch(quickClientName);
+    const normalizedPhone = normalizeClientPhoneForMatch(quickClientPhone);
+    if (normalizedName.length < 2 && normalizedPhone.length < 7) return [];
+    return clients.filter(client => {
+      if (client.isActive === false || client.is_deleted || client.status === 'inactive') return false;
+      const nameMatches = normalizedName.length >= 2 &&
+        normalizeClientNameForMatch(client.name || '') === normalizedName;
+      const clientPhone = normalizeClientPhoneForMatch(client.phone || '');
+      const phoneMatches = normalizedPhone.length >= 7 && clientPhone === normalizedPhone;
+      return nameMatches || phoneMatches;
+    }).slice(0, 3);
+  }, [clients, quickClientName, quickClientPhone]);
 
   // Distributed Lock Concurrency Protection
   const [lockedByOtherUser, setLockedByOtherUser] = useState<string | null>(null);
@@ -657,25 +714,34 @@ export const Invoices: React.FC = () => {
     setTimeout(() => setActionFeedback(null), 4000);
   };
 
-  const discardDraft = (showConfirm = true) => {
-    if (showConfirm) {
-      const ok = window.confirm('آیا از پاک کردن پیش‌نویس فاکتور نیمه‌کاره اطمینان دارید؟ اطلاعات تایپ‌شده قبلی حذف خواهد شد.');
-      if (!ok) return;
-    }
+  const executeDiscardDraft = () => {
     try {
       localStorage.removeItem(draftStorageKey);
       setHasDraft(false);
       setDraftSavedTime(null);
       setDraftData(null);
       setLastAutoSaveTime(null);
-      setActionFeedback({
-        text: 'پیش‌نویس موقت فاکتور با موفقیت حذف گردید.',
-        isError: false
-      });
-      setTimeout(() => setActionFeedback(null), 3000);
+      showFeedback('پیش‌نویس موقت فاکتور با موفقیت حذف گردید.', false, 3000);
     } catch (e) {
       console.error('[DraftEngine] Error removing draft:', e);
     }
+  };
+
+  const discardDraft = (showConfirm = true) => {
+    if (showConfirm) {
+      setConfirmDialogState({
+        title: 'حذف پیش‌نویس فاکتور',
+        message: 'آیا از پاک کردن پیش‌نویس فاکتور نیمه‌کاره اطمینان دارید؟ اطلاعات تایپ‌شده قبلی حذف خواهد شد.',
+        tone: 'warning',
+        confirmText: 'بله، پاک شود',
+        onConfirm: () => {
+          setConfirmDialogState(null);
+          executeDiscardDraft();
+        }
+      });
+      return;
+    }
+    executeDiscardDraft();
   };
 
   const handleToggleApplyTax = (enable: boolean) => {
@@ -816,6 +882,8 @@ export const Invoices: React.FC = () => {
   };
 
   const openEditModal = async (inv: Invoice) => {
+    const isDraft = inv.status === 'draft' || ['proforma', 'proforma_sale', 'proforma_purchase'].includes(inv.type);
+    if (!isDraft) return;
     const tId = inv.tenantId || activeTenant?.id || 'tenant-main';
     const uId = activeTenant?.id || 'current-user';
     const uName = settings.name || 'مدیر مالی';
@@ -829,58 +897,67 @@ export const Invoices: React.FC = () => {
       userName: uName
     });
 
+    const openEditInvoiceForm = (occupantUser: string | null, lockAcquired: boolean) => {
+      setLockedByOtherUser(occupantUser);
+      setIsLockAcquired(lockAcquired);
+
+      const invoiceHasTax = inv.designConfig?.showTaxColumn ?? (inv.totalTax > 0 || inv.items.some(it => (it.taxRate || 0) > 0));
+      setApplyTax(invoiceHasTax);
+
+      setEditingInvoice(inv);
+      setExpandedRowIndex(null);
+      setInvoiceType(inv.type);
+      setClientId(inv.clientId);
+      setProjectId(inv.projectId || '');
+      const invoiceClient = clients.find(client => client.id === inv.clientId);
+      setCustomPreviousBalance(getClientBalanceBeforeInvoice(
+        accountingEntries,
+        inv,
+        inv.previousBalance ?? invoiceClient?.balance ?? 0,
+        invoiceClient?.name || inv.clientName
+      ));
+      setInvoiceNumber(inv.invoiceNumber);
+      setDate(inv.date);
+      setDueDate(inv.dueDate || '');
+      setTemplate(inv.template);
+      setItems(inv.items.map(it => {
+        const qty = Number(it.quantity) || 0;
+        const price = Number(it.unitPrice) || 0;
+        const disc = Number(it.discount) || 0;
+        const taxRate = invoiceHasTax ? (Number(it.taxRate) || (settings.defaultTaxRate || 10)) : 0;
+        const base = Math.max(0, (qty * price) - disc);
+        const total = base + (base * (taxRate / 100));
+        return {
+          ...it,
+          discount: disc,
+          taxRate,
+          total
+        };
+      }));
+      setNotes(inv.notes || settings.invoiceNote || '');
+      setTerms(inv.terms || settings.invoiceTerms || '');
+      setAmountPaid(inv.amountPaid || 0);
+      setInvoiceWideDiscount(0);
+      setIsInvoiceModalMaximized(true);
+      setShowModal(true);
+    };
+
     if (!lockResult.acquired && lockResult.conflictUser) {
       const occupant = lockResult.conflictUser;
-      const proceed = window.confirm(
-        `هشدار همزمانی: این فاکتور در حال حاضر توسط «${occupant}» در تب یا سیستمی دیگر در حال ویرایش است.\n\nآیا مایلید به صورت ناظر یا بازنویسی فرم را باز نمایید؟ (جهت حفظ یکپارچگی داده‌ها توصیه می‌شود صبر کنید)`
-      );
-      if (!proceed) return;
-      setLockedByOtherUser(occupant);
-      setIsLockAcquired(false);
-    } else {
-      setLockedByOtherUser(null);
-      setIsLockAcquired(true);
+      setConfirmDialogState({
+        title: 'هشدار همزمانی ویرایش فاکتور',
+        message: `این فاکتور در حال حاضر توسط «${occupant}» در تب یا سیستمی دیگر در حال ویرایش است.\n\nآیا مایلید به صورت ناظر یا بازنویسی فرم را باز نمایید؟ (جهت حفظ یکپارچگی داده‌ها توصیه می‌شود صبر کنید)`,
+        tone: 'warning',
+        confirmText: 'باز کردن فرم',
+        onConfirm: () => {
+          setConfirmDialogState(null);
+          openEditInvoiceForm(occupant, false);
+        }
+      });
+      return;
     }
 
-    const invoiceHasTax = inv.designConfig?.showTaxColumn ?? (inv.totalTax > 0 || inv.items.some(it => (it.taxRate || 0) > 0));
-    setApplyTax(invoiceHasTax);
-
-    setEditingInvoice(inv);
-    setExpandedRowIndex(null);
-    setInvoiceType(inv.type);
-    setClientId(inv.clientId);
-    setProjectId(inv.projectId || '');
-    const invoiceClient = clients.find(client => client.id === inv.clientId);
-    setCustomPreviousBalance(getClientBalanceBeforeInvoice(
-      accountingEntries,
-      inv,
-      inv.previousBalance ?? invoiceClient?.balance ?? 0,
-      invoiceClient?.name || inv.clientName
-    ));
-    setInvoiceNumber(inv.invoiceNumber);
-    setDate(inv.date);
-    setDueDate(inv.dueDate || '');
-    setTemplate(inv.template);
-    setItems(inv.items.map(it => {
-      const qty = Number(it.quantity) || 0;
-      const price = Number(it.unitPrice) || 0;
-      const disc = Number(it.discount) || 0;
-      const taxRate = invoiceHasTax ? (Number(it.taxRate) || (settings.defaultTaxRate || 10)) : 0;
-      const base = Math.max(0, (qty * price) - disc);
-      const total = base + (base * (taxRate / 100));
-      return {
-        ...it,
-        discount: disc,
-        taxRate,
-        total
-      };
-    }));
-    setNotes(inv.notes || settings.invoiceNote || '');
-    setTerms(inv.terms || settings.invoiceTerms || '');
-    setAmountPaid(inv.amountPaid || 0);
-    setInvoiceWideDiscount(0);
-    setIsInvoiceModalMaximized(true);
-    setShowModal(true);
+    openEditInvoiceForm(null, true);
   };
 
   const handleClientChange = (newClientId: string) => {
@@ -901,6 +978,7 @@ export const Invoices: React.FC = () => {
   const handleTriggerQuickAdd = (suggestedName?: string) => {
     setQuickClientName(suggestedName || '');
     setQuickClientPhone('');
+    setAllowQuickClientDuplicate(false);
     setQuickClientType('individual');
     setQuickClientBalanceType('zero');
     setQuickClientBalance(0);
@@ -910,6 +988,7 @@ export const Invoices: React.FC = () => {
   const handleQuickAddClient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickClientName.trim()) return;
+    if (quickClientMatches.length > 0 && !allowQuickClientDuplicate) return;
     setIsSavingQuickClient(true);
     try {
       const finalBal = quickClientBalanceType === 'debtor'
@@ -934,8 +1013,9 @@ export const Invoices: React.FC = () => {
       setQuickClientPhone('');
       setQuickClientBalance(0);
       setQuickClientBalanceType('zero');
+      setAllowQuickClientDuplicate(false);
     } catch (err: any) {
-      alert(err?.message || 'خطا در ثبت طرف‌حساب جدید');
+      showFeedback(err?.message || 'خطا در ثبت طرف‌حساب جدید', true);
     } finally {
       setIsSavingQuickClient(false);
     }
@@ -965,6 +1045,10 @@ export const Invoices: React.FC = () => {
       if (selectedGood) {
         newItems[index].description = selectedGood.name;
         newItems[index].unitPrice = isPurchaseContext ? selectedGood.buyPrice : selectedGood.sellPrice;
+        newItems[index].metadata = {
+          ...(newItems[index].metadata || {}),
+          buyPrice: selectedGood.buyPrice
+        };
       }
     }
 
@@ -1051,7 +1135,10 @@ export const Invoices: React.FC = () => {
             unitPrice: price,
             discount: 0,
             taxRate: tax,
-            total
+            total,
+            metadata: {
+              buyPrice: good.buyPrice
+            }
           };
 
           setInvoiceBarcodeFeedback({
@@ -1128,7 +1215,7 @@ export const Invoices: React.FC = () => {
       tenantId: activeTenant?.id
     });
     if (!clientValidation.isValid || !clientValidation.clientId) {
-      alert(`تبدیل پیش‌فاکتور به سند قطعی امکان‌پذیر نیست: ${clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.'}`);
+      showFeedback(`تبدیل پیش‌فاکتور به سند قطعی امکان‌پذیر نیست: ${clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.'}`, true);
       return;
     }
 
@@ -1144,141 +1231,37 @@ export const Invoices: React.FC = () => {
       notes: `${proforma.notes || ''} [تبدیل‌شده از پیش‌فاکتور شماره ${proforma.invoiceNumber}]`
     });
 
-    alert(`پیش‌فاکتور شماره #${proforma.invoiceNumber} با موفقیت به «${targetTitle}» تبدیل شد.`);
+    showFeedback(`پیش‌فاکتور شماره #${proforma.invoiceNumber} با موفقیت به «${targetTitle}» تبدیل شد.`, false);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const hasUnlabeledItem = items.some(item =>
-      !item.description.trim() &&
-      (
-        (Number(item.unitPrice) || 0) > 0 ||
-        (Number(item.discount) || 0) > 0 ||
-        Boolean(item.itemId) ||
-        Boolean(item.metadata && Object.keys(item.metadata).length > 0)
-      )
-    );
-    if (hasUnlabeledItem) {
-      alert('برای هر قلم واردشده، شرح کالا یا خدمات را تکمیل کنید.');
-      return;
-    }
-
-    const completedItems = items.filter(item => item.description.trim());
-    if (completedItems.length === 0) {
-      alert('فاکتور باید حداقل یک قلم کالا یا خدمات داشته باشد.');
-      return;
-    }
-    const remainingDiscountCapacity = completedItems.reduce(
-      (total, item) => total + Math.max(0, item.quantity * item.unitPrice - (item.discount || 0)),
-      0
-    );
-    if (
-      !Number.isFinite(invoiceWideDiscount) ||
-      invoiceWideDiscount < 0 ||
-      invoiceWideDiscount > remainingDiscountCapacity
-    ) {
-      alert('تخفیف کل فاکتور باید عددی نامنفی و حداکثر برابر با مبلغ باقی‌مانده اقلام باشد.');
-      return;
-    }
-
-    let cleanClientId = '';
-    let selectedClient: Client | undefined = undefined;
-
-    if (isProformaType) {
-      // برای پیش‌فاکتور (سند خنثی برآورد قیمت): عدم وابستگی به قوانین سخت‌گیرانه دفتر کل
-      if (clientId && String(clientId).trim() !== '') {
-        const clientValidation = validateInvoiceClientId(clientId, clients, {
-          tenantId: activeTenant?.id,
-          isProforma: true
-        });
-        if (clientValidation.isValid && clientValidation.clientId) {
-          cleanClientId = clientValidation.clientId;
-          selectedClient = clientValidation.client || clients.find(c => c.id === cleanClientId);
-        } else {
-          cleanClientId = String(clientId).trim();
-          selectedClient = clients.find(c => c.id === cleanClientId);
-        }
-      }
-      if (!cleanClientId) {
-        cleanClientId = 'client-inquiry-neutral';
-      }
-      if (!selectedClient) {
-        selectedClient = {
-          id: cleanClientId,
-          name: editingInvoice?.clientName || 'مشتری متقاضی (استعلام پیش‌فاکتور)',
-          balance: 0,
-          type: 'individual'
-        };
-      }
-    } else {
-      // گیت امنیتی کامپوننت فاکتورهای رسمی و قطعی: اعتبارسنجی حضور، صحت فرمت و سلامت مخاطب
-      const clientValidation = validateInvoiceClientId(clientId, clients, {
-        tenantId: activeTenant?.id
-      });
-      if (!clientValidation.isValid || !clientValidation.clientId || !clientValidation.client) {
-        alert(clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.');
-        return;
-      }
-      cleanClientId = clientValidation.clientId;
-      selectedClient = clientValidation.client;
-    }
-
-    const currentDesignConfig: InvoiceDesignConfig = {
-      ...(editingInvoice?.designConfig || settings.defaultInvoiceDesign),
-      showTaxColumn: applyTax,
-      showDiscountColumn: true,
-      showPreviousBalance: editingInvoice?.designConfig?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true
-    };
-
-    // محاسبه تراز قبلی و جمع کل بدهی جهت ثبت شفاف در فاکتور
-    const currentClientBalance = selectedClient
-      ? getClientAccountBalance(accountingEntries, selectedClient.id, selectedClient.balance || 0, selectedClient.name)
-      : 0;
-    const prevBalance = customPreviousBalance !== null
-      ? customPreviousBalance
-      : (editingInvoice
-          ? (editingInvoice.previousBalance ?? (currentClientBalance - getInvoiceBalanceDelta(editingInvoice.type, editingInvoice.remainingAmount)))
-          : currentClientBalance);
-
-    // اعتبارسنجی و پالایش اقلام بر اساس اسکیمای JSONB
-    const itemsValidation = HabinoJsonbSchemaValidator.validateInvoiceItems(
-      applyInvoiceWideDiscount(completedItems, invoiceWideDiscount)
-    );
-    if (!itemsValidation.isValid) {
-      alert(`خطای اسکیمای اقلام فاکتور:\n${itemsValidation.errors.join('\n')}`);
-      return;
-    }
-    const validItems = itemsValidation.sanitizedItems.map(item => {
-      const normalizedItem = {
-        ...item,
-        taxRate: applyTax ? item.taxRate : 0
-      };
-      return {
-        ...normalizedItem,
-        total: calculateItemTotal(normalizedItem, applyTax)
-      };
-    });
-    const subtotal = calculateSubtotal(validItems);
-    const totalDiscount = calculateTotalDiscount(validItems);
-    const totalTax = applyTax ? calculateTotalTax(validItems) : 0;
-    const grandTotal = (subtotal - totalDiscount) + totalTax;
-    const paid = isProformaType ? 0 : (Number(amountPaid) || 0);
-    const remainingAmount = isProformaType ? grandTotal : Math.max(0, grandTotal - paid);
-    const balanceDelta = getInvoiceBalanceDelta(invoiceType, remainingAmount);
-    const computedTotalDebt = prevBalance + balanceDelta;
-
-    // بررسی سقف اعتبار طرف‌حساب در فاکتورهای فروش و خدمات (پیش‌فاکتور شامل این بررسی نمی‌شود)
-    if (!isProformaType && selectedClient && (invoiceType === 'sale' || invoiceType === 'service') && remainingAmount > 0) {
-      const creditCheck = HabinoAccountingKernel.validateCreditLimit(selectedClient, remainingAmount);
-      if (creditCheck.isBlocked) {
-        alert(creditCheck.messageFa);
-        return;
-      } else if (creditCheck.isExceeded) {
-        const proceed = window.confirm(`${creditCheck.messageFa}\n\nآیا با تایید مدیر مالی مایل به ثبت نهایی این سند هستید؟`);
-        if (!proceed) return;
-      }
-    }
+  const persistInvoiceSubmission = async (payload: {
+    cleanClientId: string;
+    selectedClient: Client;
+    validItems: InvoiceItem[];
+    subtotal: number;
+    totalDiscount: number;
+    totalTax: number;
+    grandTotal: number;
+    paid: number;
+    remainingAmount: number;
+    prevBalance: number;
+    computedTotalDebt: number;
+    currentDesignConfig: InvoiceDesignConfig;
+  }) => {
+    const {
+      cleanClientId,
+      selectedClient,
+      validItems,
+      subtotal,
+      totalDiscount,
+      totalTax,
+      grandTotal,
+      paid,
+      remainingAmount,
+      prevBalance,
+      computedTotalDebt,
+      currentDesignConfig
+    } = payload;
 
     try {
       if (editingInvoice) {
@@ -1307,12 +1290,12 @@ export const Invoices: React.FC = () => {
           projectId: projectId || undefined,
           designConfig: currentDesignConfig
         });
-        setActionFeedback({
-          text: isProformaType 
+        showFeedback(
+          isProformaType
             ? `پیش‌فاکتور #${toPersianDigits(invoiceNumber)} با موفقیت به‌روزرسانی و ذخیره گردید.`
             : `سند #${toPersianDigits(invoiceNumber)} با موفقیت در دفتر کل و وضعیت اشخاص به‌روزرسانی شد.`,
-          isError: false
-        });
+          false
+        );
       } else {
         // Create new invoice atomically with rollback protection
         await addInvoice({
@@ -1351,25 +1334,185 @@ export const Invoices: React.FC = () => {
           console.error('[DraftEngine] Error clearing draft on successful submit:', e);
         }
 
-        setActionFeedback({
-          text: isProformaType 
+        showFeedback(
+          isProformaType
             ? `پیش‌فاکتور #${toPersianDigits(invoiceNumber)} با موفقیت به عنوان سند برآورد قیمت ذخیره گردید.`
             : `سند #${toPersianDigits(invoiceNumber)} با موفقیت به صورت اتمیک ثبت و به دفتر کل الصاق شد.`,
-          isError: false
-        });
+          false
+        );
       }
 
       await closeInvoiceModal();
     } catch (err: any) {
-      alert(err.message || 'خطا در ثبت سند. هیچ تغییری ذخیره نشد.');
+      showFeedback(err.message || 'خطا در ثبت سند. هیچ تغییری ذخیره نشد.', true);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const hasUnlabeledItem = items.some(item =>
+      !item.description.trim() &&
+      (
+        (Number(item.unitPrice) || 0) > 0 ||
+        (Number(item.discount) || 0) > 0 ||
+        Boolean(item.itemId) ||
+        Boolean(item.metadata && Object.keys(item.metadata).length > 0)
+      )
+    );
+    if (hasUnlabeledItem) {
+      showFeedback('برای هر قلم واردشده، شرح کالا یا خدمات را تکمیل کنید.', true);
+      return;
+    }
+
+    const completedItems = items.filter(item => item.description.trim());
+    if (completedItems.length === 0) {
+      showFeedback('فاکتور باید حداقل یک قلم کالا یا خدمات داشته باشد.', true);
+      return;
+    }
+    const remainingDiscountCapacity = completedItems.reduce(
+      (total, item) => total + Math.max(0, item.quantity * item.unitPrice - (item.discount || 0)),
+      0
+    );
+    if (
+      !Number.isFinite(invoiceWideDiscount) ||
+      invoiceWideDiscount < 0 ||
+      invoiceWideDiscount > remainingDiscountCapacity
+    ) {
+      showFeedback('تخفیف کل فاکتور باید عددی نامنفی و حداکثر برابر با مبلغ باقی‌مانده اقلام باشد.', true);
+      return;
+    }
+
+    let cleanClientId = '';
+    let selectedClient: Client | undefined = undefined;
+
+    if (isProformaType) {
+      // برای پیش‌فاکتور (سند خنثی برآورد قیمت): عدم وابستگی به قوانین سخت‌گیرانه دفتر کل
+      if (clientId && String(clientId).trim() !== '') {
+        const clientValidation = validateInvoiceClientId(clientId, clients, {
+          tenantId: activeTenant?.id,
+          isProforma: true
+        });
+        if (clientValidation.isValid && clientValidation.clientId) {
+          cleanClientId = clientValidation.clientId;
+          selectedClient = clientValidation.client || clients.find(c => c.id === cleanClientId);
+        } else {
+          cleanClientId = String(clientId).trim();
+          selectedClient = clients.find(c => c.id === cleanClientId);
+        }
+      }
+      if (!cleanClientId) {
+        cleanClientId = 'client-inquiry-neutral';
+      }
+      if (!selectedClient) {
+        selectedClient = {
+          id: cleanClientId,
+          name: editingInvoice?.clientName || 'مشتری متقاضی (استعلام پیش‌فاکتور)',
+          balance: 0,
+          type: 'individual'
+        };
+      }
+    } else {
+      // گیت امنیتی کامپوننت فاکتورهای رسمی و قطعی: اعتبارسنجی حضور، صحت فرمت و سلامت مخاطب
+      const clientValidation = validateInvoiceClientId(clientId, clients, {
+        tenantId: activeTenant?.id
+      });
+      if (!clientValidation.isValid || !clientValidation.clientId || !clientValidation.client) {
+        showFeedback(clientValidation.errorFa || 'ثبت سند بدون مخاطب مجاز نیست.', true);
+        return;
+      }
+      cleanClientId = clientValidation.clientId;
+      selectedClient = clientValidation.client;
+    }
+
+    const currentDesignConfig: InvoiceDesignConfig = {
+      ...(editingInvoice?.designConfig || settings.defaultInvoiceDesign),
+      showTaxColumn: applyTax,
+      showDiscountColumn: true,
+      showPreviousBalance: editingInvoice?.designConfig?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true
+    };
+
+    // محاسبه تراز قبلی و جمع کل بدهی جهت ثبت شفاف در فاکتور
+    const currentClientBalance = selectedClient
+      ? getClientAccountBalance(accountingEntries, selectedClient.id, selectedClient.balance || 0, selectedClient.name)
+      : 0;
+    const prevBalance = customPreviousBalance !== null
+      ? customPreviousBalance
+      : (editingInvoice
+          ? (editingInvoice.previousBalance ?? (currentClientBalance - getInvoiceBalanceDelta(editingInvoice.type, editingInvoice.remainingAmount)))
+          : currentClientBalance);
+
+    // اعتبارسنجی و پالایش اقلام بر اساس اسکیمای JSONB
+    const itemsValidation = HabinoJsonbSchemaValidator.validateInvoiceItems(
+      applyInvoiceWideDiscount(completedItems, invoiceWideDiscount)
+    );
+    if (!itemsValidation.isValid) {
+      showFeedback(`خطای اسکیمای اقلام فاکتور: ${itemsValidation.errors.join(' | ')}`, true);
+      return;
+    }
+    const validItems = itemsValidation.sanitizedItems.map(item => {
+      const normalizedItem = {
+        ...item,
+        taxRate: applyTax ? item.taxRate : 0
+      };
+      return {
+        ...normalizedItem,
+        total: calculateItemTotal(normalizedItem, applyTax)
+      };
+    });
+    const subtotal = calculateSubtotal(validItems);
+    const totalDiscount = calculateTotalDiscount(validItems);
+    const totalTax = applyTax ? calculateTotalTax(validItems) : 0;
+    const grandTotal = (subtotal - totalDiscount) + totalTax;
+    const paid = isProformaType ? 0 : (Number(amountPaid) || 0);
+    const remainingAmount = isProformaType ? grandTotal : Math.max(0, grandTotal - paid);
+    const balanceDelta = getInvoiceBalanceDelta(invoiceType, remainingAmount);
+    const computedTotalDebt = prevBalance + balanceDelta;
+
+    const submissionPayload = {
+      cleanClientId,
+      selectedClient,
+      validItems,
+      subtotal,
+      totalDiscount,
+      totalTax,
+      grandTotal,
+      paid,
+      remainingAmount,
+      prevBalance,
+      computedTotalDebt,
+      currentDesignConfig
+    };
+
+    // بررسی سقف اعتبار طرف‌حساب در فاکتورهای فروش و خدمات (پیش‌فاکتور شامل این بررسی نمی‌شود)
+    if (!isProformaType && selectedClient && (invoiceType === 'sale' || invoiceType === 'service') && remainingAmount > 0) {
+      const creditCheck = HabinoAccountingKernel.validateCreditLimit(selectedClient, remainingAmount);
+      if (creditCheck.isBlocked) {
+        showFeedback(creditCheck.messageFa, true);
+        return;
+      } else if (creditCheck.isExceeded) {
+        setConfirmDialogState({
+          title: 'هشدار سقف اعتبار طرف‌حساب',
+          message: `${creditCheck.messageFa}\n\nآیا با تایید مدیر مالی مایل به ثبت نهایی این سند هستید؟`,
+          tone: 'warning',
+          confirmText: 'تایید و ثبت نهایی',
+          onConfirm: async () => {
+            setConfirmDialogState(null);
+            await persistInvoiceSubmission(submissionPayload);
+          }
+        });
+        return;
+      }
+    }
+
+    await persistInvoiceSubmission(submissionPayload);
   };
 
   const handleConfirmDelete = async () => {
     if (!invoiceToDelete) return;
     const isProforma = invoiceToDelete.type === 'proforma' || invoiceToDelete.type === 'proforma_sale' || invoiceToDelete.type === 'proforma_purchase';
     if (!isProforma) {
-      alert('طبق قوانین و استانداردهای حسابداری و مالیاتی، حذف فاکتورهای رسمی و قطعی ثبت‌شده در دفاتر مجاز نمی‌باشد.\nجهت اصلاح یا ابطال، از صدور فاکتور برگشت از فروش/خرید یا سند اصلاحی استفاده فرمایید.');
+      showFeedback('طبق قوانین و استانداردهای حسابداری و مالیاتی، حذف فاکتورهای رسمی و قطعی ثبت‌شده در دفاتر مجاز نمی‌باشد. جهت اصلاح یا ابطال، از صدور فاکتور برگشت از فروش/خرید یا سند اصلاحی استفاده فرمایید.', true, 8000);
       setInvoiceToDelete(null);
       return;
     }
@@ -1446,10 +1589,7 @@ export const Invoices: React.FC = () => {
       await updateInvoice(inv.id, {
         amountPaid: newPaid,
         remainingAmount: Math.max(0, grandTotal - newPaid),
-        status: isFull ? 'paid' : 'pending',
-        notes: inv.notes 
-          ? `${inv.notes}\n[تسویه با کارتخوان PC-POS: کد پیگیری ${receipt.traceNumber} - مبلغ: ${formatCurrency(paymentAmount, settings.currency)}]`
-          : `[تسویه با کارتخوان PC-POS: کد پیگیری ${receipt.traceNumber} - مبلغ: ${formatCurrency(paymentAmount, settings.currency)}]`
+        status: isFull ? 'paid' : 'pending'
       });
 
       // 3. تعدیل مانده طرف‌حساب
@@ -1479,38 +1619,40 @@ export const Invoices: React.FC = () => {
   // ویزارد ۱-کلیکه صدور فاکتور برگشت (ابطال قانونی طبق استاندارد حسابداری)
   const handleOpenReturnWizard = (inv: Invoice) => {
     if (inv.type === 'sale_return' || inv.type === 'purchase_return') {
-      alert('این سند خود یک فاکتور مرجوعی است و امکان صدور برگشت مجدد برای آن وجود ندارد.');
+      showFeedback('این سند خود یک فاکتور مرجوعی است و امکان صدور برگشت مجدد برای آن وجود ندارد.', true);
       return;
     }
     if (inv.type === 'proforma' || inv.type === 'proforma_sale' || inv.type === 'proforma_purchase') {
-      const confirmCancel = window.confirm(`این سند یک پیش‌فاکتور استعلامی است. آیا مایلید وضعیت آن را به «لغوشده (Cancelled)» تغییر دهید؟`);
-      if (confirmCancel) {
-        updateInvoice(inv.id, { status: 'cancelled' });
-        habinoErrorLogger.logCustom(
-          'info',
-          `لغو پیش‌فاکتور استعلامی شماره #${inv.invoiceNumber} (مشتری: ${inv.clientName || 'نامشخص'})`,
-          'AuditTrail:ProformaCancelled',
-          { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber }
-        );
-        setActionFeedback({
-          text: `پیش‌فاکتور شماره #${toPersianDigits(inv.invoiceNumber)} با موفقیت لغو و بایگانی گردید.`,
-          isError: false
-        });
-        setTimeout(() => setActionFeedback(null), 4000);
-      }
+      setConfirmDialogState({
+        title: 'لغو پیش‌فاکتور استعلامی',
+        message: 'این سند یک پیش‌فاکتور استعلامی است. آیا مایلید وضعیت آن را به «لغوشده (Cancelled)» تغییر دهید؟',
+        tone: 'warning',
+        confirmText: 'بله، لغو شود',
+        onConfirm: async () => {
+          setConfirmDialogState(null);
+          await updateInvoice(inv.id, { status: 'cancelled' });
+          habinoErrorLogger.logCustom(
+            'info',
+            `لغو پیش‌فاکتور استعلامی شماره #${inv.invoiceNumber} (مشتری: ${inv.clientName || 'نامشخص'})`,
+            'AuditTrail:ProformaCancelled',
+            { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber }
+          );
+          showFeedback(`پیش‌فاکتور شماره #${toPersianDigits(inv.invoiceNumber)} با موفقیت لغو و بایگانی گردید.`, false, 4000);
+        }
+      });
       return;
     }
     try {
       const availableItems = getReturnableItems(inv, invoices);
       if (!availableItems.some(row => row.availableQuantity > 0)) {
-        alert('تمام مقدار این فاکتور قبلاً برگشت شده است.');
+        showFeedback('تمام مقدار این فاکتور قبلاً برگشت شده است.', true);
         return;
       }
       setReturnQuantities(Object.fromEntries(
         availableItems.map(row => [row.item.id, row.availableQuantity])
       ));
     } catch (error: any) {
-      alert(error?.message || 'محاسبه مقدار قابل برگشت فاکتور ناموفق بود.');
+      showFeedback(error?.message || 'محاسبه مقدار قابل برگشت فاکتور ناموفق بود.', true);
       return;
     }
     setReturnWizardInvoice(inv);
@@ -1616,7 +1758,7 @@ export const Invoices: React.FC = () => {
       setTimeout(() => setActionFeedback(null), 6000);
     } catch (err: any) {
       console.error('Error generating return invoice:', err);
-      alert(`خطا در صدور سند برگشت: ${err?.message || 'عملیات با شکست مواجه شد.'}`);
+      showFeedback(`خطا در صدور سند برگشت: ${err?.message || 'عملیات با شکست مواجه شد.'}`, true);
     } finally {
       if (returnSourceLockAcquired && returnWizardInvoice) {
         await HabinoDistributedLockManager.releaseLock(
@@ -2080,12 +2222,17 @@ export const Invoices: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setSigningInvoice(inv)}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                            disabled={!settings.ownerName?.trim()}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              !settings.ownerName?.trim() ? 'text-slate-400 cursor-not-allowed' : 'cursor-pointer'
+                            } ${
                               inv.isSigned || inv.signatureUrl
                                 ? 'text-emerald-700 hover:bg-emerald-50'
                                 : 'text-indigo-600 hover:bg-indigo-50'
                             }`}
-                            title={inv.isSigned ? 'امضاشده (مشاهده یا ویرایش امضا)' : 'امضای فیزیکی و تایید رسمی سند'}
+                            title={!settings.ownerName?.trim()
+                              ? 'ابتدا نام صاحب کسب‌وکار را در پروفایل تنظیمات ثبت کنید'
+                              : inv.isSigned ? 'امضاشده (مشاهده یا ویرایش امضا)' : 'امضای فیزیکی و تایید رسمی سند'}
                           >
                             {inv.isSigned || inv.signatureUrl ? (
                               <ShieldCheck className="w-4 h-4 text-emerald-600" />
@@ -2104,14 +2251,23 @@ export const Invoices: React.FC = () => {
                             <Share2 className="w-4 h-4 text-sky-600" />
                           </button>
 
-                          {/* Edit Button (Asangir Accounting Edit) */}
-                          <button
-                            onClick={() => openEditModal(inv)}
-                            className="p-1.5 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                            title="ویرایش اطلاعات فاکتور (حسابداری آسانگیر)"
-                          >
-                            <Edit className="w-4 h-4 text-amber-600" />
-                          </button>
+                          {inv.status === 'draft' || ['proforma', 'proforma_sale', 'proforma_purchase'].includes(inv.type) ? (
+                            <button
+                              onClick={() => openEditModal(inv)}
+                              className="p-1.5 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                              title="ویرایش پیش‌نویس یا پیش‌فاکتور"
+                            >
+                              <Edit className="w-4 h-4 text-amber-600" />
+                            </button>
+                          ) : (
+                            <span
+                              className="p-1.5 text-slate-400"
+                              title="اطلاعات مالی سند ثبت‌شده قفل است"
+                              aria-label="اطلاعات مالی سند ثبت‌شده قفل است"
+                            >
+                              <Lock className="w-4 h-4" />
+                            </span>
+                          )}
 
                           {/* Individual Customizer */}
                           <button
@@ -2365,6 +2521,7 @@ export const Invoices: React.FC = () => {
                         value={clientId}
                         onChange={handleClientChange}
                         onQuickAddClient={handleTriggerQuickAdd}
+                        recentClientIds={recentClientIds}
                         label={INVOICE_TYPE_METADATA[invoiceType].partyLabel}
                         placeholder={isProformaType ? "انتخاب طرف‌حساب (اختیاری در پیش‌فاکتور)..." : "جستجو و انتخاب طرف‌حساب..."}
                         required={!isProformaType}
@@ -2967,7 +3124,8 @@ export const Invoices: React.FC = () => {
       {signingInvoice && (
         <PhysicalSignatureCanvas
           invoiceNumber={signingInvoice.invoiceNumber}
-          defaultSignerName={settings.name || 'فرید تهرانی'}
+          defaultSignerName={settings.ownerName || ''}
+          lockSignerName
           defaultSignerRole="vendor"
           isSubmitting={isSavingSignature}
           title="امضای فیزیکی و تایید رسمی سند (مهر و امضا)"
@@ -3007,7 +3165,7 @@ export const Invoices: React.FC = () => {
               });
               setTimeout(() => setActionFeedback(null), 5000);
             } catch (err: any) {
-              alert(err.message || 'خطا در ثبت امضا');
+              showFeedback(err.message || 'خطا در ثبت امضا', true);
             } finally {
               setIsSavingSignature(false);
             }
@@ -3021,10 +3179,7 @@ export const Invoices: React.FC = () => {
           invoice={sharingInvoice}
           settings={settings}
           onClose={() => setSharingInvoice(null)}
-          onOpenPublicView={(token) => {
-            setSharingInvoice(null);
-            window.open(`/?invoice_token=${token}`, '_blank');
-          }}
+          onOpenPublicView={() => setSharingInvoice(null)}
         />
       )}
 
@@ -3144,7 +3299,7 @@ export const Invoices: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-800 text-base">افزودن سریع طرف‌حساب</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">ثبت آنی طرف‌حساب به همراه سند افتتاحیه در دفتر کل</p>
+                  <p className="text-xs text-slate-500 mt-0.5">نام را وارد کنید؛ طرف‌حساب پس از ثبت به همین فاکتور وصل می‌شود.</p>
                 </div>
               </div>
               <button
@@ -3166,7 +3321,10 @@ export const Invoices: React.FC = () => {
                   required
                   autoFocus
                   value={quickClientName}
-                  onChange={e => setQuickClientName(e.target.value)}
+                  onChange={e => {
+                    setQuickClientName(e.target.value);
+                    setAllowQuickClientDuplicate(false);
+                  }}
                   placeholder="مثال: شرکت پارس آذر / علی کریمی"
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
                 />
@@ -3179,7 +3337,10 @@ export const Invoices: React.FC = () => {
                     type="tel"
                     dir="ltr"
                     value={quickClientPhone}
-                    onChange={e => setQuickClientPhone(e.target.value)}
+                    onChange={e => {
+                      setQuickClientPhone(e.target.value);
+                      setAllowQuickClientDuplicate(false);
+                    }}
                     placeholder="0912..."
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-mono"
                   />
@@ -3211,13 +3372,50 @@ export const Invoices: React.FC = () => {
                 </div>
               </div>
 
+              {quickClientMatches.length > 0 && (
+                <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-amber-900">
+                    طرف‌حساب مشابه پیدا شد؛ برای جلوگیری از ثبت تکراری، یکی را انتخاب کنید:
+                  </p>
+                  {quickClientMatches.map(client => (
+                    <button
+                      key={client.id}
+                      type="button"
+                      onClick={() => {
+                        handleClientChange(client.id);
+                        setShowQuickClientModal(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg bg-white px-3 py-2 text-right text-xs text-slate-700 hover:bg-amber-100"
+                    >
+                      <span className="font-semibold">{client.name}</span>
+                      <span dir="ltr" className="font-mono text-slate-500">{client.phone || 'بدون شماره'}</span>
+                    </button>
+                  ))}
+                  {!allowQuickClientDuplicate ? (
+                    <button
+                      type="button"
+                      onClick={() => setAllowQuickClientDuplicate(true)}
+                      className="text-[11px] font-semibold text-amber-800 underline underline-offset-2"
+                    >
+                      با وجود شباهت، ایجاد طرف‌حساب جدید را ادامه می‌دهم
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-amber-800">ایجاد رکورد جدید با تأیید شما امکان‌پذیر است.</p>
+                  )}
+                </div>
+              )}
+
               {/* Opening Balance Section */}
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    وضعیت حساب اولیه (مانده اول دوره از قبل):
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-xl border border-slate-200">
+              <details className="rounded-xl border border-slate-200 bg-slate-50">
+                <summary className="cursor-pointer px-3.5 py-3 text-xs font-semibold text-slate-700">
+                  مانده اول دوره (اختیاری)
+                </summary>
+                <div className="p-3.5 pt-0 space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      وضعیت حساب اولیه (مانده اول دوره از قبل):
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-xl border border-slate-200">
                     <button
                       type="button"
                       onClick={() => {
@@ -3254,11 +3452,11 @@ export const Invoices: React.FC = () => {
                     >
                       بستانکار (از ما)
                     </button>
+                    </div>
                   </div>
-                </div>
 
-                {quickClientBalanceType !== 'zero' && (
-                  <div>
+                  {quickClientBalanceType !== 'zero' && (
+                    <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       مبلغ مانده اول دوره ({settings.currency === 'IRR' ? 'ریال' : 'تومان'})
                     </label>
@@ -3279,9 +3477,10 @@ export const Invoices: React.FC = () => {
                     <p className="mt-2 text-[11px] text-slate-500 bg-blue-50/70 p-2 rounded-lg border border-blue-100/80 leading-relaxed">
                       💡 سند افتتاحیه دوبل این مانده به صورت خودکار در دفتر کل ثبت شده و مستقیماً به عنوان «تراز قبلی» در این فاکتور درج خواهد شد.
                     </p>
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </div>
+              </details>
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
                 <button
@@ -3293,7 +3492,7 @@ export const Invoices: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingQuickClient || !quickClientName.trim()}
+                  disabled={isSavingQuickClient || !quickClientName.trim() || (quickClientMatches.length > 0 && !allowQuickClientDuplicate)}
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
                 >
                   {isSavingQuickClient ? (
@@ -3657,6 +3856,46 @@ export const Invoices: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={confirmDialogState !== null}
+        title={confirmDialogState?.title || ''}
+        message={confirmDialogState?.message || ''}
+        tone={confirmDialogState?.tone || 'warning'}
+        confirmText={confirmDialogState?.confirmText || 'تایید'}
+        isLoading={Boolean(confirmDialogState?.isLoading)}
+        onConfirm={() => confirmDialogState?.onConfirm()}
+        onCancel={() => setConfirmDialogState(null)}
+      />
+
+      {actionFeedback && typeof document !== 'undefined' && createPortal(
+        <div
+          dir="rtl"
+          role={actionFeedback.isError ? 'alert' : 'status'}
+          className={`fixed top-5 left-1/2 -translate-x-1/2 z-[110] max-w-lg w-[calc(100%-2rem)] px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 text-xs font-medium ${
+            actionFeedback.isError
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {actionFeedback.isError ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            ) : (
+              <CheckCircle className="w-4 h-4 shrink-0 text-emerald-600" />
+            )}
+            <span>{actionFeedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="text-slate-400 hover:text-slate-600 font-bold px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>,
+        document.body
       )}
     </div>
   );

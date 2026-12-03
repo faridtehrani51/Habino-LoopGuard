@@ -1,7 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
-import { calculateAccountingCycle, calculateSalesOutputVat } from '../lib/financialAccountingEngine';
+import {
+  calculateAccountingCycle,
+  calculateNetVatPayable,
+  calculatePurchaseInputVat,
+  calculateSalesOutputVat
+} from '../lib/financialAccountingEngine';
 import {
   BarChart3,
   TrendingUp,
@@ -31,16 +36,24 @@ export const Reports: React.FC = () => {
     clients,
     projects,
     inventory,
+    installments,
     settings
   } = useAccounting();
 
   const [activeTab, setActiveTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
   const [period, setPeriod] = useState<'all' | 'year' | 'quarter'>('all');
+  const activeReportTitle = {
+    pnl: 'صورت سود و زیان رسمی',
+    trial_balance: 'تراز آزمایشی ۴ ستونی',
+    balance_sheet: 'ترازنامه استاندارد',
+    ratios: 'نسبت‌های مالی'
+  }[activeTab];
 
   const handlePrintReport = () => {
-    const cleanup = () => document.body.classList.remove('habino-financial-report-print');
+    const printTabClass = `habino-financial-report-print-${activeTab}`;
+    const cleanup = () => document.body.classList.remove('habino-financial-report-print', printTabClass);
     window.addEventListener('afterprint', cleanup, { once: true });
-    document.body.classList.add('habino-financial-report-print');
+    document.body.classList.add('habino-financial-report-print', printTabClass);
     window.print();
     window.setTimeout(cleanup, 60_000);
   };
@@ -56,21 +69,27 @@ export const Reports: React.FC = () => {
       projects,
       checks,
       bankAccounts,
-      clients
+      clients,
+      installments,
+      accountingEntries
     });
-  }, [invoices, transactions, inventory, projects, checks, bankAccounts, clients]);
+  }, [invoices, transactions, inventory, projects, checks, bankAccounts, clients, installments, accountingEntries]);
 
   // ----------------------------------------------------
   // Financial Computations for P&L
   // ----------------------------------------------------
   const pnlData = useMemo(() => {
     const { pnl } = accounting;
-    const invoiceVat = calculateSalesOutputVat(invoices);
+    const outputVat = calculateSalesOutputVat(invoices);
+    const inputVat = calculatePurchaseInputVat(invoices);
+    const invoiceVat = calculateNetVatPayable(invoices);
 
     return {
       grossRevenue: pnl.netSales + pnl.otherIncomes,
       invoiceRevenue: pnl.netSales,
       otherIncomes: pnl.otherIncomes,
+      outputVat,
+      inputVat,
       invoiceVat,
       costOfServices: pnl.totalCogs,
       grossProfit: pnl.grossProfit,
@@ -96,18 +115,18 @@ export const Reports: React.FC = () => {
       }
     > = {};
 
-    // Base default accounts for standard service business
+    // کدینگ ۵رقمی استاندارد هابینو برای وضعیت پایه
     const defaultChart = [
-      { code: '101-01', title: 'موجودی نقد و بانک‌ها' },
-      { code: '103-01', title: 'اسناد دریافتنی تجاری (چک‌های صیادی)' },
-      { code: '104-01', title: 'حساب‌ها و اسناد دریافتنی (کارفرمایان)' },
-      { code: '105-01', title: 'پیش‌پرداخت‌ها و علی‌الحساب پروژه‌ها' },
-      { code: '201-01', title: 'اسناد پرداختنی تجاری (چک‌های صادره)' },
-      { code: '202-01', title: 'حساب‌های پرداختنی (بستانکاران)' },
-      { code: '301-01', title: 'سرمایه اولیه و حقوق صاحبان سهام' },
-      { code: '401-01', title: 'درآمد ارائه خدمات مهندسی و پروژه‌ای' },
-      { code: '501-01', title: 'بهای تمام‌شده خدمات و پیمانکاری' },
-      { code: '601-01', title: 'هزینه‌های اداری، عمومی و سربار' }
+      { code: '10102', title: 'بانک‌ها و حساب‌های جاری ریالی' },
+      { code: '10202', title: 'اسناد دریافتنی نزد صندوق (چک‌های صیادی)' },
+      { code: '10201', title: 'حساب‌ها و اسناد دریافتنی تجاری (مشتریان)' },
+      { code: '10401', title: 'پیش‌پرداخت پروژه‌ها و قراردادها' },
+      { code: '20102', title: 'اسناد پرداختنی صیادی (چک‌های صادره)' },
+      { code: '20101', title: 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)' },
+      { code: '30101', title: 'سرمایه شرکا و حقوق صاحبان سهام' },
+      { code: '40101', title: 'درآمد فروش کالا و تجهیزات' },
+      { code: '50101', title: 'بهای تمام‌شده کالای فروش‌رفته' },
+      { code: '60102', title: 'هزینه‌های اجاره، قبوض و سربار اداری' }
     ];
 
     defaultChart.forEach(acc => {
@@ -121,7 +140,7 @@ export const Reports: React.FC = () => {
 
     // Populate from accountingEntries
     accountingEntries.forEach(e => {
-      const code = e.accountCode || '999-99';
+      const code = e.accountCode || '99999';
       if (!accountsMap[code]) {
         accountsMap[code] = {
           accountCode: code,
@@ -141,27 +160,27 @@ export const Reports: React.FC = () => {
       const clientDebts = clients.filter(c => c.balance > 0).reduce((s, c) => s + c.balance, 0);
       const clientCredits = clients.filter(c => c.balance < 0).reduce((s, c) => s + Math.abs(c.balance), 0);
 
-      accountsMap['101-01'].totalDebit += totalBank;
-      accountsMap['103-01'].totalDebit += pendingCheckAmount;
-      accountsMap['104-01'].totalDebit += clientDebts;
-      accountsMap['202-01'].totalCredit += clientCredits;
-      accountsMap['401-01'].totalCredit += pnlData.grossRevenue;
-      accountsMap['501-01'].totalDebit += pnlData.costOfServices;
-      accountsMap['601-01'].totalDebit += pnlData.operatingExpenses;
+      accountsMap['10102'].totalDebit += totalBank;
+      accountsMap['10202'].totalDebit += pendingCheckAmount;
+      accountsMap['10201'].totalDebit += clientDebts;
+      accountsMap['20101'].totalCredit += clientCredits;
+      accountsMap['40101'].totalCredit += pnlData.grossRevenue;
+      accountsMap['50101'].totalDebit += pnlData.costOfServices;
+      accountsMap['60102'].totalDebit += pnlData.operatingExpenses;
 
       // Balancing with capital / equity
       const diff =
-        accountsMap['101-01'].totalDebit +
-        accountsMap['103-01'].totalDebit +
-        accountsMap['104-01'].totalDebit +
-        accountsMap['501-01'].totalDebit +
-        accountsMap['601-01'].totalDebit -
-        (accountsMap['202-01'].totalCredit + accountsMap['401-01'].totalCredit);
+        accountsMap['10102'].totalDebit +
+        accountsMap['10202'].totalDebit +
+        accountsMap['10201'].totalDebit +
+        accountsMap['50101'].totalDebit +
+        accountsMap['60102'].totalDebit -
+        (accountsMap['20101'].totalCredit + accountsMap['40101'].totalCredit);
 
       if (diff > 0) {
-        accountsMap['301-01'].totalCredit += diff;
+        accountsMap['30101'].totalCredit += diff;
       } else {
-        accountsMap['301-01'].totalDebit += Math.abs(diff);
+        accountsMap['30101'].totalDebit += Math.abs(diff);
       }
     }
 
@@ -212,7 +231,22 @@ export const Reports: React.FC = () => {
 
     // 3. Equity (حقوق صاحبان سرمایه)
     const retainedEarnings = pnlData.netProfit;
-    const initialCapital = Math.max(0, totalCurrentAssets - totalCurrentLiabilities - retainedEarnings);
+    const sumGlCreditNet = (code: string) =>
+      accountingEntries
+        .filter(e => e.accountCode === code)
+        .reduce((s, e) => s + (Number(e.credit) || 0) - (Number(e.debit) || 0), 0);
+
+    const hasGlEntries = accountingEntries.length > 0;
+    const registeredCapital = hasGlEntries
+      ? sumGlCreditNet('30101') + sumGlCreditNet('30105') + sumGlCreditNet('30104')
+      : Math.max(0, totalCurrentAssets - totalCurrentLiabilities - retainedEarnings);
+    const partnerCurrentBalance = hasGlEntries ? sumGlCreditNet('30102') : 0;
+    const openingBalanceEquity = hasGlEntries ? sumGlCreditNet('30103') : 0;
+    const reservesEquity = hasGlEntries
+      ? sumGlCreditNet('30301') + sumGlCreditNet('30401') + sumGlCreditNet('30402') + sumGlCreditNet('30201')
+      : 0;
+
+    const initialCapital = registeredCapital + partnerCurrentBalance + openingBalanceEquity + reservesEquity;
     const totalEquity = initialCapital + retainedEarnings;
 
     // Total Liabilities & Equity
@@ -229,6 +263,10 @@ export const Reports: React.FC = () => {
       payableChecks,
       accountsPayable,
       totalCurrentLiabilities,
+      registeredCapital,
+      partnerCurrentBalance,
+      openingBalanceEquity,
+      reservesEquity,
       initialCapital,
       retainedEarnings,
       totalEquity,
@@ -236,7 +274,7 @@ export const Reports: React.FC = () => {
       isBalanced,
       discrepancy
     };
-  }, [bankAccounts, checks, clients, inventory, pnlData]);
+  }, [bankAccounts, checks, clients, inventory, pnlData, accountingEntries]);
 
   // ----------------------------------------------------
   // Financial Ratios & Synapse Indicators (طبق بخش ۶ مرجع استانداردهای حسابداری)
@@ -340,10 +378,12 @@ export const Reports: React.FC = () => {
       </div>
 
       {/* Official Print Header (Visible only on print) */}
-      <div className="hidden print:block p-6 border-b border-slate-300 mb-6 text-center">
+      <div id="official-report-print-header" className="hidden print:block p-6 border-b border-slate-300 mb-6 text-center">
         <h1 className="text-2xl font-bold text-slate-900">{settings.name}</h1>
-        <p className="text-sm text-slate-600 mt-1">صورت‌های مالی رسمی، سود و زیان و تراز آزمایشی دوره منتهی به {new Date().toLocaleDateString('fa-IR')}</p>
-        <p className="text-xs text-slate-500 mt-1">واحد سنجش ارزی: تومان (IRT)</p>
+        <p className="text-sm text-slate-600 mt-1">{activeReportTitle} دوره منتهی به {new Date().toLocaleDateString('fa-IR')}</p>
+        <p className="text-xs text-slate-500 mt-1">
+          واحد سنجش ارزی: {settings.currency === 'IRR' ? 'ریال (IRR)' : 'تومان (IRT)'}
+        </p>
       </div>
 
       {/* Top Navigation Tabs */}
@@ -441,10 +481,10 @@ export const Reports: React.FC = () => {
             </div>
 
             <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2">
-              <span className="text-xs font-medium text-slate-500">مالیات بر ارزش افزوده (VAT)</span>
+              <span className="text-xs font-medium text-slate-500">خالص مالیات ارزش افزوده (۲۰۳۰۱)</span>
               <p className="text-xl font-black text-slate-900">{formatCurrency(pnlData.invoiceVat, settings.currency)}</p>
               <div className="flex items-center gap-1 text-[11px] text-blue-600 font-medium">
-                <span>مالیات فروش و خدمات پس از برگشت از فروش</span>
+                <span>فروش ({formatCurrency(pnlData.outputVat, settings.currency)}) − اعتبار خرید ({formatCurrency(pnlData.inputVat, settings.currency)})</span>
               </div>
             </div>
           </div>
@@ -714,14 +754,41 @@ export const Reports: React.FC = () => {
 
                 <div className="space-y-3 text-xs">
                   <div className="flex justify-between items-center p-3 rounded-2xl bg-slate-50">
-                    <span className="text-slate-700">سرمایه اولیه ثبت‌شده</span>
+                    <span className="text-slate-700">سرمایه ثبت‌شده شرکا (۳۰۱۰۱)</span>
                     <span className="font-mono font-bold text-slate-900">
-                      {formatCurrency(balanceSheetData.initialCapital, settings.currency)}
+                      {formatCurrency(balanceSheetData.registeredCapital, settings.currency)}
                     </span>
                   </div>
 
+                  {Math.abs(balanceSheetData.partnerCurrentBalance) > 0.01 && (
+                    <div className="flex justify-between items-center p-3 rounded-2xl bg-slate-50">
+                      <span className="text-slate-700">جاری شرکا و سهامداران (۳۰۱۰۲)</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatCurrency(balanceSheetData.partnerCurrentBalance, settings.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  {Math.abs(balanceSheetData.openingBalanceEquity) > 0.01 && (
+                    <div className="flex justify-between items-center p-3 rounded-2xl bg-amber-50 border border-amber-200/80">
+                      <span className="text-amber-900">حساب موقت تراز افتتاحیه (۳۰۱۰۳ - نیازمند طبقه‌بندی)</span>
+                      <span className="font-mono font-bold text-amber-800">
+                        {formatCurrency(balanceSheetData.openingBalanceEquity, settings.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  {Math.abs(balanceSheetData.reservesEquity) > 0.01 && (
+                    <div className="flex justify-between items-center p-3 rounded-2xl bg-slate-50">
+                      <span className="text-slate-700">اندوخته‌ها و سود انباشته انتقالی</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatCurrency(balanceSheetData.reservesEquity, settings.currency)}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex justify-between items-center p-3 rounded-2xl bg-slate-50">
-                    <span className="text-slate-700">سود انباشته (سود خالص دوره)</span>
+                    <span className="text-slate-700">سود (زیان) خالص دوره جاری</span>
                     <span className="font-mono font-bold text-emerald-700">
                       {formatCurrency(balanceSheetData.retainedEarnings, settings.currency)}
                     </span>

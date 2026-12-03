@@ -9,19 +9,25 @@ import {
   Invoice, 
   AccountingEntry, 
   Client, 
+  ClientOpeningSource,
   Transaction, 
   Installment, 
   Check, 
   Project,
   InventoryItem,
-  BankAccount
+  BankAccount,
+  BankOpeningSource
 } from '../types';
 import { HabinoAccountingKernel } from './accountingKernel';
 import { HabinoDistributedLockManager, LockAcquisitionResult } from './distributedLockEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
 import { habinoFinancialAuditLogger } from './errorLogger';
 import { getCurrentDocumentTimestamp } from './documentTime';
-import { getClientAccountBalance } from './clientLedger';
+import { CLIENT_CONTROL_ACCOUNT_CODES, getClientAccountBalance, isClientOpeningEntry } from './clientLedger';
+import {
+  assertNoDuplicateClientCodes,
+  evaluateClientDeletionEligibility
+} from './clientLifecycle';
 import { cleanDateStr, jalaliToGregorian } from './dateUtils';
 import {
   assertReturnQuantitiesAvailable,
@@ -264,7 +270,7 @@ export class HabinoAtomicTransactionWrapper {
     input: CreateInstallmentPlanInput,
     tenantId: string
   ): CreateInstallmentPlanResult {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
     const invoice = snapshot.invoices.find(item => item.id === input.invoiceId);
     if (!invoice) throw new Error('فاکتور انتخاب‌شده یافت نشد.');
     if (invoice.tenantId && invoice.tenantId !== tenantId) throw new Error('این فاکتور متعلق به مستأجر جاری نیست.');
@@ -412,7 +418,7 @@ export class HabinoAtomicTransactionWrapper {
     input: RecordInstallmentPaymentInput,
     tenantId: string
   ): RecordInstallmentPaymentResult {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
     const duplicate = snapshot.transactions.find(tx => tx.metadata?.installmentPaymentId === input.idempotencyKey);
     if (duplicate) {
       const installment = snapshot.installments.find(item => item.id === input.installmentId);
@@ -619,6 +625,20 @@ export class HabinoAtomicTransactionWrapper {
     };
   }
 
+  private static createWorkingSnapshot(state: FinancialStateSnapshot): FinancialStateSnapshot {
+    return {
+      invoices: [...state.invoices],
+      accountingEntries: [...state.accountingEntries],
+      clients: [...state.clients],
+      transactions: [...state.transactions],
+      installments: [...state.installments],
+      checks: [...state.checks],
+      projects: [...state.projects],
+      inventory: state.inventory ? [...state.inventory] : undefined,
+      bankAccounts: state.bankAccounts ? [...state.bankAccounts] : undefined
+    };
+  }
+
   /**
    * 🧩 ۱ و ۲) اجرای اتمیک ثبت سند و ذخیره‌سازی در دفتر کل و حساب اشخاص
    * در صورت بروز هرگونه خطا، کل عملیات بلافاصله Rollback می‌شود.
@@ -630,7 +650,7 @@ export class HabinoAtomicTransactionWrapper {
     explicitInvoiceId?: string
   ): { nextState: FinancialStateSnapshot; invoice: Invoice } {
     // تهیه نسخه پشتیبان برای رول‌بک
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
     let releaseReturnLock: (() => void) | null = null;
 
     try {
@@ -833,13 +853,55 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
+      // تثبیت بهای خرید تاریخی روی اقلام فروش/مرجوعی و ذخیره بهای پیشین روی اقلام خرید پیش از صدور اسناد دفتر کل
+      const preparedItems = (!isProforma && snapshot.inventory && sanitizedItems.length > 0)
+        ? sanitizedItems.map(item => {
+            const matchedInv = snapshot.inventory!.find(inv =>
+              (!inv.tenantId || inv.tenantId === tenantId) && (
+                (item.itemId && inv.id === item.itemId) ||
+                inv.id === item.id ||
+                (item.description && inv.name && inv.name.trim().toLowerCase() === item.description.trim().toLowerCase()) ||
+                (item.code && inv.code && inv.code.trim() === item.code.trim())
+              )
+            );
+            if (!matchedInv || matchedInv.type === 'service') {
+              return item;
+            }
+            const currentAvgCost = Number(matchedInv.buyPrice) || 0;
+            if (invoiceData.type === 'purchase') {
+              return {
+                ...item,
+                metadata: {
+                  ...(item.metadata || {}),
+                  previousBuyPrice: currentAvgCost,
+                  previousStock: Math.max(0, Number(matchedInv.stock) || 0)
+                }
+              };
+            }
+            if (
+              (invoiceData.type === 'sale' || invoiceData.type === 'sale_return' || invoiceData.type === 'service') &&
+              currentAvgCost > 0 &&
+              !(Number(item.metadata?.buyPrice) > 0)
+            ) {
+              return {
+                ...item,
+                metadata: {
+                  ...(item.metadata || {}),
+                  buyPrice: currentAvgCost
+                }
+              };
+            }
+            return item;
+          })
+        : sanitizedItems;
+
       // شناسه یکتا (UUID) - در صورت ارائه شناسه مشخص (مانند ویرایش سند با حفظ قطعی UUID)، از همان استفاده می‌شود
       const invoiceId = explicitInvoiceId || (invoiceData as any).id || HabinoAccountingKernel.generateUUID();
       const newInvoice: Invoice = {
         ...invoiceData,
         id: invoiceId,
         tenantId,
-        items: sanitizedItems,
+        items: preparedItems,
         metadata: sanitizedMeta,
         previousBalance,
         totalDebt: calculatedTotalDebt,
@@ -849,9 +911,12 @@ export class HabinoAtomicTransactionWrapper {
       // ۱. ذخیره سند در جدول سندها
       snapshot.invoices.unshift(newInvoice);
 
-      // ۲. ایجاد ردیف‌های متناظر در دفتر کل (General Ledger)
+      // ۲. ایجاد ردیف‌های متناظر در دفتر کل (General Ledger) با لحاظ بهای تمام‌شده و تفکیک بانک/صندوق
       if (!isProforma) {
-        const doubleEntries = HabinoAccountingKernel.createDoubleEntryForInvoice(newInvoice, tenantId);
+        const doubleEntries = HabinoAccountingKernel.createDoubleEntryForInvoice(newInvoice, tenantId, {
+          inventory: snapshot.inventory,
+          bankAccounts: snapshot.bankAccounts
+        });
         if (!doubleEntries || doubleEntries.length === 0) {
           throw new Error('خطا در محاسبه اسناد دوبل دفتر کل.');
         }
@@ -885,14 +950,43 @@ export class HabinoAtomicTransactionWrapper {
           balance: previousBalance + balanceDelta
         };
 
-        // ۴. ثبت تراکنش صندوق/بانک در صورت پرداخت نقدی فوری
-        if (newInvoice.amountPaid > 0) {
+        // ۴. ثبت تراکنش صندوق/بانک و به‌روزرسانی مانده حساب خزانه در صورت پرداخت فوری
+        const immediateCashAmount = returnIsPaidInCash
+          ? Number(newInvoice.grandTotal) || 0
+          : Number(newInvoice.amountPaid) || 0;
+        if (immediateCashAmount > 0) {
           const isExpense = newInvoice.type === 'purchase' || newInvoice.type === 'sale_return';
-          const categoryTitle = 
+          const categoryTitle =
             newInvoice.type === 'purchase' ? 'خرید کالا و خدمات' :
             newInvoice.type === 'sale_return' ? 'مرجوعی از فروش' :
             newInvoice.type === 'purchase_return' ? 'استرداد خرید' :
             'درآمد فروش / خدمات';
+
+          let matchedCashAccountIndex = -1;
+          if (snapshot.bankAccounts && snapshot.bankAccounts.length > 0) {
+            matchedCashAccountIndex = snapshot.bankAccounts.findIndex(acc => {
+              if (acc.tenantId && acc.tenantId !== tenantId) return false;
+              if (newInvoice.bankAccountId) return acc.id === newInvoice.bankAccountId;
+              if (newInvoice.paymentMethod === 'cash') return acc.accountType === 'cash' || acc.accountCode === '10101';
+              if (newInvoice.paymentMethod === 'bank') return acc.isDefault || acc.accountType === 'bank';
+              return acc.accountType === 'cash' || acc.accountCode === '10101';
+            });
+            if (matchedCashAccountIndex === -1 && newInvoice.paymentMethod === 'bank') {
+              matchedCashAccountIndex = snapshot.bankAccounts.findIndex(
+                acc => (!acc.tenantId || acc.tenantId === tenantId) && acc.accountType !== 'cash' && acc.accountCode !== '10101'
+              );
+            }
+          }
+
+          let cashAccountId: string | undefined;
+          if (matchedCashAccountIndex !== -1 && snapshot.bankAccounts) {
+            const targetBankAcc = snapshot.bankAccounts[matchedCashAccountIndex];
+            cashAccountId = targetBankAcc.id;
+            snapshot.bankAccounts[matchedCashAccountIndex] = {
+              ...targetBankAcc,
+              balance: (Number(targetBankAcc.balance) || 0) + (isExpense ? -1 : 1) * immediateCashAmount
+            };
+          }
 
           const newTx: Transaction = {
             id: HabinoAccountingKernel.generateUUID(),
@@ -900,10 +994,11 @@ export class HabinoAtomicTransactionWrapper {
             date: newInvoice.date,
             type: isExpense ? 'expense' : 'income',
             category: categoryTitle,
-            amount: newInvoice.amountPaid,
+            amount: immediateCashAmount,
             description: `${isExpense ? 'پرداخت وجه' : 'دریافت وجه'} فاکتور شماره ${newInvoice.invoiceNumber}`,
             clientId: newInvoice.clientId,
             clientName: newInvoice.clientName,
+            cashAccountId,
             projectId: newInvoice.projectId, // فقط برچسب پروژه
             relatedInvoiceId: newInvoice.id,
             created_at: createdAt
@@ -911,23 +1006,40 @@ export class HabinoAtomicTransactionWrapper {
           snapshot.transactions.unshift(newTx);
         }
 
-        // ۵. به‌روزرسانی موجودی انبار کالاها (Inventory & Invoices Synergy)
+        // ۵. به‌روزرسانی موجودی انبار کالاها و میانگین موزون متحرک (Weighted Moving Average)
         if (snapshot.inventory && newInvoice.items && newInvoice.items.length > 0) {
           for (const item of newInvoice.items) {
             const qty = Number(item.quantity) || 1;
-            const invIndex = snapshot.inventory.findIndex(inv => 
-              (item.itemId && inv.id === item.itemId) ||
-              inv.id === item.id || (item.description && inv.name && inv.name.trim().toLowerCase() === item.description.trim().toLowerCase()) ||
-              (item.code && inv.code && inv.code.trim() === item.code.trim())
+            const invIndex = snapshot.inventory.findIndex(inv =>
+              (!inv.tenantId || inv.tenantId === tenantId) && (
+                (item.itemId && inv.id === item.itemId) ||
+                inv.id === item.id ||
+                (item.description && inv.name && inv.name.trim().toLowerCase() === item.description.trim().toLowerCase()) ||
+                (item.code && inv.code && inv.code.trim() === item.code.trim())
+              )
             );
 
             if (invIndex !== -1 && snapshot.inventory[invIndex].type !== 'service') {
-              const currentStock = Number(snapshot.inventory[invIndex].stock) || 0;
+              const currentStock = Math.max(0, Number(snapshot.inventory[invIndex].stock) || 0);
+              const currentBuyPrice = Number(snapshot.inventory[invIndex].buyPrice) || 0;
               let stockDelta = 0;
+              let nextBuyPrice = currentBuyPrice;
+
               if (newInvoice.type === 'sale' || newInvoice.type === 'service') {
+                if (newInvoice.type === 'sale' && currentStock < qty) {
+                  throw new Error(
+                    `موجودی کالای «${snapshot.inventory[invIndex].name}» کافی نیست. موجودی فعلی: ${currentStock}، مقدار موردنیاز: ${qty}.`
+                  );
+                }
                 stockDelta = -qty;
               } else if (newInvoice.type === 'purchase') {
                 stockDelta = qty;
+                const lineNetCost = Math.max(0, qty * (Number(item.unitPrice) || 0) - (Number(item.discount) || 0));
+                const effectiveUnitPrice = qty > 0 ? lineNetCost / qty : (Number(item.unitPrice) || 0);
+                const nextStock = currentStock + qty;
+                if (nextStock > 0 && effectiveUnitPrice > 0) {
+                  nextBuyPrice = Math.round(((currentStock * currentBuyPrice) + lineNetCost) / nextStock);
+                }
               } else if (newInvoice.type === 'sale_return') {
                 stockDelta = qty;
               } else if (newInvoice.type === 'purchase_return') {
@@ -938,7 +1050,8 @@ export class HabinoAtomicTransactionWrapper {
               }
               snapshot.inventory[invIndex] = {
                 ...snapshot.inventory[invIndex],
-                stock: Math.max(0, currentStock + stockDelta)
+                stock: Math.max(0, currentStock + stockDelta),
+                buyPrice: nextBuyPrice
               };
             }
           }
@@ -969,7 +1082,7 @@ export class HabinoAtomicTransactionWrapper {
         metadata: { error: error?.message || String(error) }
       });
       console.warn('[AtomicTransactionWrapper] Transaction aborted. Rolling back:', error?.message || error);
-      const msg = error?.message?.includes('برگشت') || error?.message?.includes('مرجع') || error?.message?.includes('تسویه نقدی') || error?.message?.includes('فاکتور برگشت') || error?.message?.includes('بازپرداخت')
+      const msg = error?.message?.includes('برگشت') || error?.message?.includes('مرجع') || error?.message?.includes('تسویه نقدی') || error?.message?.includes('فاکتور برگشت') || error?.message?.includes('بازپرداخت') || error?.message?.includes('موجودی')
         ? error.message
         : error?.message?.includes('فهرست طرف‌های حساب')
         ? error.message
@@ -992,7 +1105,7 @@ export class HabinoAtomicTransactionWrapper {
     invoiceId: string,
     softDelete: boolean = false
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const target = snapshot.invoices.find(inv => inv.id === invoiceId);
@@ -1067,24 +1180,59 @@ export class HabinoAtomicTransactionWrapper {
         snapshot.invoices = snapshot.invoices.filter(inv => inv.id !== invoiceId);
       }
 
-      // ۳. حذف تمام ردیف‌های دفتر کل مرتبط با شماره سند یا شناسه فاکتور
+      // ۳. حذف کامل ردیف‌های دفتر کل مرتبط بر اساس شماره سند دقیق و شناسه فاکتور (حفظ تمامیت جفت اسناد)
       const targetDocNum = String(target.invoiceNumber || '').trim();
-      snapshot.accountingEntries = snapshot.accountingEntries.filter(
-        entry => {
-          if (!entry) return false;
-          if (entry.referenceId && entry.referenceId === invoiceId) return false;
-          if (targetDocNum && entry.documentNumber && String(entry.documentNumber).includes(targetDocNum)) return false;
-          return true;
+      const targetTenant = target.tenantId;
+      const isSameTenant = (rowTenant?: string) => !rowTenant || !targetTenant || rowTenant === targetTenant;
+      const exactInvoiceDocs = new Set<string>();
+      if (targetDocNum) {
+        exactInvoiceDocs.add(`DOC-INV-${targetDocNum}`);
+        exactInvoiceDocs.add(`DOC-COGS-${targetDocNum}`);
+        exactInvoiceDocs.add(`DOC-INST-${targetDocNum}`);
+      }
+      snapshot.accountingEntries.forEach(entry => {
+        if (!entry || !isSameTenant(entry.tenantId)) return;
+        const docNum = String(entry.documentNumber || '').trim();
+        if (entry.referenceId === invoiceId && docNum) {
+          exactInvoiceDocs.add(docNum);
         }
-      );
+      });
+      snapshot.accountingEntries = snapshot.accountingEntries.filter(entry => {
+        if (!entry) return false;
+        if (!isSameTenant(entry.tenantId)) return true;
+        if (entry.referenceId === invoiceId) return false;
+        const docNum = String(entry.documentNumber || '').trim();
+        if (docNum && exactInvoiceDocs.has(docNum)) return false;
+        return true;
+      });
 
       // ۴. حذف تراکنش‌های نقد مرتبط و بازگردانی بودجه/درآمد پروژه‌ها
-      const relatedTxs = snapshot.transactions.filter(
-        tx => tx && (tx.relatedInvoiceId === invoiceId ||
-              (targetDocNum && tx.description && String(tx.description).includes(`شماره ${targetDocNum}`)))
-      );
+      const escapedTargetDocNum = targetDocNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const exactInvoiceDescPattern = targetDocNum
+        ? new RegExp(`شماره\\s+${escapedTargetDocNum}(?:$|[^0-9A-Za-z_-])`)
+        : null;
+      const isRelatedTx = (tx: Transaction) =>
+        Boolean(tx) &&
+        isSameTenant(tx.tenantId) &&
+        (
+          tx.relatedInvoiceId === invoiceId ||
+          Boolean(exactInvoiceDescPattern && tx.description && exactInvoiceDescPattern.test(String(tx.description)))
+        );
+
+      const relatedTxs = snapshot.transactions.filter(isRelatedTx);
 
       for (const tx of relatedTxs) {
+        if (tx.cashAccountId && snapshot.bankAccounts && snapshot.bankAccounts.length > 0) {
+          const bankIdx = snapshot.bankAccounts.findIndex(b => b.id === tx.cashAccountId);
+          if (bankIdx !== -1) {
+            const b = snapshot.bankAccounts[bankIdx];
+            const revertDelta = tx.type === 'expense' ? (Number(tx.amount) || 0) : -(Number(tx.amount) || 0);
+            snapshot.bankAccounts[bankIdx] = {
+              ...b,
+              balance: (Number(b.balance) || 0) + revertDelta
+            };
+          }
+        }
         if (tx.projectId) {
           const prjIndex = snapshot.projects.findIndex(p => p.id === tx.projectId);
           if (prjIndex !== -1) {
@@ -1104,10 +1252,7 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
-      snapshot.transactions = snapshot.transactions.filter(
-        tx => tx && tx.relatedInvoiceId !== invoiceId &&
-              !(targetDocNum && tx.description && String(tx.description).includes(`شماره ${targetDocNum}`))
-      );
+      snapshot.transactions = snapshot.transactions.filter(tx => !isRelatedTx(tx));
 
       // ۵. حذف اقساط مرتبط
       snapshot.installments = snapshot.installments.filter(
@@ -1146,9 +1291,16 @@ export class HabinoAtomicTransactionWrapper {
             } else if (target.type === 'purchase_return') {
               stockDelta = qty;
             }
+            const restoredBuyPrice =
+              target.type === 'purchase' &&
+              typeof item.metadata?.previousBuyPrice === 'number' &&
+              Number.isFinite(item.metadata.previousBuyPrice)
+                ? item.metadata.previousBuyPrice
+                : snapshot.inventory[invIndex].buyPrice;
             snapshot.inventory[invIndex] = {
               ...snapshot.inventory[invIndex],
-              stock: Math.max(0, currentStock + stockDelta)
+              stock: Math.max(0, currentStock + stockDelta),
+              buyPrice: restoredBuyPrice
             };
           }
         }
@@ -1216,6 +1368,29 @@ export class HabinoAtomicTransactionWrapper {
       (returnTypes.includes(existing.type) || returnTypes.includes(updates.type))
     ) {
       throw new Error('نوع سند برگشت قابل تغییر نیست و اسناد برگشت فقط از مسیر ارجاع به فاکتور اصلی صادر می‌شوند.');
+    }
+    const isDraft = existing.status === 'draft' ||
+      ['proforma', 'proforma_sale', 'proforma_purchase'].includes(existing.type);
+    if (!isDraft) {
+      const protectedFields: (keyof Invoice)[] = [
+        'invoiceNumber', 'clientId', 'client_id', 'clientName', 'type', 'date', 'dueDate',
+        'items', 'subtotal', 'totalDiscount', 'totalTax', 'grandTotal',
+        'previousBalance', 'totalDebt', 'notes', 'terms', 'projectId'
+      ];
+      const hasDocumentEdits = protectedFields.some(key =>
+        updates[key] !== undefined &&
+        JSON.stringify(updates[key]) !== JSON.stringify(existing[key])
+      );
+      if (hasDocumentEdits) {
+        throw new Error('اطلاعات مالی سند ثبت‌شده قفل است؛ برای اصلاح، سند اصلاحی ثبت کنید.');
+      }
+      if (
+        updates.status !== undefined &&
+        updates.status !== existing.status &&
+        (existing.status === 'cancelled' || !['pending', 'paid', 'overdue'].includes(updates.status))
+      ) {
+        throw new Error('وضعیت سند ثبت‌شده فقط از مسیر عملیاتی مجاز قابل تغییر است.');
+      }
     }
     const hasLinkedReturns = currentState.invoices.some(invoice =>
       invoice.metadata?.originalInvoiceId === existing.id &&
@@ -1358,7 +1533,7 @@ export class HabinoAtomicTransactionWrapper {
       tenantId: string;
     }
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const project = snapshot.projects.find(p => p.id === params.projectId);
@@ -1426,7 +1601,7 @@ export class HabinoAtomicTransactionWrapper {
       tenantId: string;
     }
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const projectIndex = snapshot.projects.findIndex(p => p.id === params.projectId);
@@ -1472,19 +1647,22 @@ export class HabinoAtomicTransactionWrapper {
     txData: Omit<Transaction, 'id'>,
     tenantId: string
   ): { nextState: FinancialStateSnapshot; transaction: Transaction } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
+      const purpose = getTransactionPurpose(txData as Transaction);
+      const isPartnerCurrentTransaction = purpose === 'owner_contribution' || purpose === 'owner_withdrawal';
+      const hasPartnerDetail = Boolean(txData.partnerTafsiliCode?.trim() && txData.partnerTafsiliTitle?.trim());
       // 🧩 ۱) بررسی انتخاب مخاطب
-      if (!txData.clientId || txData.clientId.trim() === '') {
+      if ((!txData.clientId || txData.clientId.trim() === '') && !(isPartnerCurrentTransaction && hasPartnerDetail)) {
         throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست.');
       }
 
       // بررسی وجود مخاطب
-      const clientIndex = snapshot.clients.findIndex(c =>
-        c.id === txData.clientId && (!c.tenantId || c.tenantId === tenantId)
-      );
-      if (clientIndex === -1) {
+      const clientIndex = txData.clientId
+        ? snapshot.clients.findIndex(c => c.id === txData.clientId && (!c.tenantId || c.tenantId === tenantId))
+        : -1;
+      if (clientIndex === -1 && !(isPartnerCurrentTransaction && hasPartnerDetail)) {
         throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست.');
       }
 
@@ -1493,9 +1671,13 @@ export class HabinoAtomicTransactionWrapper {
         throw new Error('مبلغ سند نامعتبر است.');
       }
 
-      const client = snapshot.clients[clientIndex];
+      const client = clientIndex >= 0 ? snapshot.clients[clientIndex] : undefined;
       const txId = HabinoAccountingKernel.generateUUID();
-      const purpose = getTransactionPurpose(txData as Transaction);
+      if (
+        isPartnerCurrentTransaction && !hasPartnerDetail
+      ) {
+        throw new Error('برای ثبت آورده یا برداشت، تفصیلی شریک الزامی است.');
+      }
       const accountDetails = getAllAccountMoeins();
       const cashAccount = txData.cashAccountId
         ? snapshot.bankAccounts?.find(account =>
@@ -1527,9 +1709,13 @@ export class HabinoAtomicTransactionWrapper {
           throw new Error('حساب انتخاب‌شده با نوع رویداد مالی سازگار نیست.');
         }
       }
-      if (cashAccount.accountType === 'cash' && txData.type !== 'income' &&
-        Number(cashAccount.balance) < Number(txData.amount)) {
-        throw new Error('موجودی صندوق برای ثبت این پرداخت کافی نیست.');
+      if (txData.type !== 'income' &&
+        (Number(cashAccount.balance) || 0) < Number(txData.amount)) {
+        throw new Error(
+          cashAccount.accountType === 'cash'
+            ? 'موجودی صندوق برای ثبت این پرداخت کافی نیست.'
+            : 'موجودی حساب بانکی مبدأ برای ثبت این پرداخت یا انتقال کافی نیست.'
+        );
       }
       if (txData.type !== 'transfer' && txData.type !== ([
         'revenue', 'receivable_collection', 'customer_advance', 'loan_proceeds', 'owner_contribution'
@@ -1542,7 +1728,7 @@ export class HabinoAtomicTransactionWrapper {
         ...txData,
         id: txId,
         tenantId,
-        clientName: txData.clientName || client.name,
+        clientName: txData.clientName || client?.name || txData.partnerTafsiliTitle || '',
         created_at: createdAt
       };
 
@@ -1555,12 +1741,27 @@ export class HabinoAtomicTransactionWrapper {
         tenantId,
         cashAccount ? cashAccount.accountType || 'bank' : undefined,
         {
+          cashAccountId: cashAccount?.id,
           cashAccountCode: cashAccount?.accountCode,
           cashAccountTitle: cashAccount?.accountTitle,
+          cashAccountTafsiliTitle: cashAccount
+            ? (cashAccount.accountType === 'cash'
+              ? `صندوق: ${cashAccount.bankName}`
+              : `بانک ${cashAccount.bankName}${cashAccount.accountNumber ? ` (${cashAccount.accountNumber})` : ''}`)
+            : undefined,
           counterAccountCode: counterAccount?.code,
           counterAccountTitle: counterAccount?.title,
+          counterTafsiliCode: txData.partnerTafsiliCode,
+          counterTafsiliTitle: txData.partnerTafsiliTitle,
+          counterTafsiliType: txData.partnerTafsiliCode ? 'partner' : undefined,
+          destinationAccountId: destinationAccount?.id,
           destinationAccountCode: destinationAccount?.accountCode,
-          destinationAccountTitle: destinationAccount?.accountTitle || destinationAccount?.bankName
+          destinationAccountTitle: destinationAccount?.accountTitle || destinationAccount?.bankName,
+          destinationAccountTafsiliTitle: destinationAccount
+            ? (destinationAccount.accountType === 'cash'
+              ? `صندوق: ${destinationAccount.bankName}`
+              : `بانک ${destinationAccount.bankName}${destinationAccount.accountNumber ? ` (${destinationAccount.accountNumber})` : ''}`)
+            : undefined
         }
       );
       snapshot.accountingEntries.push(...doubleEntries.map(entry => ({
@@ -1581,7 +1782,7 @@ export class HabinoAtomicTransactionWrapper {
       }
 
       const partyBalanceDelta = getTransactionPartyBalanceDelta(newTx);
-      if (partyBalanceDelta !== 0) {
+      if (partyBalanceDelta !== 0 && client) {
         snapshot.clients[clientIndex] = {
           ...client,
           balance: (client.balance || 0) + partyBalanceDelta
@@ -1628,7 +1829,7 @@ export class HabinoAtomicTransactionWrapper {
     currentState: FinancialStateSnapshot,
     transactionId: string
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const target = snapshot.transactions.find(tx => tx.id === transactionId);
@@ -1680,11 +1881,25 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
-      // ۳. حذف رکوردهای دفتر کل متناظر با این تراکنش
+      // ۳. حذف کامل رکوردهای دفتر کل متناظر با این تراکنش بر مبنای شماره سند دقیق و مستأجر
       const docPrefix = `DOC-TX-${target.id.slice(0, 8)}`;
-      snapshot.accountingEntries = snapshot.accountingEntries.filter(
-        e => !e.documentNumber.includes(docPrefix)
-      );
+      const isSameTenant = (rowTenant?: string) => !rowTenant || !target.tenantId || rowTenant === target.tenantId;
+      const txDocNumbers = new Set<string>([docPrefix]);
+      snapshot.accountingEntries.forEach(e => {
+        if (!e || !isSameTenant(e.tenantId)) return;
+        const docNum = String(e.documentNumber || '').trim();
+        if (e.referenceId === transactionId && docNum) {
+          txDocNumbers.add(docNum);
+        }
+      });
+      snapshot.accountingEntries = snapshot.accountingEntries.filter(e => {
+        if (!e) return false;
+        if (!isSameTenant(e.tenantId)) return true;
+        if (e.referenceId === transactionId) return false;
+        const docNum = String(e.documentNumber || '').trim();
+        if (docNum && (txDocNumbers.has(docNum) || docNum.startsWith(`${docPrefix}-`))) return false;
+        return true;
+      });
 
       // ۴. حذف از جدول تراکنش‌ها
       snapshot.transactions = snapshot.transactions.filter(tx => tx.id !== transactionId);
@@ -1707,7 +1922,7 @@ export class HabinoAtomicTransactionWrapper {
     checkData: Omit<Check, 'id'>,
     tenantId: string
   ): { nextState: FinancialStateSnapshot; check: Check } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const rawCId = checkData.clientId;
@@ -1870,7 +2085,7 @@ export class HabinoAtomicTransactionWrapper {
     currentState: FinancialStateSnapshot,
     checkId: string
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const target = snapshot.checks.find(c => c.id === checkId);
@@ -1879,6 +2094,9 @@ export class HabinoAtomicTransactionWrapper {
       }
       if (target.relatedInstallmentId) {
         throw new Error('حذف چک متصل به قسط مجاز نیست؛ وضعیت چک را به‌روزرسانی کنید تا سابقه مالی حفظ شود.');
+      }
+      if (['cleared', 'endorsed', 'bounced'].includes(target.status)) {
+        throw new Error('حذف چک وصول‌شده، واگذارشده یا برگشتی مجاز نیست؛ برای حفظ سوابق مالی سند اصلاحی ثبت کنید.');
       }
 
       // ۱. برگشت مانده مخاطب
@@ -1894,12 +2112,30 @@ export class HabinoAtomicTransactionWrapper {
         }
       }
 
-      // ۲. حذف ردیف‌های دفتر کل مرتبط با چک و پاس شدن آن
-      const docPrefix = `DOC-CHK-${target.checkNumber || target.id.slice(0, 8)}`;
-      const clrPrefix = `DOC-CHK-CLR-${target.checkNumber || target.id.slice(0, 8)}`;
-      snapshot.accountingEntries = snapshot.accountingEntries.filter(
-        e => !e.documentNumber.includes(docPrefix) && !e.documentNumber.includes(clrPrefix)
-      );
+      // ۲. حذف کامل ردیف‌های دفتر کل مرتبط با چک بر مبنای شماره سند دقیق و مستأجر
+      const checkDocKey = String(target.checkNumber || target.id.slice(0, 8)).trim();
+      const isSameTenant = (rowTenant?: string) => !rowTenant || !target.tenantId || rowTenant === target.tenantId;
+      const exactCheckDocs = new Set<string>([
+        `DOC-CHK-${checkDocKey}`,
+        `DOC-CHK-CLR-${checkDocKey}`,
+        `DOC-CHK-END-${checkDocKey}`,
+        `DOC-CHK-BNC-${checkDocKey}`
+      ]);
+      snapshot.accountingEntries.forEach(e => {
+        if (!e || !isSameTenant(e.tenantId)) return;
+        const docNum = String(e.documentNumber || '').trim();
+        if (e.referenceId === checkId && docNum) {
+          exactCheckDocs.add(docNum);
+        }
+      });
+      snapshot.accountingEntries = snapshot.accountingEntries.filter(e => {
+        if (!e) return false;
+        if (!isSameTenant(e.tenantId)) return true;
+        if (e.referenceId === checkId) return false;
+        const docNum = String(e.documentNumber || '').trim();
+        if (docNum && exactCheckDocs.has(docNum)) return false;
+        return true;
+      });
 
       // ۳. حذف از جدول چک‌ها
       snapshot.checks = snapshot.checks.filter(c => c.id !== checkId);
@@ -1907,7 +2143,9 @@ export class HabinoAtomicTransactionWrapper {
       return snapshot;
     } catch (error: any) {
       console.warn('[AtomicTransactionWrapper] Check deletion failed. Rolling back:', error?.message || error);
-      if (error?.message === 'سند موردنظر یافت نشد.' || error?.message?.includes('حذف چک متصل')) {
+      if (error?.message === 'سند موردنظر یافت نشد.' ||
+          error?.message?.includes('حذف چک متصل') ||
+          error?.message?.includes('حذف چک وصول‌شده')) {
         throw error;
       }
       throw new Error('حذف سند ناموفق بود. هیچ تغییری اعمال نشد.');
@@ -1924,7 +2162,7 @@ export class HabinoAtomicTransactionWrapper {
     updates: Partial<Check>,
     tenantId: string
   ): { nextState: FinancialStateSnapshot; check: Check } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const checkIndex = snapshot.checks.findIndex(c => c.id === checkId);
@@ -1933,8 +2171,20 @@ export class HabinoAtomicTransactionWrapper {
       }
 
       const prevCheck = snapshot.checks[checkIndex];
-      if (prevCheck.status === 'cleared' && updates.status && updates.status !== 'cleared') {
-        throw new Error('تغییر وضعیت چک وصول‌شده نیازمند سند برگشت مستقل است؛ وضعیت تغییر نکرد.');
+      if (['bounced', 'cancelled'].includes(prevCheck.status) && updates.status && updates.status !== prevCheck.status) {
+        throw new Error('وضعیت نهایی چک قابل تغییر نیست.');
+      }
+      if (prevCheck.status === 'cleared' && updates.status && !['cleared', 'bounced'].includes(updates.status)) {
+        throw new Error('چک وصول‌شده فقط با ثبت برگشت می‌تواند تغییر وضعیت دهد.');
+      }
+      if (prevCheck.status === 'endorsed' && updates.status && !['endorsed', 'bounced'].includes(updates.status)) {
+        throw new Error('چک واگذارشده فقط در صورت برگشت قابل تغییر وضعیت است.');
+      }
+      if (updates.status === 'cleared' && prevCheck.status !== 'pending') {
+        throw new Error('فقط چک در جریان وصول را می‌توان وصول کرد.');
+      }
+      if (updates.status === 'endorsed' && prevCheck.status !== 'pending') {
+        throw new Error('فقط چک دریافتیِ در جریان وصول را می‌توان به طرف‌حساب دیگری واگذار کرد.');
       }
       const mergedCheck: Check = {
         ...prevCheck,
@@ -1944,95 +2194,394 @@ export class HabinoAtomicTransactionWrapper {
       // اگر وضعیت به پاس‌شده/وصول‌شده تغییر کرد
       if (updates.status === 'cleared' && prevCheck.status !== 'cleared') {
         const clearDate = new Date().toLocaleDateString('fa-IR');
-        let clearingBankAccount: BankAccount | undefined;
-        if (mergedCheck.type === 'payable') {
-          clearingBankAccount = snapshot.bankAccounts?.find(account =>
-            account.id === mergedCheck.bankAccountId &&
-            account.accountType !== 'cash' &&
-            (!account.tenantId || account.tenantId === tenantId)
-          );
-          if (!clearingBankAccount || !clearingBankAccount.accountCode) {
-            throw new Error('برای تسویه چک پرداختی، حساب بانکی متصل به دفتر کل یافت نشد؛ وضعیت چک تغییر نکرد.');
-          }
-          mergedCheck.metadata = {
-            ...mergedCheck.metadata,
-            bankAccountCode: clearingBankAccount.accountCode,
-            bankAccountTitle: clearingBankAccount.accountTitle || clearingBankAccount.bankName
-          };
+        const clearingBankAccount = snapshot.bankAccounts?.find(account =>
+          account.id === mergedCheck.bankAccountId &&
+          (mergedCheck.type === 'receivable'
+            ? !account.accountType || account.accountType === 'cash' || account.accountType === 'bank'
+            : account.accountType !== 'cash') &&
+          (!account.tenantId || account.tenantId === tenantId)
+        );
+        if (!clearingBankAccount || !clearingBankAccount.accountCode) {
+          const message = mergedCheck.type === 'receivable'
+            ? 'برای وصول چک دریافتی، صندوق یا حساب بانکی مقصدِ متصل به دفتر کل را انتخاب کنید؛ وضعیت چک تغییر نکرد.'
+            : 'برای تسویه چک پرداختی، حساب بانکی متصل به دفتر کل یافت نشد؛ وضعیت چک تغییر نکرد.';
+          throw new Error(message);
         }
-        // ثبت در دفتر کل (بانک / اسناد دریافتنی)
+        if (
+          mergedCheck.type === 'payable' &&
+          (Number(clearingBankAccount.balance) || 0) < Number(mergedCheck.amount)
+        ) {
+          throw new Error('موجودی بانک برای پاس‌شدن این چک کافی نیست؛ چک در وضعیت در جریان باقی ماند.');
+        }
+        mergedCheck.metadata = {
+          ...mergedCheck.metadata,
+          bankAccountId: clearingBankAccount.id,
+          bankAccountCode: clearingBankAccount.accountCode,
+          bankAccountTitle: clearingBankAccount.accountTitle || clearingBankAccount.bankName
+        };
         const clrEntries = HabinoAccountingKernel.createDoubleEntryForCheckClearing(
           mergedCheck,
           tenantId,
           clearDate
         );
+        HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(
+          clrEntries,
+          clrEntries[0]?.documentNumber || `DOC-CHK-CLR-${mergedCheck.checkNumber}`
+        );
         snapshot.accountingEntries.push(...clrEntries);
         if (clearingBankAccount && snapshot.bankAccounts) {
           snapshot.bankAccounts = snapshot.bankAccounts.map(account =>
             account.id === clearingBankAccount!.id
-              ? { ...account, balance: (Number(account.balance) || 0) - mergedCheck.amount }
+              ? {
+                  ...account,
+                  balance: (Number(account.balance) || 0) +
+                    (mergedCheck.type === 'receivable' ? mergedCheck.amount : -mergedCheck.amount)
+                }
               : account
           );
         }
       }
 
-      if (mergedCheck.status === 'bounced' && prevCheck.status !== 'bounced' && prevCheck.relatedInstallmentId) {
-        if (prevCheck.status === 'cleared') {
-          throw new Error('برگشت چکِ وصول‌شده نیازمند سند برگشت بانکی مستقل است؛ تغییر مستقیم وضعیت مجاز نیست.');
+      if (updates.status === 'endorsed' && prevCheck.status !== 'endorsed') {
+        if (mergedCheck.type !== 'receivable') {
+          throw new Error('فقط چک دریافتی را می‌توان به طرف‌حساب دیگری واگذار کرد.');
         }
+        const endorseeId = String(mergedCheck.metadata?.endorsedToClientId || '');
+        const endorsee = snapshot.clients.find(client =>
+          client.id === endorseeId &&
+          client.id !== mergedCheck.clientId &&
+          (!client.tenantId || client.tenantId === tenantId)
+        );
+        if (!endorsee) {
+          throw new Error('طرف‌حساب دریافت‌کننده چک معتبر نیست؛ چک واگذار نشد.');
+        }
+
+        const endorsementDate = getCurrentDocumentTimestamp();
+        const endorsementDoc = `DOC-CHK-ENDORSE-${mergedCheck.checkNumber || mergedCheck.id}`;
+        mergedCheck.metadata = {
+          ...mergedCheck.metadata,
+          endorsedToClientId: endorsee.id,
+          endorsedToClientName: endorsee.name,
+          endorsedAt: endorsementDate
+        };
+        const endorsementEntries: AccountingEntry[] = [
+          {
+            id: HabinoAccountingKernel.generateUUID(),
+            tenantId,
+            documentNumber: endorsementDoc,
+            date: endorsementDate,
+            description: `واگذاری چک شماره ${mergedCheck.checkNumber} به ${endorsee.name}`,
+            accountCode: '20101',
+            accountTitle: 'حساب‌های پرداختنی تجاری',
+            debit: mergedCheck.amount,
+            credit: 0,
+            clientId: endorsee.id,
+            referenceId: mergedCheck.id,
+            created_at: new Date().toISOString()
+          },
+          {
+            id: HabinoAccountingKernel.generateUUID(),
+            tenantId,
+            documentNumber: endorsementDoc,
+            date: endorsementDate,
+            description: `خروج چک واگذارشده شماره ${mergedCheck.checkNumber} از اسناد دریافتنی`,
+            accountCode: '10202',
+            accountTitle: 'اسناد دریافتنی تجاری (چک‌های نزد صندوق)',
+            debit: 0,
+            credit: mergedCheck.amount,
+            clientId: mergedCheck.clientId,
+            referenceId: mergedCheck.id,
+            created_at: new Date().toISOString()
+          }
+        ];
+        HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(endorsementEntries, endorsementDoc);
+        snapshot.accountingEntries.push(...endorsementEntries);
+        const endorseeIndex = snapshot.clients.findIndex(client => client.id === endorsee.id);
+        snapshot.clients[endorseeIndex] = {
+          ...endorsee,
+          balance: (Number(endorsee.balance) || 0) + mergedCheck.amount
+        };
+      }
+
+      if (updates.status === 'bounced' && prevCheck.status !== 'bounced') {
+        const reversalDate = getCurrentDocumentTimestamp();
+        const checkNumber = prevCheck.checkNumber || prevCheck.id;
+
+        if (prevCheck.status === 'cleared') {
+          const clearingAccount = snapshot.bankAccounts?.find(account =>
+            account.id === (prevCheck.bankAccountId || prevCheck.metadata?.bankAccountId) &&
+            (!account.tenantId || account.tenantId === tenantId)
+          );
+          const clearingAccountCode = prevCheck.metadata?.bankAccountCode || clearingAccount?.accountCode;
+          if (!clearingAccount || !clearingAccountCode) {
+            throw new Error('حساب مقصد وصول چک برای ثبت برگشت بانکی یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const clearingReversalDoc = `DOC-CHK-RETURN-CLR-${checkNumber}`;
+          const clearingReversalEntries: AccountingEntry[] = prevCheck.type === 'receivable'
+            ? [
+                {
+                  id: HabinoAccountingKernel.generateUUID(),
+                  tenantId,
+                  documentNumber: clearingReversalDoc,
+                  date: reversalDate,
+                  description: `برگشت وجه وصول چک شماره ${checkNumber} از صندوق یا بانک`,
+                  accountCode: '10202',
+                  accountTitle: 'اسناد دریافتنی تجاری (چک‌های نزد صندوق)',
+                  debit: prevCheck.amount,
+                  credit: 0,
+                  clientId: prevCheck.clientId,
+                  referenceId: prevCheck.id,
+                  created_at: new Date().toISOString()
+                },
+                {
+                  id: HabinoAccountingKernel.generateUUID(),
+                  tenantId,
+                  documentNumber: clearingReversalDoc,
+                  date: reversalDate,
+                  description: `کسر وجه برگشتی چک شماره ${checkNumber} از حساب مقصد`,
+                  accountCode: clearingAccountCode,
+                  accountTitle: prevCheck.metadata?.bankAccountTitle || clearingAccount.bankName,
+                  debit: 0,
+                  credit: prevCheck.amount,
+                  clientId: prevCheck.clientId,
+                  referenceId: prevCheck.id,
+                  created_at: new Date().toISOString()
+                }
+              ]
+            : [
+                {
+                  id: HabinoAccountingKernel.generateUUID(),
+                  tenantId,
+                  documentNumber: clearingReversalDoc,
+                  date: reversalDate,
+                  description: `بازگشت وجه چک پرداختی برگشتی شماره ${checkNumber} به حساب`,
+                  accountCode: clearingAccountCode,
+                  accountTitle: prevCheck.metadata?.bankAccountTitle || clearingAccount.bankName,
+                  debit: prevCheck.amount,
+                  credit: 0,
+                  clientId: prevCheck.clientId,
+                  referenceId: prevCheck.id,
+                  created_at: new Date().toISOString()
+                },
+                {
+                  id: HabinoAccountingKernel.generateUUID(),
+                  tenantId,
+                  documentNumber: clearingReversalDoc,
+                  date: reversalDate,
+                  description: `بازگشت چک پرداختی برگشتی شماره ${checkNumber} به اسناد پرداختنی`,
+                  accountCode: '20102',
+                  accountTitle: 'اسناد پرداختنی تجاری (چک‌های عهده بانک)',
+                  debit: 0,
+                  credit: prevCheck.amount,
+                  clientId: prevCheck.clientId,
+                  referenceId: prevCheck.id,
+                  created_at: new Date().toISOString()
+                }
+              ];
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(clearingReversalEntries, clearingReversalDoc);
+          snapshot.accountingEntries.push(...clearingReversalEntries);
+          snapshot.bankAccounts = (snapshot.bankAccounts || []).map(account =>
+            account.id === clearingAccount.id
+              ? {
+                  ...account,
+                  balance: (Number(account.balance) || 0) +
+                    (prevCheck.type === 'receivable' ? -prevCheck.amount : prevCheck.amount)
+                }
+              : account
+          );
+        }
+
         const allocation = prevCheck.metadata?.installmentPayment;
         const installmentIndex = snapshot.installments.findIndex(item => item.id === prevCheck.relatedInstallmentId);
         const linkedInstallment = snapshot.installments[installmentIndex];
         const linkedInvoice = linkedInstallment && snapshot.invoices.find(item => item.id === linkedInstallment.invoiceId);
         const linkedClient = linkedInstallment && snapshot.clients.find(item => item.id === linkedInstallment.clientId);
-        if (!allocation || installmentIndex < 0 || !linkedInstallment || !linkedInvoice || !linkedClient) {
+        if (prevCheck.relatedInstallmentId &&
+            (!allocation || installmentIndex < 0 || !linkedInstallment || !linkedInvoice || !linkedClient)) {
           throw new Error('اطلاعات پیوند چک و قسط برای برگشت کامل یافت نشد؛ وضعیت تغییر نکرد.');
         }
 
-        const reversalDoc = `DOC-CHK-BOUNCE-${prevCheck.checkNumber || prevCheck.id}`;
-        const reversalDate = getCurrentDocumentTimestamp();
-        const reversalEntries: AccountingEntry[] = [
-          this.installmentEntry(tenantId, reversalDoc, reversalDate, '10201', 'حساب‌ها و اسناد دریافتنی تجاری', prevCheck.amount, 0, linkedInvoice, linkedInstallment.id),
-          this.installmentEntry(tenantId, reversalDoc, reversalDate, '10202', 'اسناد دریافتنی نزد صندوق', 0, prevCheck.amount, linkedInvoice, linkedInstallment.id)
-        ];
-        if (Number(allocation.interest) > 0) {
-          reversalEntries.push(
-            this.installmentEntry(tenantId, reversalDoc, reversalDate, '40104', 'درآمد بهره فروش اقساطی', Number(allocation.interest), 0, linkedInvoice, linkedInstallment.id),
-            this.installmentEntry(tenantId, reversalDoc, reversalDate, '20501', 'بهره تحقق‌نیافته فروش اقساطی', 0, Number(allocation.interest), linkedInvoice, linkedInstallment.id)
-          );
+        if (prevCheck.relatedInstallmentId && allocation && linkedInstallment && linkedInvoice && linkedClient) {
+          const reversalDoc = `DOC-CHK-BOUNCE-${checkNumber}`;
+          const reversalEntries: AccountingEntry[] = [
+            this.installmentEntry(tenantId, reversalDoc, reversalDate, '10201', 'حساب‌ها و اسناد دریافتنی تجاری', prevCheck.amount, 0, linkedInvoice, linkedInstallment.id),
+            this.installmentEntry(tenantId, reversalDoc, reversalDate, '10202', 'اسناد دریافتنی نزد صندوق', 0, prevCheck.amount, linkedInvoice, linkedInstallment.id)
+          ];
+          if (Number(allocation.interest) > 0) {
+            reversalEntries.push(
+              this.installmentEntry(tenantId, reversalDoc, reversalDate, '40104', 'درآمد بهره فروش اقساطی', Number(allocation.interest), 0, linkedInvoice, linkedInstallment.id),
+              this.installmentEntry(tenantId, reversalDoc, reversalDate, '20501', 'بهره تحقق‌نیافته فروش اقساطی', 0, Number(allocation.interest), linkedInvoice, linkedInstallment.id)
+            );
+          }
+          if (Number(allocation.serviceFee) > 0) {
+            reversalEntries.push(
+              this.installmentEntry(tenantId, reversalDoc, reversalDate, '40105', 'درآمد کارمزد خدمات تقسیط', Number(allocation.serviceFee), 0, linkedInvoice, linkedInstallment.id),
+              this.installmentEntry(tenantId, reversalDoc, reversalDate, '20502', 'کارمزد خدمات تقسیط تحقق‌نیافته', 0, Number(allocation.serviceFee), linkedInvoice, linkedInstallment.id)
+            );
+          }
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(reversalEntries, reversalDoc);
+          snapshot.accountingEntries.push(...reversalEntries);
+          const paidAmount = this.roundMoney(linkedInstallment.paidAmount - prevCheck.amount);
+          snapshot.installments[installmentIndex] = {
+            ...linkedInstallment,
+            paidAmount: Math.max(0, paidAmount),
+            paidPrincipalAmount: Math.max(0, this.roundMoney(linkedInstallment.paidPrincipalAmount - Number(allocation.principal))),
+            paidInterestAmount: Math.max(0, this.roundMoney(linkedInstallment.paidInterestAmount - Number(allocation.interest))),
+            paidServiceFeeAmount: Math.max(0, this.roundMoney(linkedInstallment.paidServiceFeeAmount - Number(allocation.serviceFee))),
+            status: paidAmount >= linkedInstallment.amount ? 'paid' : 'pending',
+            paidDate: paidAmount >= linkedInstallment.amount ? linkedInstallment.paidDate : undefined,
+            checkId: linkedInstallment.checkId === prevCheck.id ? undefined : linkedInstallment.checkId
+          };
+          const invoiceRemaining = this.roundMoney(linkedInvoice.remainingAmount + prevCheck.amount);
+          snapshot.invoices = snapshot.invoices.map(item => item.id === linkedInvoice.id ? {
+            ...item,
+            amountPaid: Math.max(0, this.roundMoney(item.amountPaid - prevCheck.amount)),
+            remainingAmount: invoiceRemaining,
+            status: invoiceRemaining > 0 && item.status === 'paid' ? 'pending' : item.status,
+            updated_at: reversalDate
+          } : item);
+          const clientIndex = snapshot.clients.findIndex(item => item.id === linkedClient.id);
+          snapshot.clients[clientIndex] = {
+            ...linkedClient,
+            balance: (Number(linkedClient.balance) || 0) + prevCheck.amount
+          };
+          if (prevCheck.type === 'receivable' && prevCheck.status === 'endorsed') {
+            const endorseeId = String(prevCheck.metadata?.endorsedToClientId || '');
+            const endorseeIndex = snapshot.clients.findIndex(item => item.id === endorseeId);
+            if (endorseeIndex < 0) {
+              throw new Error('طرف‌حساب دریافت‌کننده چک برای برگشت یافت نشد؛ وضعیت تغییر نکرد.');
+            }
+            const endorsementReversalDoc = `DOC-CHK-BOUNCE-ENDORSE-${checkNumber}`;
+            const endorsementReversalEntries: AccountingEntry[] = [
+              {
+                id: HabinoAccountingKernel.generateUUID(),
+                tenantId,
+                documentNumber: endorsementReversalDoc,
+                date: reversalDate,
+                description: `برگشت واگذاری چک شماره ${checkNumber} و اعاده بدهی به دریافت‌کننده`,
+                accountCode: '10202',
+                accountTitle: 'اسناد دریافتنی تجاری (چک‌های نزد صندوق)',
+                debit: prevCheck.amount,
+                credit: 0,
+                clientId: prevCheck.clientId,
+                referenceId: prevCheck.id,
+                created_at: new Date().toISOString()
+              },
+              {
+                id: HabinoAccountingKernel.generateUUID(),
+                tenantId,
+                documentNumber: endorsementReversalDoc,
+                date: reversalDate,
+                description: `برگشت واگذاری چک شماره ${checkNumber} به ${snapshot.clients[endorseeIndex].name}`,
+                accountCode: '20101',
+                accountTitle: 'حساب‌های پرداختنی تجاری',
+                debit: 0,
+                credit: prevCheck.amount,
+                clientId: endorseeId,
+                referenceId: prevCheck.id,
+                created_at: new Date().toISOString()
+              }
+            ];
+            HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(endorsementReversalEntries, endorsementReversalDoc);
+            snapshot.accountingEntries.push(...endorsementReversalEntries);
+            snapshot.clients[endorseeIndex] = {
+              ...snapshot.clients[endorseeIndex],
+              balance: (Number(snapshot.clients[endorseeIndex].balance) || 0) - prevCheck.amount
+            };
+          }
+        } else if (prevCheck.type === 'receivable' && prevCheck.status === 'endorsed') {
+          const endorseeId = String(prevCheck.metadata?.endorsedToClientId || '');
+          const originalClientIndex = snapshot.clients.findIndex(item => item.id === prevCheck.clientId);
+          const endorseeIndex = snapshot.clients.findIndex(item => item.id === endorseeId);
+          if (originalClientIndex < 0 || endorseeIndex < 0) {
+            throw new Error('طرف‌حساب صادرکننده یا دریافت‌کننده چک برای برگشت یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const endorsementReversalDoc = `DOC-CHK-BOUNCE-ENDORSE-${checkNumber}`;
+          const endorsementReversalEntries: AccountingEntry[] = [
+            {
+              id: HabinoAccountingKernel.generateUUID(),
+              tenantId,
+              documentNumber: endorsementReversalDoc,
+              date: reversalDate,
+              description: `برگشت واگذاری چک شماره ${checkNumber} و اعاده بدهی به دریافت‌کننده`,
+              accountCode: '10201',
+              accountTitle: 'حساب‌ها و اسناد دریافتنی تجاری',
+              debit: prevCheck.amount,
+              credit: 0,
+              clientId: prevCheck.clientId,
+              referenceId: prevCheck.id,
+              created_at: new Date().toISOString()
+            },
+            {
+              id: HabinoAccountingKernel.generateUUID(),
+              tenantId,
+              documentNumber: endorsementReversalDoc,
+              date: reversalDate,
+              description: `برگشت واگذاری چک شماره ${checkNumber} به ${snapshot.clients[endorseeIndex].name}`,
+              accountCode: '20101',
+              accountTitle: 'حساب‌های پرداختنی تجاری',
+              debit: 0,
+              credit: prevCheck.amount,
+              clientId: endorseeId,
+              referenceId: prevCheck.id,
+              created_at: new Date().toISOString()
+            }
+          ];
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(endorsementReversalEntries, endorsementReversalDoc);
+          snapshot.accountingEntries.push(...endorsementReversalEntries);
+          snapshot.clients[originalClientIndex] = {
+            ...snapshot.clients[originalClientIndex],
+            balance: (Number(snapshot.clients[originalClientIndex].balance) || 0) + prevCheck.amount
+          };
+          snapshot.clients[endorseeIndex] = {
+            ...snapshot.clients[endorseeIndex],
+            balance: (Number(snapshot.clients[endorseeIndex].balance) || 0) - prevCheck.amount
+          };
+        } else {
+          const clientIndex = snapshot.clients.findIndex(item => item.id === prevCheck.clientId);
+          if (clientIndex < 0) {
+            throw new Error('طرف‌حساب چک برای ثبت برگشت یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const bounceDoc = `DOC-CHK-BOUNCE-${checkNumber}`;
+          const receivableCheck = prevCheck.type === 'receivable';
+          const bounceEntries: AccountingEntry[] = [
+            {
+              id: HabinoAccountingKernel.generateUUID(),
+              tenantId,
+              documentNumber: bounceDoc,
+              date: reversalDate,
+              description: `برگشت چک شماره ${checkNumber}`,
+              accountCode: receivableCheck ? '10201' : '20102',
+              accountTitle: receivableCheck ? 'حساب‌ها و اسناد دریافتنی تجاری' : 'اسناد پرداختنی تجاری (چک‌های عهده بانک)',
+              debit: prevCheck.amount,
+              credit: 0,
+              clientId: prevCheck.clientId,
+              referenceId: prevCheck.id,
+              created_at: new Date().toISOString()
+            },
+            {
+              id: HabinoAccountingKernel.generateUUID(),
+              tenantId,
+              documentNumber: bounceDoc,
+              date: reversalDate,
+              description: `اعاده مانده طرف‌حساب بابت چک برگشتی شماره ${checkNumber}`,
+              accountCode: receivableCheck ? '10202' : '20101',
+              accountTitle: receivableCheck ? 'اسناد دریافتنی تجاری (چک‌های نزد صندوق)' : 'حساب‌های پرداختنی تجاری',
+              debit: 0,
+              credit: prevCheck.amount,
+              clientId: prevCheck.clientId,
+              referenceId: prevCheck.id,
+              created_at: new Date().toISOString()
+            }
+          ];
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(bounceEntries, bounceDoc);
+          snapshot.accountingEntries.push(...bounceEntries);
+          snapshot.clients[clientIndex] = {
+            ...snapshot.clients[clientIndex],
+            balance: (Number(snapshot.clients[clientIndex].balance) || 0) +
+              (receivableCheck ? prevCheck.amount : -prevCheck.amount)
+          };
         }
-        if (Number(allocation.serviceFee) > 0) {
-          reversalEntries.push(
-            this.installmentEntry(tenantId, reversalDoc, reversalDate, '40105', 'درآمد کارمزد خدمات تقسیط', Number(allocation.serviceFee), 0, linkedInvoice, linkedInstallment.id),
-            this.installmentEntry(tenantId, reversalDoc, reversalDate, '20502', 'کارمزد خدمات تحقق‌نیافته اقساط', 0, Number(allocation.serviceFee), linkedInvoice, linkedInstallment.id)
-          );
-        }
-        HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(reversalEntries, reversalDoc);
-        snapshot.accountingEntries.push(...reversalEntries);
-        const paidAmount = this.roundMoney(linkedInstallment.paidAmount - prevCheck.amount);
-        snapshot.installments[installmentIndex] = {
-          ...linkedInstallment,
-          paidAmount: Math.max(0, paidAmount),
-          paidPrincipalAmount: Math.max(0, this.roundMoney(linkedInstallment.paidPrincipalAmount - Number(allocation.principal))),
-          paidInterestAmount: Math.max(0, this.roundMoney(linkedInstallment.paidInterestAmount - Number(allocation.interest))),
-          paidServiceFeeAmount: Math.max(0, this.roundMoney(linkedInstallment.paidServiceFeeAmount - Number(allocation.serviceFee))),
-          status: paidAmount >= linkedInstallment.amount ? 'paid' : 'pending',
-          paidDate: paidAmount >= linkedInstallment.amount ? linkedInstallment.paidDate : undefined,
-          checkId: linkedInstallment.checkId === prevCheck.id ? undefined : linkedInstallment.checkId
-        };
-        const invoiceRemaining = this.roundMoney(linkedInvoice.remainingAmount + prevCheck.amount);
-        snapshot.invoices = snapshot.invoices.map(item => item.id === linkedInvoice.id ? {
-          ...item,
-          amountPaid: Math.max(0, this.roundMoney(item.amountPaid - prevCheck.amount)),
-          remainingAmount: invoiceRemaining,
-          status: invoiceRemaining > 0 && item.status === 'paid' ? 'pending' : item.status,
-          updated_at: reversalDate
-        } : item);
-        const clientIndex = snapshot.clients.findIndex(item => item.id === linkedClient.id);
-        snapshot.clients[clientIndex] = {
-          ...linkedClient,
-          balance: (Number(linkedClient.balance) || 0) + prevCheck.amount
-        };
       }
 
       snapshot.checks[checkIndex] = mergedCheck;
@@ -2055,7 +2604,7 @@ export class HabinoAtomicTransactionWrapper {
     entries: Omit<AccountingEntry, 'id'>[],
     tenantId: string
   ): { nextState: FinancialStateSnapshot; createdEntries: AccountingEntry[] } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       if (!entries || entries.length === 0) {
@@ -2124,7 +2673,7 @@ export class HabinoAtomicTransactionWrapper {
     currentState: FinancialStateSnapshot,
     documentNumber: string
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const targetEntries = snapshot.accountingEntries.filter(
@@ -2169,22 +2718,54 @@ export class HabinoAtomicTransactionWrapper {
   public static atomicRegisterClient(
     currentState: FinancialStateSnapshot,
     clientData: Omit<Client, 'id'>,
-    tenantId: string
+    tenantId: string,
+    openingSource?: ClientOpeningSource
   ): { nextState: FinancialStateSnapshot; client: Client } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       if (!clientData.name || clientData.name.trim() === '') {
         throw new Error('نام طرف‌حساب الزامی است.');
       }
 
+      // جلوگیری قطعی از ثبت کد ملی، کد اقتصادی یا شماره تماس تکراری در همین مستأجر (حتی با ارقام فارسی/لاتین متفاوت)
+      assertNoDuplicateClientCodes(snapshot.clients, clientData, tenantId);
+
       const clientId = HabinoAccountingKernel.generateUUID();
       const nowIso = new Date().toISOString();
+      const effectiveSource = openingSource || (clientData.metadata?.openingSource as ClientOpeningSource | undefined);
+      const isPartnerCurrent = effectiveSource?.mode === 'partner_current';
+      const partnerOpeningAmount = isPartnerCurrent
+        ? (Number(effectiveSource?.amount ?? clientData.balance) || 0)
+        : 0;
+      const commercialBalance = isPartnerCurrent ? 0 : (Number(clientData.balance) || 0);
+      const resolvedIsActive = clientData.isActive !== false && clientData.status !== 'inactive';
+      const resolvedStatus: 'active' | 'inactive' = resolvedIsActive ? 'active' : 'inactive';
+      const nextMetadata: Record<string, any> = {
+        ...(clientData.metadata || {}),
+        habino_is_active: resolvedIsActive,
+        habino_status: resolvedStatus
+      };
+      if (isPartnerCurrent) {
+        nextMetadata.openingSource = {
+          mode: 'partner_current',
+          partnerTafsiliCode: effectiveSource?.partnerTafsiliCode,
+          partnerTafsiliTitle: effectiveSource?.partnerTafsiliTitle,
+          amount: partnerOpeningAmount
+        };
+      } else if (nextMetadata.openingSource) {
+        delete nextMetadata.openingSource;
+      }
+
       const newClient: Client = {
         ...clientData,
+        name: clientData.name.trim(),
         id: clientId,
         tenantId,
-        balance: Number(clientData.balance) || 0,
+        balance: commercialBalance,
+        isActive: resolvedIsActive,
+        status: resolvedStatus,
+        metadata: nextMetadata,
         created_at: clientData.created_at || (clientData as any).createdAt || nowIso,
         createdAt: (clientData as any).createdAt || clientData.created_at || nowIso
       };
@@ -2192,11 +2773,13 @@ export class HabinoAtomicTransactionWrapper {
       // ۱. ثبت در جدول اشخاص
       snapshot.clients.unshift(newClient);
 
-      // ۲. در صورت وجود مانده اول دوره، ثبت سند دوبل در دفتر کل
-      if (newClient.balance !== 0) {
+      // ۲. در صورت وجود مانده اول دوره (تجاری یا جاری شریک)، ثبت سند دوبل در دفتر کل
+      const hasOpeningAmount = isPartnerCurrent ? partnerOpeningAmount !== 0 : commercialBalance !== 0;
+      if (hasOpeningAmount) {
         const openingEntries = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(
           newClient,
-          tenantId
+          tenantId,
+          isPartnerCurrent ? nextMetadata.openingSource : undefined
         );
         snapshot.accountingEntries.push(...openingEntries);
       }
@@ -2216,9 +2799,10 @@ export class HabinoAtomicTransactionWrapper {
     clientId: string,
     updated: Partial<Client>,
     tenantId: string,
-    openingBalanceUpdate = true
+    openingBalanceUpdate = true,
+    openingSource?: ClientOpeningSource
   ): { nextState: FinancialStateSnapshot; client: Client } {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const clientIndex = snapshot.clients.findIndex(c => c.id === clientId);
@@ -2227,47 +2811,150 @@ export class HabinoAtomicTransactionWrapper {
       }
 
       const prevClient = snapshot.clients[clientIndex];
-      const newBalance = updated.balance !== undefined ? (Number(updated.balance) || 0) : prevClient.balance;
+      if (updated.name !== undefined && updated.name.trim() === '') {
+        throw new Error('نام طرف‌حساب الزامی است.');
+      }
+
+      const effectiveCandidateCodes = {
+        phone: updated.phone !== undefined ? updated.phone : prevClient.phone,
+        nationalCode: updated.nationalCode !== undefined ? updated.nationalCode : prevClient.nationalCode,
+        economicCode: updated.economicCode !== undefined ? updated.economicCode : prevClient.economicCode
+      };
+      assertNoDuplicateClientCodes(snapshot.clients, effectiveCandidateCodes, tenantId, clientId);
+
+      const prevSource = prevClient.metadata?.openingSource as ClientOpeningSource | undefined;
+      const nextSource = openingSource !== undefined
+        ? openingSource
+        : (updated.metadata?.openingSource as ClientOpeningSource | undefined) ?? prevSource;
+      const isPartnerCurrent = nextSource?.mode === 'partner_current';
+      const wasPartnerCurrent = prevSource?.mode === 'partner_current';
+
+      const requestedPartnerAmount = isPartnerCurrent
+        ? (Number(
+            nextSource?.amount !== undefined
+              ? nextSource.amount
+              : updated.balance !== undefined
+                ? updated.balance
+                : prevSource?.amount
+          ) || 0)
+        : 0;
+      const prevPartnerAmount = wasPartnerCurrent ? (Number(prevSource?.amount) || 0) : 0;
+
+      const postOpeningCommercialBalance = snapshot.accountingEntries
+        .filter(e =>
+          (!e.tenantId || !tenantId || e.tenantId === tenantId) &&
+          !e.documentNumber?.startsWith('DOC-OPN') &&
+          e.clientId === clientId &&
+          CLIENT_CONTROL_ACCOUNT_CODES.has(e.accountCode)
+        )
+        .reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
+
+      const newCommercialBalance = isPartnerCurrent
+        ? postOpeningCommercialBalance
+        : updated.balance !== undefined
+          ? (Number(updated.balance) || 0)
+          : prevClient.balance;
+
+      const nextIsActive =
+        updated.isActive !== undefined
+          ? updated.isActive
+          : updated.status !== undefined
+            ? updated.status !== 'inactive'
+            : prevClient.isActive !== false && prevClient.status !== 'inactive';
+      const nextStatus: 'active' | 'inactive' = nextIsActive ? 'active' : 'inactive';
+
+      const nextMetadata: Record<string, any> = {
+        ...(prevClient.metadata || {}),
+        ...(updated.metadata || {}),
+        habino_is_active: nextIsActive,
+        habino_status: nextStatus
+      };
+      if (isPartnerCurrent) {
+        nextMetadata.openingSource = {
+          mode: 'partner_current',
+          partnerTafsiliCode: nextSource?.partnerTafsiliCode,
+          partnerTafsiliTitle: nextSource?.partnerTafsiliTitle,
+          amount: requestedPartnerAmount
+        };
+      } else if (nextMetadata.openingSource) {
+        delete nextMetadata.openingSource;
+      }
 
       const mergedClient: Client = {
         ...prevClient,
         ...updated,
-        balance: newBalance
+        name: updated.name !== undefined ? updated.name.trim() : prevClient.name,
+        balance: newCommercialBalance,
+        isActive: nextIsActive,
+        status: nextStatus,
+        metadata: nextMetadata
       };
 
       snapshot.clients[clientIndex] = mergedClient;
 
-      // در صورتی که مانده تغییر کرده باشد یا نام تغییر کرده باشد، اسناد افتتاحیه قبلی خنثی و به‌روز می‌شوند
-      const balanceChanged = updated.balance !== undefined && updated.balance !== prevClient.balance;
+      // در صورتی که مانده، نحوه ثبت افتتاحیه یا نام تغییر کرده باشد، اسناد افتتاحیه قبلی خنثی و به‌روز می‌شوند
+      const balanceChanged = updated.balance !== undefined && Number(updated.balance) !== Number(prevClient.balance);
+      const sourceChanged =
+        Boolean(wasPartnerCurrent) !== Boolean(isPartnerCurrent) ||
+        (isPartnerCurrent && (
+          prevSource?.partnerTafsiliCode !== nextSource?.partnerTafsiliCode ||
+          Math.abs(requestedPartnerAmount - prevPartnerAmount) > 0.01
+        ));
       const nameChanged = updated.name !== undefined && updated.name !== prevClient.name;
 
-      if (balanceChanged && openingBalanceUpdate) {
-        // حذف اسناد افتتاحیه پیشین این شخص
-        snapshot.accountingEntries = snapshot.accountingEntries.filter(
-          e => !(e.referenceId === clientId && e.documentNumber && e.documentNumber.startsWith('DOC-OPN'))
-        );
+      if (openingBalanceUpdate && (balanceChanged || sourceChanged)) {
+        // حذف کامل اسناد افتتاحیه پیشین این شخص بر مبنای تمام ردیف‌های سند
+        const openingDocNums = new Set<string>();
+        snapshot.accountingEntries.forEach(e => {
+          if ((!e.tenantId || !tenantId || e.tenantId === tenantId) && isClientOpeningEntry(e, clientId, prevClient.name)) {
+            const docNum = String(e.documentNumber || '').trim();
+            if (docNum) openingDocNums.add(docNum);
+          }
+        });
+        snapshot.accountingEntries = snapshot.accountingEntries.filter(e => {
+          if (e.tenantId && tenantId && e.tenantId !== tenantId) return true;
+          if (isClientOpeningEntry(e, clientId, prevClient.name)) return false;
+          const docNum = String(e.documentNumber || '').trim();
+          if (docNum && openingDocNums.has(docNum) && (!e.referenceId || e.referenceId === clientId) && (!e.clientId || e.clientId === clientId)) {
+            return false;
+          }
+          return true;
+        });
 
-        // تولید سند افتتاحیه جدید با مانده به‌روزشده
-        if (mergedClient.balance !== 0) {
+        // تولید سند افتتاحیه جدید با مانده و روش به‌روزشده
+        const hasOpeningAmount = isPartnerCurrent ? requestedPartnerAmount !== 0 : (Number(mergedClient.balance) || 0) !== 0;
+        if (hasOpeningAmount) {
           const openingEntries = HabinoAccountingKernel.createDoubleEntryForClientOpeningBalance(
             mergedClient,
-            tenantId
+            tenantId,
+            isPartnerCurrent ? nextMetadata.openingSource : undefined
           );
           snapshot.accountingEntries.push(...openingEntries);
         }
       } else if (nameChanged) {
+        const openingDocNums = new Set<string>();
+        snapshot.accountingEntries.forEach(entry => {
+          if ((!entry.tenantId || !tenantId || entry.tenantId === tenantId) && isClientOpeningEntry(entry, clientId, prevClient.name)) {
+            const docNum = String(entry.documentNumber || '').trim();
+            if (docNum) openingDocNums.add(docNum);
+          }
+        });
         snapshot.accountingEntries = snapshot.accountingEntries.map(entry => {
-          if (
-            entry.referenceId !== clientId ||
-            !entry.documentNumber?.startsWith('DOC-OPN') ||
-            !prevClient.name
-          ) {
+          if (entry.tenantId && tenantId && entry.tenantId !== tenantId) return entry;
+          const docNum = String(entry.documentNumber || '').trim();
+          const belongsToClientOpening =
+            isClientOpeningEntry(entry, clientId, prevClient.name) ||
+            (Boolean(docNum && openingDocNums.has(docNum)) && (!entry.referenceId || entry.referenceId === clientId) && (!entry.clientId || entry.clientId === clientId));
+          if (!belongsToClientOpening || !prevClient.name) {
             return entry;
           }
 
           return {
             ...entry,
-            description: entry.description.replace(prevClient.name, mergedClient.name)
+            description: entry.description.replace(prevClient.name, mergedClient.name),
+            ...((entry.accountCode === '10201' || entry.accountCode === '20101')
+              ? { tafsiliCode: mergedClient.id, tafsiliTitle: mergedClient.name, tafsiliType: entry.accountCode === '10201' ? 'client' : 'supplier' }
+              : {})
           };
         });
       }
@@ -2280,13 +2967,14 @@ export class HabinoAtomicTransactionWrapper {
   }
 
   /**
-   * 🧩 حذف اتمیک طرف‌حساب با پاکسازی اسناد افتتاحیه دفتر کل
+   * 🧩 حذف اتمیک طرف‌حساب با بررسی دقیق ۴ حالت استاندارد و پاکسازی اسناد افتتاحیه دفتر کل
    */
   public static atomicDeleteClient(
     currentState: FinancialStateSnapshot,
-    clientId: string
+    clientId: string,
+    options?: { openingPeriodStatus?: 'in_progress' | 'completed'; tenantId?: string }
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const targetClient = snapshot.clients.find(c => c.id === clientId);
@@ -2294,24 +2982,35 @@ export class HabinoAtomicTransactionWrapper {
         throw new Error('طرف‌حساب موردنظر یافت نشد.');
       }
 
-      // اعتبارسنجی نبود فاکتورهای وابسته
-      const hasActiveInvoices = snapshot.invoices.some(
-        inv => inv.clientId === clientId && !inv.is_deleted
-      );
-      if (hasActiveInvoices) {
-        throw new Error('امکان حذف طرف‌حساب دارای فاکتور فعال وجود ندارد.');
+      const eligibility = evaluateClientDeletionEligibility(snapshot, clientId, {
+        openingPeriodStatus: options?.openingPeriodStatus,
+        tenantId: options?.tenantId || targetClient.tenantId
+      });
+      if (!eligibility.canHardDelete) {
+        throw new Error(
+          eligibility.reason ||
+            'امکان حذف فیزیکی این طرف‌حساب وجود ندارد؛ لطفاً طرف‌حساب را بایگانی کنید.'
+        );
       }
 
-      // اعتبارسنجی نبود چک‌های وابسته
-      const hasChecks = snapshot.checks.some(chk => chk.clientId === clientId);
-      if (hasChecks) {
-        throw new Error('امکان حذف طرف‌حساب دارای چک ثبت‌شده وجود ندارد.');
-      }
-
-      // حذف اسناد افتتاحیه متناظر از دفتر کل
-      snapshot.accountingEntries = snapshot.accountingEntries.filter(
-        e => !(e.referenceId === clientId && e.documentNumber && e.documentNumber.startsWith('DOC-OPN'))
-      );
+      // حذف کامل اسناد افتتاحیه متناظر از دفتر کل بدون باقی گذاشتن آرتیکل مقابل
+      const clientTenant = options?.tenantId || targetClient.tenantId;
+      const openingDocNums = new Set<string>();
+      snapshot.accountingEntries.forEach(e => {
+        if ((!e.tenantId || !clientTenant || e.tenantId === clientTenant) && isClientOpeningEntry(e, clientId, targetClient.name)) {
+          const docNum = String(e.documentNumber || '').trim();
+          if (docNum) openingDocNums.add(docNum);
+        }
+      });
+      snapshot.accountingEntries = snapshot.accountingEntries.filter(e => {
+        if (e.tenantId && clientTenant && e.tenantId !== clientTenant) return true;
+        if (isClientOpeningEntry(e, clientId, targetClient.name)) return false;
+        const docNum = String(e.documentNumber || '').trim();
+        if (docNum && openingDocNums.has(docNum) && (!e.referenceId || e.referenceId === clientId) && (!e.clientId || e.clientId === clientId)) {
+          return false;
+        }
+        return true;
+      });
 
       // حذف از جدول اشخاص
       snapshot.clients = snapshot.clients.filter(c => c.id !== clientId);
@@ -2324,6 +3023,218 @@ export class HabinoAtomicTransactionWrapper {
   }
 
   /**
+   * 🧩 ثبت اتمیک صندوق یا حساب بانکی جدید به همراه سند افتتاحیه متوازن دفتر کل
+   */
+  public static atomicRegisterBankAccount(
+    currentState: FinancialStateSnapshot,
+    bankData: Omit<BankAccount, 'id'>,
+    tenantId: string,
+    openingSource?: BankOpeningSource
+  ): { nextState: FinancialStateSnapshot; bankAccount: BankAccount } {
+    const snapshot = this.createWorkingSnapshot(currentState);
+
+    try {
+      if (!bankData.bankName || bankData.bankName.trim() === '') {
+        throw new Error('نام صندوق یا بانک الزامی است.');
+      }
+      const rawBalance = Number(bankData.balance) || 0;
+      if (!Number.isFinite(rawBalance) || rawBalance < 0) {
+        throw new Error('مانده اول دوره صندوق یا بانک نمی‌تواند منفی باشد.');
+      }
+
+      const accountType = bankData.accountType || 'bank';
+      const accountCode = bankData.accountCode || (accountType === 'cash' ? '10101' : '10102');
+      const resolvedMoeinTitle = getAllAccountMoeins().find(account => account.code === accountCode)?.title;
+      const newBank: BankAccount = {
+        ...bankData,
+        id: HabinoAccountingKernel.generateUUID(),
+        tenantId,
+        accountType,
+        accountCode,
+        accountTitle: bankData.accountTitle || resolvedMoeinTitle ||
+          (accountType === 'cash' ? 'صندوق ریالی و وجوه نقد' : 'بانک‌ها و حساب‌های جاری ریالی'),
+        bankName: bankData.bankName.trim(),
+        balance: rawBalance
+      };
+
+      snapshot.bankAccounts = [...(snapshot.bankAccounts || []), newBank];
+
+      if (newBank.balance > 0) {
+        const openingEntries = HabinoAccountingKernel.createDoubleEntryForBankAccountOpeningBalance(
+          newBank,
+          tenantId,
+          openingSource
+        );
+        HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(
+          openingEntries,
+          openingEntries[0]?.documentNumber || `DOC-OPN-BNK-${newBank.id.slice(0, 8)}`
+        );
+        snapshot.accountingEntries.push(...openingEntries);
+      }
+
+      return { nextState: snapshot, bankAccount: newBank };
+    } catch (error: any) {
+      console.warn('[AtomicTransactionWrapper] Bank registration failed. Rolling back:', error?.message || error);
+      throw error;
+    }
+  }
+
+  /**
+   * 🧩 به‌روزرسانی اتمیک صندوق یا حساب بانکی و هماهنگ‌سازی سند افتتاحیه دفتر کل
+   */
+  public static atomicUpdateBankAccount(
+    currentState: FinancialStateSnapshot,
+    bankId: string,
+    updated: Partial<BankAccount>,
+    tenantId: string,
+    openingSource?: BankOpeningSource,
+    openingBalanceUpdate = true
+  ): { nextState: FinancialStateSnapshot; bankAccount: BankAccount; previousBank: BankAccount } {
+    const snapshot = this.createWorkingSnapshot(currentState);
+
+    try {
+      const bankList = snapshot.bankAccounts || [];
+      const bankIndex = bankList.findIndex(b => b.id === bankId);
+      if (bankIndex === -1) {
+        throw new Error('حساب بانکی یا صندوق موردنظر یافت نشد.');
+      }
+
+      const prevBank = bankList[bankIndex];
+      const nextAccountType = updated.accountType ?? prevBank.accountType ?? 'bank';
+      const nextAccountCode = updated.accountCode ?? prevBank.accountCode ?? (nextAccountType === 'cash' ? '10101' : '10102');
+      const resolvedMoeinTitle = getAllAccountMoeins().find(account => account.code === nextAccountCode)?.title;
+      const nextBalance = updated.balance !== undefined ? (Number(updated.balance) || 0) : (Number(prevBank.balance) || 0);
+      if (!Number.isFinite(nextBalance) || nextBalance < 0) {
+        throw new Error('مانده صندوق یا بانک نمی‌تواند منفی باشد.');
+      }
+
+      const mergedBank: BankAccount = {
+        ...prevBank,
+        ...updated,
+        accountType: nextAccountType,
+        accountCode: nextAccountCode,
+        accountTitle: updated.accountTitle ??
+          (updated.accountCode ? resolvedMoeinTitle : prevBank.accountTitle) ??
+          resolvedMoeinTitle,
+        balance: nextBalance
+      };
+
+      bankList[bankIndex] = mergedBank;
+      snapshot.bankAccounts = bankList;
+
+      const expectedDocNum = `DOC-OPN-BNK-${bankId.substring(0, 8).toUpperCase()}`;
+      const existingOpeningEntries = snapshot.accountingEntries.filter(entry =>
+        (!entry.tenantId || !tenantId || entry.tenantId === tenantId) &&
+        ((entry.referenceId === bankId && entry.documentNumber?.startsWith('DOC-OPN-BNK')) ||
+          entry.documentNumber === expectedDocNum)
+      );
+
+      let effectiveSource = openingSource;
+      if (!effectiveSource) {
+        const existingCredit = existingOpeningEntries.find(e => (Number(e.credit) || 0) > 0);
+        if (existingCredit?.accountCode === '30101' && existingCredit.tafsiliCode && existingCredit.tafsiliTitle) {
+          effectiveSource = {
+            mode: 'partner_capital',
+            partnerTafsiliCode: existingCredit.tafsiliCode,
+            partnerTafsiliTitle: existingCredit.tafsiliTitle
+          };
+        } else if (existingCredit?.accountCode === '30102' && existingCredit.tafsiliCode && existingCredit.tafsiliTitle) {
+          effectiveSource = {
+            mode: 'partner_current',
+            partnerTafsiliCode: existingCredit.tafsiliCode,
+            partnerTafsiliTitle: existingCredit.tafsiliTitle
+          };
+        }
+      }
+
+      const balanceChanged = updated.balance !== undefined && Number(updated.balance) !== Number(prevBank.balance);
+      const codeChanged = updated.accountCode !== undefined && updated.accountCode !== prevBank.accountCode;
+      const nameChanged = updated.bankName !== undefined && updated.bankName !== prevBank.bankName;
+      const sourceChanged = openingSource !== undefined;
+
+      if (openingBalanceUpdate && (balanceChanged || codeChanged || nameChanged || sourceChanged)) {
+        const openingIds = new Set(existingOpeningEntries.map(e => e.id));
+        snapshot.accountingEntries = snapshot.accountingEntries.filter(e => !openingIds.has(e.id));
+
+        if (mergedBank.balance > 0) {
+          const rebuilt = HabinoAccountingKernel.createDoubleEntryForBankAccountOpeningBalance(
+            mergedBank,
+            tenantId,
+            effectiveSource
+          );
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(
+            rebuilt,
+            rebuilt[0]?.documentNumber || expectedDocNum
+          );
+          snapshot.accountingEntries.push(...rebuilt);
+        }
+      }
+
+      return { nextState: snapshot, bankAccount: mergedBank, previousBank: prevBank };
+    } catch (error: any) {
+      console.warn('[AtomicTransactionWrapper] Bank update failed. Rolling back:', error?.message || error);
+      throw error;
+    }
+  }
+
+  /**
+   * 🧩 حذف اتمیک صندوق یا حساب بانکی با پاکسازی اسناد افتتاحیه دفتر کل و کنترل وابستگی‌ها
+   */
+  public static atomicDeleteBankAccount(
+    currentState: FinancialStateSnapshot,
+    bankId: string
+  ): FinancialStateSnapshot {
+    const snapshot = this.createWorkingSnapshot(currentState);
+
+    try {
+      const bankList = snapshot.bankAccounts || [];
+      const targetBank = bankList.find(b => b.id === bankId);
+      if (!targetBank) {
+        throw new Error('حساب بانکی یا صندوق موردنظر یافت نشد.');
+      }
+
+      const hasTransactions = snapshot.transactions.some(
+        tx => tx.cashAccountId === bankId || tx.destinationAccountId === bankId
+      );
+      if (hasTransactions) {
+        throw new Error('امکان حذف حساب یا صندوق دارای تراکنش ثبت‌شده وجود ندارد.');
+      }
+
+      const hasChecks = snapshot.checks.some(
+        chk => (chk.bankAccountId || chk.metadata?.bankAccountId) === bankId
+      );
+      if (hasChecks) {
+        throw new Error('امکان حذف حساب یا صندوق متصل به چک ثبت‌شده وجود ندارد.');
+      }
+
+      const hasInvoices = snapshot.invoices.some(
+        inv => !inv.is_deleted && inv.bankAccountId === bankId
+      );
+      if (hasInvoices) {
+        throw new Error('امکان حذف حساب یا صندوق متصل به فاکتور وجود ندارد.');
+      }
+
+      const bankTenant = targetBank.tenantId;
+      const expectedDocNum = `DOC-OPN-BNK-${bankId.substring(0, 8).toUpperCase()}`;
+      snapshot.accountingEntries = snapshot.accountingEntries.filter(entry => {
+        if (entry.tenantId && bankTenant && entry.tenantId !== bankTenant) return true;
+        if ((entry.referenceId === bankId && entry.documentNumber?.startsWith('DOC-OPN-BNK')) ||
+          entry.documentNumber === expectedDocNum) {
+          return false;
+        }
+        return true;
+      });
+
+      snapshot.bankAccounts = bankList.filter(b => b.id !== bankId);
+
+      return snapshot;
+    } catch (error: any) {
+      console.warn('[AtomicTransactionWrapper] Bank deletion failed. Rolling back:', error?.message || error);
+      throw error;
+    }
+  }
+
+  /**
    * حذف اتمیک پروژه به همراه پاکسازی برچسب‌ها از دفتر کل و اسناد
    * بر اساس اصل ۳ و اصل ۹ حسابداری هابینو
    */
@@ -2331,7 +3242,7 @@ export class HabinoAtomicTransactionWrapper {
     currentState: FinancialStateSnapshot,
     projectId: string
   ): FinancialStateSnapshot {
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
 
     try {
       const projectIndex = snapshot.projects.findIndex(p => p.id === projectId);
@@ -2393,7 +3304,7 @@ export class HabinoAtomicTransactionWrapper {
       throw new Error('اطلاعات واردشده ناقص است.');
     }
 
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
     const dateStr = operationDate || new Date().toISOString().split('T')[0];
 
     // قفل‌گذاری روی کلیه فاکتورها و طرف‌حساب‌های درگیر
@@ -2606,7 +3517,7 @@ export class HabinoAtomicTransactionWrapper {
       throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست.');
     }
 
-    const snapshot = this.createSnapshot(currentState);
+    const snapshot = this.createWorkingSnapshot(currentState);
     const client = snapshot.clients.find(c => c.id === params.counterpartyClientId);
     if (!client) {
       throw new Error('ثبت سند بدون انتخاب مخاطب مجاز نیست.');

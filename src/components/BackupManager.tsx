@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useAccounting } from '../lib/store';
 import {
   downloadBackupJson,
@@ -11,6 +11,7 @@ import {
 } from '../lib/backupEngine';
 import { BackupSnapshot } from '../types';
 import { formatCurrency } from '../lib/currencyUtils';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import {
   Download,
   Upload,
@@ -33,9 +34,6 @@ import {
   CloudUpload,
   CloudDownload,
   Trash2,
-  Code2,
-  Copy,
-  Check,
   X
 } from 'lucide-react';
 
@@ -51,6 +49,7 @@ export const BackupManager: React.FC = () => {
     projects,
     accountingEntries,
     settings,
+    activeTenantId,
     triggerManualBackup,
     restoreFullBackup,
     isOnline,
@@ -66,26 +65,33 @@ export const BackupManager: React.FC = () => {
   const [cloudBackups, setCloudBackups] = useState<any[]>([]);
   const [loadingCloudBackups, setLoadingCloudBackups] = useState<boolean>(false);
   const [savingToCloud, setSavingToCloud] = useState<boolean>(false);
-  const [showSqlModal, setShowSqlModal] = useState<boolean>(false);
-  const [copiedSql, setCopiedSql] = useState<boolean>(false);
 
-  const loadCloudBackups = async () => {
+  const loadCloudBackups = useCallback(async () => {
     setLoadingCloudBackups(true);
     try {
-      const res = await fetchCloudBackups();
+      const res = await fetchCloudBackups(activeTenantId);
       if (res.success && res.backups) {
         setCloudBackups(res.backups);
+      } else {
+        setCloudBackups([]);
+        setRestoreMessage({
+          type: 'error',
+          text: res.message || 'خطا در دریافت نسخه‌های پشتیبان ابری.'
+        });
       }
-    } catch {
-      // Ignored
+    } catch (err) {
+      setRestoreMessage({
+        type: 'error',
+        text: `خطا در دریافت نسخه‌های پشتیبان ابری: ${err instanceof Error ? err.message : String(err)}`
+      });
     } finally {
       setLoadingCloudBackups(false);
     }
-  };
+  }, [activeTenantId]);
 
   useEffect(() => {
     loadCloudBackups();
-  }, []);
+  }, [loadCloudBackups]);
 
   // Save to Cloud Handler
   const handleSaveToCloud = async () => {
@@ -93,7 +99,7 @@ export const BackupManager: React.FC = () => {
     setRestoreMessage(null);
     try {
       const snapshot = triggerManualBackup();
-      const res = await saveBackupToSupabase(snapshot);
+      const res = await saveBackupToSupabase(snapshot, activeTenantId);
       if (res.success) {
         setRestoreMessage({
           type: 'success',
@@ -116,15 +122,16 @@ export const BackupManager: React.FC = () => {
     }
   };
 
-  // Restore from Cloud Handler
-  const handleRestoreFromCloud = async (backupId: string) => {
-    if (!window.confirm(`آیا از بازیابی نسخه پشتیبان ابری با شناسه ${backupId} اطمینان دارید؟ اسناد فعلی با این نسخه جایگزین خواهند شد.`)) {
-      return;
-    }
+  const [pendingAction, setPendingAction] = useState<{
+    kind: 'restore' | 'delete';
+    backupId: string;
+  } | null>(null);
+
+  const executeRestoreFromCloud = async (backupId: string) => {
     setIsRestoring(true);
     setRestoreMessage(null);
     try {
-      const res = await fetchSingleCloudBackupSnapshot(backupId);
+      const res = await fetchSingleCloudBackupSnapshot(backupId, activeTenantId);
       if (!res.success || !res.snapshot) {
         setRestoreMessage({
           type: 'error',
@@ -147,13 +154,9 @@ export const BackupManager: React.FC = () => {
     }
   };
 
-  // Delete from Cloud Handler
-  const handleDeleteCloudBackup = async (backupId: string) => {
-    if (!window.confirm(`آیا از حذف نسخه پشتیبان ابری ${backupId} مطمئن هستید؟`)) {
-      return;
-    }
+  const executeDeleteCloudBackup = async (backupId: string) => {
     try {
-      const res = await deleteCloudBackupFromSupabase(backupId);
+      const res = await deleteCloudBackupFromSupabase(backupId, activeTenantId);
       if (res.success) {
         setCloudBackups(prev => prev.filter(b => b.backup_id !== backupId));
         setRestoreMessage({
@@ -172,6 +175,16 @@ export const BackupManager: React.FC = () => {
         text: err?.message || 'خطا در حذف'
       });
     }
+  };
+
+  // Restore from Cloud Handler
+  const handleRestoreFromCloud = (backupId: string) => {
+    setPendingAction({ kind: 'restore', backupId });
+  };
+
+  // Delete from Cloud Handler
+  const handleDeleteCloudBackup = (backupId: string) => {
+    setPendingAction({ kind: 'delete', backupId });
   };
 
   // Manual Local Backup Handler
@@ -227,69 +240,6 @@ export const BackupManager: React.FC = () => {
         text: result.message
       });
     }
-  };
-
-  const SUPABASE_BACKUP_SQL = `-- ۱. ساخت یا ارتقاء جدول نسخه‌های پشتیبان چندمستأجری هابینو
-CREATE TABLE IF NOT EXISTS public.backups (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id TEXT NOT NULL DEFAULT 'default_tenant',
-    backup_id TEXT NOT NULL,
-    version TEXT NOT NULL DEFAULT '2.5.0',
-    summary JSONB NOT NULL DEFAULT '{}'::jsonb,
-    snapshot_data JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- ۲. حصول اطمینان از وجود تمام ستون‌ها (در صورت وجود جدول قبلی در دیتابیس)
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default_tenant';
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS backup_id TEXT;
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '2.5.0';
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS summary JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS snapshot_data JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE public.backups ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
-
--- ۳. ایجاد قید یکتایی برای هماهنگی با متد Upsert
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'backups_tenant_backup_id_key'
-    ) THEN
-        ALTER TABLE public.backups 
-        ADD CONSTRAINT backups_tenant_backup_id_key UNIQUE (tenant_id, backup_id);
-    END IF;
-END $$;
-
--- ۴. ساخت ایندکس‌های بهینه‌سازی سرعت واکشی
-CREATE INDEX IF NOT EXISTS idx_backups_tenant_created 
-    ON public.backups(tenant_id, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_backups_backup_id 
-    ON public.backups(backup_id);
-
--- ۵. فعال‌سازی امنیت سطح ردیف (Row Level Security)
-ALTER TABLE public.backups ENABLE ROW LEVEL SECURITY;
-
--- ۶. تنظیم سیاست‌های دسترسی امن (Idempotent RLS Policies)
-DROP POLICY IF EXISTS "Allow public read backups" ON public.backups;
-CREATE POLICY "Allow public read backups" ON public.backups
-    FOR SELECT USING (true);
-
-DROP POLICY IF EXISTS "Allow public insert backups" ON public.backups;
-CREATE POLICY "Allow public insert backups" ON public.backups
-    FOR INSERT WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Allow public update backups" ON public.backups;
-CREATE POLICY "Allow public update backups" ON public.backups
-    FOR UPDATE USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Allow public delete backups" ON public.backups;
-CREATE POLICY "Allow public delete backups" ON public.backups
-    FOR DELETE USING (true);`;
-
-  const handleCopySql = () => {
-    navigator.clipboard.writeText(SUPABASE_BACKUP_SQL);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2500);
   };
 
   // CSV Exporters
@@ -363,15 +313,6 @@ CREATE POLICY "Allow public delete backups" ON public.backups
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={() => setShowSqlModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer"
-            id="view-supabase-sql-btn"
-            title="مشاهده کدهای SQL سوپابیس برای بارگذاری جدول پشتیبان‌ها"
-          >
-            <Code2 className="w-4 h-4 text-slate-600" />
-            <span>اسکریپت SQL سوپابیس</span>
-          </button>
           <button
             onClick={handleSaveToCloud}
             disabled={savingToCloud}
@@ -730,79 +671,29 @@ CREATE POLICY "Allow public delete backups" ON public.backups
         </div>
       </div>
 
-      {/* Supabase SQL DDL Schema Modal */}
-      {showSqlModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" dir="rtl">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 animate-fadeIn space-y-4 max-h-[90vh] flex flex-col">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl">
-                  <Database className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    کدهای DDL ارتقاء سوپابیس برای ماژول پشتیبان‌گیری
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    اسکریپت استاندارد ساخت جدول backups، ایندکس‌های کارایی و امنیت سطح ردیف (RLS)
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowSqlModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-              <p className="leading-relaxed">
-                این کدها جدول <code className="bg-blue-100 px-1 py-0.5 rounded font-mono font-bold">backups</code> را با معماری <b>Multi-Tenant</b> و نوع داده <b>JSONB</b> ایجاد می‌کنند تا تمام اسناد، چک‌ها و فاکتورها به صورت یکپارچه و اتمیک ذخیره و بازیابی شوند.
-              </p>
-            </div>
-
-            <div className="relative flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-4" dir="ltr">
-              <pre className="text-xs font-mono text-emerald-400 overflow-y-auto max-h-72 leading-relaxed selection:bg-indigo-700 selection:text-white">
-                {SUPABASE_BACKUP_SQL}
-              </pre>
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              <span className="text-[11px] text-slate-500">
-                قابل اجرا در تب SQL Editor داشبورد پروژه Supabase
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSqlModal(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold cursor-pointer"
-                >
-                  بستن
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
-                >
-                  {copiedSql ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-300" />
-                      <span>کپی شد!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>کپی اسکریپت SQL</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={Boolean(pendingAction)}
+        title={pendingAction?.kind === 'restore' ? 'تایید بازیابی نسخه پشتیبان ابری' : 'تایید حذف نسخه پشتیبان ابری'}
+        message={
+          pendingAction?.kind === 'restore'
+            ? `آیا از بازیابی نسخه پشتیبان ابری با شناسه ${pendingAction.backupId} اطمینان دارید؟ اسناد فعلی با این نسخه جایگزین خواهند شد.`
+            : `آیا از حذف نسخه پشتیبان ابری ${pendingAction?.backupId || ''} مطمئن هستید؟`
+        }
+        confirmText={pendingAction?.kind === 'restore' ? 'بازیابی نسخه' : 'حذف نسخه'}
+        tone={pendingAction?.kind === 'delete' ? 'danger' : 'warning'}
+        isLoading={isRestoring}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={async () => {
+          const target = pendingAction;
+          setPendingAction(null);
+          if (!target) return;
+          if (target.kind === 'restore') {
+            await executeRestoreFromCloud(target.backupId);
+          } else {
+            await executeDeleteCloudBackup(target.backupId);
+          }
+        }}
+      />
     </div>
   );
 };

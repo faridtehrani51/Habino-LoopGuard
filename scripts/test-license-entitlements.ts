@@ -8,8 +8,15 @@ import {
   PLAN_LIMITS
 } from '../src/lib/authEngine';
 import { BazaarDoubleEntryLedgerEngine } from '../src/lib/bazaarLedgerWebhookEngine';
+import { getRemainingDays } from '../src/lib/licenseEngine';
 import { AppUser, Tenant } from '../src/types';
 import { isModuleRelevantToGuild } from '../src/lib/moduleVisibility';
+
+assert.equal(getRemainingDays('1405/12/29').isExpired, false, 'Shamsi dates must never be mis-parsed as expired Gregorian 1405 AD');
+assert.equal(getRemainingDays('', true).isExpired, false, 'Lifetime license must never be flagged as expired even when date string is empty');
+assert.equal(getRemainingDays('9999-12-31T23:59:59.999Z').isExpired, false, 'Sentinel 9999 expiry date must be treated as active lifetime license');
+assert.equal(getRemainingDays(new Date(Date.now() + 86400000 * 30).toISOString()).isExpired, false, 'Future ISO expiry date must remain active');
+assert.equal(getRemainingDays(new Date(Date.now() - 86400000 * 2).toISOString()).isExpired, true, 'Past ISO expiry date must be flagged expired');
 
 const tenantOwner: AppUser = {
   id: 'license-test-owner',
@@ -42,6 +49,31 @@ const enterpriseTenant: Tenant = {
   },
   metadata: {}
 };
+
+const platformAdmin = { ...tenantOwner, id: 'license-test-platform-admin', role: 'super_admin' as const };
+assert.equal(
+  HabinoAuthEngine.canMutateData(platformAdmin, 'create', { isImpersonatingReadOnly: true }).allowed,
+  false,
+  'platform administrators must not mutate tenant data during read-only impersonation'
+);
+assert.equal(
+  HabinoAuthEngine.canMutateData(platformAdmin, 'create').allowed,
+  true,
+  'platform administrators retain their normal mutation permission outside impersonation'
+);
+assert.equal(
+  HabinoAuthEngine.canMutateData({ ...tenantOwner, role: 'hubino_support' }, 'update').allowed,
+  false,
+  'platform support must not mutate tenant data'
+);
+
+for (const moduleId of ['accounting_verification', 'diagnostics', 'pre_launch_qa', 'stress_test', 'tenant_isolation']) {
+  assert.equal(
+    PLATFORM_ONLY_MODULES.has(moduleId),
+    true,
+    `${moduleId} must remain a platform-only testing tool`
+  );
+}
 
 assert.equal(
   HabinoAuthEngine.hasPermission(tenantOwner, 'accounting:manage_installments'),

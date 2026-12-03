@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { getSupabaseConfig, setSupabaseCredentials, testSupabaseDirectConnection } from '../lib/supabase';
 import { createBackupSnapshot, downloadBackupJson, parseBackupFile } from '../lib/backupEngine';
@@ -48,6 +49,8 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
     activeTenant,
     activeTenantId,
     currentUser,
+    impersonationSession,
+    canMutateData,
     isOnline,
     isSupabaseLive,
     syncFromSupabase,
@@ -71,6 +74,7 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
 
   const isCloudConnected = Boolean(isOnline && isSupabaseLive && currentConfig.isConfigured);
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isReadOnlyImpersonation = Boolean(impersonationSession?.isActive && impersonationSession.readOnly);
   const [isAligning, setIsAligning] = useState(false);
 
   // 0. Force Full Two-Way Cloud Alignment & Reset Synchronization
@@ -78,7 +82,9 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
     setIsAligning(true);
     setFeedback({ type: 'info', text: 'در حال استعلام مرجع ریست، تخلیه صف آفلاین و تطبیق دوطرفه با پایگاه ابری...' });
     try {
-      const targetTenant = isSuperAdmin ? 'all' : (activeTenantId || 'tenant-main');
+      const targetTenant = activeTenantId && activeTenantId !== 'all'
+        ? activeTenantId
+        : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
 
       // الف. استعلام بلادرنگ وضعیت ریست کارخانه از سرور ابری
       try {
@@ -159,7 +165,9 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
     setIsPulling(true);
     setFeedback({ type: 'info', text: 'در حال واکشی و یکسان‌سازی اسناد از دیتابیس ابری...' });
     try {
-      const targetTenant = isSuperAdmin ? 'all' : (activeTenantId || 'tenant-main');
+      const targetTenant = activeTenantId && activeTenantId !== 'all'
+        ? activeTenantId
+        : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
       const res = await syncFromSupabase(targetTenant);
       if (res.success) {
         setFeedback({
@@ -255,6 +263,8 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
     }
   };
 
+  if (!isSuperAdmin || isReadOnlyImpersonation || !canMutateData('update').allowed) return null;
+
   return (
     <>
       {/* Trigger Button / Badge */}
@@ -285,9 +295,14 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
       </button>
 
       {/* Main Sync & Data Source Modal */}
-      {isOpen && (
+      {isOpen && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" dir="rtl">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="data-source-sync-title"
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]"
+          >
             
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-slate-50/80">
@@ -296,13 +311,14 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
                   {isCloudConnected ? <Database className="w-5 h-5" /> : <HardDrive className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">مرکز مدیریت منبع داده و یکپارچه‌سازی ابری</h3>
+                  <h3 id="data-source-sync-title" className="text-sm font-bold text-slate-900">مرکز مدیریت منبع داده و یکپارچه‌سازی ابری</h3>
                   <p className="text-[11px] text-slate-500">مستأجر فعال: {activeTenant?.name || 'سازمان اصلی'}</p>
                 </div>
               </div>
               <button
                 onClick={() => { setIsOpen(false); setFeedback(null); }}
                 className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+                aria-label="بستن پنجره مدیریت دیتابیس ابری"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -547,7 +563,8 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
             </div>
 
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

@@ -41,9 +41,21 @@ export const ShareInvoiceModal: React.FC<ShareInvoiceModalProps> = ({
     const syncPublicData = async () => {
       setIsSyncing(true);
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        try {
+          const { getSupabaseClient, getSupabaseConfig } = await import('../lib/supabase');
+          if (getSupabaseConfig().isConfigured) {
+            const { data: sessionData } = await getSupabaseClient().auth.getSession();
+            const accessToken = sessionData?.session?.access_token;
+            if (accessToken) {
+              headers.Authorization = `Bearer ${accessToken}`;
+            }
+          }
+        } catch {}
+
         await fetch('/api/invoices/public/sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             invoice,
             settings,
@@ -77,13 +89,6 @@ export const ShareInvoiceModal: React.FC<ShareInvoiceModalProps> = ({
     }
   };
 
-  const handleOpenPublicTab = () => {
-    if (onOpenPublicView) {
-      onOpenPublicView(shareToken);
-    } else {
-      window.open(links.publicUrl, '_blank');
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
@@ -227,14 +232,16 @@ export const ShareInvoiceModal: React.FC<ShareInvoiceModalProps> = ({
 
           {/* Preview Public View Button */}
           <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleOpenPublicTab}
+            <a
+              href={links.publicUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => onOpenPublicView?.(shareToken)}
               className="w-full flex items-center justify-center gap-2 p-3 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-300 cursor-pointer"
             >
               <ExternalLink className="w-4 h-4 text-blue-600" />
               <span>مشاهده پیش‌نمایش مشتری (نمای عمومی بدون نیاز به لاگین)</span>
-            </button>
+            </a>
           </div>
         </div>
 

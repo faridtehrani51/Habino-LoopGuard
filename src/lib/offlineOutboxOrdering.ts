@@ -2,11 +2,17 @@ import type { OutboxItem } from './offlineOutboxQueue';
 
 const OUTBOX_SYNC_PRIORITY: Record<OutboxItem['type'], number> = {
   client: 10,
+  equityProfile: 11,
+  equityOwnership: 12,
+  equityEvent: 13,
+  fixedAsset: 14,
   bankAccount: 20,
   invoice: 30,
   installment: 40,
   check: 50,
   transaction: 60,
+  entries_delete: 65,
+  client_delete: 67,
   entries: 70,
   signature: 80
 };
