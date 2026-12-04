@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   offlineOutbox,
@@ -24,6 +24,7 @@ const TYPE_LABELS_FA: Record<OutboxItem['type'], string> = {
   transaction: 'تراکنش نقدی/بانکی',
   client: 'طرف‌حساب',
   client_delete: 'حذف طرف‌حساب',
+  inventory: 'کالا / خدمت انبار',
   check: 'چک',
   entries: 'ردیف‌های دفتر کل',
   entries_delete: 'حذف ردیف‌های دفتر کل',
@@ -62,6 +63,19 @@ const summarizeOutboxItem = (item: OutboxItem): { title: string; subtitle?: stri
     case 'client_delete': {
       return {
         title: `حذف طرف‌حساب (${typeof p === 'string' ? p : p.clientId || p.id || ''})`
+      };
+    }
+    case 'inventory': {
+      const invItem = p.item || p;
+      if (p.operation === 'delete') {
+        return {
+          title: `حذف از انبار (${invItem?.name || p.id || item.id})`,
+          subtitle: invItem?.code ? `کد: ${invItem.code}` : undefined
+        };
+      }
+      return {
+        title: invItem?.name || 'کالا / خدمت انبار',
+        subtitle: invItem?.code ? `کد: ${invItem.code}` : undefined
       };
     }
     case 'check': {
@@ -108,19 +122,25 @@ const summarizeOutboxItem = (item: OutboxItem): { title: string; subtitle?: stri
 };
 
 export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { impersonationSession, canMutateData } = useAccounting();
+  const { impersonationSession, canMutateData, activeTenantId, currentUser } = useAccounting();
   const isReadOnlySupportSession = Boolean(impersonationSession?.isActive && impersonationSession.readOnly);
-  const [items, setItems] = useState<OutboxItem[]>([]);
+  const [queueItems, setQueueItems] = useState<OutboxItem[]>([]);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [retryingItemId, setRetryingItemId] = useState<string | null>(null);
   const [lastSyncResult, setLastSyncResult] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [cleanupConfirm, setCleanupConfirm] = useState<boolean>(false);
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
+  const items = useMemo(
+    () => currentUser?.role === 'super_admin'
+      ? queueItems
+      : queueItems.filter(item => item.tenantId === activeTenantId),
+    [activeTenantId, currentUser?.role, queueItems]
+  );
 
   useEffect(() => {
     const unsubscribe = offlineOutbox.subscribe(currentItems => {
-      setItems(currentItems);
+      setQueueItems(currentItems);
     });
     return () => unsubscribe();
   }, []);
@@ -145,7 +165,9 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
     setLastSyncResult(null);
     try {
       const result = await offlineOutbox.flushQueue({ retryFailed: true });
-      const remainingItems = offlineOutbox.getPendingItems();
+      const remainingItems = offlineOutbox.getPendingItems().filter(item =>
+        currentUser?.role === 'super_admin' || item.tenantId === activeTenantId
+      );
       const latestError = remainingItems.find(item => item.errorMessage)?.errorMessage;
       if (result.synced > 0) {
         setLastSyncResult(

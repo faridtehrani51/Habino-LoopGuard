@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { InventoryItem } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
 import { playScanBeep, playErrorBeep, detectBarcodeFormat } from '../lib/barcodeEngine';
 import { BrowserMultiFormatReader, BarcodeFormat } from '@zxing/library';
 import {
@@ -51,7 +52,8 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   const { inventory, updateInventoryItem, addInventoryItem, settings } = useAccounting();
 
   // Intake batch settings
-  const [defaultBatchQty, setDefaultBatchQty] = useState<number>(1);
+  const [defaultBatchQtyDraft, setDefaultBatchQtyDraft] = useState<string>('1');
+  const defaultBatchQty = Math.max(1, Math.floor(parseInventoryNumberInput(defaultBatchQtyDraft) ?? 1));
   const [barcodeInput, setBarcodeInput] = useState<string>('');
   const [intakeLog, setIntakeLog] = useState<StockInItemRecord[]>([]);
   const [lastProcessedFeedback, setLastProcessedFeedback] = useState<{
@@ -73,9 +75,12 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
   const [showCreateUnknownModal, setShowCreateUnknownModal] = useState<boolean>(false);
   const [newItemName, setNewItemName] = useState<string>('');
-  const [newItemBuyPrice, setNewItemBuyPrice] = useState<number>(0);
-  const [newItemSellPrice, setNewItemSellPrice] = useState<number>(0);
+  const [newItemBuyPriceDraft, setNewItemBuyPriceDraft] = useState<string>('');
+  const [newItemSellPriceDraft, setNewItemSellPriceDraft] = useState<string>('');
   const [newItemUnit, setNewItemUnit] = useState<string>('عدد');
+  const [unknownItemError, setUnknownItemError] = useState<string | null>(null);
+  const [isSavingUnknownItem, setIsSavingUnknownItem] = useState<boolean>(false);
+  const createItemLockRef = useRef<boolean>(false);
 
   // Input ref to auto focus
   const manualInputRef = useRef<HTMLInputElement | null>(null);
@@ -146,8 +151,9 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
       playErrorBeep();
       setUnknownBarcode(clean);
       setNewItemName('');
-      setNewItemBuyPrice(0);
-      setNewItemSellPrice(0);
+      setNewItemBuyPriceDraft('');
+      setNewItemSellPriceDraft('');
+      setUnknownItemError(null);
       setShowCreateUnknownModal(true);
       setLastProcessedFeedback({
         status: 'not_found',
@@ -277,43 +283,65 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   // Create new item if barcode wasn't found
   const handleSaveUnknownItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!unknownBarcode || !newItemName.trim()) return;
+    if (createItemLockRef.current) return;
+    if (!unknownBarcode || !newItemName.trim()) {
+      setUnknownItemError('نام کالا الزامی است.');
+      return;
+    }
 
-    const initialStock = Math.max(1, defaultBatchQty);
-    const addedItem = await addInventoryItem({
-      name: newItemName.trim(),
-      code: `SKU-${Date.now().toString().slice(-4)}`,
-      barcode: unknownBarcode,
-      unit: newItemUnit,
-      buyPrice: newItemBuyPrice,
-      sellPrice: newItemSellPrice,
-      stock: initialStock,
-      type: 'good'
-    });
+    const parsedBuyPrice = parseInventoryNumberInput(newItemBuyPriceDraft);
+    const parsedSellPrice = parseInventoryNumberInput(newItemSellPriceDraft);
+    const parsedBatchQty = parseInventoryNumberInput(defaultBatchQtyDraft);
+    if (parsedBuyPrice === null || parsedSellPrice === null || parsedBatchQty === null || parsedBatchQty < 1) {
+      setUnknownItemError('قیمت و تعداد ورودی باید اعداد معتبر و نامنفی باشند.');
+      return;
+    }
 
-    playScanBeep();
-    setShowCreateUnknownModal(false);
+    const initialStock = Math.max(1, Math.floor(parsedBatchQty));
+    createItemLockRef.current = true;
+    setIsSavingUnknownItem(true);
+    setUnknownItemError(null);
+    try {
+      const addedItem = await addInventoryItem({
+        name: newItemName.trim(),
+        code: `SKU-${Date.now().toString().slice(-4)}`,
+        barcode: unknownBarcode,
+        unit: newItemUnit.trim() || 'عدد',
+        buyPrice: parsedBuyPrice,
+        sellPrice: parsedSellPrice,
+        stock: initialStock,
+        type: 'good'
+      });
 
-    const newRecord: StockInItemRecord = {
-      id: `in-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-      itemId: addedItem.id,
-      itemName: addedItem.name,
-      code: addedItem.code,
-      barcode: addedItem.barcode || unknownBarcode,
-      quantityAdded: initialStock,
-      newTotalStock: initialStock,
-      unit: addedItem.unit || 'عدد',
-      buyPrice: addedItem.buyPrice || 0,
-      time: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    };
+      playScanBeep();
+      setShowCreateUnknownModal(false);
 
-    setIntakeLog(prev => [newRecord, ...prev]);
-    setLastProcessedFeedback({
-      status: 'success',
-      message: `کالای جدید «${addedItem.name}» با موفقیت تعریف و ${toPersianDigits(initialStock)} ${addedItem.unit} وارد انبار شد.`,
-      itemName: addedItem.name
-    });
-    setUnknownBarcode(null);
+      const newRecord: StockInItemRecord = {
+        id: `in-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        itemId: addedItem.id,
+        itemName: addedItem.name,
+        code: addedItem.code,
+        barcode: addedItem.barcode || unknownBarcode,
+        quantityAdded: initialStock,
+        newTotalStock: initialStock,
+        unit: addedItem.unit || 'عدد',
+        buyPrice: addedItem.buyPrice || 0,
+        time: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      };
+
+      setIntakeLog(prev => [newRecord, ...prev]);
+      setLastProcessedFeedback({
+        status: 'success',
+        message: `کالای جدید «${addedItem.name}» با موفقیت تعریف و ${toPersianDigits(initialStock)} ${addedItem.unit} وارد انبار شد.`,
+        itemName: addedItem.name
+      });
+      setUnknownBarcode(null);
+    } catch (error) {
+      setUnknownItemError(error instanceof Error ? error.message : String(error));
+    } finally {
+      createItemLockRef.current = false;
+      setIsSavingUnknownItem(false);
+    }
   };
 
   // Calculations of this session
@@ -371,7 +399,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
                   <button
                     key={val}
                     type="button"
-                    onClick={() => setDefaultBatchQty(val)}
+                    onClick={() => setDefaultBatchQtyDraft(String(val))}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                       defaultBatchQty === val
                         ? 'bg-emerald-600 text-white shadow-xs'
@@ -384,10 +412,15 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
                 <div className="flex items-center gap-1 pr-1 border-r border-slate-200">
                   <span className="text-[11px] text-slate-400">دستی:</span>
                   <input
-                    type="number"
-                    min="1"
-                    value={defaultBatchQty}
-                    onChange={e => setDefaultBatchQty(Math.max(1, Number(e.target.value) || 1))}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={defaultBatchQtyDraft}
+                    onChange={e => setDefaultBatchQtyDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    onBlur={() => {
+                      const parsed = parseInventoryNumberInput(defaultBatchQtyDraft);
+                      if (!parsed || parsed < 1) setDefaultBatchQtyDraft('1');
+                    }}
                     className="w-14 px-1.5 py-0.5 text-xs font-bold text-center border border-slate-200 rounded-md font-mono"
                   />
                 </div>
@@ -659,6 +692,12 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
             </div>
 
             <form onSubmit={handleSaveUnknownItem} className="space-y-3 text-xs">
+              {unknownItemError && (
+                <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium">
+                  {unknownItemError}
+                </div>
+              )}
+
               <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 font-mono flex items-center justify-between">
                 <span>بارکد اسکن‌شده:</span>
                 <strong className="text-sm">{unknownBarcode}</strong>
@@ -681,18 +720,24 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">قیمت خرید (تومان)</label>
                   <input
-                    type="number"
-                    value={newItemBuyPrice || ''}
-                    onChange={e => setNewItemBuyPrice(Number(e.target.value))}
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={newItemBuyPriceDraft}
+                    onChange={e => setNewItemBuyPriceDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    placeholder="0"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white text-xs font-mono"
                   />
                 </div>
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">قیمت فروش (تومان)</label>
                   <input
-                    type="number"
-                    value={newItemSellPrice || ''}
-                    onChange={e => setNewItemSellPrice(Number(e.target.value))}
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={newItemSellPriceDraft}
+                    onChange={e => setNewItemSellPriceDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    placeholder="0"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white text-xs font-mono"
                   />
                 </div>
@@ -711,10 +756,12 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">تعداد ورودی اولیه</label>
                   <input
-                    type="number"
-                    min="1"
-                    value={defaultBatchQty}
-                    onChange={e => setDefaultBatchQty(Math.max(1, Number(e.target.value)))}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={defaultBatchQtyDraft}
+                    onChange={e => setDefaultBatchQtyDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    placeholder="1"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-center font-bold"
                   />
                 </div>
@@ -723,14 +770,16 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
               <div className="pt-2 flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+                  disabled={isSavingUnknownItem}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  ثبت کالا و ورود به انبار
+                  {isSavingUnknownItem ? 'در حال ثبت...' : 'ثبت کالا و ورود به انبار'}
                 </button>
                 <button
                   type="button"
+                  disabled={isSavingUnknownItem}
                   onClick={() => setShowCreateUnknownModal(false)}
-                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors cursor-pointer"
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
                 >
                   انصراف
                 </button>

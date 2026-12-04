@@ -77,9 +77,22 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   const [selectedStatement, setSelectedStatement] = useState<FloatingTafsiliStatement | null>(null);
   const [copiedText, setCopiedText] = useState(false);
 
-  // Re-sync with clients and bank accounts when list changes
+  // Re-sync with clients and bank accounts when list changes or factory reset occurs
   React.useEffect(() => {
     setTafsiliList(getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts));
+  }, [clients, bankAccounts, tenantId, accountingEntries]);
+
+  React.useEffect(() => {
+    const handleFactoryReset = (event: Event) => {
+      const detail = (event as CustomEvent<{ tenantId?: string }>).detail;
+      if (!detail?.tenantId || detail.tenantId === 'all' || detail.tenantId === tenantId) {
+        setSelectedStatement(null);
+        setShowAddModal(false);
+        setTafsiliList(getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts));
+      }
+    };
+    window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
+    return () => window.removeEventListener('habino_factory_reset_occurred', handleFactoryReset);
   }, [clients, bankAccounts, tenantId]);
 
   // Compute calculated balance for each tafsili

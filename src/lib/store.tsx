@@ -31,6 +31,7 @@ import {
 import { supabase, getIsSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
 import { offlineOutbox } from './offlineOutboxQueue';
+import { findInventoryDuplicate } from './inventoryInputUtils';
 import { HabinoOfflineQueue } from './offlineQueueEngine';
 import { TIER_DETAILS, activateFullMarketEdition } from './licenseEngine';
 import { MetadataSchemaEngine } from './metadataSchemaEngine';
@@ -48,8 +49,12 @@ import {
 import { HabinoAccountingKernel } from './accountingKernel';
 import {
   clearClientDeletedPending,
+  ensureDeterministicClientUuid,
+  filterTombstonedClients,
+  getPendingDeletedClientIds,
   markClientDeletedPending
 } from './clientLifecycle';
+import { recordInventoryTombstones } from './inventoryLifecycle';
 import {
   HabinoAtomicTransactionWrapper,
   BatchInvoiceSettlementItem,
@@ -81,8 +86,8 @@ import {
 import { recordSystemAuditEvent } from './systemAuditService';
 import { startPlatformImpersonation } from './platformSupportService';
 import { evaluateSilentCrossModuleWatchdog } from './crossModuleWatchdog';
-import { getUnifiedFloatingTafsiliList } from './floatingTafsiliEngine';
-import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions } from './equityRepository';
+import { getUnifiedFloatingTafsiliList, clearSavedFloatingTafsiliForTenant } from './floatingTafsiliEngine';
+import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions, clearEquityRecordsForTenant } from './equityRepository';
 import { getCurrentJalaliDate } from './dateUtils';
 
 export interface ImpersonationSession {
@@ -512,12 +517,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (saved) {
       try {
         const parsed: Client[] = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed.filter(c => !isMockId(c.id));
+        if (Array.isArray(parsed)) {
+          return filterTombstonedClients(parsed.filter(c => !isMockId(c.id)), 'all');
+        }
       } catch (e) {
         console.error('Error parsing clients:', e);
       }
     }
-    return defaultClients;
+    return filterTombstonedClients(defaultClients, 'all');
   });
 
   const [inventory, setInventory] = useState<InventoryItem[]>(() => {
@@ -879,9 +886,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           filterRowsForTenant(snapshotTransactions, hydrationTenantId),
           hydrationTenantId
         );
-        const recoveredClients = recoverLocalRowsFromSnapshot(
-          clients,
-          filterRowsForTenant(snapshot.clients || [], hydrationTenantId),
+        const recoveredClients = filterTombstonedClients(
+          recoverLocalRowsFromSnapshot(
+            clients,
+            filterRowsForTenant(snapshot.clients || [], hydrationTenantId),
+            hydrationTenantId
+          ),
           hydrationTenantId
         );
         const recoveredChecks = recoverLocalRowsFromSnapshot(
@@ -2998,6 +3008,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       inventory: financialStateRef.current.inventory
     };
 
+    const targetClient = currentSnapshot.clients.find(c => c.id === id);
+    const originalId = typeof targetClient?.metadata?.originalId === 'string'
+      ? targetClient.metadata.originalId.trim()
+      : '';
+    const extraClientIds = Array.from(
+      new Set([id, ensureDeterministicClientUuid(id), ...(originalId ? [originalId, ensureDeterministicClientUuid(originalId)] : [])])
+    );
+    const tenantScopes = Array.from(
+      new Set([currentTenant, targetClient?.tenantId].filter((t): t is string => Boolean(t && t !== 'all')))
+    );
+
     const nextState = HabinoAtomicTransactionWrapper.atomicDeleteClient(
       currentSnapshot,
       id,
@@ -3007,14 +3028,44 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }
     );
 
+    const extraClientIdSet = new Set(extraClientIds);
+    nextState.clients = nextState.clients.filter(c => {
+      const cTenant = c.tenantId || 'tenant-main';
+      if (!tenantScopes.includes(cTenant)) return true;
+      const cCanonical = ensureDeterministicClientUuid(String(c.metadata?.originalId || c.id));
+      return !extraClientIdSet.has(c.id) && !extraClientIdSet.has(cCanonical);
+    });
+
     const nextEntryIdSet = new Set((nextState.accountingEntries || []).map(e => e.id));
     const removedEntryIds = currentSnapshot.accountingEntries
       .filter(e => (e.tenantId || 'tenant-main') === currentTenant && !nextEntryIdSet.has(e.id))
       .map(e => e.id);
 
     // ثبت tombstone فوری و حذف mutationهای معلق قبلی این طرف‌حساب پیش از حذف ابری
-    markClientDeletedPending(id, currentTenant);
-    offlineOutbox.removeClientMutations(id, currentTenant, ['client', 'client_delete']);
+    for (const tScope of tenantScopes) {
+      for (const cid of extraClientIds) {
+        markClientDeletedPending(cid, tScope);
+      }
+    }
+    offlineOutbox.removeClientMutations(id, currentTenant, ['client', 'client_delete'], {
+      extraClientIds,
+      extraTenants: tenantScopes
+    });
+    void (async () => {
+      const legacyTargetIds = new Set(extraClientIds);
+      for (const tScope of tenantScopes) {
+        const legacyItems = await HabinoOfflineQueue.getAllItems(tScope);
+        const matchingIds = legacyItems
+          .filter(item =>
+            item.entityType === 'client' &&
+            (legacyTargetIds.has(String(item.payload?.id || item.payload?.clientId || item.payload || '').trim()))
+          )
+          .map(item => item.id);
+        if (matchingIds.length > 0) {
+          await HabinoOfflineQueue.removeBatch(matchingIds);
+        }
+      }
+    })();
 
     financialStateRef.current = {
       ...financialStateRef.current,
@@ -3032,6 +3083,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
+    await HabinoIndexedDbEngine.deleteItems('clients', extraClientIds).catch(() => {});
     await HabinoIndexedDbEngine.persistFullSnapshot({
       clients: nextState.clients,
       accountingEntries: nextState.accountingEntries
@@ -3041,12 +3093,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       const cloudResult = await SupabaseSyncEngine.deleteClientFromSupabase(
         id,
         currentTenant,
-        removedEntryIds
+        removedEntryIds,
+        extraClientIds
       ).catch(() => ({ ok: false, blocked: false, error: undefined }));
 
       if (cloudResult.blocked) {
         // اگر سرور به دلیل اسناد هم‌زمان دیگر حذف را مسدود کرد، وضعیت محلی و tombstone را برمی‌گردانیم
-        clearClientDeletedPending(id, currentTenant);
+        for (const tScope of tenantScopes) {
+          for (const cid of extraClientIds) {
+            clearClientDeletedPending(cid, tScope);
+          }
+        }
         financialStateRef.current = {
           ...financialStateRef.current,
           clients: currentSnapshot.clients,
@@ -3074,44 +3131,122 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         if (removedEntryIds.length > 0) {
           offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
         }
-        offlineOutbox.enqueue('client_delete', { clientId: id, removedEntryIds }, currentTenant);
+        offlineOutbox.enqueue(
+          'client_delete',
+          { clientId: id, originalId: originalId || undefined, extraClientIds, removedEntryIds },
+          currentTenant
+        );
       }
     }
   };
 
+  const persistInventoryLocally = (nextInventory: InventoryItem[]) => {
+    financialStateRef.current = { ...financialStateRef.current, inventory: nextInventory };
+    setInventory(nextInventory);
+    try {
+      localStorage.setItem('habino_inventory', JSON.stringify(nextInventory));
+    } catch (error) {
+      console.warn('[Inventory] Could not persist local inventory:', error);
+    }
+    void HabinoIndexedDbEngine.persistFullSnapshot({ inventory: nextInventory }).catch(error => {
+      console.warn('[Inventory] Could not persist inventory in IndexedDB:', error);
+    });
+  };
+
+  const syncInventoryMutation = (
+    tenantId: string,
+    payload: { operation: 'upsert'; item: InventoryItem } | { operation: 'delete'; id: string; item: InventoryItem }
+  ) => {
+    void (async () => {
+      let synced = false;
+      try {
+        synced = payload.operation === 'delete'
+          ? await SupabaseSyncEngine.deleteInventoryItemFromSupabase(payload.id, tenantId, false, payload.item)
+          : await SupabaseSyncEngine.syncInventoryItem(payload.item, tenantId);
+      } catch (error) {
+        console.warn('[InventorySync] Direct and bridge sync failed; queueing mutation:', error);
+      }
+
+      if (synced) return;
+      console.warn('[InventorySync] Mutation was not confirmed by Supabase; queueing for retry.', {
+        tenantId,
+        operation: payload.operation,
+        itemId: payload.operation === 'delete' ? payload.id : payload.item.id
+      });
+      try {
+        offlineOutbox.enqueue('inventory', payload, tenantId);
+      } catch (error) {
+        console.error('[InventorySync] Failed to queue inventory mutation:', error);
+      }
+    })();
+  };
+
   const addInventoryItem = async (itemData: Omit<InventoryItem, 'id'>): Promise<InventoryItem> => {
     assertCanMutateData('create');
-    if (settings.openingPeriodStatus === 'completed' && Number(itemData.stock || 0) !== 0) {
+    const currentTenant = resolveTenantId();
+    const stock = Number(itemData.stock ?? 0);
+    const buyPrice = Number(itemData.buyPrice ?? 0);
+    const sellPrice = Number(itemData.sellPrice ?? 0);
+    const minStock = Number(itemData.minStock ?? 0);
+    if (!itemData.name.trim() || !itemData.code.trim()) {
+      throw new Error('نام و کد کالا یا خدمت الزامی است.');
+    }
+    if ([stock, buyPrice, sellPrice, minStock].some(value => !Number.isFinite(value) || value < 0)) {
+      throw new Error('قیمت و موجودی باید عدد معتبر و نامنفی باشند.');
+    }
+    if (settings.openingPeriodStatus === 'completed' && stock !== 0) {
       throw new Error('پس از پایان عملیات اول دوره، ورود موجودی فقط با ثبت فاکتور خرید مجاز است.');
     }
-    if (!Number.isFinite(Number(itemData.stock)) || Number(itemData.stock) < 0) {
-      throw new Error('موجودی کالا باید عددی معتبر و نامنفی باشد.');
+
+    const currentInventory = financialStateRef.current.inventory;
+    const duplicate = findInventoryDuplicate(
+      currentInventory,
+      { code: itemData.code, barcode: itemData.barcode },
+      currentTenant
+    );
+    if (duplicate) {
+      throw new Error(`کد یا بارکد واردشده قبلاً برای «${duplicate.name}» ثبت شده است.`);
     }
 
-    const currentTenant = resolveTenantId();
     const newItem: InventoryItem = {
       ...itemData,
+      name: itemData.name.trim(),
+      code: itemData.code.trim(),
+      barcode: itemData.barcode?.trim() || undefined,
+      buyPrice,
+      sellPrice,
+      stock,
+      minStock,
       id: HabinoAccountingKernel.generateUUID(),
       tenantId: currentTenant
     };
-    setInventory(prev => [...prev, newItem]);
-    if (getIsSupabaseConfigured()) {
-      SupabaseSyncEngine.syncInventoryItem(newItem, currentTenant).catch(() => {});
-    }
+    persistInventoryLocally([...currentInventory, newItem]);
+    syncInventoryMutation(currentTenant, { operation: 'upsert', item: newItem });
     return newItem;
   };
 
   const updateInventoryItem = async (id: string, updated: Partial<InventoryItem>) => {
     assertCanMutateData('update');
-    const existingItem = inventory.find(item => item.id === id);
+    const currentTenant = resolveTenantId();
+    const currentInventory = financialStateRef.current.inventory;
+    const existingItem = currentInventory.find(item => item.id === id);
     if (!existingItem) {
       throw new Error('کالای موردنظر یافت نشد.');
     }
-    if (
-      updated.stock !== undefined &&
-      (!Number.isFinite(Number(updated.stock)) || Number(updated.stock) < 0)
-    ) {
-      throw new Error('موجودی کالا باید عددی معتبر و نامنفی باشد.');
+    const existingTenantId = existingItem.tenantId || (currentTenant === 'tenant-main' ? 'tenant-main' : '');
+    if (existingTenantId !== currentTenant) {
+      throw new Error('کالای موردنظر متعلق به فضای کاری فعال نیست.');
+    }
+
+    for (const [field, value] of Object.entries({
+      stock: updated.stock,
+      buyPrice: updated.buyPrice,
+      sellPrice: updated.sellPrice,
+      minStock: updated.minStock
+    })) {
+      if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
+        throw new Error(`${field === 'stock' ? 'موجودی' : 'قیمت و موجودی'} باید عدد معتبر و نامنفی باشند.`);
+      }
     }
     if (
       settings.openingPeriodStatus === 'completed' &&
@@ -3138,32 +3273,51 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw new Error('تغییر ماهیت کالای دارای موجودی پس از پایان اول دوره مجاز نیست.');
     }
 
-    let updatedItem: InventoryItem | undefined;
-    setInventory(prev => prev.map(i => {
-      if (i.id === id) {
-        updatedItem = { ...i, ...updated };
-        return updatedItem;
-      }
-      return i;
-    }));
-    if (getIsSupabaseConfigured() && updatedItem) {
-      SupabaseSyncEngine.syncInventoryItem(updatedItem, activeTenantId).catch(() => {});
+    const nextItem: InventoryItem = {
+      ...existingItem,
+      ...updated,
+      id: existingItem.id,
+      tenantId: existingItem.tenantId || currentTenant,
+      name: updated.name !== undefined ? updated.name.trim() : existingItem.name,
+      code: updated.code !== undefined ? updated.code.trim() : existingItem.code,
+      barcode: updated.barcode !== undefined ? updated.barcode.trim() || undefined : existingItem.barcode
+    };
+    if (!nextItem.name || !nextItem.code) {
+      throw new Error('نام و کد کالا یا خدمت الزامی است.');
     }
+    const duplicate = findInventoryDuplicate(
+      currentInventory,
+      { code: nextItem.code, barcode: nextItem.barcode },
+      currentTenant,
+      id
+    );
+    if (duplicate) {
+      throw new Error(`کد یا بارکد واردشده قبلاً برای «${duplicate.name}» ثبت شده است.`);
+    }
+
+    const nextInventory = currentInventory.map(item => item.id === id ? nextItem : item);
+    persistInventoryLocally(nextInventory);
+    syncInventoryMutation(currentTenant, { operation: 'upsert', item: nextItem });
   };
 
   const deleteInventoryItem = async (id: string) => {
     assertCanMutateData('delete');
-    const item = inventory.find(existing => existing.id === id);
+    const currentTenant = resolveTenantId();
+    const currentInventory = financialStateRef.current.inventory;
+    const item = currentInventory.find(existing => existing.id === id);
     if (!item) {
       throw new Error('کالای موردنظر یافت نشد.');
+    }
+    const itemTenantId = item.tenantId || (currentTenant === 'tenant-main' ? 'tenant-main' : '');
+    if (itemTenantId !== currentTenant) {
+      throw new Error('کالای موردنظر متعلق به فضای کاری فعال نیست.');
     }
     if (settings.openingPeriodStatus === 'completed' && item.type !== 'service' && Number(item.stock) > 0) {
       throw new Error('حذف کالای دارای موجودی پس از پایان اول دوره مجاز نیست؛ ابتدا با سند مربوط موجودی را تعیین تکلیف کنید.');
     }
-    setInventory(prev => prev.filter(i => i.id !== id));
-    if (getIsSupabaseConfigured()) {
-      SupabaseSyncEngine.deleteInventoryItemFromSupabase(id).catch(() => {});
-    }
+    recordInventoryTombstones(currentTenant, [item.id]);
+    persistInventoryLocally(currentInventory.filter(existing => existing.id !== id));
+    syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
   };
 
   const createInstallmentPlan = async (input: CreateInstallmentPlanInput): Promise<Installment[]> => {
@@ -4348,6 +4502,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const clearTenantQueueStorage = (key: string, tenantId: string) => {
     const raw = localStorage.getItem(key);
     if (!raw) return;
+    if (tenantId === 'all') {
+      localStorage.setItem(key, '[]');
+      return;
+    }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       throw new Error(`صف آفلاین ${key} قالب قابل پاکسازی مستأجرمحور ندارد.`);
@@ -4397,6 +4555,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       : removeRowsForTenant(financialStateRef.current.inventory, targetTenant);
 
     clearStoredPayrollDataForTenant(targetTenant);
+    clearSavedFloatingTafsiliForTenant(targetTenant);
+    await clearEquityRecordsForTenant(targetTenant);
     await offlineOutbox.clearTenant(targetTenant);
     HabinoOfflineQueue.clearQueue(targetTenant);
     clearTenantQueueStorage('habino_offline_queue', targetTenant);
@@ -4466,15 +4626,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     try {
       await HabinoIndexedDbEngine.persistFullSnapshot({
-        invoices: [],
-        transactions: [],
-        clients: [],
-        checks: [],
+        invoices: remainingInvoices,
+        transactions: remainingTransactions,
+        clients: remainingClients,
+        checks: remainingChecks,
         inventory: remainingInventory,
-        bankAccounts: [],
-        installments: [],
-        projects: [],
-        accountingEntries: []
+        bankAccounts: remainingBanks,
+        installments: remainingInstallments,
+        projects: remainingProjects,
+        accountingEntries: remainingEntries
       });
     } catch (_) {}
 
@@ -4637,8 +4797,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           result.data.clients,
           tenant
         );
+        const pendingDeletedIds = getPendingDeletedClientIds(tenant);
         const remoteClientsById = new Map(result.data.clients.map(client => [client.id, client]));
         for (const syncedClient of syncedClients) {
+          const equivalentId = ensureDeterministicClientUuid(syncedClient.id);
+          if (pendingDeletedIds.has(syncedClient.id) || pendingDeletedIds.has(equivalentId)) continue;
           const remoteClient = remoteClientsById.get(syncedClient.id);
           const previousClient = previousClients.find(client =>
             client.id === syncedClient.id &&
@@ -4678,11 +4841,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         } catch (error) {
           console.warn('[SupabaseSync] Failed to persist clients locally:', error);
         }
-        if (syncedClients.length > 0) {
-          HabinoIndexedDbEngine.persistFullSnapshot({ clients: syncedClients }).catch(error =>
-            console.warn('[SupabaseSync] Failed to persist clients in IndexedDB:', error)
-          );
-        }
+        HabinoIndexedDbEngine.persistFullSnapshot({ clients: syncedClients }).catch(error =>
+          console.warn('[SupabaseSync] Failed to persist clients in IndexedDB:', error)
+        );
       }
 
       if (result.data.checks) {
@@ -4917,6 +5078,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       realtimeChannel = supabase
         .channel(`habino-invoices-${tenantToSync}`)
         .on('postgres_changes', changeFilter, scheduleCloudRefresh)
+        .on('postgres_changes', { ...changeFilter, table: 'inventory_items' }, scheduleCloudRefresh)
         .subscribe(status => {
           if (!mounted) return;
 
@@ -5213,6 +5375,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     upserted?: Record<string, number>;
     errors?: Record<string, string>;
   }> => {
+    const mutationPermission = canMutateData('update');
+    if (!mutationPermission.allowed) {
+      return {
+        success: false,
+        message: mutationPermission.reasonFa || 'در حالت مشاهده فقط‌خواندنی امکان ارسال داده به سوپابیس وجود ندارد.'
+      };
+    }
+
     if (!isLocalHydrationComplete) {
       return {
         success: false,
@@ -5220,20 +5390,54 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       };
     }
 
-    const tenant = activeTenantId || currentUser?.tenantId || 'tenant-main';
-    const res = await SupabaseSyncEngine.pushLocalDataToSupabase(tenant, {
-      invoices,
-      transactions,
-      clients,
-      checks,
-      inventory,
-      bankAccounts,
-      installments,
-      projects,
-      accountingEntries,
+    const tenant = resolveTenantId();
+    if (!tenant || tenant === 'all') {
+      return { success: false, message: 'برای ارسال اطلاعات، یک مستأجر مشخص را انتخاب کنید.' };
+    }
+
+    await offlineOutbox.flushQueue({
+      retryFailed: true,
+      tenantId: tenant,
+      types: ['inventory']
+    });
+
+    const snapshot = financialStateRef.current;
+    const result = await SupabaseSyncEngine.pushLocalDataToSupabase(tenant, {
+      invoices: filterRowsForTenant(snapshot.invoices, tenant),
+      transactions: filterRowsForTenant(snapshot.transactions, tenant),
+      clients: filterRowsForTenant(snapshot.clients, tenant),
+      checks: filterRowsForTenant(snapshot.checks, tenant),
+      inventory: filterRowsForTenant(snapshot.inventory, tenant),
+      bankAccounts: filterRowsForTenant(snapshot.bankAccounts, tenant),
+      installments: filterRowsForTenant(snapshot.installments, tenant),
+      projects: filterRowsForTenant(snapshot.projects, tenant),
+      accountingEntries: filterRowsForTenant(snapshot.accountingEntries, tenant),
       settings
     });
-    return res;
+    if (!result.success) return result;
+
+    await offlineOutbox.flushQueue({
+      retryFailed: true,
+      tenantId: tenant,
+      types: ['inventory']
+    });
+    const remainingInventory = offlineOutbox.getAllItems().filter(item =>
+      item.tenantId === tenant &&
+      item.type === 'inventory' &&
+      item.status !== 'synced'
+    );
+    if (remainingInventory.length > 0) {
+      const firstError = remainingInventory.find(item => item.errorMessage)?.errorMessage;
+      const inventoryQueueError = `${remainingInventory.length} تغییر انبار در صف باقی مانده است.${firstError ? ` ${firstError}` : ''}`;
+      return {
+        ...result,
+        success: false,
+        errors: { ...(result.errors || {}), inventoryOutbox: inventoryQueueError },
+        message: `${result.message} صف همگام‌سازی انبار کامل تخلیه نشد: ${inventoryQueueError}`
+      };
+    }
+    offlineOutbox.clearTenantItemsByType(tenant, ['inventory']);
+    return result;
   };
 
   const reconcileLedgerAndOpeningBalances = (): any => {
@@ -5518,12 +5722,18 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const localCleanupErrors: string[] = [];
     try {
       clearStoredPayrollDataForTenant(localTargetTenant);
+      clearSavedFloatingTafsiliForTenant(localTargetTenant);
+      await clearEquityRecordsForTenant(localTargetTenant);
     } catch (error) {
-      localCleanupErrors.push(`payroll: ${error instanceof Error ? error.message : String(error)}`);
+      localCleanupErrors.push(`payroll/tafsili/equity: ${error instanceof Error ? error.message : String(error)}`);
     }
     try {
       await offlineOutbox.clearTenant(localTargetTenant);
-      HabinoOfflineQueue.clearQueue(localTargetTenant);
+      if (localTargetTenant === 'all') {
+        await HabinoOfflineQueue.clearQueue();
+      } else {
+        await HabinoOfflineQueue.clearQueue(localTargetTenant);
+      }
       clearTenantQueueStorage('habino_offline_queue', localTargetTenant);
       clearTenantQueueStorage('habino_offline_db_queue', localTargetTenant);
       clearTenantQueueStorage('habino_sync_queue_v1', localTargetTenant);
@@ -5585,6 +5795,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       if (mode === 'full') {
         HabinoConflictResolutionEngine.clearHistory();
         habinoFinancialAuditLogger.clear();
+        localStorage.removeItem(`habino_deleted_clients_${targetTenant}`);
         localStorage.removeItem('habino_agent_roundtable_events');
         localStorage.removeItem(`habino_settings_${targetTenant}`);
         if (targetTenant === 'tenant-main') localStorage.removeItem('habino_settings');
@@ -5614,15 +5825,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     try {
       await HabinoIndexedDbEngine.persistFullSnapshot({
-        invoices: [],
-        transactions: [],
-        clients: [],
-        checks: [],
+        invoices: remainingInvoices,
+        transactions: remainingTransactions,
+        clients: remainingClients,
+        checks: remainingChecks,
         inventory: remainingInventory,
-        bankAccounts: [],
-        installments: [],
-        projects: [],
-        accountingEntries: []
+        bankAccounts: remainingBanks,
+        installments: remainingInstallments,
+        projects: remainingProjects,
+        accountingEntries: remainingEntries
       });
     } catch (_) {}
 

@@ -17,6 +17,10 @@ interface MapSearchItem {
   id: string;
   title: string;
   address: string;
+  city?: string;
+  province?: string;
+  neighbourhood?: string;
+  postalCode?: string;
   lat: number;
   lng: number;
 }
@@ -148,15 +152,17 @@ const loadNeshanSdk = (): Promise<NeshanLeaflet> => {
   return neshanSdkPromise;
 };
 
-const getMapAccessToken = async (): Promise<string> => {
+const getMapAccessToken = async (): Promise<string | null> => {
   if (!getSupabaseConfig().isConfigured) {
-    throw new Error('اتصال امن برنامه برای جستجوی مکان پیکربندی نشده است.');
+    return null;
   }
-  const { data, error } = await getSupabaseClient().auth.getSession();
-  if (error) throw new Error(`بازیابی نشست ناموفق بود: ${error.message}`);
-  const accessToken = data.session?.access_token;
-  if (!accessToken) throw new Error('برای جستجوی مکان، ابتدا وارد حساب کاربری شوید.');
-  return accessToken;
+  try {
+    const { data, error } = await getSupabaseClient().auth.getSession();
+    if (error) return null;
+    return data.session?.access_token || null;
+  } catch {
+    return null;
+  }
 };
 
 export const callMapApi = async (path: string, query: Record<string, string>): Promise<MapApiResponse> => {
@@ -164,14 +170,14 @@ export const callMapApi = async (path: string, query: Record<string, string>): P
   const accessToken = await getMapAccessToken();
   const search = new URLSearchParams(query);
   const response = await fetch(`${path}?${search}`, {
-    headers: { Authorization: `Bearer ${accessToken}` }
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
   });
   const result = await response.json().catch(() => null) as MapApiResponse | null;
   if (!response.ok && !['ADDON_REQUIRED', 'MAP_QUOTA_EXCEEDED', 'MAP_RATE_LIMIT_EXCEEDED'].includes(result?.reason || '')) {
     throw new Error(result?.error || `درخواست نقشه ناموفق بود (HTTP ${response.status}).`);
   }
   if (!result) {
-    throw new Error(result?.error || `درخواست نقشه ناموفق بود (HTTP ${response.status}).`);
+    throw new Error(`درخواست نقشه ناموفق بود (HTTP ${response.status}).`);
   }
   return result;
 };
@@ -623,17 +629,21 @@ export const OnlineAddressMapPickerDialog: React.FC<AddressMapDialogProps> = ({
       setPosition({ lat: item.lat, lng: item.lng });
       setSelectedAddress(nextAddress);
       setSearchText(nextAddress);
-      setCity('');
-      setProvince('');
-      setNeighbourhood('');
-      setPostalCode('');
+      setCity(item.city || '');
+      setProvince(item.province || '');
+      setNeighbourhood(item.neighbourhood || '');
+      setPostalCode(item.postalCode || '');
       setSearchResults([]);
       setNotice('');
       if (autoInsertOnPick && nextAddress.trim()) {
         onSelectAddress({
           address: nextAddress.trim(),
           lat: item.lat,
-          lng: item.lng
+          lng: item.lng,
+          city: item.city || undefined,
+          province: item.province || undefined,
+          neighbourhood: item.neighbourhood || undefined,
+          postalCode: item.postalCode || undefined
         });
       }
     };

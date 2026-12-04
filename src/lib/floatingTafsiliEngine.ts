@@ -1,7 +1,7 @@
 import { FloatingTafsiliAccount, TafsiliType, Client, AccountingEntry, BankAccount, Transaction, Check } from '../types';
 import { CLIENT_CONTROL_ACCOUNT_CODES, getClientLedgerSummary } from './clientLedger';
 
-const LOCAL_STORAGE_TAFSILI_KEY = 'habino_floating_tafsili_accounts_v1';
+export const LOCAL_STORAGE_TAFSILI_KEY = 'habino_floating_tafsili_accounts_v1';
 
 /**
  * حساب‌های تفصیلی شناور پیش‌فرض (شرکا، مراکز هزینه و حساب‌های تنخواه)
@@ -179,6 +179,34 @@ export function getUnifiedFloatingTafsiliList(
   return result;
 }
 
+const readAllSavedFloatingTafsiliRaw = (): FloatingTafsiliAccount[] => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_TAFSILI_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export function clearSavedFloatingTafsiliForTenant(tenantId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!tenantId || tenantId === 'all') {
+      localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify([]));
+      return;
+    }
+    const remaining = readAllSavedFloatingTafsiliRaw().filter(
+      account => account && account.tenantId && account.tenantId !== tenantId
+    );
+    localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify(remaining));
+  } catch (err) {
+    console.error('Error clearing floating tafsili accounts for tenant:', err);
+  }
+}
+
 /**
  * ذخیره تفصیلی شناور جدید (مثلاً شریک، سهامدار، مرکز هزینه)
  */
@@ -191,7 +219,8 @@ export function saveFloatingTafsili(account: Omit<FloatingTafsiliAccount, 'id' |
     return { success: false, message: 'کد تفصیلی، عنوان و نوع حساب الزامی است.' };
   }
 
-  const existing = getSavedFloatingTafsili(account.tenantId);
+  const allSaved = readAllSavedFloatingTafsiliRaw();
+  const existing = allSaved.filter(t => t.tenantId === account.tenantId);
   if (existing.some(t => t.code === account.code)) {
     return { success: false, message: `کد تفصیلی ${account.code} قبلاً اختصاص داده شده است.` };
   }
@@ -204,8 +233,8 @@ export function saveFloatingTafsili(account: Omit<FloatingTafsiliAccount, 'id' |
   };
 
   try {
-    const updated = [newAccount, ...existing];
-    localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify(updated));
+    const updatedAll = [newAccount, ...allSaved];
+    localStorage.setItem(LOCAL_STORAGE_TAFSILI_KEY, JSON.stringify(updatedAll));
     return {
       success: true,
       message: `حساب تفصیلی «${account.title}» با کد ${account.code} با موفقیت ایجاد شد.`,
@@ -219,8 +248,8 @@ export function saveFloatingTafsili(account: Omit<FloatingTafsiliAccount, 'id' |
 /**
  * تولید کد تفصیلی پیشنهادی جدید
  */
-export function generateNextTafsiliCode(type: TafsiliType): string {
-  const existing = getSavedFloatingTafsili();
+export function generateNextTafsiliCode(_type: TafsiliType, tenantId = getActiveTenantId()): string {
+  const existing = getSavedFloatingTafsili(tenantId);
   const numericCodes = existing.map(t => parseInt(t.code, 10)).filter(n => !isNaN(n) && n >= 4000);
   
   if (numericCodes.length === 0) {

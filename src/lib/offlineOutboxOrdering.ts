@@ -7,6 +7,7 @@ const OUTBOX_SYNC_PRIORITY: Record<OutboxItem['type'], number> = {
   equityEvent: 13,
   fixedAsset: 14,
   bankAccount: 20,
+  inventory: 25,
   invoice: 30,
   installment: 40,
   check: 50,

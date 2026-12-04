@@ -191,6 +191,28 @@ const MainLayout: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
+    const syncMobileScrollLock = () => {
+      const shouldLockScroll = window.innerWidth < 1024;
+      document.body.style.overflow = shouldLockScroll ? 'hidden' : previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = shouldLockScroll
+        ? 'none'
+        : previousOverscrollBehaviorY;
+    };
+
+    syncMobileScrollLock();
+    window.addEventListener('resize', syncMobileScrollLock);
+    return () => {
+      window.removeEventListener('resize', syncMobileScrollLock);
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = previousOverscrollBehaviorY;
+    };
+  }, [mobileMenuOpen]);
+
   const toggleWebTheme = () => {
     const preference = isDarkMode ? 'light' : 'dark';
     localStorage.setItem('habino_desktop_theme', preference);
@@ -601,8 +623,16 @@ const MainLayout: React.FC = () => {
       {/* Main Container with Sidebar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1 flex gap-6">
         {/* Sidebar Navigation */}
+        {mobileMenuOpen && (
+          <button
+            type="button"
+            aria-label="بستن منوی ناوبری"
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
         <aside
-          className={`fixed inset-y-0 right-0 z-50 w-64 bg-white border-l border-slate-200 p-4 transition-transform lg:static lg:block lg:w-56 lg:p-0 lg:bg-transparent lg:border-none lg:z-auto ${
+          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white border-l border-slate-200 p-4 transition-transform lg:static lg:block lg:h-auto lg:max-h-none lg:overflow-visible lg:w-56 lg:p-0 lg:bg-transparent lg:border-none lg:z-auto ${
             mobileMenuOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
           } no-print`}
         >
@@ -630,7 +660,7 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav className="space-y-4">
+          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-0">
             {/* ۱. عملیات پایه و هسته حسابداری */}
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-slate-400 px-3 tracking-wider block mb-1">

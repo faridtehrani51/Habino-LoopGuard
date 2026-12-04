@@ -11,6 +11,7 @@
     "start": "node dist/server.cjs",
     "test": "tsx scripts/run-accounting-tests.ts",
     "test:accounting": "tsx scripts/run-accounting-tests.ts",
+    "test:core": "tsx scripts/test-core-accounting-regressions.ts",
     "test:core-accounting": "tsx scripts/test-core-accounting-regressions.ts",
     "test:equity-capital": "tsx scripts/test-equity-capital-engine.ts",
     "test:formulas": "tsx scripts/test-accounting-formulas-exhaustive.ts",

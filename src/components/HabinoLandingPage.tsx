@@ -76,6 +76,28 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
+    const syncMobileScrollLock = () => {
+      const shouldLockScroll = window.innerWidth < 1024;
+      document.body.style.overflow = shouldLockScroll ? 'hidden' : previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = shouldLockScroll
+        ? 'none'
+        : previousOverscrollBehaviorY;
+    };
+
+    syncMobileScrollLock();
+    window.addEventListener('resize', syncMobileScrollLock);
+    return () => {
+      window.removeEventListener('resize', syncMobileScrollLock);
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = previousOverscrollBehaviorY;
+    };
+  }, [mobileMenuOpen]);
+
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
@@ -287,7 +309,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
 
       {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xl lg:hidden p-6 flex flex-col justify-between">
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom bg-slate-950/80 backdrop-blur-xl lg:hidden p-6 flex flex-col justify-between">
           <div className="flex justify-between items-center pb-4 border-b border-slate-700">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 ai-gradient rounded-lg flex items-center justify-center font-bold text-white">هـ</div>

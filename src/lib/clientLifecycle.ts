@@ -25,7 +25,6 @@ const PERSIAN_DIGIT_MAP: Record<string, string> = {
   '٨': '8',
   '٩': '9'
 };
-
 export const normalizeDigitsToAscii = (value?: unknown): string => {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
   return String(value).replace(/[۰-۹٠-٩]/g, ch => PERSIAN_DIGIT_MAP[ch] ?? ch);
@@ -448,4 +447,53 @@ export const clearClientDeletedPending = (clientId: string, tenantId: string = '
   } catch {
     // ignore
   }
+};
+
+export const isClientRecordTombstoned = (
+  client: Pick<Client, 'id' | 'tenantId' | 'metadata'> | { id?: string; tenantId?: string; tenant_id?: string; metadata?: Record<string, any> } | null | undefined,
+  deletedIds?: Set<string>,
+  tenantId?: string
+): boolean => {
+  if (!client) return false;
+  const resolvedTenant = tenantId || (client as any).tenantId || (client as any).tenant_id || 'tenant-main';
+  const effectiveDeletedIds = deletedIds ?? getPendingDeletedClientIds(resolvedTenant);
+  if (effectiveDeletedIds.size === 0) return false;
+
+  const candidateIds = [
+    typeof client.id === 'string' ? client.id.trim() : '',
+    typeof client.metadata?.originalId === 'string' ? client.metadata.originalId.trim() : ''
+  ].filter(Boolean);
+
+  return candidateIds.some(
+    candidateId =>
+      effectiveDeletedIds.has(candidateId) ||
+      effectiveDeletedIds.has(ensureDeterministicClientUuid(candidateId))
+  );
+};
+
+export const filterTombstonedClients = <
+  T extends { id?: string; tenantId?: string; tenant_id?: string; metadata?: Record<string, any> }
+>(
+  clients: T[],
+  tenantId: string = 'tenant-main'
+): T[] => {
+  if (!Array.isArray(clients) || clients.length === 0) return clients;
+  const cacheByTenant = new Map<string, Set<string>>();
+  const getDeletedForTenant = (tId: string) => {
+    const key = tId || 'tenant-main';
+    let existing = cacheByTenant.get(key);
+    if (!existing) {
+      existing = getPendingDeletedClientIds(key);
+      cacheByTenant.set(key, existing);
+    }
+    return existing;
+  };
+
+  return clients.filter(client => {
+    const rowTenant = tenantId === 'all'
+      ? (client.tenantId || client.tenant_id || 'tenant-main')
+      : (client.tenantId || client.tenant_id || tenantId || 'tenant-main');
+    const deletedSet = getDeletedForTenant(rowTenant);
+    return !isClientRecordTombstoned(client, deletedSet, rowTenant);
+  });
 };

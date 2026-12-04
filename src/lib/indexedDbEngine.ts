@@ -181,6 +181,65 @@ class IndexedDbEngine {
   }
 
   /**
+   * حذف دسته‌ای رکوردها از IndexedDB بر اساس شناسه
+   */
+  public async deleteItems(storeName: IndexedDbStoreName, ids: string[]): Promise<void> {
+    const validIds = Array.from(new Set((ids || []).filter((id): id is string => typeof id === 'string' && id.trim().length > 0)));
+    if (!this.isSupported() || validIds.length === 0) return;
+    try {
+      const db = await this.getDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction([storeName], 'readwrite');
+        const store = tx.objectStore(storeName);
+        validIds.forEach(id => store.delete(id));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn(`IndexedDB deleteItems error in ${storeName}:`, err);
+      throw err;
+    }
+  }
+
+  /**
+   * جایگزینی کامل و اتمیک محتوای یک جدول IndexedDB با اسنپ‌شات فعلی
+   * (حذف خودکار رکوردهای حذف‌شده برای جلوگیری از بازگشت مجدد آن‌ها)
+   */
+  public async replaceStoreSnapshot<T extends { id: string }>(storeName: IndexedDbStoreName, items: T[]): Promise<void> {
+    if (!this.isSupported()) return;
+    const safeItems = Array.isArray(items) ? items.filter(item => Boolean(item && item.id)) : [];
+    const activeIds = new Set(safeItems.map(item => item.id));
+
+    try {
+      const db = await this.getDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction([storeName], 'readwrite');
+        const store = tx.objectStore(storeName);
+        const keysRequest = store.getAllKeys();
+
+        keysRequest.onsuccess = () => {
+          const existingKeys = (keysRequest.result || []) as IDBValidKey[];
+          for (const key of existingKeys) {
+            if (typeof key === 'string' && !activeIds.has(key)) {
+              store.delete(key);
+            }
+          }
+          for (const item of safeItems) {
+            store.put(item);
+          }
+        };
+        keysRequest.onerror = () => reject(keysRequest.error);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(new Error(`تراکنش جایگزینی در ${storeName} لغو شد.`));
+      });
+    } catch (err) {
+      console.warn(`IndexedDB replaceStoreSnapshot error in ${storeName}:`, err);
+      throw err;
+    }
+  }
+
+  /**
    * پاکسازی کامل یک جدول در IndexedDB
    */
   public async clearStore(storeName: IndexedDbStoreName): Promise<void> {
@@ -287,15 +346,15 @@ class IndexedDbEngine {
 
     try {
       const promises: Promise<any>[] = [];
-      if (data.invoices && data.invoices.length > 0) promises.push(this.saveBatch('invoices', data.invoices));
-      if (data.transactions && data.transactions.length > 0) promises.push(this.saveBatch('transactions', data.transactions));
-      if (data.clients && data.clients.length > 0) promises.push(this.saveBatch('clients', data.clients));
-      if (data.checks && data.checks.length > 0) promises.push(this.saveBatch('checks', data.checks));
-      if (data.inventory && data.inventory.length > 0) promises.push(this.saveBatch('inventory', data.inventory));
-      if (data.bankAccounts && data.bankAccounts.length > 0) promises.push(this.saveBatch('bankAccounts', data.bankAccounts));
-      if (data.installments && data.installments.length > 0) promises.push(this.saveBatch('installments', data.installments));
-      if (data.projects && data.projects.length > 0) promises.push(this.saveBatch('projects', data.projects));
-      if (data.accountingEntries && data.accountingEntries.length > 0) promises.push(this.saveBatch('accountingEntries', data.accountingEntries));
+      if (Array.isArray(data.invoices)) promises.push(this.replaceStoreSnapshot('invoices', data.invoices));
+      if (Array.isArray(data.transactions)) promises.push(this.replaceStoreSnapshot('transactions', data.transactions));
+      if (Array.isArray(data.clients)) promises.push(this.replaceStoreSnapshot('clients', data.clients));
+      if (Array.isArray(data.checks)) promises.push(this.replaceStoreSnapshot('checks', data.checks));
+      if (Array.isArray(data.inventory)) promises.push(this.replaceStoreSnapshot('inventory', data.inventory));
+      if (Array.isArray(data.bankAccounts)) promises.push(this.replaceStoreSnapshot('bankAccounts', data.bankAccounts));
+      if (Array.isArray(data.installments)) promises.push(this.replaceStoreSnapshot('installments', data.installments));
+      if (Array.isArray(data.projects)) promises.push(this.replaceStoreSnapshot('projects', data.projects));
+      if (Array.isArray(data.accountingEntries)) promises.push(this.replaceStoreSnapshot('accountingEntries', data.accountingEntries));
       if (data.settings) {
         promises.push(this.putItem('companySettings', { id: 'current', ...data.settings }));
       }
@@ -304,6 +363,7 @@ class IndexedDbEngine {
       localStorage.setItem('habino_idb_last_persist', Date.now().toString());
     } catch (err) {
       console.warn('Error persisting full snapshot to IndexedDB:', err);
+      throw err;
     }
   }
 

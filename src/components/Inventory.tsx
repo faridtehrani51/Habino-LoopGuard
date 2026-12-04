@@ -1,7 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { InventoryItem } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
 import {
   Plus,
   Trash2,
@@ -23,6 +24,7 @@ import {
 import { BarcodeScannerStudio } from './BarcodeScannerStudio';
 import { StockInBarcodeModal } from './StockInBarcodeModal';
 import { QuickBarcodeScannerModal } from './QuickBarcodeScannerModal';
+import { offlineOutbox } from '../lib/offlineOutboxQueue';
 
 export const Inventory: React.FC = () => {
   const {
@@ -33,7 +35,9 @@ export const Inventory: React.FC = () => {
     deleteInventoryItem,
     syncFromSupabase,
     pushToSupabase,
-    isSupabaseLive
+    isSupabaseLive,
+    activeTenantId,
+    currentUser
   } = useAccounting();
   const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
   const [showModal, setShowModal] = useState(false);
@@ -44,6 +48,9 @@ export const Inventory: React.FC = () => {
   const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSavingItem, setIsSavingItem] = useState(false);
+  const submitLockRef = useRef(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'service' | 'good'>('all');
@@ -54,14 +61,38 @@ export const Inventory: React.FC = () => {
     setSyncingCloud(true);
     setSyncStatusMsg(null);
     try {
+      const tenantId = activeTenantId && activeTenantId !== 'all'
+        ? activeTenantId
+        : currentUser?.tenantId && currentUser.tenantId !== 'all'
+          ? currentUser.tenantId
+          : 'tenant-main';
+      const queueResult = await offlineOutbox.flushQueue({
+        retryFailed: true,
+        tenantId,
+        types: ['inventory']
+      });
       const res = await syncFromSupabase();
-      if (res.success) {
+      const remainingInventory = offlineOutbox.getPendingItems().filter(item =>
+        item.type === 'inventory' && item.tenantId === tenantId
+      );
+      const cloudInventoryCount = res.counts?.inventory;
+      if (res.success && typeof cloudInventoryCount === 'number' && remainingInventory.length === 0) {
         setSyncStatusMsg({
-          text: `همگام‌سازی با سوپابیس با موفقیت انجام شد (${toPersianDigits(inventory.length)} قلم آیتم فعال)`,
+          text: `دریافت از ابر: ${toPersianDigits(cloudInventoryCount)} قلم. ${toPersianDigits(queueResult.synced)} تغییر معلق نیز ارسال شد.`,
           isError: false
         });
+      } else if (res.success && typeof cloudInventoryCount === 'number') {
+        const firstError = remainingInventory.find(item => item.errorMessage)?.errorMessage;
+        setSyncStatusMsg({
+          text: `دریافت از ابر: ${toPersianDigits(cloudInventoryCount)} قلم؛ ${toPersianDigits(remainingInventory.length)} تغییر انبار در صف باقی مانده است.${firstError ? ` ${firstError}` : ''}`,
+          isError: true
+        });
       } else {
-        setSyncStatusMsg({ text: res.message || 'خطا در دریافت اطلاعات', isError: true });
+        const firstQueueError = remainingInventory.find(item => item.errorMessage)?.errorMessage;
+        const queueWarning = remainingInventory.length > 0
+          ? ` صف انبار: ${toPersianDigits(remainingInventory.length)} تغییر باقی مانده است.${firstQueueError ? ` ${firstQueueError}` : ''}`
+          : '';
+        setSyncStatusMsg({ text: `${res.message || 'دریافت از ابر تایید نشد.'}${queueWarning}`, isError: true });
       }
     } catch (e: any) {
       setSyncStatusMsg({ text: e.message || 'خطا در اتصال به سوپابیس', isError: true });
@@ -92,7 +123,7 @@ export const Inventory: React.FC = () => {
       const res = await pushToSupabase();
       if (res.success) {
         setSyncStatusMsg({
-          text: `ارسال موفق اطلاعات انبار به سوپابیس (${toPersianDigits(inventory.length)} قلم ذخیره شد)`,
+          text: `ارسال انبار به سوپابیس تایید شد (${toPersianDigits(res.upserted?.inventory || 0)} قلم).`,
           isError: false
         });
       } else {
@@ -133,9 +164,9 @@ export const Inventory: React.FC = () => {
   const [code, setCode] = useState('');
   const [barcode, setBarcode] = useState('');
   const [unit, setUnit] = useState('ساعت');
-  const [buyPrice, setBuyPrice] = useState<number>(0);
-  const [sellPrice, setSellPrice] = useState<number>(0);
-  const [stock, setStock] = useState<number>(0);
+  const [buyPrice, setBuyPrice] = useState('0');
+  const [sellPrice, setSellPrice] = useState('0');
+  const [stock, setStock] = useState('0');
   const [type, setType] = useState<'service' | 'good'>('service');
 
   // Filtered inventory list
@@ -173,10 +204,11 @@ export const Inventory: React.FC = () => {
     setCode(`SKU-${Date.now().toString().slice(-4)}`);
     setBarcode('');
     setUnit('ساعت / پروژه');
-    setBuyPrice(0);
-    setSellPrice(0);
-    setStock(0);
+    setBuyPrice('0');
+    setSellPrice('0');
+    setStock('0');
     setType('service');
+    setFormError(null);
     setShowModal(true);
   };
 
@@ -186,17 +218,40 @@ export const Inventory: React.FC = () => {
     setCode(item.code);
     setBarcode(item.barcode || '');
     setUnit(item.unit);
-    setBuyPrice(item.buyPrice);
-    setSellPrice(item.sellPrice);
-    setStock(item.stock);
+    setBuyPrice(String(item.buyPrice ?? 0));
+    setSellPrice(String(item.sellPrice ?? 0));
+    setStock(String(item.stock ?? 0));
     setType(item.type);
+    setFormError(null);
     setShowModal(true);
+  };
+
+  const closeItemModal = () => {
+    setShowModal(false);
+    setEditingItem(null);
+    setFormError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (submitLockRef.current) return;
+    const parsedBuyPrice = parseInventoryNumberInput(buyPrice);
+    const parsedSellPrice = parseInventoryNumberInput(sellPrice);
+    const parsedStock = isOpeningPeriod && type === 'good'
+      ? parseInventoryNumberInput(stock)
+      : 0;
+    if (!name.trim()) {
+      setFormError('عنوان خدمت یا کالا را وارد کنید.');
+      return;
+    }
+    if (parsedBuyPrice === null || parsedSellPrice === null || parsedStock === null) {
+      setFormError('قیمت و موجودی باید عدد معتبر و نامنفی باشند.');
+      return;
+    }
 
+    submitLockRef.current = true;
+    setIsSavingItem(true);
+    setFormError(null);
     try {
       if (editingItem) {
         await updateInventoryItem(editingItem.id, {
@@ -204,9 +259,9 @@ export const Inventory: React.FC = () => {
           code,
           barcode: barcode.trim() || undefined,
           unit,
-          buyPrice: Number(buyPrice) || 0,
-          sellPrice: Number(sellPrice) || 0,
-          ...(isOpeningPeriod ? { stock: Number(stock) || 0 } : {}),
+          buyPrice: parsedBuyPrice,
+          sellPrice: parsedSellPrice,
+          ...(isOpeningPeriod ? { stock: parsedStock } : {}),
           type
         });
       } else {
@@ -215,18 +270,18 @@ export const Inventory: React.FC = () => {
           code: code || `SKU-${Date.now().toString().slice(-4)}`,
           barcode: barcode.trim() || undefined,
           unit,
-          buyPrice: Number(buyPrice) || 0,
-          sellPrice: Number(sellPrice) || 0,
-          stock: isOpeningPeriod ? Number(stock) || 0 : 0,
+          buyPrice: parsedBuyPrice,
+          sellPrice: parsedSellPrice,
+          stock: isOpeningPeriod ? parsedStock : 0,
           type
         });
       }
-      setShowModal(false);
+      closeItemModal();
     } catch (error) {
-      setSyncStatusMsg({
-        text: error instanceof Error ? error.message : String(error),
-        isError: true
-      });
+      setFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      submitLockRef.current = false;
+      setIsSavingItem(false);
     }
   };
 
@@ -238,7 +293,7 @@ export const Inventory: React.FC = () => {
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <Package className="w-5 h-5 text-emerald-600" />
-              تعرفه خدمات و انبار کالا
+              خدمات و کالا
             </h2>
             {isSupabaseLive ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200" title="متصل به دیتابیس زنده سوپابیس">
@@ -565,12 +620,19 @@ export const Inventory: React.FC = () => {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={closeItemModal}
+                disabled={isSavingItem}
                 className="text-slate-400 hover:text-slate-600 p-1"
               >
                 ✕
               </button>
             </div>
+
+            {formError && (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                {formError}
+              </p>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-3 text-xs">
               <div>
@@ -675,10 +737,10 @@ export const Inventory: React.FC = () => {
                     {type === 'service' ? 'هزینه پایه خدمت (اختیاری)' : 'قیمت خرید / بهای تمام‌شده کالا'}
                   </label>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={buyPrice || ''}
-                    onChange={e => setBuyPrice(Number(e.target.value))}
+                    onChange={e => setBuyPrice(normalizeInventoryNumberDraft(e.target.value))}
                     disabled={!isOpeningPeriod && editingItem?.type === 'good' && editingItem.stock > 0}
                     placeholder={type === 'service' ? 'در صورت برون‌سپاری وارد کنید' : '0'}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono disabled:opacity-60"
@@ -695,9 +757,10 @@ export const Inventory: React.FC = () => {
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">قیمت فروش / تعرفه مصوب</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     value={sellPrice || ''}
-                    onChange={e => setSellPrice(Number(e.target.value))}
+                    onChange={e => setSellPrice(normalizeInventoryNumberDraft(e.target.value))}
                     placeholder="0"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
                   />
@@ -708,10 +771,10 @@ export const Inventory: React.FC = () => {
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">موجودی اول دوره در انبار</label>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={stock}
-                    onChange={e => setStock(Number(e.target.value))}
+                    onChange={e => setStock(normalizeInventoryNumberDraft(e.target.value))}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                   />
                 </div>
@@ -726,16 +789,18 @@ export const Inventory: React.FC = () => {
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={closeItemModal}
+                  disabled={isSavingItem}
                   className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 transition-colors"
                 >
                   انصراف
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs transition-colors"
+                  disabled={isSavingItem}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {editingItem ? 'ذخیره تغییرات' : 'افزودن به انبار'}
+                  {isSavingItem ? 'در حال ذخیره…' : editingItem ? 'ذخیره تغییرات' : 'افزودن به انبار'}
                 </button>
               </div>
             </form>

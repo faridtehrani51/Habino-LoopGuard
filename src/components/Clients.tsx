@@ -1030,43 +1030,50 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                 {/* Compact Row */}
                 <div
                   onClick={() => toggleExpand(client.id)}
-                  className="p-3.5 flex items-center justify-between gap-3 cursor-pointer select-none"
+                  className="p-3.5 flex flex-col gap-2.5 cursor-pointer select-none sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                 >
-                  {/* Left: Icon & Name */}
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className={`p-2 rounded-xl shrink-0 ${
-                      client.type === 'corporate' ? 'bg-indigo-50 text-indigo-600' : 'bg-blue-50 text-blue-600'
-                    }`}>
-                      {client.type === 'corporate' ? (
-                        <Building className="w-4 h-4" />
-                      ) : (
-                        <UserCheck className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-xs text-slate-900 truncate">{client.name}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
-                          {client.type === 'corporate' ? 'حقوقی' : 'حقیقی'}
-                        </span>
-                        {archived && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-semibold">
-                            بایگانی‌شده
-                          </span>
+                  <div className="flex items-start justify-between gap-2.5 w-full min-w-0 sm:w-auto sm:flex-1">
+                    {/* Identity */}
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <div className={`p-2 rounded-xl shrink-0 ${
+                        client.type === 'corporate' ? 'bg-indigo-50 text-indigo-600' : 'bg-blue-50 text-blue-600'
+                      }`}>
+                        {client.type === 'corporate' ? (
+                          <Building className="w-4 h-4" />
+                        ) : (
+                          <UserCheck className="w-4 h-4" />
                         )}
                       </div>
-                      {client.companyName && (
-                        <p className="text-[11px] text-slate-400 truncate mt-0.5">{client.companyName}</p>
-                      )}
-                      {clientGroupName && (
-                        <span className="mt-1 inline-flex max-w-full rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
-                          {clientGroupName}
-                        </span>
-                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="block w-full min-w-0 font-bold text-sm sm:text-xs text-slate-900 leading-snug break-words sm:w-auto sm:truncate">{client.name}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
+                            {client.type === 'corporate' ? 'حقوقی' : 'حقیقی'}
+                          </span>
+                          {archived && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-semibold">
+                              بایگانی‌شده
+                            </span>
+                          )}
+                        </div>
+                        {client.companyName && (
+                          <p className="text-[11px] text-slate-400 break-words mt-0.5">{client.companyName}</p>
+                        )}
+                        {clientGroupName && (
+                          <span className="mt-1 inline-flex max-w-full rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 break-words">
+                            {clientGroupName}
+                          </span>
+                        )}
+                        {client.phone && (
+                          <div className="md:hidden flex items-center gap-1.5 font-mono text-xs text-slate-500 mt-1">
+                            <Phone className="w-3.5 h-3.5 text-slate-400" />
+                            <span>{client.phone}</span>
+                          </div>
+                        )}
                     </div>
                   </div>
 
-                  {/* Middle: Phone & Counts */}
+                  {/* Desktop: Phone & Counts */}
                   <div className="hidden md:flex items-center gap-6 text-xs text-slate-500">
                     {client.phone && (
                       <div className="flex items-center gap-1.5 font-mono">
@@ -1081,35 +1088,35 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                     </div>
                   </div>
 
-                  {/* Right: Balance & Actions & Expand toggle */}
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="text-left pl-2">
-                      <div className={`text-xs font-bold font-mono ${
-                        bal > 0 ? 'text-rose-600' : bal < 0 ? 'text-emerald-600' : 'text-slate-600'
-                      }`}>
-                        {formatCurrency(Math.abs(bal), settings.currency)}
-                      </div>
-                      <span className="text-[10px] text-slate-400">
-                        {bal > 0 ? 'بدهکار به ما' : bal < 0 ? 'بستانکار از ما' : 'تسویه / بی‌حساب'}
-                      </span>
-                      {client.metadata?.openingSource?.mode === 'partner_current' &&
-                        Math.abs(Number(client.metadata.openingSource.amount) || 0) > 0 && (
-                        <div className="mt-0.5 text-[10px] font-bold text-purple-700">
-                          جاری شریک (۳۰۱۰۲): {formatCurrency(Math.abs(Number(client.metadata.openingSource.amount)), settings.currency)}{' '}
-                          {Number(client.metadata.openingSource.amount) > 0 ? 'بدهکار' : 'بستانکار'}
-                        </div>
-                      )}
+                  {/* Balance */}
+                  <div className="shrink-0 text-left">
+                    <div className={`text-xs font-bold font-mono ${
+                      bal > 0 ? 'text-rose-600' : bal < 0 ? 'text-emerald-600' : 'text-slate-600'
+                    }`}>
+                      {formatCurrency(Math.abs(bal), settings.currency)}
                     </div>
+                    <span className="text-[10px] text-slate-400">
+                      {bal > 0 ? 'بدهکار به ما' : bal < 0 ? 'بستانکار از ما' : 'تسویه / بی‌حساب'}
+                    </span>
+                    {client.metadata?.openingSource?.mode === 'partner_current' &&
+                      Math.abs(Number(client.metadata.openingSource.amount) || 0) > 0 && (
+                      <div className="mt-0.5 text-[10px] font-bold text-purple-700">
+                        جاری شریک (۳۰۱۰۲): {formatCurrency(Math.abs(Number(client.metadata.openingSource.amount)), settings.currency)}{' '}
+                        {Number(client.metadata.openingSource.amount) > 0 ? 'بدهکار' : 'بستانکار'}
+                      </div>
+                    )}
+                  </div>
+                  </div>
 
-                    {/* Action Buttons */}
-                    <div className="flex items-center gap-1">
+                  {/* Action Buttons */}
+                  <div className="flex items-center justify-end gap-1 pt-2 border-t border-slate-100 w-full sm:w-auto sm:pt-0 sm:border-t-0 shrink-0">
                       <button
                         type="button"
                         onClick={e => {
                           e.stopPropagation();
                           setStatementClient(client);
                         }}
-                        className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 sm:p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
                         title="کارت حساب تفصیلی و صورت ریز گردش اسناد"
                       >
                         <FileSpreadsheet className="w-4 h-4" />
@@ -1121,7 +1128,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                           e.stopPropagation();
                           setProfileClient(client);
                         }}
-                        className="p-1.5 text-sky-600 hover:text-sky-800 hover:bg-sky-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 sm:p-1.5 text-sky-600 hover:text-sky-800 hover:bg-sky-50 rounded-lg transition-colors cursor-pointer"
                         title="مشاهده پروفایل کامل و پرینت انفرادی"
                         aria-label={`مشاهده پروفایل کامل و پرینت ${client.name}`}
                       >
@@ -1131,7 +1138,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                       <button
                         type="button"
                         onClick={e => openEditModal(client, e)}
-                        className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 sm:p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                         title="ویرایش مشخصات طرف‌حساب"
                       >
                         <Edit3 className="w-4 h-4" />
@@ -1141,7 +1148,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                         type="button"
                         disabled={isArchivingClient}
                         onClick={e => void handleToggleArchiveClient(client, !archived, e)}
-                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        className={`p-2 sm:p-1.5 rounded-lg transition-colors cursor-pointer ${
                           archived
                             ? 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50'
                             : 'text-amber-600 hover:text-amber-800 hover:bg-amber-50'
@@ -1154,7 +1161,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                       <button
                         type="button"
                         onClick={e => handleDelete(client, e)}
-                        className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 sm:p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                         title="حذف یا بایگانی طرف‌حساب"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1169,7 +1176,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                           e.stopPropagation();
                           toggleExpand(client.id);
                         }}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                        className="p-2 sm:p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
                       >
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4 text-blue-600" />
@@ -1177,7 +1184,6 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                           <ChevronDown className="w-4 h-4" />
                         )}
                       </button>
-                    </div>
                   </div>
                 </div>
 

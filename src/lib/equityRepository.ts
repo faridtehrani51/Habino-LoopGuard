@@ -34,6 +34,30 @@ const writeLocalStorageRows = (storeName: EquityStoreName, rows: EquityRecord[])
   }
 };
 
+export const clearEquityRecordsForTenant = async (tenantId: string): Promise<void> => {
+  const stores: EquityStoreName[] = [
+    'equityCompanyProfiles',
+    'equityOwnershipPositions',
+    'equityEvents',
+    'fixedAssets'
+  ];
+  for (const storeName of stores) {
+    if (typeof localStorage !== 'undefined') {
+      if (!tenantId || tenantId === 'all') {
+        localStorage.removeItem(LOCAL_KEYS[storeName]);
+      } else {
+        const remaining = readLocalStorageRows(storeName).filter(row => row.tenantId && row.tenantId !== tenantId);
+        writeLocalStorageRows(storeName, remaining);
+      }
+    }
+    try {
+      await indexedDbEngine.clearTenantStore(storeName, tenantId || 'all');
+    } catch {
+      // Ignore IndexedDB unavailability in SSR/unit tests
+    }
+  }
+};
+
 export const loadEquityRecords = async <T extends EquityRecord>(
   storeName: EquityStoreName,
   tenantId: string

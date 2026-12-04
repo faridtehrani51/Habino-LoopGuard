@@ -430,7 +430,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
     { id: 'installments', title: 'اقساط و وصولی', icon: Layers, color: 'from-violet-500 to-purple-700', category: 'مالی' },
     { id: 'transactions', title: 'درآمد و هزینه', icon: ArrowLeftRight, color: 'from-[#3aa98d] to-[#2aa99d]', category: 'مالی' },
     { id: 'clients', title: 'طرف‌های حساب', icon: Users, color: 'from-[#35a9a0] to-[#58c6b6]', category: 'پایگاه مشتریان' },
-    { id: 'inventory', title: 'خدمات و انبار', icon: Wrench, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'محصولات' },
+    { id: 'inventory', title: 'خدمات و کالا', icon: Wrench, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'محصولات' },
     { id: 'barcode_scanner', title: 'بارکدخوان و اسکنر کالا', icon: ScanLine, color: 'from-emerald-500 to-teal-700', category: 'محصولات و انبار' },
     { id: 'banks', title: 'بانک‌ها و صندوق', icon: Landmark, color: 'from-[#2d8eaf] to-[#277fc1]', category: 'بانک و چک' },
     { id: 'projects', title: 'پروژه‌ها و گزارش مالی', icon: FolderKanban, color: 'from-[#b79a4a] to-[#9f8439]', category: 'گزارش‌های مالی' },
@@ -818,14 +818,14 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
   }>({ initialDist: 0, initialWidth: 0, initialHeight: 0, winId: '' });
 
   const handleWindowTouchStart = (e: React.TouchEvent, win: OpenWindow) => {
-    if (e.touches.length === 2) {
+    if (!isMobile && e.touches.length === 2) {
       focusWindow(win.id);
       const t1 = e.touches[0];
       const t2 = e.touches[1];
       const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
-      const curWidth = win.isMaximized ? Math.min(screenSize.width - 12, win.size.width) : win.size.width;
-      const curHeight = win.isMaximized ? Math.min(screenSize.height - 95, win.size.height) : win.size.height;
+      const curWidth = Math.min(screenSize.width - 12, win.size.width);
+      const curHeight = Math.min(screenSize.height - 95, win.size.height);
 
       pinchStartRef.current = {
         initialDist: dist,
@@ -895,7 +895,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
 
     // Touch Move for Dragging and Pinching
     const handleTouchMove = (e: TouchEvent) => {
-      if (pinchingWinId && e.touches.length === 2) {
+      if (!isMobile && pinchingWinId && e.touches.length === 2) {
         if (e.cancelable) e.preventDefault();
         const t1 = e.touches[0];
         const t2 = e.touches[1];
@@ -957,7 +957,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       window.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [draggingWinId, resizingWinId, pinchingWinId]);
+  }, [draggingWinId, resizingWinId, pinchingWinId, isMobile]);
 
   // کنترل سریع کلید Escape برای بستن منوی استارت یا خروج از تمام‌صفحه
   useEffect(() => {
@@ -1510,7 +1510,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
                   if ((e.target as HTMLElement).closest('button')) return;
                   toggleMaximizeWindow(win.id, e);
                 }}
-                className={`h-11 px-3 sm:px-4 flex items-center justify-between cursor-move select-none border-b touch-none ${
+                className={`h-11 px-3 sm:px-4 flex items-center justify-between cursor-move select-none border-b md:touch-none ${
                   isActive ? 'bg-white text-slate-800 border-slate-200' : 'bg-slate-50 text-slate-600 border-slate-200'
                 }`}
               >
@@ -1601,7 +1601,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
                       handleStartResize(e.touches[0].clientX, e.touches[0].clientY, win);
                     }
                   }}
-                  className="absolute bottom-0 left-0 w-8 h-8 flex items-end justify-start p-1.5 cursor-nesw-resize text-slate-400 hover:text-blue-700 bg-slate-100/80 hover:bg-blue-50 rounded-tr-xl touch-none z-30 transition-colors"
+                  className="absolute bottom-0 left-0 w-8 h-8 flex items-end justify-start p-1.5 cursor-nesw-resize text-slate-400 hover:text-blue-700 bg-slate-100/80 hover:bg-blue-50 rounded-tr-xl md:touch-none z-30 transition-colors"
                   title="تغییر اندازه پنجره (کشیدن گوشه یا دو انگشتی)"
                 >
                   <Move className="w-4 h-4 rotate-45" />

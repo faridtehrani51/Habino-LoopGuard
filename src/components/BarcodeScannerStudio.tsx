@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { InventoryItem, BarcodeScanRecord } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
 import {
   playScanBeep,
   playErrorBeep,
@@ -181,21 +182,24 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
   const [genSelectedItemId, setGenSelectedItemId] = useState<string>('');
   const [genCustomCode, setGenCustomCode] = useState<string>('6261029384751');
   const [genCustomName, setGenCustomName] = useState<string>('روتر میکروتیک hEX S');
-  const [genCustomPrice, setGenCustomPrice] = useState<number>(4200000);
+  const [genCustomPriceDraft, setGenCustomPriceDraft] = useState<string>('4200000');
   const [genPrintCopies, setGenPrintCopies] = useState<number>(4);
 
   // Quick Stock Adjustment Modal
   const [showStockModal, setShowStockModal] = useState<boolean>(false);
-  const [stockDelta, setStockDelta] = useState<number>(1);
+  const [stockDeltaDraft, setStockDeltaDraft] = useState<string>('1');
   const [stockActionSuccess, setStockActionSuccess] = useState<string | null>(null);
 
   // Quick Item Creation Modal when barcode is unknown
   const [showNewItemModal, setShowNewItemModal] = useState<boolean>(false);
   const [newItemName, setNewItemName] = useState<string>('');
-  const [newItemBuyPrice, setNewItemBuyPrice] = useState<number>(0);
-  const [newItemSellPrice, setNewItemSellPrice] = useState<number>(0);
-  const [newItemStock, setNewItemStock] = useState<number>(10);
+  const [newItemBuyPriceDraft, setNewItemBuyPriceDraft] = useState<string>('0');
+  const [newItemSellPriceDraft, setNewItemSellPriceDraft] = useState<string>('0');
+  const [newItemStockDraft, setNewItemStockDraft] = useState<string>('10');
   const [newItemUnit, setNewItemUnit] = useState<string>('عدد');
+  const [newItemFormError, setNewItemFormError] = useState<string | null>(null);
+  const [isSavingNewItem, setIsSavingNewItem] = useState<boolean>(false);
+  const createNewItemLockRef = useRef<boolean>(false);
 
   // Toggle Audio Beep
   const toggleBeep = () => {
@@ -641,7 +645,8 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
   const handleAdjustStock = async (isIncrement: boolean) => {
     if (!matchedItem) return;
     const currentStock = matchedItem.stock || 0;
-    const qty = Math.max(1, stockDelta);
+    const parsedDelta = parseInventoryNumberInput(stockDeltaDraft);
+    const qty = Math.max(1, Math.floor(parsedDelta ?? 1));
     const newStock = isIncrement ? currentStock + qty : Math.max(0, currentStock - qty);
 
     await updateInventoryItem(matchedItem.id, { stock: newStock });
@@ -658,23 +663,45 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
   // ----------------------------------------------------
   const handleCreateNewItemWithBarcode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lastScannedCode || !newItemName.trim()) return;
+    if (createNewItemLockRef.current) return;
+    if (!lastScannedCode || !newItemName.trim()) {
+      setNewItemFormError('نام کالا و بارکد الزامی است.');
+      return;
+    }
 
-    const newItem = await addInventoryItem({
-      name: newItemName.trim(),
-      code: `SKU-${Date.now().toString().slice(-4)}`,
-      barcode: lastScannedCode,
-      unit: newItemUnit,
-      buyPrice: newItemBuyPrice,
-      sellPrice: newItemSellPrice,
-      stock: newItemStock,
-      type: 'good'
-    });
+    const parsedBuyPrice = parseInventoryNumberInput(newItemBuyPriceDraft);
+    const parsedSellPrice = parseInventoryNumberInput(newItemSellPriceDraft);
+    const parsedStock = parseInventoryNumberInput(newItemStockDraft);
+    if (parsedBuyPrice === null || parsedSellPrice === null || parsedStock === null) {
+      setNewItemFormError('قیمت و موجودی باید اعداد معتبر و نامنفی باشند.');
+      return;
+    }
 
-    setMatchedItem(newItem);
-    setShowNewItemModal(false);
-    setScanSuccessFeedback(true);
-    setTimeout(() => setScanSuccessFeedback(false), 2000);
+    createNewItemLockRef.current = true;
+    setIsSavingNewItem(true);
+    setNewItemFormError(null);
+    try {
+      const newItem = await addInventoryItem({
+        name: newItemName.trim(),
+        code: `SKU-${Date.now().toString().slice(-4)}`,
+        barcode: lastScannedCode,
+        unit: newItemUnit.trim() || 'عدد',
+        buyPrice: parsedBuyPrice,
+        sellPrice: parsedSellPrice,
+        stock: parsedStock,
+        type: 'good'
+      });
+
+      setMatchedItem(newItem);
+      setShowNewItemModal(false);
+      setScanSuccessFeedback(true);
+      setTimeout(() => setScanSuccessFeedback(false), 2000);
+    } catch (error) {
+      setNewItemFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      createNewItemLockRef.current = false;
+      setIsSavingNewItem(false);
+    }
   };
 
   // ----------------------------------------------------
@@ -1499,7 +1526,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                       if (itm) {
                         setGenCustomCode(itm.barcode || itm.code || 'SKU-1001');
                         setGenCustomName(itm.name);
-                        setGenCustomPrice(itm.sellPrice);
+                        setGenCustomPriceDraft(String(itm.sellPrice ?? 0));
                       }
                     }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-medium focus:ring-2 focus:ring-amber-500 outline-hidden"
@@ -1536,10 +1563,12 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">قیمت مصرف‌کننده (تومان):</label>
                   <input
-                    type="number"
-                    value={genCustomPrice}
-                    onChange={(e) => setGenCustomPrice(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-amber-500 outline-hidden"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={genCustomPriceDraft}
+                    onChange={(e) => setGenCustomPriceDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:ring-2 focus:ring-amber-500 outline-hidden"
                   />
                 </div>
               </div>
@@ -1559,7 +1588,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                     />
                     <div className="flex items-center justify-between text-[10px] text-slate-500 border-t border-slate-100 pt-1.5">
                       <span>{settings.name || 'پلتفرم تجارت هابینو'}</span>
-                      <span className="font-bold text-slate-900">{formatCurrency(genCustomPrice, 'IRT')}</span>
+                      <span className="font-bold text-slate-900">{formatCurrency(parseInventoryNumberInput(genCustomPriceDraft) ?? 0, 'IRT')}</span>
                     </div>
                   </div>
                 </div>
@@ -1817,9 +1846,10 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                       id="create-new-item-from-barcode-btn"
                       onClick={() => {
                         setNewItemName('');
-                        setNewItemBuyPrice(0);
-                        setNewItemSellPrice(0);
-                        setNewItemStock(10);
+                        setNewItemBuyPriceDraft('0');
+                        setNewItemSellPriceDraft('0');
+                        setNewItemStockDraft('10');
+                        setNewItemFormError(null);
                         setShowNewItemModal(true);
                       }}
                       className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-2"
@@ -1866,11 +1896,12 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
             <div className="space-y-1">
               <label className="text-xs font-bold text-slate-700">تعداد تغییر (ورود یا خروج):</label>
               <input
-                type="number"
-                min="1"
-                value={stockDelta}
-                onChange={(e) => setStockDelta(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                value={stockDeltaDraft}
+                onChange={(e) => setStockDeltaDraft(normalizeInventoryNumberDraft(e.target.value))}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
               />
             </div>
 
@@ -1916,6 +1947,12 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
           >
             <h3 className="text-sm font-bold text-slate-900">ثبت کالای جدید با بارکد اسکن‌شده</h3>
 
+            {newItemFormError && (
+              <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium">
+                {newItemFormError}
+              </div>
+            )}
+
             <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-mono font-bold text-slate-800">
               بارکد: {lastScannedCode}
             </div>
@@ -1937,19 +1974,23 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">قیمت خرید (تومان):</label>
                   <input
-                    type="number"
-                    value={newItemBuyPrice}
-                    onChange={(e) => setNewItemBuyPrice(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={newItemBuyPriceDraft}
+                    onChange={(e) => setNewItemBuyPriceDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">قیمت فروش (تومان):</label>
                   <input
-                    type="number"
-                    value={newItemSellPrice}
-                    onChange={(e) => setNewItemSellPrice(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={newItemSellPriceDraft}
+                    onChange={(e) => setNewItemSellPriceDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
                   />
                 </div>
               </div>
@@ -1958,10 +1999,12 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">موجودی اولیه:</label>
                   <input
-                    type="number"
-                    value={newItemStock}
-                    onChange={(e) => setNewItemStock(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={newItemStockDraft}
+                    onChange={(e) => setNewItemStockDraft(normalizeInventoryNumberDraft(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
                   />
                 </div>
                 <div>
@@ -1980,14 +2023,16 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 type="submit"
-                className="py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all"
+                disabled={isSavingNewItem}
+                className="py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                ثبت در انبار
+                {isSavingNewItem ? 'در حال ثبت...' : 'ثبت در انبار'}
               </button>
               <button
                 type="button"
+                disabled={isSavingNewItem}
                 onClick={() => setShowNewItemModal(false)}
-                className="py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-xl transition-all"
+                className="py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-xl transition-all disabled:opacity-60"
               >
                 انصراف
               </button>

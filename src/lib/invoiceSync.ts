@@ -1,5 +1,7 @@
 import { AccountingEntry, Client, Invoice, InventoryItem } from '../types';
 import { cleanDateStr, toPostgresDate } from './dateUtils';
+import { ensureDeterministicClientUuid } from './clientLifecycle';
+import { getPendingDeletedInventoryIds, isInventoryTombstoneRow } from './inventoryLifecycle';
 
 interface TenantScopedRow {
   id: string;
@@ -186,7 +188,6 @@ export const mergeCloudClientsWithLocal = (
     deletedClientIds ??
     (() => {
       try {
-        // Lazy dynamic import not needed in runtime via static helper:
         const prefix = 'habino_deleted_clients_';
         const set = new Set<string>();
         if (typeof localStorage === 'undefined') return set;
@@ -212,17 +213,58 @@ export const mergeCloudClientsWithLocal = (
       }
     })();
 
-  const isTombstoned = (id?: string): boolean => Boolean(id && effectiveDeletedIds.has(id));
-  const filteredRemoteRows = remoteRows?.filter(row => !isTombstoned(row?.id));
-  const filteredLocalRows = localRows.filter(row => !isTombstoned(row?.id));
+  const expandedDeletedIds = new Set<string>(effectiveDeletedIds);
+  for (const deletedId of effectiveDeletedIds) {
+    expandedDeletedIds.add(deletedId);
+    expandedDeletedIds.add(ensureDeterministicClientUuid(deletedId));
+  }
+  const getRowCandidateIds = (row?: Client | null): string[] => {
+    if (!row) return [];
+    const ids = [
+      typeof row.id === 'string' ? row.id.trim() : '',
+      typeof row.metadata?.originalId === 'string' ? row.metadata.originalId.trim() : ''
+    ].filter(Boolean);
+    const expanded: string[] = [];
+    for (const id of ids) {
+      expanded.push(id, ensureDeterministicClientUuid(id));
+    }
+    return Array.from(new Set(expanded));
+  };
+  const getCanonicalClientKey = (row: Client): string => {
+    const rawCanonical =
+      (typeof row.metadata?.originalId === 'string' && row.metadata.originalId.trim()) ||
+      String(row.id || '').trim();
+    return `${getRowTenantId(row)}:${ensureDeterministicClientUuid(rawCanonical)}`;
+  };
+  const isTombstoned = (row?: Client | null): boolean =>
+    getRowCandidateIds(row).some(candidateId => expandedDeletedIds.has(candidateId));
+
+  const filteredRemoteRows = remoteRows?.filter(row => !isTombstoned(row));
+  const filteredLocalRows = localRows.filter(row => !isTombstoned(row));
 
   const mergedRows = mergeCloudRowsWithLocal(filteredLocalRows, filteredRemoteRows, tenantId);
-  if (!filteredRemoteRows) return mergedRows;
+  if (!filteredRemoteRows) {
+    // Still collapse raw/UUID duplicates within local rows cleanly
+    const seenLocal = new Set<string>();
+    return mergedRows.filter(row => {
+      const key = getCanonicalClientKey(row);
+      if (seenLocal.has(key)) return false;
+      seenLocal.add(key);
+      return true;
+    });
+  }
 
-  const localById = new Map(
-    filteredLocalRows
+  const localByEquivalentKey = new Map<string, Client>();
+  for (const row of filteredLocalRows) {
+    if (tenantId !== 'all' && getRowTenantId(row) !== tenantId) continue;
+    for (const candidateId of getRowCandidateIds(row)) {
+      localByEquivalentKey.set(`${getRowTenantId(row)}:${candidateId}`, row);
+    }
+  }
+  const remoteCanonicalKeys = new Set(
+    filteredRemoteRows
       .filter(row => tenantId === 'all' || getRowTenantId(row) === tenantId)
-      .map(row => [row.id, row])
+      .map(getCanonicalClientKey)
   );
   const remoteIds = new Set(
     filteredRemoteRows
@@ -230,10 +272,33 @@ export const mergeCloudClientsWithLocal = (
       .map(row => row.id)
   );
 
-  return mergedRows.map(client => {
-    if (!remoteIds.has(client.id)) return client;
-    const localClient = localById.get(client.id);
-    if (!localClient || getRowTenantId(localClient) !== getRowTenantId(client)) return client;
+  const dedupedRows: Client[] = [];
+  const seenMergedCanonicalKeys = new Set<string>();
+  for (const client of mergedRows) {
+    const canonicalKey = getCanonicalClientKey(client);
+    const isRemoteRow = remoteIds.has(client.id);
+    if (!isRemoteRow && remoteCanonicalKeys.has(canonicalKey)) {
+      // Drop stale local duplicate already represented by remote row with same canonical UUID / originalId
+      continue;
+    }
+    if (seenMergedCanonicalKeys.has(canonicalKey)) {
+      continue;
+    }
+    seenMergedCanonicalKeys.add(canonicalKey);
+
+    if (!isRemoteRow) {
+      dedupedRows.push(client);
+      continue;
+    }
+
+    const rowTenant = getRowTenantId(client);
+    const localClient = getRowCandidateIds(client)
+      .map(candidateId => localByEquivalentKey.get(`${rowTenant}:${candidateId}`))
+      .find(Boolean);
+    if (!localClient || getRowTenantId(localClient) !== rowTenant) {
+      dedupedRows.push(client);
+      continue;
+    }
 
     const preserveLocalCreditLimit =
       Number(localClient.creditLimit) > 0 && !(Number(client.creditLimit) > 0);
@@ -247,9 +312,12 @@ export const mergeCloudClientsWithLocal = (
       client.status !== undefined;
     const preserveLocalArchive = localArchived && !remoteHasExplicitArchiveFlag;
 
-    if (!preserveLocalCreditLimit && !preserveLocalCreditBlock && !preserveLocalArchive) return client;
+    if (!preserveLocalCreditLimit && !preserveLocalCreditBlock && !preserveLocalArchive) {
+      dedupedRows.push(client);
+      continue;
+    }
 
-    return {
+    dedupedRows.push({
       ...client,
       ...(preserveLocalCreditLimit ? { creditLimit: localClient.creditLimit } : {}),
       ...(preserveLocalCreditBlock ? { isBlockedForCredit: true } : {}),
@@ -261,8 +329,9 @@ export const mergeCloudClientsWithLocal = (
         ...(preserveLocalCreditBlock ? { habino_is_blocked_for_credit: true } : {}),
         ...(preserveLocalArchive ? { habino_is_active: false, habino_status: 'inactive' } : {})
       }
-    };
-  });
+    });
+  }
+  return dedupedRows;
 };
 
 export const mergeCloudInventoryWithLocal = (
@@ -274,21 +343,26 @@ export const mergeCloudInventoryWithLocal = (
     return localItems;
   }
   const items = localItems || [];
+  const deletedIds = tenantId === 'all' ? new Set<string>() : getPendingDeletedInventoryIds(tenantId);
   const localForTenant = items.filter(item =>
-    tenantId === 'all' || getRowTenantId(item) === tenantId
+    (tenantId === 'all' || getRowTenantId(item) === tenantId) &&
+    !deletedIds.has(item.id) &&
+    !isInventoryTombstoneRow(item)
   );
   const otherTenantItems = tenantId === 'all'
     ? []
     : items.filter(item => getRowTenantId(item) !== tenantId);
 
   const remoteTenantItems = (remoteItems || []).filter(item =>
-    tenantId === 'all' || getRowTenantId(item) === tenantId
+    (tenantId === 'all' || getRowTenantId(item) === tenantId) &&
+    !deletedIds.has(item.id) &&
+    !isInventoryTombstoneRow(item)
   );
 
   // If cloud has 0 items and local has items, keep all local items!
   // Inventory items are persistent goods/assets and must NOT be purged by reset timestamps.
   if (remoteTenantItems.length === 0) {
-    return localItems;
+    return [...otherTenantItems, ...localForTenant];
   }
 
   const localById = new Map(localForTenant.map(item => [item.id, item]));

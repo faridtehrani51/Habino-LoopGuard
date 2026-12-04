@@ -43,10 +43,17 @@ import {
   toSafeFiniteNumber
 } from '../src/lib/accountingEntryNormalization';
 import {
+  findInventoryDuplicate,
+  normalizeInventoryNumberDraft,
+  parseInventoryNumberInput
+} from '../src/lib/inventoryInputUtils';
+import {
   filterRowsForTenant,
+  mergeCloudInventoryWithLocal,
   mergeCloudRowsWithLocal,
   recoverLocalRowsFromSnapshot
 } from '../src/lib/invoiceSync';
+import { recordInventoryTombstones } from '../src/lib/inventoryLifecycle';
 import { AccountingEntry, AppUser, FixedAssetRecord, Invoice, InvoiceItem, InventoryItem, Tenant } from '../src/types';
 import { HabinoAuthEngine } from '../src/lib/authEngine';
 import { validateFixedAssetOpeningRegister } from '../src/lib/openingPeriodValidation';
@@ -54,7 +61,10 @@ import { buildOpeningEquityClassificationJournal } from '../src/lib/equityCapita
 import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine';
 import {
   calculateFloatingTafsiliStatement,
-  getUnifiedFloatingTafsiliList
+  clearSavedFloatingTafsiliForTenant,
+  getSavedFloatingTafsili,
+  getUnifiedFloatingTafsiliList,
+  saveFloatingTafsili
 } from '../src/lib/floatingTafsiliEngine';
 import { computeMultiColumnTrialBalance } from '../src/lib/trialBalanceEngine';
 import {
@@ -287,9 +297,10 @@ assert.deepEqual(
     { type: 'equityOwnership' as const, createdAt: 5 },
     { type: 'equityProfile' as const, createdAt: 4 },
     { type: 'fixedAsset' as const, createdAt: 7 },
+    { type: 'inventory' as const, createdAt: 8 },
     { type: 'entries' as const, createdAt: 4 }
   ]).map(item => item.type),
-  ['client', 'equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'bankAccount', 'check', 'entries']
+  ['client', 'equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'bankAccount', 'inventory', 'check', 'entries']
 );
 assert.deepEqual(
   orderOutboxItemsForSync([
@@ -1678,6 +1689,50 @@ assert.deepEqual(
   [{ id: 'remote-stock-item' }, { id: 'local-stock-item' }],
   'partial cloud data must merge without dropping unsynced local rows'
 );
+const originalInventoryTombstoneStorage = (globalThis as any).localStorage;
+const inventoryTombstoneStorage = new Map<string, string>();
+(globalThis as any).localStorage = {
+  getItem: (key: string) => inventoryTombstoneStorage.get(key) || null,
+  setItem: (key: string, value: string) => inventoryTombstoneStorage.set(key, value)
+};
+const deletedInventoryId = 'inventory-tombstone-regression';
+const deletedInventoryItem: InventoryItem = {
+  id: deletedInventoryId,
+  tenantId: 'tenant-inventory-tombstone',
+  name: 'حذف‌شده',
+  code: 'DEL-1',
+  unit: 'عدد',
+  buyPrice: 1,
+  sellPrice: 2,
+  stock: 3
+};
+const retainedInventoryItem: InventoryItem = {
+  ...deletedInventoryItem,
+  id: 'inventory-retained-regression',
+  code: 'KEEP-1',
+  name: 'کالای باقی‌مانده'
+};
+recordInventoryTombstones('tenant-inventory-tombstone', [deletedInventoryId]);
+assert.deepEqual(
+  mergeCloudInventoryWithLocal(
+    [deletedInventoryItem, retainedInventoryItem],
+    [],
+    'tenant-inventory-tombstone'
+  ),
+  [retainedInventoryItem],
+  'an inventory tombstone must prevent a deleted local row from surviving an empty cloud response'
+);
+const otherTenantDeletedInventory = { ...deletedInventoryItem, tenantId: 'tenant-other' };
+assert.deepEqual(
+  mergeCloudInventoryWithLocal(
+    [otherTenantDeletedInventory],
+    [],
+    'tenant-other'
+  ),
+  [otherTenantDeletedInventory],
+  'inventory tombstones must not cross tenant boundaries'
+);
+(globalThis as any).localStorage = originalInventoryTombstoneStorage;
 assert.deepEqual(
   recoverLocalRowsFromSnapshot([], [{ id: 'recovered-invoice' }]),
   [{ id: 'recovered-invoice' }],
@@ -3223,6 +3278,7 @@ await (async () => {
   // REGRESSION TEST: Counterparty Lifecycle (4-State Delete vs Archive, Cloud Tombstone, & Duplicate Prevention)
   await (async () => {
     const {
+      ensureDeterministicClientUuid,
       evaluateClientDeletionEligibility,
       findDuplicateClientContact,
       isClientArchived,
@@ -3231,7 +3287,7 @@ await (async () => {
       normalizeClientPhone
     } = await import('../src/lib/clientLifecycle');
     const { mergeCloudClientsWithLocal } = await import('../src/lib/invoiceSync');
-    const { retainLatestClientOutboxItems } = await import('../src/lib/offlineOutboxQueue');
+    const { isSameClientOutboxTarget, retainLatestClientOutboxItems } = await import('../src/lib/offlineOutboxQueue');
     const { orderOutboxItemsForSync } = await import('../src/lib/offlineOutboxOrdering');
 
     const tenantLifecycle = 'tenant-client-lifecycle-regression';
@@ -3510,6 +3566,51 @@ await (async () => {
     const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
     assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-client'/);
     assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-client'[\s\S]*verifySupabaseBridgeTenantAccess/);
+    assert.match(serverSource, /app\.post\('\/api\/supabase\/data\/delete-client'[\s\S]*remainingRows/);
+
+    const detUuid = ensureDeterministicClientUuid(tombstonedId);
+    assert.equal(isSameClientOutboxTarget(tombstonedId, detUuid), true, 'Raw client ID and deterministic UUID must match in outbox');
+    const uuidOutboxDeduped = retainLatestClientOutboxItems([
+      {
+        id: 'ob-up-raw',
+        type: 'client',
+        tenantId: tenantLifecycle,
+        payload: { id: tombstonedId, name: 'Raw Upsert Before UUID Delete' },
+        createdAt: 100,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      },
+      {
+        id: 'ob-del-uuid',
+        type: 'client_delete',
+        tenantId: tenantLifecycle,
+        payload: { clientId: detUuid, removedEntryIds: [] },
+        createdAt: 200,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      }
+    ]);
+    assert.equal(uuidOutboxDeduped.length, 1);
+    assert.equal(uuidOutboxDeduped[0].id, 'ob-del-uuid', 'UUID client_delete must supersede earlier raw client upsert');
+    assert.equal(
+      isAuthDeferredSyncError('42501: new row violates row-level security policy for table "clients"'),
+      true,
+      'Postgres 42501 RLS violation on clients must be classified cleanly without infinite schema lock'
+    );
+
+    const clientsRlsMigrationPath = path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261203_clients_rls_and_delete_hardening.sql'
+    );
+    assert.equal(fs.existsSync(clientsRlsMigrationPath), true, '20261203_clients_rls_and_delete_hardening.sql must exist in supabase/migrations');
+    const clientsRlsSql = fs.readFileSync(clientsRlsMigrationPath, 'utf8');
+    assert.match(clientsRlsSql, /ALTER TABLE public\.clients FORCE ROW LEVEL SECURITY/);
+    assert.match(clientsRlsSql, /DROP POLICY IF EXISTS "allow_anon_clients" ON public\.clients/);
+    assert.match(clientsRlsSql, /public\.has_tenant_access\(tenant_id::text\)/);
 
     console.log('✔ Counterparty 4-state deletion, archiving, duplicate prevention, and cloud delete tombstone verified');
   })();
@@ -3849,6 +3950,46 @@ await (async () => {
     // 2. Server & Client bridge single-source and security invariants
     const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
     const syncEngineSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+    const inventoryFormSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Inventory.tsx'), 'utf8');
+    const stockInFormSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'StockInBarcodeModal.tsx'), 'utf8');
+    const barcodeScannerSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'BarcodeScannerStudio.tsx'), 'utf8');
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const outboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+
+    assert.equal(parseInventoryNumberInput('۱۲٬۳۴۵٫۶'), 12345.6);
+    assert.equal(parseInventoryNumberInput('١٢٣'), 123);
+    assert.equal(parseInventoryNumberInput('12.3.4'), null);
+    assert.equal(normalizeInventoryNumberDraft('۱۲۳٫۴'), '123.4');
+    const inventorySample: InventoryItem = {
+      id: 'inventory-phase1',
+      tenantId: 'tenant-phase1',
+      name: 'نمونه آزمون',
+      code: 'SKU-100',
+      unit: 'عدد',
+      buyPrice: 1,
+      sellPrice: 2,
+      stock: 3,
+      type: 'good'
+    };
+    assert.equal(
+      findInventoryDuplicate([inventorySample], { code: 'sku-100', barcode: '' }, 'tenant-phase1')?.id,
+      inventorySample.id
+    );
+    assert.equal(
+      findInventoryDuplicate([inventorySample], { code: 'SKU-100', barcode: '' }, 'tenant-other'),
+      undefined
+    );
+
+    assert.match(inventoryFormSource, /submitLockRef\.current/);
+    assert.match(inventoryFormSource, /role="alert"/);
+    assert.match(stockInFormSource, /createItemLockRef\.current/);
+    assert.match(barcodeScannerSource, /createNewItemLockRef\.current/);
+    assert.doesNotMatch(inventoryFormSource, /type="number"/);
+    assert.doesNotMatch(stockInFormSource, /type="number"/);
+    assert.doesNotMatch(barcodeScannerSource, /type="number"/);
+    assert.match(storeSource, /financialStateRef\.current\.inventory/);
+    assert.match(storeSource, /offlineOutbox\.enqueue\('inventory'/);
+    assert.match(outboxSource, /case 'inventory'/);
 
     assert.equal(
       /const\s+(isServerValidUuid|ensureValidUuidServer|normalizeServerAccountingEntryRows)\b/.test(serverSource),
@@ -3880,6 +4021,25 @@ await (async () => {
       'sync-invoice must never silently swallow accounting_entries sync failures'
     );
 
+    const syncInventoryStart = serverSource.indexOf("app.post('/api/supabase/data/sync-inventory'");
+    const syncInventoryEnd = serverSource.indexOf("app.post('/api/supabase/data/sync-invoice'", syncInventoryStart);
+    const syncInventoryBlock = serverSource.slice(syncInventoryStart, syncInventoryEnd);
+    const inventoryNormalizerStart = serverSource.indexOf('const normalizeInventorySyncRow');
+    const inventoryNormalizerEnd = serverSource.indexOf("app.post('/api/supabase/data/sync-inventory'", inventoryNormalizerStart);
+    const inventoryNormalizerBlock = serverSource.slice(inventoryNormalizerStart, inventoryNormalizerEnd);
+    assert.match(syncInventoryBlock, /verifySupabaseBridgeTenantAccess\(req,\s*res/);
+    assert.match(syncInventoryBlock, /authCtx\.role === 'super_admin'/);
+    assert.match(syncInventoryBlock, /adaptiveServerUpsert\(ctx\.cleanUrl,\s*ctx\.serviceKey,\s*'inventory_items'/);
+    assert.match(syncInventoryBlock, /normalizeInventorySyncRow/);
+    assert.match(inventoryNormalizerBlock, /stock_quantity:\s*stock/);
+    assert.match(inventoryNormalizerBlock, /unit_price:\s*sellPrice/);
+    assert.match(inventoryNormalizerBlock, /sell_price:\s*sellPrice/);
+    assert.match(inventoryNormalizerBlock, /barcode/);
+    assert.match(syncInventoryBlock, /tombstone:\s*true/);
+    assert.doesNotMatch(syncInventoryBlock, /method:\s*'DELETE'/);
+    assert.match(syncEngineSource, /syncInventoryViaServerBridge/);
+    assert.match(syncEngineSource, /metadata:\s*\{\s*\.\.\.metadata,\s*is_deleted:\s*true/);
+
     assert.match(
       syncEngineSource,
       /trySyncClientBridge[\s\S]*Authorization\s*=\s*`Bearer \$\{accessToken\}`/,
@@ -3891,7 +4051,7 @@ await (async () => {
       'syncInvoice bridge calls must forward Supabase Bearer accessToken'
     );
 
-    console.log('✔ Phase 1 shared normalization & hardened sync-client / sync-invoice bridges verified');
+    console.log('✔ Phase 1 shared normalization & hardened sync bridges, including inventory, verified');
   })();
 
   (() => {
@@ -4056,6 +4216,7 @@ await (async () => {
 
   (() => {
     // Phase 3: Server route hardening, SSRF/path confinement, public link tamper-resistance, and clean environment hygiene
+    const srcRoot = path.join(process.cwd(), 'src');
     const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
     const envExampleSource = fs.readFileSync(path.join(process.cwd(), '.env.example'), 'utf8');
     const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
@@ -4072,6 +4233,36 @@ await (async () => {
       '/api/supabase/data/fetch must not gate verifySupabaseBridgeTenantAccess behind optional Authorization header presence'
     );
     assert.match(fetchBlock, /verifySupabaseBridgeTenantAccess\(req,\s*res,\s*tenantId,\s*\{\s*allowLocalDevUnauthenticated:\s*true\s*\}/);
+    assert.match(fetchBlock, /inventoryItemsRes\.rows === null && inventoryAltRes\.rows === null/);
+
+    const inventorySyncEngineSource = fs.readFileSync(
+      path.join(srcRoot, 'lib', 'supabaseSyncEngine.ts'),
+      'utf8'
+    );
+    const inventoryFetchStart = inventorySyncEngineSource.indexOf('static async fetchAllDataFromSupabase');
+    const inventoryFetchEnd = inventorySyncEngineSource.indexOf('static async pushLocalDataToSupabase', inventoryFetchStart);
+    const inventoryFetchBlock = inventorySyncEngineSource.slice(inventoryFetchStart, inventoryFetchEnd);
+    assert.match(inventoryFetchBlock, /iErr[\s\S]*inventoryAltError/);
+    assert.match(inventoryFetchBlock, /invItemRows\.length === 0/);
+    assert.match(inventoryFetchBlock, /inventoryBridgeResolved/);
+
+    const inventoryUiSource = fs.readFileSync(path.join(srcRoot, 'components', 'Inventory.tsx'), 'utf8');
+    const manualInventorySyncStart = inventoryUiSource.indexOf('const handleSyncCloud');
+    const manualInventorySyncEnd = inventoryUiSource.indexOf('const confirmDeleteItem', manualInventorySyncStart);
+    const manualInventorySyncBlock = inventoryUiSource.slice(manualInventorySyncStart, manualInventorySyncEnd);
+    assert.ok(
+      manualInventorySyncBlock.indexOf('flushQueue') < manualInventorySyncBlock.indexOf('syncFromSupabase()'),
+      'manual inventory sync must flush pending inventory mutations before pulling cloud data'
+    );
+    assert.match(manualInventorySyncBlock, /counts\?\.inventory/);
+    assert.doesNotMatch(manualInventorySyncBlock, /inventory\.length/);
+
+    const pushLocalDataStart = storeSource.indexOf('const pushToSupabase = async');
+    const pushLocalDataEnd = storeSource.indexOf('const reconcileLedgerAndOpeningBalances', pushLocalDataStart);
+    const pushLocalDataBlock = storeSource.slice(pushLocalDataStart, pushLocalDataEnd);
+    assert.match(pushLocalDataBlock, /const tenant = resolveTenantId\(\)/);
+    assert.match(pushLocalDataBlock, /inventory:\s*filterRowsForTenant\(snapshot\.inventory,\s*tenant\)/);
+    assert.match(pushLocalDataBlock, /types:\s*\['inventory'\]/);
 
     // 2. Public invoice sync anti-tampering, prototype safety, and settings sanitization
     const publicSyncStart = serverSource.indexOf("app.post('/api/invoices/public/sync'");
@@ -4196,7 +4387,8 @@ await (async () => {
     for (const rootSql of [
       '20260929_security_and_rls_hardening.sql',
       '20261023_cash_register_accounts.sql',
-      '20261202_support_realtime_publication.sql'
+      '20261202_support_realtime_publication.sql',
+      '20261203_clients_rls_and_delete_hardening.sql'
     ]) {
       assert.equal(
         fs.existsSync(path.join(process.cwd(), rootSql)),
@@ -4206,6 +4398,318 @@ await (async () => {
     }
 
     console.log('✔ Phase 4 LEDGER_UNBALANCED fix & offline outbox resilience verified');
+  })();
+
+  await (async () => {
+    // -------------------------------------------------------------------------
+    // Phase 5: Duplicate client outbox dedupe, IndexedDB pruning, & bridge hardening
+    // -------------------------------------------------------------------------
+    const { mergeCloudClientsWithLocal } = await import('../src/lib/invoiceSync');
+    const { retainLatestClientOutboxItems } = await import('../src/lib/offlineOutboxQueue');
+    const { ensureDeterministicClientUuid, filterTombstonedClients } = await import('../src/lib/clientLifecycle');
+
+    const testTenant = 'tenant-reg-dedupe';
+    const rawId = 'cli-legacy-101';
+    const uuidId = ensureDeterministicClientUuid(rawId);
+
+    // 5.1 Duplicate client outbox items (same normalized name + Persian phone digits OR raw/originalId) must collapse
+    const dedupedByPhoneAndOriginalId = retainLatestClientOutboxItems([
+      {
+        id: 'ob-dup-1',
+        type: 'client',
+        tenantId: testTenant,
+        payload: { id: rawId, name: 'حسین عبدلی', phone: '09123457654' },
+        createdAt: 100,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      },
+      {
+        id: 'ob-dup-2',
+        type: 'client',
+        tenantId: testTenant,
+        payload: { id: 'cli-other-random', name: 'حسین  عبدلی', phone: '۰۹۱۲۳۴۵۷۶۵۴' },
+        createdAt: 200,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      },
+      {
+        id: 'ob-dup-3',
+        type: 'client',
+        tenantId: testTenant,
+        payload: { id: uuidId, name: 'حسین عبدلی', phone: '09123457654', metadata: { originalId: rawId } },
+        createdAt: 300,
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5
+      }
+    ]);
+    assert.equal(dedupedByPhoneAndOriginalId.length, 1, 'Duplicate client outbox entries must collapse to the single latest entry');
+    assert.equal(dedupedByPhoneAndOriginalId[0].id, 'ob-dup-3');
+
+    // 5.2 mergeCloudClientsWithLocal must collapse raw local ID & deterministic UUID remote row, and block metadata.originalId tombstones
+    const mergedRawAndUuid = mergeCloudClientsWithLocal(
+      [
+        {
+          id: rawId,
+          tenantId: testTenant,
+          name: 'پیام کیانی',
+          phone: '09125675432',
+          balance: 0,
+          type: 'individual',
+          creditLimit: 5_000_000
+        }
+      ],
+      [
+        {
+          id: uuidId,
+          tenantId: testTenant,
+          name: 'پیام کیانی',
+          phone: '09125675432',
+          balance: 0,
+          type: 'individual',
+          metadata: { originalId: rawId }
+        }
+      ],
+      testTenant,
+      new Set()
+    );
+    assert.equal(mergedRawAndUuid.length, 1, 'Raw local client and remote deterministic UUID copy must merge into a single row');
+    assert.equal(mergedRawAndUuid[0].creditLimit, 5_000_000);
+
+    const suppressedByOriginalId = mergeCloudClientsWithLocal(
+      [{ id: rawId, tenantId: testTenant, name: 'حسین عبدلی', phone: '09123457654', balance: 0, type: 'individual' }],
+      [
+        {
+          id: '99999999-9999-4999-8999-999999999999',
+          tenantId: testTenant,
+          name: 'حسین عبدلی',
+          phone: '09123457654',
+          balance: 0,
+          type: 'individual',
+          metadata: { originalId: rawId }
+        }
+      ],
+      testTenant,
+      new Set([rawId])
+    );
+    assert.equal(suppressedByOriginalId.length, 0, 'Tombstone on raw ID must block remote rows matching metadata.originalId');
+
+    // 5.3 IndexedDB-restored rows remain suppressed and deferred auth errors consume retry attempts
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    const testStorageValues = new Map<string, string>();
+    const testStorage = {
+      getItem: (key: string) => testStorageValues.get(key) ?? null,
+      setItem: (key: string, value: string) => { testStorageValues.set(key, value); },
+      removeItem: (key: string) => { testStorageValues.delete(key); },
+      clear: () => testStorageValues.clear(),
+      key: (index: number) => Array.from(testStorageValues.keys())[index] ?? null,
+      get length() { return testStorageValues.size; }
+    };
+    (globalThis as any).window = { localStorage: testStorage };
+    (globalThis as any).localStorage = testStorage;
+    const previousSyncClient = SupabaseSyncEngine.syncClient;
+    try {
+      testStorage.setItem('habino_active_tenant_id', testTenant);
+      testStorage.setItem(`habino_deleted_clients_${testTenant}`, JSON.stringify([rawId]));
+      assert.equal(
+        filterTombstonedClients(
+          [{ id: uuidId, tenantId: testTenant, metadata: { originalId: rawId } }],
+          testTenant
+        ).length,
+        0,
+        'A client restored from IndexedDB must remain hidden when its original ID is tombstoned'
+      );
+
+      testStorage.removeItem(`habino_deleted_clients_${testTenant}`);
+      SupabaseSyncEngine.syncClient = async () => {
+        throw new Error('42501: row-level security policy denied access');
+      };
+      offlineOutbox.clearAll();
+      const authDeferredItem = offlineOutbox.enqueue(
+        'client',
+        { id: 'client-auth-deferred-regression', name: 'مشتری آزمون' },
+        testTenant,
+        2
+      );
+      await offlineOutbox.flushQueue();
+      let retriedItem = offlineOutbox.getPendingItems().find(item => item.id === authDeferredItem.id);
+      assert.equal(retriedItem?.attempts, 1, 'The first 42501 response must consume one retry attempt');
+      assert.equal(retriedItem?.status, 'pending');
+      await offlineOutbox.flushQueue();
+      retriedItem = offlineOutbox.getPendingItems().find(item => item.id === authDeferredItem.id);
+      assert.equal(retriedItem?.attempts, 2, 'Repeated 42501 responses must progress to maxAttempts');
+      assert.equal(retriedItem?.status, 'failed');
+      const foreignTenantItem = offlineOutbox.enqueue(
+        'client',
+        { id: 'client-foreign-tenant-regression', name: 'طرف‌حساب مستأجر دیگر' },
+        'tenant-foreign-regression',
+        2
+      );
+      await offlineOutbox.flushQueue();
+      const blockedForeignItem = offlineOutbox.getPendingItems().find(item => item.id === foreignTenantItem.id);
+      assert.equal(blockedForeignItem?.attempts, 0, 'A foreign tenant queue item must not be sent with the active tenant session');
+      assert.match(blockedForeignItem?.errorMessage || '', /فضای کاری فعال نیست/);
+      await offlineOutbox.clearTenant('all');
+      assert.equal(offlineOutbox.getPendingCount(), 0, 'clearTenant(all) must clear every tenant queue entry');
+    } finally {
+      SupabaseSyncEngine.syncClient = previousSyncClient;
+      if (originalWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = originalWindow;
+      if (originalLocalStorage === undefined) delete (globalThis as any).localStorage;
+      else (globalThis as any).localStorage = originalLocalStorage;
+    }
+
+    // 5.4 Source invariants for IndexedDB pruning, queue isolation, and hardened server bridge
+    const indexedDbSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'indexedDbEngine.ts'), 'utf8');
+    const outboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const syncEngineSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+    const migrationSource = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'migrations', '20261203_clients_rls_and_delete_hardening.sql'),
+      'utf8'
+    );
+    const outboxBadgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+
+    assert.match(indexedDbSource, /replaceStoreSnapshot/);
+    assert.match(indexedDbSource, /Array\.isArray\(data\.clients\)\)\s*promises\.push\(this\.replaceStoreSnapshot\('clients'/);
+    assert.match(outboxSource, /pruneClientQueueInMemory/);
+    assert.match(outboxSource, /replaceStoreSnapshot\('outboxItems'/);
+    assert.match(outboxSource, /tenantId === 'all'\)\s*\{\s*this\.clearAll\(\)/);
+    assert.match(outboxSource, /item\.tenantId !== currentTenantId/);
+    assert.match(outboxBadgeSource, /item\.tenantId === activeTenantId/);
+    assert.equal(
+      outboxSource.includes('item.attempts = Math.max(0, item.attempts - 1)'),
+      false,
+      'Auth-deferred errors must increment attempt count toward failed instead of spinning forever at 0/5'
+    );
+    assert.equal(typeof filterTombstonedClients, 'function');
+    assert.match(storeSource, /filterTombstonedClients/);
+    assert.match(storeSource, /HabinoIndexedDbEngine\.deleteItems\('clients'/);
+    assert.match(serverSource, /national_code:\s*c\.nationalCode/);
+    assert.match(serverSource, /OCC_VERSION_CONFLICT/);
+    assert.match(serverSource, /owner_email/);
+    assert.match(serverSource, /extraClientIds/);
+    assert.match(serverSource, /metadata->>originalId/);
+    assert.match(syncEngineSource, /getFreshSupabaseAccessToken/);
+    assert.match(syncEngineSource, /status:\s*res\.status/);
+    assert.match(migrationSource, /FORCE ROW LEVEL SECURITY/);
+    assert.match(migrationSource, /DROP POLICY IF EXISTS "allow_anon_clients"/);
+    assert.match(migrationSource, /p_tenant_id = public\.current_tenant_id\(\)/);
+    assert.match(migrationSource, /tu\.id::text = auth\.uid\(\)::text/);
+    assert.match(migrationSource, /auth\.jwt\(\)->'app_metadata'->>'role'\s*=\s*'super_admin'/);
+    assert.match(migrationSource, /lower\(coalesce\(tu\.email, ''\)\)\s*=\s*lower\(coalesce\(auth\.jwt\(\)->>'email', ''\)\)/);
+    assert.match(migrationSource, /lower\(coalesce\(t\.owner_email, ''\)\)\s*=\s*lower\(coalesce\(auth\.jwt\(\)->>'email', ''\)\)/);
+    assert.doesNotMatch(migrationSource, /USING\s*\(\s*true\s*\)/i);
+    assert.doesNotMatch(migrationSource, /CREATE POLICY\s+["']allow_anon_clients["']/i);
+
+    console.log('✔ Phase 5 counterparty outbox dedupe, IndexedDB pruning, & bridge hardening verified');
+  })();
+
+  // Phase 6: Floating Tafsili factory reset cleanup & OSM Nominatim reverse-geocode fallback
+  (() => {
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    const testStorageValues = new Map<string, string>();
+    const testStorage = {
+      getItem: (key: string) => (testStorageValues.has(key) ? testStorageValues.get(key)! : null),
+      setItem: (key: string, value: string) => { testStorageValues.set(key, value); },
+      removeItem: (key: string) => { testStorageValues.delete(key); },
+      clear: () => testStorageValues.clear(),
+      key: (index: number) => Array.from(testStorageValues.keys())[index] ?? null,
+      get length() { return testStorageValues.size; }
+    };
+    (globalThis as any).window = { localStorage: testStorage };
+    (globalThis as any).localStorage = testStorage;
+    try {
+      const saveA = saveFloatingTafsili({
+        code: '4051',
+        title: 'شریک مستأجر اول',
+        type: 'partner',
+        tenantId: 'tenant-reset-a',
+        isActive: true
+      });
+      const saveB = saveFloatingTafsili({
+        code: '4052',
+        title: 'شریک مستأجر دوم',
+        type: 'partner',
+        tenantId: 'tenant-reset-b',
+        isActive: true
+      });
+      assert.equal(saveA.success, true);
+      assert.equal(saveB.success, true);
+      assert.equal(getSavedFloatingTafsili('tenant-reset-a').length, 1);
+      assert.equal(getSavedFloatingTafsili('tenant-reset-b').length, 1);
+
+      clearSavedFloatingTafsiliForTenant('tenant-reset-a');
+      assert.equal(getSavedFloatingTafsili('tenant-reset-a').length, 0, 'Resetting tenant A must purge its saved Floating Tafsili entries');
+      assert.equal(getSavedFloatingTafsili('tenant-reset-b').length, 1, 'Resetting tenant A must preserve tenant B Floating Tafsili entries');
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = originalWindow;
+      if (originalLocalStorage === undefined) delete (globalThis as any).localStorage;
+      else (globalThis as any).localStorage = originalLocalStorage;
+    }
+
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const tafsiliViewSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'FloatingTafsiliView.tsx'), 'utf8');
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const mapDialogSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'common', 'OnlineAddressMapPickerDialog.tsx'), 'utf8');
+    const indexHtmlSource = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+
+    assert.match(storeSource, /clearSavedFloatingTafsiliForTenant\(/);
+    assert.match(storeSource, /clearEquityRecordsForTenant\(/);
+    assert.match(tafsiliViewSource, /habino_factory_reset_occurred/);
+    assert.match(serverSource, /nominatim\.openstreetmap\.org\/reverse/);
+    assert.match(serverSource, /nominatim\.openstreetmap\.org\/search/);
+    assert.match(serverSource, /formatNominatimAddressParts/);
+    assert.match(serverSource, /extractGoogleAddressDetails/);
+    assert.match(mapDialogSource, /getMapAccessToken\s*=\s*async\s*\(\):\s*Promise<string \| null>/);
+    assert.match(indexHtmlSource, /src="\/src\/main\.tsx"/);
+    assert.doesNotMatch(indexHtmlSource, /\/assets\/index-/);
+
+    console.log('✔ Phase 6 Floating Tafsili reset purge & OSM Nominatim map geocoding verified');
+  })();
+
+  // Phase 7: Mobile pinch-zoom, scroll isolation, Clients list name visibility, and ClientStatementModal mobile layout
+  (() => {
+    const indexHtmlSource = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+    const indexCssSource = fs.readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf8');
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+    const landingSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoLandingPage.tsx'), 'utf8');
+    const clientsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Clients.tsx'), 'utf8');
+    const statementModalSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'ClientStatementModal.tsx'), 'utf8');
+    const desktopSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoDesktop.tsx'), 'utf8');
+
+    // Pinch zoom-in AND zoom-out must never be locked
+    assert.doesNotMatch(indexHtmlSource, /user-scalable\s*=\s*no/i);
+    assert.match(indexHtmlSource, /minimum-scale=0\.5/);
+    assert.match(indexHtmlSource, /maximum-scale=5\.0/);
+    assert.match(indexCssSource, /touch-action:\s*pan-x pan-y pinch-zoom/);
+
+    // Mobile drawer / menu scroll must lock background page and keep overscroll-contain
+    assert.match(appSource, /overscrollBehaviorY/);
+    assert.match(appSource, /overscroll-contain/);
+    assert.match(landingSource, /overscrollBehaviorY/);
+    assert.match(landingSource, /overscroll-contain/);
+
+    // Clients mobile row must render client.name cleanly without horizontal crush
+    assert.match(clientsSource, /flex flex-col gap-2\.5[\s\S]*\{client\.name\}/);
+    assert.match(clientsSource, /break-words[\s\S]*\{client\.name\}/);
+
+    // ClientStatementModal must stack header cleanly on mobile and expose print, maximize, and close buttons
+    assert.match(statementModalSource, /flex flex-col gap-3 shrink-0 sm:flex-row/);
+    assert.match(statementModalSource, /aria-label="چاپ صورتحساب تفصیلی"/);
+    assert.match(statementModalSource, /aria-label=\{isMaximized \? 'بازگشت به اندازه عادی' : 'بزرگ‌نمایی کارت حساب'\}/);
+    assert.match(statementModalSource, /aria-label="بستن کارت حساب"/);
+
+    // HabinoDesktop touch-none handles must remain scoped to md+ so mobile touch scroll/zoom isn't hijacked
+    assert.match(desktopSource, /md:touch-none/);
+
+    console.log('✔ Phase 7 mobile pinch-zoom, drawer scroll isolation, Clients name display, & ClientStatementModal layout verified');
   })();
 
   console.log('All core accounting regression tests passed.');

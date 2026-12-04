@@ -19,7 +19,8 @@ import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
 import { isNonRetriableSchemaError, offlineOutbox } from './offlineOutboxQueue';
 import { HabinoAuthEngine } from './authEngine';
 import { isClientOpeningEntry } from './clientLedger';
-import { clearClientDeletedPending } from './clientLifecycle';
+import { clearClientDeletedPending, getPendingDeletedClientIds, ensureDeterministicClientUuid } from './clientLifecycle';
+import { isInventoryTombstoneRow, parseInventoryMetadata, recordInventoryTombstones } from './inventoryLifecycle';
 import { getInvoiceAccountingEntries } from './invoiceSync';
 import { fetchAllSupabasePages } from './supabasePagination';
 import { validateOpeningPeriodJournalEntries } from './openingPeriodValidation';
@@ -244,6 +245,78 @@ const isLocalDevBridgeAllowed = (): boolean => {
     typeof window !== 'undefined' &&
     ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
   return isViteDev || isLocalHost;
+};
+
+const getFreshSupabaseAccessToken = async (client: any, forceRefresh = false): Promise<string | undefined> => {
+  try {
+    if (!forceRefresh) {
+      const { data: sessionData } = await client.auth.getSession();
+      const session = sessionData?.session;
+      const expiresAtMs = Number(session?.expires_at || 0) * 1000;
+      const isExpiringSoon = expiresAtMs > 0 && expiresAtMs < Date.now() + 30_000;
+      if (session?.access_token && !isExpiringSoon) {
+        return session.access_token;
+      }
+    }
+    const { data: refreshedData } = await client.auth.refreshSession();
+    return refreshedData?.session?.access_token;
+  } catch {
+    return undefined;
+  }
+};
+
+type InventoryBridgePayload =
+  | { operation: 'upsert'; item: InventoryItem }
+  | { operation: 'delete'; id: string; item?: InventoryItem };
+
+const syncInventoryViaServerBridge = async (
+  client: any,
+  tenantId: string,
+  payload: InventoryBridgePayload
+): Promise<{ ok: boolean; error?: string; status?: number }> => {
+  if (typeof fetch !== 'function') return { ok: false, error: 'مرورگر از ارتباط با پل همگام‌سازی پشتیبانی نمی‌کند.' };
+
+  let accessToken = await getFreshSupabaseAccessToken(client);
+  if (!accessToken && !isLocalDevBridgeAllowed()) {
+    return { ok: false, error: 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
+  }
+
+  const sendRequest = (token?: string) => fetch('/api/supabase/data/sync-inventory', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({ tenantId, ...payload })
+  });
+
+  try {
+    let response = await sendRequest(accessToken);
+    if (response.status === 401) {
+      const refreshedToken = await getFreshSupabaseAccessToken(client, true);
+      if (refreshedToken) {
+        accessToken = refreshedToken;
+        response = await sendRequest(accessToken);
+      }
+    }
+
+    let responseBody: any = {};
+    try {
+      responseBody = await response.json();
+    } catch {
+      responseBody = {};
+    }
+    if (!response.ok || responseBody?.success === false) {
+      return {
+        ok: false,
+        status: response.status,
+        error: String(responseBody?.error || response.statusText || `HTTP ${response.status}`)
+      };
+    }
+    return { ok: true, status: response.status };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 };
 
 async function validateTenantSyncAccess(
@@ -800,11 +873,13 @@ export class SupabaseSyncEngine {
 
       // 5. Inventory (Search inventory_items, fallback to inventory)
       let invItemRows: any[] = [];
+      let inventoryAltError: { message: string } | null = null;
       const { data: iRows, error: iErr } = await fetchTenantRows('inventory_items');
       if (!iErr && iRows && iRows.length > 0) {
         invItemRows = iRows;
       } else {
         const { data: altRows, error: altError } = await fetchTenantRows('inventory');
+        inventoryAltError = altError;
         if (altRows && altRows.length > 0) invItemRows = altRows;
       }
 
@@ -859,12 +934,15 @@ export class SupabaseSyncEngine {
       }
 
       // 🌐 RLS Resilient Server Bridge Fallback:
-      // If direct browser query returned 0 invoices/clients or encountered RLS errors,
-      // request the full tenant snapshot via the secure server-side bridge
+      // An empty inventory response can be an RLS-filtered result, so verify it through the tenant-scoped server bridge.
+      let inventoryBridgeResolved = false;
+      let inventoryBridgeError = '';
       if (
         effectiveSyncTenantId !== 'all' &&
         (
           invErr ||
+          inventoryAltError ||
+          invItemRows.length === 0 ||
           clErr ||
           txErr ||
           chkErr ||
@@ -889,14 +967,16 @@ export class SupabaseSyncEngine {
             if (accessToken) {
               bridgeHeaders.Authorization = `Bearer ${accessToken}`;
             }
-          } catch (_) {}
+          } catch (error) {
+            inventoryBridgeError = error instanceof Error ? error.message : String(error);
+          }
           const bridgeRes = await fetch('/api/supabase/data/fetch', {
             method: 'POST',
             headers: bridgeHeaders,
             body: JSON.stringify({ tenantId: effectiveSyncTenantId, isSuperAdmin })
           });
+          const bridgeJson = await bridgeRes.json().catch(() => null);
           if (bridgeRes.ok) {
-            const bridgeJson = await bridgeRes.json();
             if (bridgeJson.success && bridgeJson.data) {
               const b = bridgeJson.data;
               if (Array.isArray(b.invoices) && b.invoices.length >= (invRows?.length || 0)) {
@@ -917,6 +997,10 @@ export class SupabaseSyncEngine {
               }
               if (Array.isArray(b.inventory) && b.inventory.length >= invItemRows.length) {
                 invItemRows = b.inventory;
+                inventoryBridgeResolved = true;
+                inventoryBridgeError = '';
+              } else {
+                inventoryBridgeError = 'پل سرور فهرست معتبر اقلام انبار را برنگرداند.';
               }
               if (Array.isArray(b.bankAccounts) && b.bankAccounts.length >= (bankRows?.length || 0)) {
                 bankRows = b.bankAccounts;
@@ -936,9 +1020,33 @@ export class SupabaseSyncEngine {
               if (Array.isArray(b.settingsRows) && b.settingsRows.length > 0 && (!settingsRows || settingsRows.length === 0)) {
                 settingsRows = b.settingsRows;
               }
+            } else {
+              inventoryBridgeError = String(bridgeJson?.error || bridgeJson?.message || 'پل سرور واکشی انبار را تایید نکرد.');
             }
+          } else {
+            inventoryBridgeError = String(bridgeJson?.error || bridgeJson?.message || `پل واکشی با HTTP ${bridgeRes.status} ناموفق بود.`);
           }
-        } catch (_) {}
+        } catch (error) {
+          inventoryBridgeError = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      if (
+        effectiveSyncTenantId !== 'all' &&
+        !inventoryBridgeResolved &&
+        ((iErr && inventoryAltError) || invItemRows.length === 0)
+      ) {
+        const inventoryErrors = [
+          iErr?.message ? `inventory_items: ${iErr.message}` : '',
+          inventoryAltError?.message ? `inventory: ${inventoryAltError.message}` : '',
+          inventoryBridgeError ? `پل سرور: ${inventoryBridgeError}` : ''
+        ].filter(Boolean).join('؛ ');
+        return {
+          success: false,
+          counts,
+          message: `واکشی انبار از سوپابیس تایید نشد؛ داده‌های محلی حفظ شدند. ${inventoryErrors || 'پاسخ معتبر از جدول انبار یا پل سرور دریافت نشد.'}`,
+          error: inventoryErrors || 'INVENTORY_FETCH_UNCONFIRMED'
+        };
       }
 
       if (invErr) {
@@ -975,6 +1083,13 @@ export class SupabaseSyncEngine {
       }
       if (settingsRows !== null) {
         settingsRows = keepActiveTenantRows(settingsRows);
+      }
+      const deletedInventoryRows = invItemRows.filter((row: any) => isInventoryTombstoneRow(row));
+      if (deletedInventoryRows.length > 0 && effectiveSyncTenantId !== 'all') {
+        recordInventoryTombstones(
+          effectiveSyncTenantId,
+          deletedInventoryRows.map((row: any) => String(row.id || '')).filter(Boolean)
+        );
       }
 
       // Normalize settings from cloud schema
@@ -1129,9 +1244,9 @@ export class SupabaseSyncEngine {
       }));
 
       const normalizedInventory: InventoryItem[] = (invItemRows || [])
-        .filter((row: any) => row.is_deleted !== true && !row.name?.startsWith('__DELETED_'))
+        .filter((row: any) => !isInventoryTombstoneRow(row))
         .map((row: any) => {
-        const meta = typeof row.metadata === 'string' ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })() : (row.metadata || {});
+        const meta = parseInventoryMetadata(row.metadata);
 
         // Prioritize non-zero values across direct columns and JSONB metadata
         const rawBuyList = [row.buy_price, meta.buyPrice, meta.buy_price, row.purchase_price, row.purchasePrice];
@@ -1163,7 +1278,8 @@ export class SupabaseSyncEngine {
           sellPrice,
           stock,
           minStock,
-          description: row.description || ''
+          description: row.description || '',
+          metadata: meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : undefined
         };
       });
 
@@ -1660,12 +1776,15 @@ export class SupabaseSyncEngine {
         }
       }
 
-      // Step 8: Inventory items (Dual schema + JSONB metadata support)
-      if (data.inventory.length > 0) {
-        // Attempt 1: Schema matching master migration (unit_price, sell_price, buy_price, stock, stock_quantity, min_stock, barcode, metadata)
-        const primaryRows = data.inventory.map(item => ({
+      // Step 8: Inventory items (canonical migration columns with JSONB compatibility metadata)
+      const tenantInventory = data.inventory.filter(item => resolveTenant(item.tenantId) === tenantId);
+      if (tenantInventory.length !== data.inventory.length) {
+        errors.inventory = `${data.inventory.length - tenantInventory.length} قلم به‌دلیل تعلق به مستأجر دیگر ارسال نشد.`;
+      }
+      if (tenantInventory.length > 0) {
+        const primaryRows = tenantInventory.map(item => ({
           id: ensureValidUuid(item.id, 'item'),
-          tenant_id: resolveTenant(item.tenantId),
+          tenant_id: tenantId,
           name: item.name || 'کالا/خدمت',
           code: item.code || null,
           category: item.category || 'خدمات',
@@ -1680,6 +1799,7 @@ export class SupabaseSyncEngine {
           barcode: item.barcode || null,
           description: item.description || null,
           metadata: {
+            ...(item.metadata || {}),
             barcode: item.barcode || null,
             buyPrice: Number(item.buyPrice) || 0,
             buy_price: Number(item.buyPrice) || 0,
@@ -1696,20 +1816,28 @@ export class SupabaseSyncEngine {
         if (!res1.error) {
           upserted.inventory = primaryRows.length;
         } else {
-          // Attempt 2: Alternative schema with sell_price, buy_price, stock, barcode
-          const altRows = data.inventory.map(item => ({
+          // Attempt 2: Base migration columns without optional buy_price.
+          const altRows = tenantInventory.map(item => ({
             id: ensureValidUuid(item.id, 'item'),
-            tenant_id: resolveTenant(item.tenantId),
+            tenant_id: tenantId,
             name: item.name || 'کالا/خدمت',
             code: item.code || null,
             category: item.category || 'خدمات',
-            type: item.type || 'good',
+            type: item.type === 'service' ? 'service' : 'goods',
             unit: item.unit || 'عدد',
-            buy_price: Number(item.buyPrice) || 0,
-            sell_price: Number(item.sellPrice) || 0,
-            stock: Number(item.stock) || 0,
+            unit_price: Number(item.sellPrice) || 0,
+            stock_quantity: Number(item.stock) || 0,
             min_stock: Number(item.minStock) || 0,
-            description: item.description || null
+            description: item.description || null,
+            metadata: {
+              ...(item.metadata || {}),
+              barcode: item.barcode || null,
+              buyPrice: Number(item.buyPrice) || 0,
+              sellPrice: Number(item.sellPrice) || 0,
+              stock: Number(item.stock) || 0,
+              stock_quantity: Number(item.stock) || 0,
+              minStock: Number(item.minStock) || 0
+            }
           }));
 
           const res2 = await client.from('inventory_items').upsert(altRows);
@@ -1717,9 +1845,51 @@ export class SupabaseSyncEngine {
             upserted.inventory = altRows.length;
           } else {
             // Attempt 3: Fallback to table 'inventory'
-            const res3 = await client.from('inventory').upsert(altRows);
-            if (!res3.error) upserted.inventory = altRows.length;
-            else errors.inventory = `${res1.error.message} | ${res2.error.message}`;
+            const legacyRows = tenantInventory.map(item => ({
+              id: ensureValidUuid(item.id, 'item'),
+              tenant_id: tenantId,
+              name: item.name || 'کالا/خدمت',
+              code: item.code || null,
+              category: item.category || 'خدمات',
+              type: item.type === 'service' ? 'service' : 'good',
+              unit: item.unit || 'عدد',
+              buy_price: Number(item.buyPrice) || 0,
+              sell_price: Number(item.sellPrice) || 0,
+              stock: Number(item.stock) || 0,
+              min_stock: Number(item.minStock) || 0,
+              barcode: item.barcode || null,
+              description: item.description || null,
+              metadata: { ...(item.metadata || {}), barcode: item.barcode || null }
+            }));
+            const res3 = await client.from('inventory').upsert(legacyRows);
+            if (!res3.error) upserted.inventory = legacyRows.length;
+            else {
+              const directError = `${res1.error.message} | ${res2.error.message} | ${res3.error.message}`;
+              const bridgeResults = await Promise.all(tenantInventory.map(async item => {
+                try {
+                  const ok = await SupabaseSyncEngine.syncInventoryItem(
+                    { ...item, tenantId },
+                    tenantId,
+                    true
+                  );
+                  return { ok };
+                } catch (error) {
+                  return {
+                    ok: false,
+                    error: error instanceof Error ? error.message : String(error)
+                  };
+                }
+              }));
+              const failedBridgeItems = bridgeResults.filter(result => !result.ok);
+              if (failedBridgeItems.length === 0) {
+                upserted.inventory = tenantInventory.length;
+              } else {
+                const bridgeErrors = failedBridgeItems
+                  .map(result => result.error)
+                  .filter((message): message is string => Boolean(message));
+                errors.inventory = `همگام‌سازی مستقیم انبار ناموفق بود (${directError})؛ پل اختصاصی ${failedBridgeItems.length} قلم را نیز تایید نکرد${bridgeErrors.length > 0 ? `: ${bridgeErrors.join('؛ ')}` : '.'}`;
+              }
+            }
           }
         }
       }
@@ -1808,7 +1978,7 @@ export class SupabaseSyncEngine {
       const hasErrors = Object.keys(errors).length > 0;
 
       // 🌐 RLS Resilient Server Bridge Fallback:
-      if (hasErrors) {
+      if (hasErrors && access.isSuperAdmin) {
         try {
           const { data: sessionData, error: sessionError } = await client.auth.getSession();
           const accessToken = sessionData.session?.access_token;
@@ -2084,106 +2254,295 @@ export class SupabaseSyncEngine {
   /**
    * Sync single inventory item directly to Supabase
    */
-  static async syncInventoryItem(item: InventoryItem, tenantId?: string): Promise<boolean> {
+  static async syncInventoryItem(item: InventoryItem, tenantId?: string, throwOnError = false): Promise<boolean> {
     const client = getSupabaseClient();
-    if (!client) return false;
-    const tId = tenantId || localStorage.getItem('habino_active_tenant_id') || 'tenant-main';
-    const primaryRow = {
-      id: ensureValidUuid(item.id, 'item'),
-      tenant_id: tId,
-      name: item.name || 'کالا/خدمت',
-      code: item.code || null,
-      category: item.category || 'خدمات',
-      type: item.type === 'service' ? 'service' : 'goods',
-      unit: item.unit || 'عدد',
-      unit_price: Number(item.sellPrice) || 0,
-      sell_price: Number(item.sellPrice) || 0,
-      buy_price: Number(item.buyPrice) || 0,
-      stock_quantity: Number(item.stock) || 0,
-      stock: Number(item.stock) || 0,
-      min_stock: Number(item.minStock) || 0,
-      barcode: item.barcode || null,
-      description: item.description || null,
-      metadata: {
+    const tId = tenantId || item.tenantId ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('habino_active_tenant_id') : null) ||
+      'tenant-main';
+    const fail = (message: string): false => {
+      if (throwOnError) throw new Error(message);
+      console.warn('[SupabaseSync] Inventory upsert was not synchronized:', message);
+      return false;
+    };
+
+    if (!client) return fail('اتصال Supabase برای همگام‌سازی کالا در دسترس نیست.');
+    if (!tId || tId === 'all') return fail('برای همگام‌سازی کالا باید یک مستأجر مشخص انتخاب شود.');
+    if (item.tenantId && item.tenantId !== tId) {
+      return fail('مستأجر کالای درخواستی با فضای کاری فعال مطابقت ندارد.');
+    }
+
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed || access.isSuperAdmin) {
+      return fail(access.message || 'این نقش اجازه همگام‌سازی کالاهای یک مستأجر را ندارد.');
+    }
+
+    const safeId = ensureValidUuid(item.id, 'item');
+    return withClientSyncLock(`${tId}:inventory:${safeId}`, async () => {
+      const sellPrice = Number(item.sellPrice) || 0;
+      const buyPrice = Number(item.buyPrice) || 0;
+      const stock = Number(item.stock) || 0;
+      const minStock = Number(item.minStock) || 0;
+      const metadata = {
+        ...(item.metadata || {}),
         barcode: item.barcode || null,
-        buyPrice: Number(item.buyPrice) || 0,
-        buy_price: Number(item.buyPrice) || 0,
-        sellPrice: Number(item.sellPrice) || 0,
-        sell_price: Number(item.sellPrice) || 0,
-        stock: Number(item.stock) || 0,
-        stock_quantity: Number(item.stock) || 0,
-        minStock: Number(item.minStock) || 0,
+        buyPrice,
+        buy_price: buyPrice,
+        sellPrice,
+        sell_price: sellPrice,
+        stock,
+        stock_quantity: stock,
+        minStock,
+        min_stock: minStock,
         category: item.category || 'خدمات'
+      };
+      const primaryRow = {
+        id: safeId,
+        tenant_id: tId,
+        name: item.name || 'کالا/خدمت',
+        code: item.code || null,
+        category: item.category || 'خدمات',
+        type: item.type === 'service' ? 'service' : 'goods',
+        unit: item.unit || 'عدد',
+        unit_price: sellPrice,
+        sell_price: sellPrice,
+        buy_price: buyPrice,
+        stock_quantity: stock,
+        stock,
+        min_stock: minStock,
+        barcode: item.barcode || null,
+        description: item.description || null,
+        metadata
+      };
+      const altRow = {
+        id: safeId,
+        tenant_id: tId,
+        name: primaryRow.name,
+        code: primaryRow.code,
+        category: primaryRow.category,
+        type: primaryRow.type,
+        unit: primaryRow.unit,
+        unit_price: sellPrice,
+        stock_quantity: stock,
+        min_stock: minStock,
+        description: primaryRow.description,
+        metadata
+      };
+      const legacyRow = {
+        id: safeId,
+        tenant_id: tId,
+        name: primaryRow.name,
+        code: primaryRow.code,
+        category: primaryRow.category,
+        type: item.type === 'service' ? 'service' : 'good',
+        unit: primaryRow.unit,
+        buy_price: buyPrice,
+        sell_price: sellPrice,
+        stock,
+        min_stock: minStock,
+        barcode: item.barcode || null,
+        description: primaryRow.description,
+        metadata
+      };
+      const errors: string[] = [];
+      const isSchemaCompatibilityError = (error: { code?: string; message?: string }) =>
+        ['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code || '') ||
+        /could not find|does not exist|schema cache/i.test(error.message || '');
+      const isMissingTableError = (error: { code?: string; message?: string }) =>
+        ['42P01', 'PGRST205'].includes(error.code || '') ||
+        /relation .* does not exist|table .* not found/i.test(error.message || '');
+
+      try {
+        const primaryResult = await client.from('inventory_items').upsert([primaryRow]);
+        if (!primaryResult.error) return true;
+        errors.push(`inventory_items: ${primaryResult.error.message}`);
+
+        if (isSchemaCompatibilityError(primaryResult.error)) {
+          const alternativeResult = await client.from('inventory_items').upsert([altRow]);
+          if (!alternativeResult.error) return true;
+          errors.push(`inventory_items schema fallback: ${alternativeResult.error.message}`);
+
+          if (isMissingTableError(primaryResult.error) || isMissingTableError(alternativeResult.error)) {
+            const legacyResult = await client.from('inventory').upsert([legacyRow]);
+            if (!legacyResult.error) return true;
+            errors.push(`inventory: ${legacyResult.error.message}`);
+          }
+        }
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
       }
-    };
 
-    const res1 = await client.from('inventory_items').upsert([primaryRow]);
-    if (!res1.error) return true;
-
-    // Alternative schema
-    const altRow = {
-      id: primaryRow.id,
-      tenant_id: tId,
-      name: primaryRow.name,
-      code: primaryRow.code,
-      category: primaryRow.category,
-      type: item.type === 'service' ? 'service' : 'good',
-      unit: primaryRow.unit,
-      buy_price: Number(item.buyPrice) || 0,
-      sell_price: Number(item.sellPrice) || 0,
-      stock: Number(item.stock) || 0,
-      min_stock: Number(item.minStock) || 0,
-      description: primaryRow.description
-    };
-    const res2 = await client.from('inventory_items').upsert([altRow]);
-    if (!res2.error) return true;
-
-    const res3 = await client.from('inventory').upsert([altRow]);
-    return !res3.error;
+      const bridgeResult = await syncInventoryViaServerBridge(client, tId, { operation: 'upsert', item });
+      if (bridgeResult.ok) return true;
+      const message = [
+        ...errors,
+        bridgeResult.error ? `پل سرور: ${bridgeResult.error}` : ''
+      ].filter(Boolean).join('؛ ') || 'همگام‌سازی کالا توسط پایگاه داده تأیید نشد.';
+      return fail(message);
+    });
   }
 
   /**
    * Delete inventory item from Supabase
    */
-  static async deleteInventoryItemFromSupabase(itemId: string): Promise<boolean> {
+  static async deleteInventoryItemFromSupabase(
+    itemId: string,
+    tenantId?: string,
+    throwOnError = false,
+    deletedItem?: InventoryItem
+  ): Promise<boolean> {
     const client = getSupabaseClient();
-    if (!client) return false;
+    const tId = tenantId ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('habino_active_tenant_id') : null) ||
+      'tenant-main';
+    const fail = (message: string): false => {
+      if (throwOnError) throw new Error(message);
+      console.warn('[SupabaseSync] Inventory delete was not synchronized:', message);
+      return false;
+    };
+
+    if (!client) return fail('اتصال Supabase برای حذف کالا در دسترس نیست.');
+    if (!tId || tId === 'all') return fail('برای حذف کالا باید یک مستأجر مشخص انتخاب شود.');
+
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed || access.isSuperAdmin) {
+      return fail(access.message || 'این نقش اجازه حذف کالاهای یک مستأجر را ندارد.');
+    }
+
     const safeId = ensureValidUuid(itemId, 'item');
-    await client.from('inventory_items').delete().eq('id', safeId);
-    await client.from('inventory').delete().eq('id', safeId);
-    return true;
+    return withClientSyncLock(`${tId}:inventory:${safeId}`, async () => {
+      const errors: string[] = [];
+      const deletedAt = new Date().toISOString();
+      try {
+        const markDeleted = async (table: string) => {
+          const lookup = await client
+            .from(table)
+            .select('metadata')
+            .eq('id', safeId)
+            .eq('tenant_id', tId)
+            .maybeSingle();
+          if (lookup.error) return { ok: false, error: lookup.error };
+          if (!lookup.data) {
+            return { ok: false, error: { message: 'ردیف در دسترس مستقیم نیست؛ پل امن سرور بررسی خواهد شد.' } };
+          }
+          const metadata = parseInventoryMetadata(lookup.data.metadata);
+          const update = await client
+            .from(table)
+            .update({
+              metadata: { ...metadata, is_deleted: true, isDeleted: true, deleted_at: deletedAt }
+            })
+            .eq('id', safeId)
+            .eq('tenant_id', tId)
+            .select('id')
+            .maybeSingle();
+          if (update.error) return { ok: false, error: update.error };
+          if (!update.data?.id) {
+            return { ok: false, error: { message: 'به‌روزرسانی نشانگر حذف در سوپابیس تایید نشد.' } };
+          }
+          return { ok: true, error: null };
+        };
+
+        const primaryResult = await markDeleted('inventory_items');
+        if (primaryResult.ok) return true;
+        errors.push(`inventory_items: ${primaryResult.error?.message || 'ثبت نشانگر حذف تایید نشد.'}`);
+
+        const primaryError = primaryResult.error;
+        const primaryErrorCode = primaryError && 'code' in primaryError ? String(primaryError.code || '') : '';
+        const primaryErrorMessage = primaryError?.message || '';
+        const primaryTableUnavailable =
+          ['42P01', 'PGRST205'].includes(primaryErrorCode) ||
+          /relation .* does not exist|table .* not found/i.test(primaryErrorMessage);
+        if (primaryTableUnavailable) {
+          const legacyResult = await markDeleted('inventory');
+          if (legacyResult.ok) return true;
+          errors.push(`inventory: ${legacyResult.error?.message || 'ثبت نشانگر حذف تایید نشد.'}`);
+        }
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+
+      const bridgeResult = await syncInventoryViaServerBridge(client, tId, {
+        operation: 'delete',
+        id: safeId,
+        ...(deletedItem ? { item: deletedItem } : {})
+      });
+      if (bridgeResult.ok) return true;
+      const message = [
+        ...errors,
+        bridgeResult.error ? `پل سرور: ${bridgeResult.error}` : ''
+      ].filter(Boolean).join('؛ ') || 'حذف کالا توسط پایگاه داده تأیید نشد.';
+      return fail(message);
+    });
   }
 
   /**
    * Sync single client directly to Supabase
    */
   static async syncClient(clientData: Client, tenantId?: string, queuedAt?: number, throwOnError = false): Promise<boolean> {
+    const tId = tenantId || clientData.tenantId || 'tenant-main';
+    const deletedIds = getPendingDeletedClientIds(tId);
+    const candidateRawIds = [
+      String(clientData.id || '').trim(),
+      typeof clientData.metadata?.originalId === 'string' ? clientData.metadata.originalId.trim() : ''
+    ].filter(Boolean);
+    const candidateClientIds = Array.from(
+      new Set(candidateRawIds.flatMap(cid => [cid, ensureDeterministicClientUuid(cid)]))
+    );
+    if (
+      candidateClientIds.some(cid => deletedIds.has(cid))
+    ) {
+      return true;
+    }
+    const clearClientTombstones = () => {
+      candidateRawIds.forEach(cid => clearClientDeletedPending(cid, tId));
+    };
     const client = getSupabaseClient();
     if (!client) {
       if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
       return false;
     }
-    const tId = tenantId || clientData.tenantId || 'tenant-main';
     const safeId = ensureValidUuid(clientData.id, 'client');
-    const trySyncClientBridge = async (payloadClient: Client): Promise<boolean> => {
-      if (typeof fetch !== 'function') return false;
-      let accessToken: string | undefined;
+    const trySyncClientBridge = async (payloadClient: Client): Promise<{ ok: boolean; error?: string; status?: number }> => {
+      if (typeof fetch !== 'function') return { ok: false };
+      let accessToken = await getFreshSupabaseAccessToken(client);
+      if (!accessToken && !isLocalDevBridgeAllowed()) {
+        return { ok: false, error: 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
+      }
+
+      const sendRequest = async (token?: string) => {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        return fetch('/api/supabase/data/sync-client', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ tenantId: tId, client: payloadClient })
+        });
+      };
+
       try {
-        const { data: sessionData } = await client.auth.getSession();
-        accessToken = sessionData?.session?.access_token;
-      } catch {
-        accessToken = undefined;
+        let res = await sendRequest(accessToken);
+        if (res.status === 401) {
+          const refreshedToken = await getFreshSupabaseAccessToken(client, true);
+          if (refreshedToken) {
+            accessToken = refreshedToken;
+            res = await sendRequest(accessToken);
+          }
+        }
+        if (res.ok) return { ok: true, status: res.status };
+        const bodyJson = await res.json().catch(() => null);
+        return {
+          ok: false,
+          status: res.status,
+          error: typeof bodyJson?.error === 'string'
+            ? bodyJson.error
+            : typeof bodyJson?.message === 'string'
+              ? bodyJson.message
+              : `پل همگام‌سازی با پاسخ HTTP ${res.status} ناموفق بود.`
+        };
+      } catch (err: any) {
+        return { ok: false, error: err?.message };
       }
-      if (!accessToken && !isLocalDevBridgeAllowed()) return false;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (accessToken) {
-        headers.Authorization = `Bearer ${accessToken}`;
-      }
-      return fetch('/api/supabase/data/sync-client', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ tenantId: tId, client: payloadClient })
-      }).then(r => r.ok).catch(() => false);
     };
     return withClientSyncLock(`${tId}:${safeId}`, async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -2195,10 +2554,14 @@ export class SupabaseSyncEngine {
           .maybeSingle();
         if (versionError) {
           console.warn('[SupabaseSyncEngine.syncClient] Version lookup failed; attempting server bridge:', versionError);
-          const bridgeOk = await trySyncClientBridge(clientData);
-          if (bridgeOk) return true;
+          const bridgeResult = await trySyncClientBridge(clientData);
+          if (bridgeResult.ok) return true;
           if (throwOnError) {
-            throw new Error([versionError.code, versionError.message].filter(Boolean).join(': ') || 'خطا در بررسی نسخه طرف‌حساب');
+            throw new Error(
+              bridgeResult.error ||
+              [versionError.code, versionError.message].filter(Boolean).join(': ') ||
+              'خطا در بررسی نسخه طرف‌حساب'
+            );
           }
           return false;
         }
@@ -2251,23 +2614,27 @@ export class SupabaseSyncEngine {
         };
         const res = await adaptiveUpsert(client, 'clients', [row]);
         if (!res.error) {
-          clearClientDeletedPending(clientData.id, tId);
+          clearClientTombstones();
           return true;
         }
 
         // Fallback to secure server bridge if direct upsert fails (e.g. RLS 42501)
-        const bridgeOk = await trySyncClientBridge({ ...clientData, version: nextVer, sync_version: nextVer } as Client);
-        if (bridgeOk) {
-          clearClientDeletedPending(clientData.id, tId);
+        const bridgeResult = await trySyncClientBridge({ ...clientData, version: nextVer, sync_version: nextVer } as Client);
+        if (bridgeResult.ok) {
+          clearClientTombstones();
           return true;
         }
 
         const isVersionConflict = res.error.code === 'P0001' ||
           String(res.error.message || '').includes('OCC_VERSION_CONFLICT');
         if (!isVersionConflict || attempt === 2) {
-          console.warn('[SupabaseSyncEngine.syncClient] Upsert error:', res.error);
+          console.warn('[SupabaseSyncEngine.syncClient] Upsert error:', res.error, bridgeResult.error);
           if (throwOnError) {
-            throw new Error([res.error.code, res.error.message, res.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی طرف‌حساب');
+            const directMsg = [res.error.code, res.error.message, res.error.details].filter(Boolean).join(': ');
+            const finalErr = bridgeResult.status && bridgeResult.status >= 400 && bridgeResult.error
+              ? bridgeResult.error
+              : directMsg || bridgeResult.error || 'خطا در همگام‌سازی طرف‌حساب';
+            throw new Error(finalErr);
           }
           return false;
         }
@@ -3029,7 +3396,8 @@ export class SupabaseSyncEngine {
   static async deleteClientFromSupabase(
     clientId: string,
     tenantId: string,
-    removedEntryIds: string[] = []
+    removedEntryIds: string[] = [],
+    extraClientIds: string[] = []
   ): Promise<{ ok: boolean; blocked: boolean; error?: string }> {
     if (!getSupabaseConfig().isConfigured) return { ok: false, blocked: false };
     const client = getSupabaseClient();
@@ -3046,11 +3414,20 @@ export class SupabaseSyncEngine {
     const trimmed = String(clientId || '').trim();
     if (!trimmed) return { ok: true, blocked: false };
     const candidateIds = Array.from(
-      new Set([
-        ...(isValidUuid(trimmed) ? [trimmed] : []),
-        ensureValidUuid(trimmed, 'client')
-      ])
+      new Set(
+        [trimmed, ...extraClientIds]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .flatMap(cid => [
+            ...(isValidUuid(cid.trim()) ? [cid.trim()] : []),
+            ensureValidUuid(cid.trim(), 'client')
+          ])
+      )
     );
+    const clearClientTombstones = () => {
+      [trimmed, ...extraClientIds]
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .forEach(id => clearClientDeletedPending(id, tId));
+    };
 
     const directRes = await client
       .from('clients')
@@ -3070,34 +3447,35 @@ export class SupabaseSyncEngine {
       };
     }
 
-    if (!directRes.error) {
-      const verifyRemaining = await client
-        .from('clients')
-        .select('id')
-        .eq('tenant_id', tId)
-        .in('id', candidateIds)
-        .limit(1);
-      if (!verifyRemaining.error && (!verifyRemaining.data || verifyRemaining.data.length === 0)) {
-        clearClientDeletedPending(trimmed, tId);
-        return { ok: true, blocked: false };
-      }
-    }
-
     try {
-      const { data: sessionData } = await client.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      let accessToken = await getFreshSupabaseAccessToken(client);
       if (!accessToken || typeof fetch !== 'function') {
+        if (!directRes.error && Array.isArray(directRes.data) && directRes.data.length > 0) {
+          clearClientTombstones();
+          return { ok: true, blocked: false };
+        }
         return { ok: false, blocked: false, error: directErrMsg || 'نشست معتبر برای حذف ابری در دسترس نیست.' };
       }
 
-      const bridgeRes = await fetch('/api/supabase/data/delete-client', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({ tenantId: tId, clientId: trimmed, removedEntryIds })
-      });
+      const sendDeleteBridge = (token: string) =>
+        fetch('/api/supabase/data/delete-client', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ tenantId: tId, clientId: trimmed, extraClientIds, removedEntryIds })
+        });
+
+      let bridgeRes = await sendDeleteBridge(accessToken);
+      if (bridgeRes.status === 401) {
+        const refreshedToken = await getFreshSupabaseAccessToken(client, true);
+        if (refreshedToken) {
+          accessToken = refreshedToken;
+          bridgeRes = await sendDeleteBridge(accessToken);
+        }
+      }
+
       const bridgeJson = await bridgeRes.json().catch(() => null);
       if (bridgeRes.status === 409 || bridgeJson?.blocked) {
         return {
@@ -3107,7 +3485,11 @@ export class SupabaseSyncEngine {
         };
       }
       if (bridgeRes.ok && bridgeJson?.success) {
-        clearClientDeletedPending(trimmed, tId);
+        clearClientTombstones();
+        return { ok: true, blocked: false };
+      }
+      if (!directRes.error && Array.isArray(directRes.data) && directRes.data.length > 0) {
+        clearClientTombstones();
         return { ok: true, blocked: false };
       }
       return {
@@ -3116,6 +3498,10 @@ export class SupabaseSyncEngine {
         error: bridgeJson?.error || directErrMsg || 'حذف ابری طرف‌حساب ناموفق بود.'
       };
     } catch (err: any) {
+      if (!directRes.error && Array.isArray(directRes.data) && directRes.data.length > 0) {
+        clearClientTombstones();
+        return { ok: true, blocked: false };
+      }
       return { ok: false, blocked: false, error: err?.message || 'خطا در ارتباط با پل حذف ابری طرف‌حساب' };
     }
   }
@@ -3469,6 +3855,18 @@ export class SupabaseSyncEngine {
                               item.entityType === 'project' ? 'projects' :
                               item.entityType === 'inventory' ? 'inventory_items' : null;
             if (tableName) {
+              if (item.entityType === 'inventory') {
+                const itemId = typeof item.payload === 'string'
+                  ? item.payload
+                  : item.payload?.id || item.payload?.item?.id;
+                if (!itemId) return false;
+                return await SupabaseSyncEngine.deleteInventoryItemFromSupabase(
+                  ensureValidUuid(itemId, 'item'),
+                  item.tenantId,
+                  true,
+                  item.payload?.item
+                );
+              }
               const safeId = ensureValidUuid(item.payload.id || item.payload, item.entityType);
               const res = await client.from(tableName).delete().eq('id', safeId);
               return !res.error;

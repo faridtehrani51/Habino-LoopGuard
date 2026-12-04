@@ -11,10 +11,16 @@ import { indexedDbEngine } from './indexedDbEngine';
 import { habinoFinancialAuditLogger } from './errorLogger';
 import { getSupabaseClient, getSupabaseConfig } from './supabase';
 import { orderOutboxItemsForSync } from './offlineOutboxOrdering';
+import {
+  ensureDeterministicClientUuid,
+  getPendingDeletedClientIds,
+  normalizeClientName,
+  normalizeClientPhone
+} from './clientLifecycle';
 
 export interface OutboxItem<T = any> {
   id: string;
-  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'client_delete' | 'check' | 'entries' | 'entries_delete' | 'installment' | 'bankAccount' | 'equityProfile' | 'equityOwnership' | 'equityEvent' | 'fixedAsset';
+  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'client_delete' | 'check' | 'entries' | 'entries_delete' | 'installment' | 'bankAccount' | 'equityProfile' | 'equityOwnership' | 'equityEvent' | 'fixedAsset' | 'inventory';
   tenantId: string;
   payload: T;
   createdAt: number;
@@ -26,48 +32,99 @@ export interface OutboxItem<T = any> {
   version?: number;
 }
 
-const getOutboxClientId = (item: OutboxItem): string | null => {
-  if (item.type === 'client' && typeof item.payload?.id === 'string' && item.payload.id.trim()) {
-    return item.payload.id.trim();
+const getOutboxClientIds = (item: OutboxItem): string[] => {
+  if (item.type === 'client') {
+    const ids = [
+      typeof item.payload?.id === 'string' ? item.payload.id.trim() : '',
+      typeof item.payload?.metadata?.originalId === 'string' ? item.payload.metadata.originalId.trim() : ''
+    ].filter(Boolean);
+    return Array.from(new Set(ids));
   }
   if (item.type === 'client_delete') {
     const rawId = typeof item.payload === 'string' ? item.payload : item.payload?.clientId || item.payload?.id;
-    return typeof rawId === 'string' && rawId.trim() ? rawId.trim() : null;
+    const origId = typeof item.payload === 'object' ? item.payload?.originalId : undefined;
+    return Array.from(
+      new Set([rawId, origId].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()))
+    );
   }
-  return null;
+  return [];
+};
+
+const getOutboxClientId = (item: OutboxItem): string | null => {
+  const ids = getOutboxClientIds(item);
+  return ids.length > 0 ? ids[ids.length - 1] : null;
+};
+
+export const isSameClientOutboxTarget = (itemClientId: unknown, targetClientId: unknown): boolean => {
+  const itemId = typeof itemClientId === 'string' ? itemClientId.trim() : '';
+  const targetId = typeof targetClientId === 'string' ? targetClientId.trim() : '';
+  if (!itemId || !targetId) return false;
+  if (itemId === targetId) return true;
+  return ensureDeterministicClientUuid(itemId) === ensureDeterministicClientUuid(targetId);
 };
 
 export const retainLatestClientOutboxItems = (items: OutboxItem[]): OutboxItem[] => {
   const latestByClient = new Map<string, OutboxItem>();
   const deletedClientsLatestAt = new Map<string, number>();
+  const latestByIdentitySignature = new Map<string, OutboxItem>();
+  const clientKey = (tenantId: string, clientId: string) =>
+    `${tenantId || 'tenant-main'}:${ensureDeterministicClientUuid(clientId)}`;
+  const identitySignature = (item: OutboxItem): string | null => {
+    if (item.type !== 'client' || !item.payload || typeof item.payload !== 'object') return null;
+    const normName = normalizeClientName(item.payload.name);
+    const normPhone = normalizeClientPhone(item.payload.phone);
+    if (!normName || !normPhone) return null;
+    return `${item.tenantId || 'tenant-main'}:${normName}:${normPhone}`;
+  };
 
   for (const item of items) {
-    const clientId = getOutboxClientId(item);
-    if (!clientId) continue;
+    const clientIds = getOutboxClientIds(item);
+    if (clientIds.length === 0) continue;
 
-    const key = `${item.tenantId}:${clientId}`;
+    // Use originalId if present so raw & deterministic UUID entries collapse to the same key
+    const canonicalClientId = clientIds[clientIds.length - 1];
+    const keys = Array.from(new Set(clientIds.map(id => clientKey(item.tenantId, id))));
     if (item.type === 'client_delete') {
-      const prevDelAt = deletedClientsLatestAt.get(key) ?? -1;
-      if (item.createdAt > prevDelAt) deletedClientsLatestAt.set(key, item.createdAt);
+      for (const key of keys) {
+        const prevDelAt = deletedClientsLatestAt.get(key) ?? -1;
+        if (item.createdAt > prevDelAt) deletedClientsLatestAt.set(key, item.createdAt);
+      }
     }
 
-    const current = latestByClient.get(key);
+    const primaryKey = clientKey(item.tenantId, canonicalClientId);
+    const current = latestByClient.get(primaryKey);
     if (!current || item.createdAt >= current.createdAt) {
-      latestByClient.set(key, item);
+      for (const key of keys) {
+        latestByClient.set(key, item);
+      }
+    }
+
+    const sig = identitySignature(item);
+    if (sig) {
+      const existingSigItem = latestByIdentitySignature.get(sig);
+      if (!existingSigItem || item.createdAt >= existingSigItem.createdAt) {
+        latestByIdentitySignature.set(sig, item);
+      }
     }
   }
 
   return items.filter(item => {
-    const clientId = getOutboxClientId(item);
-    if (!clientId) return true;
-    const key = `${item.tenantId}:${clientId}`;
+    const clientIds = getOutboxClientIds(item);
+    if (clientIds.length === 0) return true;
+    const keys = clientIds.map(id => clientKey(item.tenantId, id));
     if (item.type === 'client') {
-      const deletedAt = deletedClientsLatestAt.get(key);
-      if (deletedAt !== undefined && deletedAt >= item.createdAt) {
+      const hasSupersedingDelete = keys.some(key => {
+        const deletedAt = deletedClientsLatestAt.get(key);
+        return deletedAt !== undefined && deletedAt >= item.createdAt;
+      });
+      if (hasSupersedingDelete) return false;
+
+      const sig = identitySignature(item);
+      if (sig && latestByIdentitySignature.get(sig) !== item) {
         return false;
       }
     }
-    return latestByClient.get(key) === item;
+    return keys.some(key => latestByClient.get(key) === item);
   });
 };
 
@@ -145,13 +202,17 @@ export const isAuthDeferredSyncError = (errorOrMessage: unknown): boolean => {
       : typeof errorOrMessage === 'object' && errorOrMessage !== null
         ? String((errorOrMessage as { message?: unknown }).message || '')
         : String(errorOrMessage || '');
+  const normalized = msg.toLowerCase();
   return (
     msg.includes('نشست احراز هویت‌شده Supabase لازم است') ||
     msg.includes('برای همگام‌سازی ابری نشست معتبر لازم است') ||
     msg.includes('برای ارسال فاکتور، نشست احراز هویت‌شده Supabase لازم است') ||
     msg.includes('نشست احراز‌شده Supabase وجود ندارد') ||
     msg.includes('UNAUTHENTICATED') ||
-    msg.includes('AUTH_TENANT_MISSING')
+    msg.includes('AUTH_TENANT_MISSING') ||
+    msg.includes('42501') ||
+    normalized.includes('row-level security policy') ||
+    normalized.includes('نیاز به ورود مجدد با حساب کاربری معتبر یا اجرای مایگریشن rls جدول طرف‌های حساب')
   );
 };
 
@@ -173,6 +234,7 @@ class OfflineOutboxQueue {
   private listeners: Set<QueueListener> = new Set();
   private isFlushing = false;
   private isReadOnlySupportMode = false;
+  private hasHydratedIndexedDb = false;
   private autoSyncTimer: any = null;
 
   constructor() {
@@ -189,6 +251,37 @@ class OfflineOutboxQueue {
     return this.isReadOnlySupportMode;
   }
 
+  private pruneClientQueueInMemory(): string[] {
+    if (this.items.length === 0) return [];
+    const deletedCache = new Map<string, Set<string>>();
+    const getDeletedForTenant = (tenantId: string) => {
+      const key = tenantId || 'tenant-main';
+      let cached = deletedCache.get(key);
+      if (!cached) {
+        cached = getPendingDeletedClientIds(key);
+        deletedCache.set(key, cached);
+      }
+      return cached;
+    };
+
+    const nonTombstoned = this.items.filter(item => {
+      if (item.type !== 'client') return true;
+      const clientIds = getOutboxClientIds(item);
+      if (clientIds.length === 0) return true;
+      const deletedIds = getDeletedForTenant(item.tenantId);
+      if (deletedIds.size === 0) return true;
+      return !clientIds.some(cid => Array.from(deletedIds).some(delId => isSameClientOutboxTarget(delId, cid)));
+    });
+
+    const retained = retainLatestClientOutboxItems(nonTombstoned);
+    const retainedIds = new Set(retained.map(i => i.id));
+    const removedIds = this.items.filter(i => !retainedIds.has(i.id)).map(i => i.id);
+    if (removedIds.length > 0) {
+      this.items = retained;
+    }
+    return removedIds;
+  }
+
   private loadFromStorage(): void {
     if (typeof window === 'undefined' || !window.localStorage) {
       this.items = [];
@@ -198,7 +291,12 @@ class OfflineOutboxQueue {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        this.items = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        this.items = Array.isArray(parsed) ? parsed : [];
+        const removedIds = this.pruneClientQueueInMemory();
+        if (removedIds.length > 0) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.items));
+        }
       }
     } catch (err) {
       console.warn('[OfflineOutboxQueue] Failed to load queue from localStorage:', err);
@@ -211,22 +309,30 @@ class OfflineOutboxQueue {
 
     try {
       const dbItems = await indexedDbEngine.getAll<OutboxItem>('outboxItems');
+      let changed = false;
       if (dbItems && dbItems.length > 0) {
-        // Merge IndexedDB items with in-memory / localStorage items by ID
         const existingMap = new Map(this.items.map(i => [i.id, i]));
-        let hasNew = false;
         for (const item of dbItems) {
           if (!existingMap.has(item.id)) {
             this.items.push(item);
-            hasNew = true;
+            changed = true;
           }
         }
-        if (hasNew) {
-          this.items.sort((a, b) => b.createdAt - a.createdAt);
-          this.saveToStorage();
-        }
       }
+
+      const prunedIds = this.pruneClientQueueInMemory();
+      if (prunedIds.length > 0) {
+        changed = true;
+      }
+
+      this.hasHydratedIndexedDb = true;
+      if (changed) {
+        this.items.sort((a, b) => b.createdAt - a.createdAt);
+        this.saveToStorage();
+      }
+      await indexedDbEngine.replaceStoreSnapshot('outboxItems', this.items);
     } catch (err) {
+      this.hasHydratedIndexedDb = true;
       console.warn('[OfflineOutboxQueue] Hydrate from IndexedDB error:', err);
     }
   }
@@ -243,9 +349,15 @@ class OfflineOutboxQueue {
     }
 
     // High-capacity async persistence in IndexedDB
-    indexedDbEngine.saveBatch('outboxItems', this.items).catch(err => {
-      console.warn('[OfflineOutboxQueue] Failed to save batch to IndexedDB:', err);
-    });
+    if (this.hasHydratedIndexedDb) {
+      indexedDbEngine.replaceStoreSnapshot('outboxItems', this.items).catch(err => {
+        console.warn('[OfflineOutboxQueue] Failed to replace snapshot in IndexedDB:', err);
+      });
+    } else {
+      indexedDbEngine.saveBatch('outboxItems', this.items).catch(err => {
+        console.warn('[OfflineOutboxQueue] Failed to save batch to IndexedDB:', err);
+      });
+    }
 
     this.notifyListeners();
   }
@@ -313,6 +425,28 @@ class OfflineOutboxQueue {
       };
     }
 
+    if (type === 'client') {
+      const clientIds = [
+        typeof (payload as any)?.id === 'string' ? String((payload as any).id).trim() : '',
+        typeof (payload as any)?.metadata?.originalId === 'string' ? String((payload as any).metadata.originalId).trim() : ''
+      ].filter(Boolean);
+      if (clientIds.length > 0) {
+        const deletedIds = getPendingDeletedClientIds(tenantId);
+        if (clientIds.some(cid => Array.from(deletedIds).some(id => isSameClientOutboxTarget(id, cid)))) {
+          return {
+            id: `tombstone-suppressed-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            type,
+            tenantId,
+            payload,
+            createdAt: Date.now(),
+            status: 'synced',
+            attempts: 0,
+            maxAttempts
+          };
+        }
+      }
+    }
+
     const nonRetriableError = options?.nonRetriableError;
     if (nonRetriableError && (type === 'check' || type === 'invoice')) {
       const entityId = type === 'check'
@@ -354,7 +488,11 @@ class OfflineOutboxQueue {
     };
 
     this.items.unshift(newItem);
+    const prunedIds = this.pruneClientQueueInMemory();
     this.saveToStorage();
+    if (prunedIds.length > 0) {
+      indexedDbEngine.deleteItems('outboxItems', prunedIds).catch(() => {});
+    }
 
     // Trigger immediate background sync attempt only for retriable items
     if (!nonRetriableError && (typeof navigator === 'undefined' || navigator.onLine)) {
@@ -399,7 +537,15 @@ class OfflineOutboxQueue {
   }
 
   public async clearTenant(tenantId: string): Promise<void> {
-    this.items = this.items.filter(item => item.tenantId !== tenantId);
+    if (tenantId === 'all') {
+      this.clearAll();
+      await indexedDbEngine.clearStore('outboxItems');
+      return;
+    }
+    this.items = this.items.filter(item =>
+      item.tenantId !== tenantId &&
+      !(tenantId === 'tenant-main' && !item.tenantId)
+    );
     this.saveToStorage();
     await indexedDbEngine.clearTenantStore('outboxItems', tenantId);
   }
@@ -420,23 +566,42 @@ class OfflineOutboxQueue {
     removed.forEach(r => indexedDbEngine.deleteItem('outboxItems', r.id).catch(() => {}));
   }
 
-  public removeClientMutations(clientId: string, tenantId: string = 'tenant-main', types: OutboxItem['type'][] = ['client']): void {
+  public removeClientMutations(
+    clientId: string,
+    tenantId: string = 'tenant-main',
+    types: OutboxItem['type'][] = ['client'],
+    options?: { extraClientIds?: Array<string | undefined | null>; extraTenants?: Array<string | undefined | null>; allTenants?: boolean }
+  ): void {
     const typeSet = new Set(types);
+    const targetIds = Array.from(
+      new Set([clientId, ...(options?.extraClientIds || [])].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()))
+    );
+    const targetTenants = new Set(
+      [tenantId, ...(options?.extraTenants || [])].filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    );
+    const matchAllTenants = Boolean(options?.allTenants) || tenantId === 'all';
     const removed = this.items.filter(i => {
-      if (i.tenantId !== tenantId || !typeSet.has(i.type)) return false;
-      return getOutboxClientId(i) === clientId;
+      if (!typeSet.has(i.type)) return false;
+      if (!matchAllTenants && !targetTenants.has(i.tenantId)) return false;
+      const itemClientIds = getOutboxClientIds(i);
+      return itemClientIds.some(itemCid => targetIds.some(targetCid => isSameClientOutboxTarget(itemCid, targetCid)));
     });
     if (removed.length === 0) return;
-    const removedIds = new Set(removed.map(i => i.id));
-    this.items = this.items.filter(i => !removedIds.has(i.id));
+    const removedIds = removed.map(i => i.id);
+    const removedIdSet = new Set(removedIds);
+    this.items = this.items.filter(i => !removedIdSet.has(i.id));
     this.saveToStorage();
-    removed.forEach(r => indexedDbEngine.deleteItem('outboxItems', r.id).catch(() => {}));
+    indexedDbEngine.deleteItems('outboxItems', removedIds).catch(() => {});
   }
 
   /**
    * Process and flush all pending outbox items
    */
-  public async flushQueue(options: { retryFailed?: boolean } = {}): Promise<{ synced: number; failed: number }> {
+  public async flushQueue(options: {
+    retryFailed?: boolean;
+    tenantId?: string;
+    types?: OutboxItem['type'][];
+  } = {}): Promise<{ synced: number; failed: number }> {
     if (this.isFlushing || this.isReadOnlySupportMode) {
       return { synced: 0, failed: 0 };
     }
@@ -444,10 +609,13 @@ class OfflineOutboxQueue {
     this.isFlushing = true;
     let synced = 0;
     let failed = 0;
+    const isInRequestedScope = (item: OutboxItem) =>
+      (!options.tenantId || item.tenantId === options.tenantId) &&
+      (!options.types || options.types.includes(item.type));
 
     if (options.retryFailed) {
       this.items.forEach(item => {
-        if (item.status === 'failed') {
+        if (isInRequestedScope(item) && item.status === 'failed') {
           item.status = 'pending';
           item.attempts = 0;
           item.errorMessage = undefined;
@@ -456,22 +624,12 @@ class OfflineOutboxQueue {
       this.saveToStorage();
     }
 
-    const latestItems = retainLatestClientOutboxItems(this.items);
-    const latestItemIds = new Set(latestItems.map(item => item.id));
-    const supersededClientItems = this.items.filter(item =>
-      (item.type === 'client' || item.type === 'client_delete') &&
-      Boolean(getOutboxClientId(item)) &&
-      !latestItemIds.has(item.id)
-    );
-    if (supersededClientItems.length > 0) {
-      const supersededIds = new Set(supersededClientItems.map(item => item.id));
-      this.items = this.items.filter(item => !supersededIds.has(item.id));
+    const prunedClientIds = this.pruneClientQueueInMemory();
+    if (prunedClientIds.length > 0) {
       this.saveToStorage();
-      for (const item of supersededClientItems) {
-        indexedDbEngine.deleteItem('outboxItems', item.id).catch(err =>
-          console.warn('[OfflineOutboxQueue] Failed to remove superseded client update:', err)
-        );
-      }
+      indexedDbEngine.deleteItems('outboxItems', prunedClientIds).catch(err =>
+        console.warn('[OfflineOutboxQueue] Failed to remove superseded client updates:', err)
+      );
     }
 
     let recoveredInterruptedSync = false;
@@ -484,10 +642,52 @@ class OfflineOutboxQueue {
     if (recoveredInterruptedSync) this.saveToStorage();
 
     const pending = orderOutboxItemsForSync(this.items.filter(
-      item => item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts)
+      item =>
+        isInRequestedScope(item) &&
+        (item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts))
     ));
 
+    let currentTenantId: string | null = null;
+    let tenantScopeIsExplicit = false;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const activeTenantId = window.localStorage.getItem('habino_active_tenant_id');
+        if (activeTenantId) {
+          tenantScopeIsExplicit = true;
+          currentTenantId = activeTenantId === 'all' ? null : activeTenantId;
+        }
+      }
+      if (!tenantScopeIsExplicit) {
+        const { data, error } = await getSupabaseClient().auth.getSession();
+        if (!error) {
+          const claimedTenantId = data?.session?.user?.app_metadata?.tenant_id;
+          currentTenantId = typeof claimedTenantId === 'string' && claimedTenantId !== 'all'
+            ? claimedTenantId
+            : null;
+        }
+      }
+    } catch (error) {
+      console.warn('[OfflineOutboxQueue] Could not resolve the active tenant for queue flushing:', error);
+    }
+
     for (const item of pending) {
+      if (!currentTenantId || item.tenantId !== currentTenantId) {
+        item.errorMessage = 'این آیتم متعلق به فضای کاری فعال نیست؛ برای جلوگیری از ارسال با نشست مستأجر دیگر، فضای کاری مربوط را انتخاب کنید.';
+        this.saveToStorage();
+        continue;
+      }
+
+      if (item.type === 'client') {
+        const clientIds = getOutboxClientIds(item);
+        if (clientIds.length > 0) {
+          const deletedIds = getPendingDeletedClientIds(item.tenantId);
+          if (clientIds.some(cid => Array.from(deletedIds).some(id => isSameClientOutboxTarget(id, cid)))) {
+            this.removeItem(item.id);
+            continue;
+          }
+        }
+      }
+
       if (item.type === 'invoice') {
         const config = getSupabaseConfig();
         if (!config.isConfigured) {
@@ -510,6 +710,12 @@ class OfflineOutboxQueue {
           this.saveToStorage();
           continue;
         }
+      }
+
+      if (item.type === 'inventory' && !getSupabaseConfig().isConfigured) {
+        item.errorMessage = 'برای همگام‌سازی خودکار کالاها و خدمات، اتصال Supabase پیکربندی نشده است.';
+        this.saveToStorage();
+        continue;
       }
 
       item.status = 'syncing';
@@ -553,9 +759,12 @@ class OfflineOutboxQueue {
         const authDeferred = isAuthDeferredSyncError(rawMessage);
         console.warn(`[OfflineOutboxQueue] Sync failed for item ${item.id}:`, err);
         if (authDeferred) {
-          item.attempts = Math.max(0, item.attempts - 1);
-          item.status = 'pending';
-          item.errorMessage = rawMessage;
+          item.status = item.attempts >= item.maxAttempts ? 'failed' : 'pending';
+          const rlsAuthMessage = rawMessage.includes('42501') ||
+            rawMessage.toLowerCase().includes('row-level security policy')
+            ? 'نیاز به ورود مجدد با حساب کاربری معتبر یا اجرای مایگریشن RLS جدول طرف‌های حساب'
+            : rawMessage;
+          item.errorMessage = rlsAuthMessage;
         } else if (nonRetriableSchema || permanentLogic) {
           item.attempts = item.maxAttempts;
           item.status = 'failed';
@@ -648,8 +857,13 @@ class OfflineOutboxQueue {
         const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
         const clientId = typeof item.payload === 'string' ? item.payload : (item.payload?.clientId || item.payload?.id || '');
         const removedEntryIds = Array.isArray(item.payload?.removedEntryIds) ? item.payload.removedEntryIds : [];
+        const extraClientIds = Array.isArray(item.payload?.extraClientIds)
+          ? item.payload.extraClientIds
+          : typeof item.payload?.originalId === 'string'
+            ? [item.payload.originalId]
+            : [];
         if (!clientId) return true;
-        const result = await SupabaseSyncEngine.deleteClientFromSupabase(clientId, item.tenantId, removedEntryIds);
+        const result = await SupabaseSyncEngine.deleteClientFromSupabase(clientId, item.tenantId, removedEntryIds, extraClientIds);
         if (result.blocked) {
           throw new Error(result.error || 'امکان حذف فیزیکی طرف‌حساب دارای سابقه مالی در پایگاه ابری وجود ندارد.');
         }
@@ -657,6 +871,22 @@ class OfflineOutboxQueue {
           throw new Error(result.error);
         }
         return result.ok;
+      }
+      case 'inventory': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        if (item.payload?.operation === 'delete') {
+          const itemId = typeof item.payload.id === 'string' ? item.payload.id : '';
+          if (!itemId) throw new Error('شناسه کالای صف‌شده برای حذف معتبر نیست.');
+          return await SupabaseSyncEngine.deleteInventoryItemFromSupabase(
+            itemId,
+            item.tenantId,
+            true,
+            item.payload.item
+          );
+        }
+        const inventoryItem = item.payload?.item || item.payload;
+        if (!inventoryItem?.id) throw new Error('اطلاعات کالای صف‌شده برای همگام‌سازی ناقص است.');
+        return await SupabaseSyncEngine.syncInventoryItem(inventoryItem, item.tenantId, true);
       }
       case 'invoice': {
         const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
