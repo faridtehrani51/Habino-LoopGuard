@@ -4,9 +4,14 @@ import {
   offlineOutbox,
   OutboxItem,
   isPermanentLogicError,
-  isNonRetriableSchemaError
+  isNonRetriableSchemaError,
+  isAuthDeferredSyncError
 } from '../lib/offlineOutboxQueue';
 import { useAccounting } from '../lib/store';
+import {
+  requestSupabaseLogin,
+  SUPABASE_LOGIN_SUCCEEDED_EVENT
+} from '../lib/supabaseAuth';
 import {
   CloudUpload,
   CheckCircle2,
@@ -143,6 +148,15 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
       setQueueItems(currentItems);
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const handleLoginSuccess = () => {
+      setLastSyncResult('ورود موفق بود؛ اسناد صف به‌صورت خودکار همگام می‌شوند.');
+      window.setTimeout(() => setLastSyncResult(null), 5000);
+    };
+    window.addEventListener(SUPABASE_LOGIN_SUCCEEDED_EVENT, handleLoginSuccess);
+    return () => window.removeEventListener(SUPABASE_LOGIN_SUCCEEDED_EVENT, handleLoginSuccess);
   }, []);
 
   useEffect(() => {
@@ -347,6 +361,7 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                   const isFailed = item.status === 'failed';
                   const isSchemaErr = Boolean(item.errorMessage && isNonRetriableSchemaError(item.errorMessage));
                   const isLogicErr = Boolean(item.errorMessage && isPermanentLogicError(item.errorMessage));
+                  const needsSupabaseLogin = Boolean(item.errorMessage && isAuthDeferredSyncError(item.errorMessage));
                   const needsDbMigrationHint = Boolean(
                     item.errorMessage && item.errorMessage.includes('LEDGER_UNBALANCED')
                   );
@@ -397,6 +412,16 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                             <RotateCw className={`w-3 h-3 ${retryingItemId === item.id ? 'animate-spin' : ''}`} />
                             <span>ارسال مجدد</span>
                           </button>
+                          {needsSupabaseLogin && (
+                            <button
+                              type="button"
+                              onClick={requestSupabaseLogin}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer"
+                              title="ورود دوباره برای تأیید نشست ابری و همگام‌سازی خودکار صف"
+                            >
+                              <span>ورود / تایید نشست ابری</span>
+                            </button>
+                          )}
                           {confirmDeleteItemId === item.id ? (
                             <div className="flex items-center gap-1">
                               <button

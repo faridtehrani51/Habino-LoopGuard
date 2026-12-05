@@ -25,11 +25,6 @@
 - **فایل‌ها و قید ممنوعه:** `src/lib/inventoryInputUtils.ts`، `src/lib/inventoryLifecycle.ts`، `src/components/Inventory.tsx`، `src/components/StockInBarcodeModal.tsx`، `src/components/BarcodeScannerStudio.tsx`، `src/lib/store.tsx`، `src/lib/supabaseSyncEngine.ts`، `src/lib/offlineOutboxQueue.ts`، `src/lib/offlineOutboxOrdering.ts`، `src/components/OutboxSyncBadge.tsx`، `server.ts` — هرگز از `<input type="number">` در فرم‌های انبار/بارکد استفاده نکنید و حذف کالا را با `method: 'DELETE'` جایگزین tombstone نکنید.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 1 — `npm run test:core-accounting`).
 
-### `BUG-INV-FAC-01` — ناپایداری ورود اعداد فاکتور و تراکم انتخابگر/فرم در موبایل
-- **ریشه دقیق:** فیلدهای عددی HTML و چیدمان متراکم ردیف‌ها، پیش‌نویس تایپ و نام قلم انبار را در دسترس نگه نمی‌داشتند.
-- **فایل‌ها و قید ممنوعه:** `src/components/Invoices.tsx` — ورودی عددی از نوع `number` و نمایش کد داخلی در فهرست کالا ممنوع؛ منطق اتمیک و محاسبات هسته و ساختار `Invoice`/`InvoiceItem` تغییر نکنند.
-- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 8 — `npm run test:core-accounting`; تأییدشده در `npm run verify:release`).
-
 ### `BUG-SEC-01` — نشت راهنمای راه‌اندازی یا مودال زیرساختی در محیط مستأجران (`SEC-CLEAN-TENANT-UI-01`)
 - **ریشه دقیق:** وجود فایل‌ها یا ارجاعات موازی مثل `TutorialsTab.tsx`، `BazaarOnboardingModal.tsx` یا `showSqlModal` در محیط تنظیمات/کامپوننت‌های مستأجر.
 - **فایل‌ها و قید ممنوعه:** `src/components/Settings.tsx`، `src/components/admin/*` — ابزارهای SQL، راهنمای راه‌اندازی زیرساختی و مدیریت مستأجران منحصراً در پنل `/admin` نگهداری شوند و هیچ فایلی با نام `TutorialsTab.tsx` یا `BazaarOnboardingModal.tsx` در `src/components/` قرار نگیرد.
@@ -44,3 +39,23 @@
 - **ریشه دقیق:** چیدمان تک‌خطی سطر طرف‌حساب‌ها نام را در موبایل له می‌کرد و هدر افقی کارت حساب تفصیلی در عرض موبایل دکمه‌های چاپ، بزرگ‌نمایی و بستن را از کادر بیرون می‌انداخت.
 - **فایل‌ها و قید ممنوعه:** `src/components/Clients.tsx`، `src/components/ClientStatementModal.tsx` — سطر موبایل طرف‌حساب باید `flex-col` با نمایش کامل `client.name` (`break-words`) بماند و هدر کارت حساب تفصیلی در موبایل باید به‌صورت `flex-col sm:flex-row` با حفظ دکمه‌های چاپ، تمام‌صفحه و بستن چیده شود.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 7 — `npm run test:core-accounting`).
+
+### `BUG-INV-FAC-01` — قفل‌شدن ورودی تعداد کالا، شلوغی لیست انبار و فرم صدور فاکتور
+- **ریشه دقیق:** استفاده از `<input type="number">` با تبدیل آنی `Number()`، نمایش کد داخلی `invItem.code` در لیست بازشو و قرارگیری فیلدهای پیشرفته سند و ردیف در نمای اصلی فرم صدور فاکتور.
+- **فایل‌ها و قید ممنوعه:** `src/components/Invoices.tsx` — هرگز `<input type="number">` به فرم فاکتور/برگشت برنگردانید، `invItem.code` را در `<option>` انبار نمایش ندهید، دکمه‌های `+`/`−` و پیش‌نویس متنی `itemNumberDrafts` را حفظ کنید و بخش `تنظیمات تکمیلی سند` را جمع‌شونده نگه دارید.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 8 — `npm run test:core-accounting`).
+
+### `BUG-OCC-INV-01` — رد اشتباه به‌روزرسانی هم‌زمان در ثبت اتمیک فاکتور
+- **ریشه دقیق:** تریگر، نسخهٔ برابر را پیش از رسیدن به منطق افزایش نسخه رد می‌کرد؛ RPC فاکتور نسخهٔ برابر با رکورد موجود ارسال می‌کرد.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261205_fix_equal_version_occ_updates.sql` — نسخهٔ قدیمی‌تر همچنان باید رد شود و اتمیک‌بودن ثبت و rollback حفظ گردد.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (آزمون منطق تریگر OCC — `npm run test:core-accounting`؛ تأیید نهایی با `npm run verify:release`).
+
+### `BUG-AUTH-SYNC-01` — نمایش اتصال ابری بدون نشست معتبر و توقف ارسال فاکتور
+- **ریشه دقیق:** وضعیت اتصال از نشست جدا بود، پیش‌بررسی صف نشست خام را می‌خواند و مسیر فاکتور توکن منقضی را تازه‌سازی/تلاش مجدد نمی‌کرد.
+- **فایل‌ها و قید ممنوعه:** `src/lib/store.tsx`، `src/lib/supabaseAuth.ts`، `src/lib/supabaseSyncEngine.ts`، `src/lib/offlineOutboxQueue.ts` و نشانگرهای احراز هویت — RLS و گیت مستأجر حفظ شود؛ bypass فقط loopback توسعه، بدون کاهش شمارندهٔ تلاش یا ابزار زیرساختی در محیط مستأجر.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 9 — `npm run test:core-accounting`؛ تأیید `npm run verify:release`).
+
+### `BUG-RESET-MULTIENV-01` — بازگشت داده‌های قدیمی پس از ریست در همگام‌سازی چنددستگاهی
+- **ریشه دقیق:** نبود نشانگر ابری یکنواخت و گارد پیش از همگام‌سازی باعث می‌شد کش یا صف آفلاین قدیمی دستگاه دیگر دوباره به ابر ارسال شود.
+- **فایل‌ها و قید ممنوعه:** `server.ts`، `src/lib/store.tsx`، `src/lib/offlineOutboxQueue.ts` و `src/components/DataSourceSyncBadge.tsx` — نسخهٔ محلی فقط پس از پاکسازی/تأیید پایدار جلو برود؛ داده و صف tenantهای دیگر دست‌نخورده بمانند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 10، در `npm run verify:release`) و `scripts/test-factory-reset-pipeline.ts`.

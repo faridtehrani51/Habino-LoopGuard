@@ -40,6 +40,7 @@ import { DataSourceSyncBadge } from './DataSourceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecurityGate } from './common/SecurityGates';
 import { isModuleRelevantToGuild } from '../lib/moduleVisibility';
+import { SUPABASE_LOGIN_REQUEST_EVENT } from '../lib/supabaseAuth';
 import {
   LayoutDashboard,
   BarChart3,
@@ -239,6 +240,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
   const [nextZIndex, setNextZIndex] = useState<number>(11);
   const [startMenuOpen, setStartMenuOpen] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
+  const [loginModalInitialMode, setLoginModalInitialMode] = useState<'login' | undefined>(undefined);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const defaultDesktopAppIds = [
@@ -268,6 +270,15 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
   const desktopContextMenuItemRef = useRef<HTMLButtonElement>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
+
+  useEffect(() => {
+    const handleSupabaseLoginRequest = () => {
+      setLoginModalInitialMode('login');
+      setLoginModalOpen(true);
+    };
+    window.addEventListener(SUPABASE_LOGIN_REQUEST_EVENT, handleSupabaseLoginRequest);
+    return () => window.removeEventListener(SUPABASE_LOGIN_REQUEST_EVENT, handleSupabaseLoginRequest);
+  }, []);
 
   const getDefaultDesktopPositions = (appIds: string[], widgetIds: string[] = []) => {
     const areaWidth = Math.max(1, screenSize.width - 64);
@@ -1871,7 +1882,11 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       </div>
       <LoginModal
         isOpen={loginModalOpen}
-        onClose={() => setLoginModalOpen(false)}
+        initialMode={loginModalInitialMode}
+        onClose={() => {
+          setLoginModalOpen(false);
+          setLoginModalInitialMode(undefined);
+        }}
         onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
       />
       <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />

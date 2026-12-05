@@ -53,7 +53,10 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
     canMutateData,
     isOnline,
     isSupabaseLive,
+    supabaseAuthStatus,
+    hasAuthenticatedSupabaseSession,
     syncFromSupabase,
+    checkFactoryResetBeforeSync,
     pushToSupabase,
     restoreFullBackup
   } = useAccounting();
@@ -72,7 +75,15 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const isCloudConnected = Boolean(isOnline && isSupabaseLive && currentConfig.isConfigured);
+  const isSupabaseNetworkConnected = Boolean(isOnline && isSupabaseLive && currentConfig.isConfigured);
+  const isCloudConnected = Boolean(isSupabaseNetworkConnected && hasAuthenticatedSupabaseSession);
+  const authStatusLabel = supabaseAuthStatus === 'authenticated'
+    ? 'احراز هویت‌شده'
+    : supabaseAuthStatus === 'expired'
+      ? 'منقضی یا نیازمند تمدید'
+      : supabaseAuthStatus === 'not_configured'
+        ? 'پیکربندی نشده'
+        : 'احراز نشده';
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isReadOnlyImpersonation = Boolean(impersonationSession?.isActive && impersonationSession.readOnly);
   const [isAligning, setIsAligning] = useState(false);
@@ -86,33 +97,56 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
         ? activeTenantId
         : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
 
-      // الف. استعلام بلادرنگ وضعیت ریست کارخانه از سرور ابری
-      try {
-        const resetRes = await fetch(`/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`);
-        if (resetRes.ok) {
-          const resetData = await resetRes.json();
-          if (resetData.success && resetData.factory_reset_version) {
-            const remoteVer = Number(resetData.factory_reset_version);
-            localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, String(remoteVer));
-            if (resetData.factory_reset_at) {
-              localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, resetData.factory_reset_at);
-              localStorage.setItem(`habino_factory_reset_${targetTenant}`, resetData.factory_reset_at);
-            }
-          }
-        }
-      } catch (_) {}
+      // اولین استعلام ممکن است ریست تازه‌ای را اعمال کرده باشد؛ بار دوم فقط پس از ثبت نسخهٔ محلی اجازهٔ ارسال می‌دهد.
+      let resetSafe = await checkFactoryResetBeforeSync(targetTenant);
+      if (!resetSafe) {
+        resetSafe = await checkFactoryResetBeforeSync(targetTenant);
+      }
+      if (!resetSafe) {
+        setFeedback({
+          type: 'error',
+          text: 'وضعیت ریست ابری قابل تأیید نیست یا پاکسازی محلی کامل نشد؛ برای جلوگیری از بازگشت داده‌های قدیمی، ارسال متوقف شد.'
+        });
+        return;
+      }
 
       // ب. اگر در این محیط اقلام انبار وجود دارند، ارسال به پایگاه ابری جهت تثبیت
-      if (inventory.length > 0) {
+      const hasPendingTenantWrites = offlineOutbox.getPendingItems().some(item => item.tenantId === targetTenant);
+      if (inventory.length > 0 || hasPendingTenantWrites) {
         try {
-          await pushToSupabase();
-        } catch (_) {}
+          const pushResult = await pushToSupabase();
+          if (!pushResult.success) {
+            setFeedback({ type: 'error', text: pushResult.message || 'ارسال داده‌های محلی به ابر ناموفق بود.' });
+            return;
+          }
+        } catch (error) {
+          setFeedback({
+            type: 'error',
+            text: error instanceof Error ? error.message : 'ارسال داده‌های محلی به ابر ناموفق بود.'
+          });
+          return;
+        }
       }
 
       // ج. تخلیه صف آفلاین محلی به ابر
       try {
-        await offlineOutbox.flushQueue();
-      } catch (_) {}
+        await offlineOutbox.flushQueue({ tenantId: targetTenant });
+      } catch (error) {
+        setFeedback({
+          type: 'error',
+          text: error instanceof Error ? error.message : 'تخلیه صف آفلاین ناموفق بود.'
+        });
+        return;
+      }
+
+      // ممکن است ریست دیگری همزمان رخ داده باشد؛ پیش از واکشی دوباره تأیید شود.
+      if (!(await checkFactoryResetBeforeSync(targetTenant))) {
+        setFeedback({
+          type: 'error',
+          text: 'وضعیت ریست ابری پس از ارسال قابل تأیید نیست؛ واکشی داده متوقف شد.'
+        });
+        return;
+      }
 
       // د. دریافت و اعمال داده‌های ابری بر روی سیستم محلی
       const res = await syncFromSupabase(targetTenant);
@@ -168,6 +202,15 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
       const targetTenant = activeTenantId && activeTenantId !== 'all'
         ? activeTenantId
         : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
+      let resetSafe = await checkFactoryResetBeforeSync(targetTenant);
+      if (!resetSafe) resetSafe = await checkFactoryResetBeforeSync(targetTenant);
+      if (!resetSafe) {
+        setFeedback({
+          type: 'error',
+          text: 'وضعیت ریست ابری قابل تأیید نیست یا پاکسازی محلی کامل نشد؛ واکشی داده متوقف شد.'
+        });
+        return;
+      }
       const res = await syncFromSupabase(targetTenant);
       if (res.success) {
         setFeedback({
@@ -287,8 +330,14 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
         ) : (
           <>
             <HardDrive className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden sm:inline">سندباکس محلی</span>
-            <span className="sm:hidden">لوکال</span>
+            <span className="hidden sm:inline">
+              {isSupabaseNetworkConnected && !hasAuthenticatedSupabaseSession
+                ? 'نیازمند ورود مجدد'
+                : 'سندباکس محلی'}
+            </span>
+            <span className="sm:hidden">
+              {isSupabaseNetworkConnected && !hasAuthenticatedSupabaseSession ? 'ورود' : 'لوکال'}
+            </span>
             <span className="w-2 h-2 rounded-full bg-amber-500"></span>
           </>
         )}
@@ -359,7 +408,9 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
                     ) : (
                       <>
                         <AlertTriangle className="w-4 h-4 text-amber-600" />
-                        وضعیت: حافظه سندباکس محلی (Isolated Local Storage)
+                        {isSupabaseNetworkConnected && !hasAuthenticatedSupabaseSession
+                          ? 'شبکه Supabase متصل است؛ نشست ابری نیازمند ورود مجدد است.'
+                          : 'وضعیت: حافظه سندباکس محلی (Isolated Local Storage)'}
                       </>
                     )}
                   </span>
@@ -374,8 +425,14 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
                 <p className="text-[11px] text-slate-600 leading-relaxed">
                   {isCloudConnected
                     ? 'داده‌های این محیط به صورت خودکار یا با یک کلیک با پایگاه داده ابری همگام می‌شوند و در تمامی دستگاه‌ها و پیش‌نمایش قابل مشاهده هستند.'
-                    : 'اسناد مالی در حافظه ایزوله مرورگر ذخیره شده‌اند. برای مشاهده همین داده‌ها در محیط پیش‌نمایش و سایر سیستم‌ها، آن‌ها را به ابر ارسال نموده یا خروجی بسته داده دریافت کنید.'}
+                    : isSupabaseNetworkConnected
+                      ? 'اتصال شبکه برقرار است، اما نشست Auth معتبر برای دسترسی ابری وجود ندارد؛ پس از ورود مجدد، صف به‌صورت خودکار تلاش می‌کند.'
+                      : 'اسناد مالی در حافظه ایزوله مرورگر ذخیره شده‌اند. برای مشاهده همین داده‌ها در محیط پیش‌نمایش و سایر سیستم‌ها، آن‌ها را به ابر ارسال نموده یا خروجی بسته داده دریافت کنید.'}
                 </p>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-600">
+                  <span>شبکه سرور: {isSupabaseNetworkConnected ? 'متصل' : 'قطع / پیکربندی‌نشده'}</span>
+                  <span>نشست Auth: {authStatusLabel}</span>
+                </div>
               </div>
 
               {/* Supabase Inline Configuration */}

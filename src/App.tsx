@@ -13,6 +13,7 @@ import { SecurityGate } from './components/common/SecurityGates';
 import { FUTURE_RELEASE_MODULES, HabinoAuthEngine, PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from './lib/authEngine';
 import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
 
 const ISOLATED_ENGINEERING_MODULES = new Set([
   'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'agents_studio'
@@ -168,6 +169,15 @@ const MainLayout: React.FC = () => {
       new URLSearchParams(window.location.search).get('view') === 'admin'
     );
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminUrl);
+
+  useEffect(() => {
+    const handleSupabaseLoginRequest = () => {
+      setLoginModalInitialMode('login');
+      setLoginModalOpen(true);
+    };
+    window.addEventListener(SUPABASE_LOGIN_REQUEST_EVENT, handleSupabaseLoginRequest);
+    return () => window.removeEventListener(SUPABASE_LOGIN_REQUEST_EVENT, handleSupabaseLoginRequest);
+  }, []);
 
   useEffect(() => {
     const syncAdminRouteFromLocation = () => {
@@ -403,7 +413,11 @@ const MainLayout: React.FC = () => {
         />
         <LoginModal
           isOpen={loginModalOpen}
-          onClose={() => setLoginModalOpen(false)}
+          initialMode={loginModalInitialMode}
+          onClose={() => {
+            setLoginModalOpen(false);
+            setLoginModalInitialMode(undefined);
+          }}
           onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
         />
         <UpgradeModal isOpen={upgradeModalOpen} onClose={() => setUpgradeModalOpen(false)} />

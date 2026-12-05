@@ -10,6 +10,7 @@
 import { indexedDbEngine } from './indexedDbEngine';
 import { habinoFinancialAuditLogger } from './errorLogger';
 import { getSupabaseClient, getSupabaseConfig } from './supabase';
+import { getFreshSupabaseAccessToken, isLocalSupabaseBridgeAllowed } from './supabaseAuth';
 import { orderOutboxItemsForSync } from './offlineOutboxOrdering';
 import {
   ensureDeterministicClientUuid,
@@ -207,6 +208,8 @@ export const isAuthDeferredSyncError = (errorOrMessage: unknown): boolean => {
     msg.includes('نشست احراز هویت‌شده Supabase لازم است') ||
     msg.includes('برای همگام‌سازی ابری نشست معتبر لازم است') ||
     msg.includes('برای ارسال فاکتور، نشست احراز هویت‌شده Supabase لازم است') ||
+    msg.includes('نیازمند ورود مجدد برای همگام‌سازی ابری') ||
+    msg.includes('نشست احراز هویت Supabase تمدید نشد') ||
     msg.includes('نشست احراز‌شده Supabase وجود ندارد') ||
     msg.includes('UNAUTHENTICATED') ||
     msg.includes('AUTH_TENANT_MISSING') ||
@@ -236,6 +239,7 @@ class OfflineOutboxQueue {
   private isReadOnlySupportMode = false;
   private hasHydratedIndexedDb = false;
   private autoSyncTimer: any = null;
+  private beforeTenantFlush: ((tenantId: string) => Promise<boolean>) | null = null;
 
   constructor() {
     this.loadFromStorage();
@@ -249,6 +253,10 @@ class OfflineOutboxQueue {
 
   public getReadOnlySupportMode(): boolean {
     return this.isReadOnlySupportMode;
+  }
+
+  public setBeforeTenantFlush(handler: ((tenantId: string) => Promise<boolean>) | null): void {
+    this.beforeTenantFlush = handler;
   }
 
   private pruneClientQueueInMemory(): string[] {
@@ -550,6 +558,19 @@ class OfflineOutboxQueue {
     await indexedDbEngine.clearTenantStore('outboxItems', tenantId);
   }
 
+  public async restoreTenantItems(tenantId: string, items: OutboxItem[]): Promise<void> {
+    const retained = items.filter(item =>
+      item.tenantId === tenantId &&
+      (item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts))
+    );
+    this.items = [
+      ...this.items.filter(item => item.tenantId !== tenantId),
+      ...retained
+    ].sort((a, b) => b.createdAt - a.createdAt);
+    this.saveToStorage();
+    await indexedDbEngine.replaceStoreSnapshot('outboxItems', this.items);
+  }
+
   public removeItem(id: string): void {
     this.items = this.items.filter(i => i.id !== id);
     this.saveToStorage();
@@ -647,6 +668,22 @@ class OfflineOutboxQueue {
         (item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts))
     ));
 
+    if (this.beforeTenantFlush && pending.length > 0) {
+      const tenantIds = Array.from(new Set(pending.map(item => item.tenantId).filter(Boolean)));
+      for (const tenantId of tenantIds) {
+        try {
+          if (!(await this.beforeTenantFlush(tenantId))) {
+            this.isFlushing = false;
+            return { synced: 0, failed: 0 };
+          }
+        } catch (error) {
+          console.warn('[OfflineOutboxQueue] Reset status check blocked queue flush:', error);
+          this.isFlushing = false;
+          return { synced: 0, failed: 0 };
+        }
+      }
+    }
+
     let currentTenantId: string | null = null;
     let tenantScopeIsExplicit = false;
     try {
@@ -658,9 +695,9 @@ class OfflineOutboxQueue {
         }
       }
       if (!tenantScopeIsExplicit) {
-        const { data, error } = await getSupabaseClient().auth.getSession();
-        if (!error) {
-          const claimedTenantId = data?.session?.user?.app_metadata?.tenant_id;
+        const auth = await getFreshSupabaseAccessToken(getSupabaseClient());
+        if (auth.session) {
+          const claimedTenantId = auth.session.user.app_metadata?.tenant_id;
           currentTenantId = typeof claimedTenantId === 'string' && claimedTenantId !== 'all'
             ? claimedTenantId
             : null;
@@ -697,11 +734,13 @@ class OfflineOutboxQueue {
         }
 
         try {
-          const { data, error } = await getSupabaseClient().auth.getSession();
-          if (error || !data?.session?.user) {
-            item.errorMessage = error
-              ? `بررسی نشست Supabase ناموفق بود: ${error.message}`
-              : 'برای ارسال فاکتور، نشست احراز هویت‌شده Supabase لازم است؛ پس از ورود دوباره خودکار تلاش می‌شود.';
+          const auth = await getFreshSupabaseAccessToken(getSupabaseClient());
+          if ((!auth.accessToken || !auth.session?.user) && !isLocalSupabaseBridgeAllowed()) {
+            item.errorMessage = [
+              'نیازمند ورود مجدد برای همگام‌سازی ابری؛ نشست احراز‌شده Supabase در دسترس نیست یا تمدید نشد.',
+              auth.error,
+              'پس از ورود، صف خودکار دوباره تلاش می‌کند.'
+            ].filter(Boolean).join(' ');
             this.saveToStorage();
             continue;
           }

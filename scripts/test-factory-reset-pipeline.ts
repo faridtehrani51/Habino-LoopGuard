@@ -385,16 +385,20 @@ async function runTestSuite() {
     ),
     'مالک مستأجر با وجود شناسهٔ فعال قدیمی مرورگر، فقط tenant حساب احراز‌شده را هدف می‌گیرد.'
   );
-  const cloudFailureGuardIndex = storeCode.indexOf('if (cloudResetRequired && cloudPurgeResult?.success !== true)');
-  const localInvoiceClearIndex = storeCode.indexOf("HabinoIndexedDbEngine.clearTenantStore('invoices', targetTenant)", cloudFailureGuardIndex);
-  const localQueueClearIndex = storeCode.indexOf('offlineOutbox.clearTenant(targetTenant)', cloudFailureGuardIndex);
+  const directResetFlow = storeCode.slice(
+    storeCode.indexOf('const executeFactoryReset = async'),
+    storeCode.indexOf('const effectiveTenantId = useMemo')
+  );
   assertTest(
-    'CLI-10-NO-LOCAL-PURGE-ON-CLOUD-FAILURE',
-    'حفظ داده‌های محلی در صورت شکست ریست ابری',
-    cloudFailureGuardIndex >= 0 &&
-      localInvoiceClearIndex > cloudFailureGuardIndex &&
-      localQueueClearIndex > cloudFailureGuardIndex,
-    'در حالت ابری، ریست ناموفق پیش از پاک‌کردن IndexedDB یا صف همگام‌سازی بازمی‌گردد.'
+    'CLI-10-REPORT-CLOUD-FAILURE',
+    'گزارش شکست ابری بدون ادعای موفقیت یا حفظ صف زامبی محلی',
+    directResetFlow.includes('const cloudResetRequired = getSupabaseConfig().isConfigured') &&
+      directResetFlow.includes('await offlineOutbox.clearTenant(localTargetTenant)') &&
+      directResetFlow.includes('const cloudResetConfirmed = cloudPurgeResult?.success === true') &&
+      directResetFlow.includes('cloudPurgeResult?.message') &&
+      directResetFlow.includes('if (hasAuthoritativeCloudResetVersion)') &&
+      directResetFlow.includes('success: (!cloudResetRequired || cloudResetConfirmed) && localCleanupErrors.length === 0'),
+    'در صورت شکست ابر، پاکسازی صف و داده محلی همچنان انجام می‌شود اما نتیجه صریحاً ناموفق گزارش می‌شود و نسخه ابری جلو نمی‌رود.'
   );
 
   const hasOutboxClear = storeCode.includes('offlineOutbox.clearTenant(targetTenant)') && storeCode.includes('HabinoOfflineQueue.clearQueue');
@@ -423,7 +427,8 @@ async function runTestSuite() {
 
   const hasLocalStoragePurge = storeCode.includes("localStorage.setItem('habino_invoices', JSON.stringify(remainingInvoices))") &&
     storeCode.includes("localStorage.setItem(`habino_pnl_purged_for_testing_v2_${targetTenant}`, 'true')") &&
-    storeCode.includes('removeRowsForTenant(financialStateRef.current.invoices, targetTenant)');
+    storeCode.includes('removeRowsForTenant(financialStateRef.current.invoices, localTargetTenant)') &&
+    storeCode.includes('retainPostResetRows(financialStateRef.current.invoices, \'invoices\')');
   assertTest(
     'CLI-03-STORAGE-PURGE',
     'پاکسازی LocalStorage و نشانه‌گذاری ممانعت از لود داده‌های اولیه کاذب',
@@ -443,7 +448,7 @@ async function runTestSuite() {
 
   const payrollEnginePath = path.join(process.cwd(), 'src', 'lib', 'payrollEngine.ts');
   const payrollEngineCode = fs.readFileSync(payrollEnginePath, 'utf8');
-  const payrollClearCount = storeCode.match(/clearStoredPayrollDataForTenant\(targetTenant\)/g)?.length || 0;
+  const payrollClearCount = storeCode.match(/clearStoredPayrollDataForTenant\((?:targetTenant|localTargetTenant)\)/g)?.length || 0;
   assertTest(
     'CLI-05-PAYROLL-CLEAR',
     'پاکسازی اطلاعات حقوق و دستمزد در هر دو مسیر ریست',
@@ -545,6 +550,78 @@ async function runTestSuite() {
     avoidsResetRehydration
       ? 'پس از کشف ریست، داده‌ها پاک می‌شوند و فاکتور stale فوراً از ابر به حافظه محلی بازگردانده نمی‌شود.'
       : 'مسیر تشخیص ریست هنوز بلافاصله پس از پاکسازی داده‌ها را از ابر واکشی می‌کند.'
+  );
+
+  const resetVersionHandler = serverCode.slice(
+    serverCode.indexOf('const handleFactoryResetPurge'),
+    serverCode.indexOf("app.post('/api/supabase/purge-financial-data'")
+  );
+  assertTest(
+    'SRV-08-RESET-HIGH-WATER-MARK',
+    'ساخت نسخه ریست بالاتر از نشانگرهای قبلی و حفظ فراداده مستأجر',
+    resetVersionHandler.includes('Math.max(') &&
+      resetVersionHandler.includes('prevDbCsVer + 1') &&
+      resetVersionHandler.includes('prevDbTenantVer + 1') &&
+      resetVersionHandler.includes('Date.now()') &&
+      resetVersionHandler.includes('...(freshTenant.metadata || {})') &&
+      resetVersionHandler.includes('...(currentCompanySettings?.metadata || {})') &&
+      resetVersionHandler.includes(".from('company_settings')\n            .upsert"),
+    'نسخه جدید از بیشینه نشانگرهای دیتابیس/حافظه و زمان سرور ساخته می‌شود؛ metadata قبلی در tenants و company_settings حفظ می‌گردد.'
+  );
+
+  const resetStatusStart = serverCode.indexOf("app.get('/api/tenant/reset-status'");
+  const resetStatusEnd = serverCode.indexOf('// Auth, Tenant Registration', resetStatusStart);
+  const resetStatusCode = serverCode.slice(resetStatusStart, resetStatusEnd);
+  assertTest(
+    'SRV-09-RESET-STATUS-NO-CACHE',
+    'استعلام نسخه ریست از مرجع ابری بدون کش مرورگر یا پروکسی',
+    resetStatusCode.includes('Cache-Control') &&
+      resetStatusCode.includes('no-store') &&
+      resetStatusCode.includes('getLatestFactoryResetStamp') &&
+      resetStatusCode.includes(".from('company_settings')") &&
+      resetStatusCode.includes(".from('tenants')"),
+    'پاسخ reset-status بدون کش است و جدیدترین نشانگر را از runtime و هر دو جدول مرجع انتخاب می‌کند.'
+  );
+
+  const convergencePurgeStart = storeCode.indexOf('const executeLocalPurgeOnly = async');
+  const convergencePurgeEnd = storeCode.indexOf('const verifyLocalClientsPurged', convergencePurgeStart);
+  const convergencePurgeCode = storeCode.slice(convergencePurgeStart, convergencePurgeEnd);
+  const persistedSnapshotIndex = convergencePurgeCode.indexOf('await HabinoIndexedDbEngine.persistFullSnapshot');
+  const verifiedClientsIndex = convergencePurgeCode.indexOf('await verifyLocalClientsPurged');
+  const lastKnownVersionIndex = convergencePurgeCode.indexOf('habino_last_known_reset_version_${targetTenant}');
+  assertTest(
+    'CLI-16-VERIFY-BEFORE-RESET-MARKER',
+    'عدم ثبت نسخه ریست دستگاه پیش از پاکسازی و تأیید IndexedDB',
+    persistedSnapshotIndex >= 0 &&
+      verifiedClientsIndex > persistedSnapshotIndex &&
+      lastKnownVersionIndex > verifiedClientsIndex,
+    'نشانگر محلی فقط پس از ذخیره snapshot پاک‌شده و تأیید نبود داده قدیمی در LocalStorage و IndexedDB جلو می‌رود.'
+  );
+  assertTest(
+    'CLI-17-POST-RESET-QUEUE-ONLY',
+    'حفظ صرفاً ردیف‌های صف معتبر ساخته‌شده پس از ریست',
+    convergencePurgeCode.includes('item.createdAt <= resetAtMs') &&
+      convergencePurgeCode.includes('createdAt > resetAtMs') &&
+      convergencePurgeCode.includes('sanitizePayload') &&
+      convergencePurgeCode.includes('offlineOutbox.restoreTenantItems'),
+    'صف قدیمی و payloadهای فرعی قدیمی حذف می‌شوند؛ تنها رکوردهای tenant هدف با زمان ساخت پس از reset قابل بازیابی‌اند.'
+  );
+
+  const dataSourcePath = path.join(process.cwd(), 'src', 'components', 'DataSourceSyncBadge.tsx');
+  const dataSourceCode = fs.readFileSync(dataSourcePath, 'utf8');
+  const forceAlignmentCode = dataSourceCode.slice(
+    dataSourceCode.indexOf('const handleForceCloudAlignment'),
+    dataSourceCode.indexOf('// 1. Push Local Data to Supabase')
+  );
+  assertTest(
+    'CLI-18-ALIGNMENT-RESET-GATE',
+    'جلوگیری از push و pull دستی هنگام عدم تأیید همگرایی ریست',
+    forceAlignmentCode.includes('checkFactoryResetBeforeSync(targetTenant)') &&
+      forceAlignmentCode.includes('pushToSupabase()') &&
+      forceAlignmentCode.includes('offlineOutbox.flushQueue') &&
+      forceAlignmentCode.lastIndexOf('checkFactoryResetBeforeSync(targetTenant)') <
+        forceAlignmentCode.indexOf('syncFromSupabase(targetTenant)'),
+    'عملیات تطبیق پیش و پس از push/flush وضعیت ریست را بررسی می‌کند و پیش از شکست/عدم قطعیت به pull نمی‌رسد.'
   );
 
   // 7. Test UI Safety Guards in Dashboard.tsx

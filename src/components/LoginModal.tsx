@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
 import { supabase, syncSupabaseConfigWithServer } from '../lib/supabase';
+import { SUPABASE_LOGIN_SUCCEEDED_EVENT } from '../lib/supabaseAuth';
 import { GuildType, SubscriptionPlanType } from '../types';
 import { ROLE_DETAILS_FA, PLAN_LIMITS } from '../lib/authEngine';
 import {
@@ -346,6 +347,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       if (res.success) {
         setSuccessMsg(res.message);
         setKeepOpenAfterRecovery(false);
+        window.dispatchEvent(new Event(SUPABASE_LOGIN_SUCCEEDED_EVENT));
         onSuccess?.();
         onClose();
       } else {

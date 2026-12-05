@@ -9,6 +9,11 @@
  */
 
 import { getSupabaseClient, getSupabaseConfig, testSupabaseDirectConnection } from './supabase';
+import {
+  getFreshSupabaseAccessToken,
+  isLocalSupabaseBridgeAllowed,
+  type FreshSupabaseAccessToken
+} from './supabaseAuth';
 import { Invoice, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
 import { toPostgresDate, fromPostgresDate } from './dateUtils';
 import { HabinoOfflineQueue, OfflineQueueItem } from './offlineQueueEngine';
@@ -239,32 +244,6 @@ const sanitizeUuidOrNull = (val?: string | null): string | null => {
   return isValidUuid(trimmed) ? trimmed : null;
 };
 
-const isLocalDevBridgeAllowed = (): boolean => {
-  const isViteDev = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.DEV);
-  const isLocalHost =
-    typeof window !== 'undefined' &&
-    ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
-  return isViteDev || isLocalHost;
-};
-
-const getFreshSupabaseAccessToken = async (client: any, forceRefresh = false): Promise<string | undefined> => {
-  try {
-    if (!forceRefresh) {
-      const { data: sessionData } = await client.auth.getSession();
-      const session = sessionData?.session;
-      const expiresAtMs = Number(session?.expires_at || 0) * 1000;
-      const isExpiringSoon = expiresAtMs > 0 && expiresAtMs < Date.now() + 30_000;
-      if (session?.access_token && !isExpiringSoon) {
-        return session.access_token;
-      }
-    }
-    const { data: refreshedData } = await client.auth.refreshSession();
-    return refreshedData?.session?.access_token;
-  } catch {
-    return undefined;
-  }
-};
-
 type InventoryBridgePayload =
   | { operation: 'upsert'; item: InventoryItem }
   | { operation: 'delete'; id: string; item?: InventoryItem };
@@ -276,9 +255,10 @@ const syncInventoryViaServerBridge = async (
 ): Promise<{ ok: boolean; error?: string; status?: number }> => {
   if (typeof fetch !== 'function') return { ok: false, error: 'مرورگر از ارتباط با پل همگام‌سازی پشتیبانی نمی‌کند.' };
 
-  let accessToken = await getFreshSupabaseAccessToken(client);
-  if (!accessToken && !isLocalDevBridgeAllowed()) {
-    return { ok: false, error: 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
+  const initialAuth = await getFreshSupabaseAccessToken(client);
+  let accessToken = initialAuth.accessToken;
+  if (!accessToken && !isLocalSupabaseBridgeAllowed()) {
+    return { ok: false, error: initialAuth.error || 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
   }
 
   const sendRequest = (token?: string) => fetch('/api/supabase/data/sync-inventory', {
@@ -293,9 +273,9 @@ const syncInventoryViaServerBridge = async (
   try {
     let response = await sendRequest(accessToken);
     if (response.status === 401) {
-      const refreshedToken = await getFreshSupabaseAccessToken(client, true);
-      if (refreshedToken) {
-        accessToken = refreshedToken;
+      const refreshedAuth = await getFreshSupabaseAccessToken(client, true);
+      if (refreshedAuth.accessToken) {
+        accessToken = refreshedAuth.accessToken;
         response = await sendRequest(accessToken);
       }
     }
@@ -559,7 +539,14 @@ export class SupabaseSyncEngine {
     preserveInventory?: boolean;
     tenantId?: string;
     confirmationPhrase?: string;
-  } = {}): Promise<{ success: boolean; message: string; details: Record<string, any> }> {
+  } = {}): Promise<{
+    success: boolean;
+    message: string;
+    details: Record<string, any>;
+    factory_reset_version?: number;
+    factory_reset_at?: string | null;
+    mode?: 'full' | 'preserve_inventory';
+  }> {
     const {
       preserveInventory = true,
       tenantId = 'tenant-main',
@@ -621,10 +608,14 @@ export class SupabaseSyncEngine {
     }
 
     if (serverPurgeSuccess) {
+      const resetData = details.serverCall?.data;
       return {
         success: true,
         message: 'پاکسازی کامل و بازگشت به نقطه صفر در پایگاه داده ابری سوپابیس با موفقیت ثبت و تأیید شد.',
-        details
+        details,
+        factory_reset_version: Number(resetData?.factory_reset_version) || undefined,
+        factory_reset_at: typeof resetData?.factory_reset_at === 'string' ? resetData.factory_reset_at : null,
+        mode: resetData?.mode === 'full' ? 'full' : 'preserve_inventory'
       };
     }
 
@@ -2073,7 +2064,20 @@ export class SupabaseSyncEngine {
 
     try {
       const nowIso = new Date().toISOString();
+      const { data: existingRow, error: existingRowError } = await client
+        .from('company_settings')
+        .select('id, metadata')
+        .eq('tenant_id', tId)
+        .maybeSingle();
+      if (existingRowError) {
+        throw new Error(`خواندن فراداده فعلی تنظیمات برای حفظ نشانگرهای سیستمی ناموفق بود: ${existingRowError.message}`);
+      }
+
+      const existingMetadata = existingRow?.metadata && typeof existingRow.metadata === 'object'
+        ? existingRow.metadata as Record<string, any>
+        : {};
       const meta = {
+        ...existingMetadata,
         name: settings.name,
         ownerName: settings.ownerName,
         legalName: settings.legalName,
@@ -2132,18 +2136,8 @@ export class SupabaseSyncEngine {
         updated_at: nowIso
       };
 
-      // بررسی وجود رکورد قبلی برای این مستأجر جهت حفظ شناسهٔ یکتا روی company_settings
-      let existingId: string | null = null;
-      try {
-        const { data: existingRow } = await client
-          .from('company_settings')
-          .select('id')
-          .eq('tenant_id', tId)
-          .maybeSingle();
-        if (existingRow?.id) {
-          existingId = existingRow.id;
-        }
-      } catch (_) {}
+      // حفظ شناسه و کلیدهای سیستمی متادیتا در upsert تنظیمات مستأجر
+      const existingId: string | null = existingRow?.id || null;
 
       if (existingId) {
         primaryRow.id = existingId;
@@ -2503,9 +2497,10 @@ export class SupabaseSyncEngine {
     const safeId = ensureValidUuid(clientData.id, 'client');
     const trySyncClientBridge = async (payloadClient: Client): Promise<{ ok: boolean; error?: string; status?: number }> => {
       if (typeof fetch !== 'function') return { ok: false };
-      let accessToken = await getFreshSupabaseAccessToken(client);
-      if (!accessToken && !isLocalDevBridgeAllowed()) {
-        return { ok: false, error: 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
+      const initialAuth = await getFreshSupabaseAccessToken(client);
+      let accessToken = initialAuth.accessToken;
+      if (!accessToken && !isLocalSupabaseBridgeAllowed()) {
+        return { ok: false, error: initialAuth.error || 'نشست معتبر برای پل همگام‌سازی در دسترس نیست.' };
       }
 
       const sendRequest = async (token?: string) => {
@@ -2523,9 +2518,9 @@ export class SupabaseSyncEngine {
       try {
         let res = await sendRequest(accessToken);
         if (res.status === 401) {
-          const refreshedToken = await getFreshSupabaseAccessToken(client, true);
-          if (refreshedToken) {
-            accessToken = refreshedToken;
+          const refreshedAuth = await getFreshSupabaseAccessToken(client, true);
+          if (refreshedAuth.accessToken) {
+            accessToken = refreshedAuth.accessToken;
             res = await sendRequest(accessToken);
           }
         }
@@ -3288,7 +3283,7 @@ export class SupabaseSyncEngine {
       accessToken = undefined;
     }
 
-    const canCallBridge = typeof fetch === 'function' && Boolean(accessToken || isLocalDevBridgeAllowed());
+    const canCallBridge = typeof fetch === 'function' && Boolean(accessToken || isLocalSupabaseBridgeAllowed());
     if (canCallBridge) {
       try {
         const headers: Record<string, string> = {
@@ -3371,7 +3366,7 @@ export class SupabaseSyncEngine {
     try {
       const { data: sessionData } = await client.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
-      if (typeof fetch !== 'function' || (!accessToken && !isLocalDevBridgeAllowed())) return false;
+      if (typeof fetch !== 'function' || (!accessToken && !isLocalSupabaseBridgeAllowed())) return false;
       const headers: Record<string, string> = {
         'Content-Type': 'application/json'
       };
@@ -3448,13 +3443,18 @@ export class SupabaseSyncEngine {
     }
 
     try {
-      let accessToken = await getFreshSupabaseAccessToken(client);
+      const initialAuth = await getFreshSupabaseAccessToken(client);
+      let accessToken = initialAuth.accessToken;
       if (!accessToken || typeof fetch !== 'function') {
         if (!directRes.error && Array.isArray(directRes.data) && directRes.data.length > 0) {
           clearClientTombstones();
           return { ok: true, blocked: false };
         }
-        return { ok: false, blocked: false, error: directErrMsg || 'نشست معتبر برای حذف ابری در دسترس نیست.' };
+        return {
+          ok: false,
+          blocked: false,
+          error: directErrMsg || initialAuth.error || 'نشست معتبر برای حذف ابری در دسترس نیست.'
+        };
       }
 
       const sendDeleteBridge = (token: string) =>
@@ -3469,9 +3469,9 @@ export class SupabaseSyncEngine {
 
       let bridgeRes = await sendDeleteBridge(accessToken);
       if (bridgeRes.status === 401) {
-        const refreshedToken = await getFreshSupabaseAccessToken(client, true);
-        if (refreshedToken) {
-          accessToken = refreshedToken;
+        const refreshedAuth = await getFreshSupabaseAccessToken(client, true);
+        if (refreshedAuth.accessToken) {
+          accessToken = refreshedAuth.accessToken;
           bridgeRes = await sendDeleteBridge(accessToken);
         }
       }
@@ -3565,26 +3565,32 @@ export class SupabaseSyncEngine {
     }
     const safeId = ensureValidUuid(invoice.id, 'invoice');
 
-    const tryServerBridgeSync = async (invToSync: Invoice): Promise<boolean> => {
+    const tryServerBridgeSync = async (
+      invToSync: Invoice,
+      initialAuth?: FreshSupabaseAccessToken
+    ): Promise<boolean> => {
       if (typeof fetch !== 'function') return false;
       try {
-        let accessToken: string | undefined;
-        try {
-          const { data: sessionData } = await client.auth.getSession();
-          accessToken = sessionData?.session?.access_token;
-        } catch {
-          accessToken = undefined;
+        const auth = initialAuth || await getFreshSupabaseAccessToken(client);
+        let accessToken = auth.accessToken;
+        if (!accessToken && !isLocalSupabaseBridgeAllowed()) return false;
+        const sendRequest = (accessToken?: string) => {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+          return fetch('/api/supabase/data/sync-invoice', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ tenantId: tId, invoice: invToSync, accountingEntries: invoiceLedgerEntries })
+          });
+        };
+        let bridgeRes = await sendRequest(accessToken);
+        if (bridgeRes.status === 401) {
+          const refreshedAuth = await getFreshSupabaseAccessToken(client, true);
+          if (refreshedAuth.accessToken) {
+            accessToken = refreshedAuth.accessToken;
+            bridgeRes = await sendRequest(accessToken);
+          }
         }
-        if (!accessToken && !isLocalDevBridgeAllowed()) return false;
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (accessToken) {
-          headers.Authorization = `Bearer ${accessToken}`;
-        }
-        const bridgeRes = await fetch('/api/supabase/data/sync-invoice', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ tenantId: tId, invoice: invToSync, accountingEntries: invoiceLedgerEntries })
-        });
         if (bridgeRes.ok) {
           recordDocumentDiagnosticEvent('DOCUMENT_SYNCED', tId, 'SUCCESS', correlationId);
           return true;
@@ -3593,20 +3599,16 @@ export class SupabaseSyncEngine {
       return false;
     };
 
-    // بررسی وجود نشست احراز هویت شده پیش از ارسال ابری (Local-First Pre-Check)
-    try {
-      const { data: sessionData } = await client.auth.getSession();
-      if (!sessionData?.session?.user) {
-        const bridgeSynced = await tryServerBridgeSync(invoice);
-        if (bridgeSynced) return true;
-        console.warn('[SyncInvoice] Supabase session is anonymous and server bridge unreachable. Invoice safely enqueued in offline outbox.');
-        enqueueInvoice(invoice, 'نشست احراز‌شده Supabase وجود ندارد.');
-        return false;
-      }
-    } catch (error) {
-      const bridgeSynced = await tryServerBridgeSync(invoice);
+    // بررسی نشست تازه‌شده پیش از ارسال ابری (Local-First Pre-Check)
+    const initialAuth = await getFreshSupabaseAccessToken(client);
+    if (!initialAuth.accessToken || !initialAuth.session?.user) {
+      const bridgeSynced = await tryServerBridgeSync(invoice, initialAuth);
       if (bridgeSynced) return true;
-      enqueueInvoice(invoice, `بررسی نشست Supabase ناموفق بود: ${error instanceof Error ? error.message : 'خطای نامشخص'}`);
+      const authError = initialAuth.error
+        ? `نشست احراز هویت Supabase تمدید نشد: ${initialAuth.error}`
+        : 'نشست احراز‌شده Supabase وجود ندارد.';
+      console.warn('[SyncInvoice] No authenticated Supabase session; invoice safely enqueued in offline outbox.');
+      enqueueInvoice(invoice, authError);
       return false;
     }
 

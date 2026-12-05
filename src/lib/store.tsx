@@ -89,6 +89,7 @@ import { evaluateSilentCrossModuleWatchdog } from './crossModuleWatchdog';
 import { getUnifiedFloatingTafsiliList, clearSavedFloatingTafsiliForTenant } from './floatingTafsiliEngine';
 import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions, clearEquityRecordsForTenant } from './equityRepository';
 import { getCurrentJalaliDate } from './dateUtils';
+import { getSupabaseAuthStatus, type SupabaseAuthStatus } from './supabaseAuth';
 
 export interface ImpersonationSession {
   isActive: boolean;
@@ -286,7 +287,10 @@ interface AccountingContextType {
   switchToCleanMarketData: () => void;
   // Supabase Cloud Sync & Diagnostics
   isSupabaseLive: boolean;
+  supabaseAuthStatus: SupabaseAuthStatus;
+  hasAuthenticatedSupabaseSession: boolean;
   syncFromSupabase: (targetTenantId?: string) => Promise<{ success: boolean; message: string; counts?: Record<string, number> }>;
+  checkFactoryResetBeforeSync: (targetTenantId?: string) => Promise<boolean>;
   pushToSupabase: () => Promise<{ success: boolean; message: string; upserted?: Record<string, number>; errors?: Record<string, string> }>;
   reconcileLedgerAndOpeningBalances: () => any;
   repairAndSelfHealSystem: () => Promise<{
@@ -812,7 +816,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_system_audit_logs', JSON.stringify(systemAuditLogs)); }, [systemAuditLogs, isLocalHydrationComplete]);
 
   // رفرنس وضعیت مالی هماهنگ برای حفظ پیوستگی و حذف اثر Stale Closure در تراکنش‌های متوالی
-  const performAutoBootSyncRef = useRef<((t?: string, options?: { readOnly?: boolean }) => Promise<void>) | null>(null);
+  const performAutoBootSyncRef = useRef<(
+    (t?: string, options?: { readOnly?: boolean; resetCheckOnly?: boolean }) => Promise<boolean>
+  ) | null>(null);
+  const pendingRemoteResetRef = useRef<{
+    tenantId: string;
+    version: number;
+    resetAt: string | null;
+  } | null>(null);
   const financialStateRef = useRef({
     invoices,
     accountingEntries,
@@ -4517,13 +4528,28 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     localStorage.setItem(key, JSON.stringify(remaining));
   };
 
-  const [isSupabaseLive, setIsSupabaseLive] = useState<boolean>(() => {
-    return getSupabaseConfig().isConfigured;
-  });
+  const clearOcrDocumentsForTenant = (tenantId: string) => {
+    const raw = localStorage.getItem('habino_ocr_documents');
+    if (!raw) return;
+    const documents = JSON.parse(raw);
+    if (!Array.isArray(documents)) {
+      throw new Error('فهرست اسناد OCR قالب قابل پاکسازی مستأجرمحور ندارد.');
+    }
+    localStorage.setItem('habino_ocr_documents', JSON.stringify(removeRowsForTenant(documents, tenantId)));
+  };
+
+  const [isSupabaseLive, setIsSupabaseLive] = useState(false);
+  const [supabaseAuthStatus, setSupabaseAuthStatus] = useState<SupabaseAuthStatus>(() =>
+    getSupabaseConfig().isConfigured ? 'unauthenticated' : 'not_configured'
+  );
+  const [supabaseAuthConfigRevision, setSupabaseAuthConfigRevision] = useState(0);
 
   useEffect(() => {
     const handleConfigChange = () => {
-      setIsSupabaseLive(getSupabaseConfig().isConfigured);
+      const isConfigured = getSupabaseConfig().isConfigured;
+      setIsSupabaseLive(false);
+      setSupabaseAuthStatus(isConfigured ? 'unauthenticated' : 'not_configured');
+      setSupabaseAuthConfigRevision(revision => revision + 1);
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('habino_supabase_config_changed', handleConfigChange);
@@ -4541,18 +4567,177 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const targetTenant = tenantId;
     const preservedLicense = { ...license };
     const preservedTenantsSnapshot = availableTenants.map(t => ({ ...t }));
-    const remainingInvoices = removeRowsForTenant(financialStateRef.current.invoices, targetTenant);
-    const remainingTransactions = removeRowsForTenant(financialStateRef.current.transactions, targetTenant);
-    const remainingChecks = removeRowsForTenant(financialStateRef.current.checks, targetTenant);
-    const remainingInstallments = removeRowsForTenant(financialStateRef.current.installments, targetTenant);
-    const remainingProjects = removeRowsForTenant(financialStateRef.current.projects, targetTenant);
-    const remainingEntries = removeRowsForTenant(financialStateRef.current.accountingEntries, targetTenant);
-    const remainingClients = removeRowsForTenant(financialStateRef.current.clients, targetTenant);
-    const remainingBanks = removeRowsForTenant(financialStateRef.current.bankAccounts, targetTenant);
+    const resetContext = pendingRemoteResetRef.current?.tenantId === targetTenant
+      ? pendingRemoteResetRef.current
+      : null;
+    const resetAtMs = resetContext?.resetAt ? Date.parse(resetContext.resetAt) : Number.NaN;
+    const postResetIds: Record<string, Set<string>> = {};
+    const collectionByOutboxType: Record<string, string> = {
+      invoice: 'invoices',
+      transaction: 'transactions',
+      client: 'clients',
+      check: 'checks',
+      entries: 'accountingEntries',
+      installment: 'installments',
+      bankAccount: 'bankAccounts',
+      inventory: 'inventory'
+    };
+    const collectionByPayloadKey: Record<string, string> = {
+      invoice: 'invoices',
+      invoices: 'invoices',
+      transaction: 'transactions',
+      transactions: 'transactions',
+      client: 'clients',
+      clients: 'clients',
+      check: 'checks',
+      checks: 'checks',
+      entries: 'accountingEntries',
+      accountingEntry: 'accountingEntries',
+      accountingEntries: 'accountingEntries',
+      installment: 'installments',
+      installments: 'installments',
+      bankAccount: 'bankAccounts',
+      bankAccounts: 'bankAccounts',
+      project: 'projects',
+      projects: 'projects',
+      inventory: 'inventory'
+    };
+    const parseStrictCreatedAt = (value: unknown): number => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value !== 'string' || value.trim() === '') return Number.NaN;
+      const trimmed = value.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const numeric = Number(trimmed);
+        return Number.isFinite(numeric) ? numeric : Number.NaN;
+      }
+      return Date.parse(trimmed);
+    };
+    const retainableOutboxItems: ReturnType<typeof offlineOutbox.getAllItems> = [];
+
+    if (resetContext && Number.isFinite(resetAtMs)) {
+      for (const item of offlineOutbox.getAllItems()) {
+        if (
+          item.tenantId !== targetTenant ||
+          item.createdAt <= resetAtMs ||
+          (item.status !== 'pending' && !(item.status === 'failed' && item.attempts < item.maxAttempts))
+        ) continue;
+
+        let itemHasValidPostResetRow = false;
+        const rootCollection = collectionByOutboxType[item.type];
+        const visit = (value: unknown, collection: string | null): void => {
+          if (Array.isArray(value)) {
+            value.forEach(entry => visit(entry, collection));
+            return;
+          }
+          if (!value || typeof value !== 'object') return;
+
+          const row = value as Record<string, unknown>;
+          const createdAt = parseStrictCreatedAt(row.createdAt ?? row.created_at);
+          const rowTenantId = typeof row.tenantId === 'string'
+            ? row.tenantId
+            : typeof row.tenant_id === 'string'
+              ? row.tenant_id
+              : null;
+          if (
+            collection &&
+            typeof row.id === 'string' &&
+            row.id.trim() !== '' &&
+            Number.isFinite(createdAt) &&
+            createdAt > resetAtMs &&
+            (!rowTenantId || rowTenantId === targetTenant)
+          ) {
+            postResetIds[collection] ||= new Set<string>();
+            postResetIds[collection].add(row.id);
+            itemHasValidPostResetRow = true;
+          }
+
+          for (const [key, nestedValue] of Object.entries(row)) {
+            visit(nestedValue, collectionByPayloadKey[key] || null);
+          }
+        };
+        visit(item.payload, rootCollection || null);
+
+        const sanitizePayload = (value: unknown, collection: string | null): unknown => {
+          if (Array.isArray(value)) {
+            return value
+              .map(entry => sanitizePayload(entry, collection))
+              .filter(entry => entry !== null);
+          }
+          if (!value || typeof value !== 'object') return value;
+          const row = value as Record<string, unknown>;
+          if (collection && typeof row.id === 'string') {
+            const createdAt = parseStrictCreatedAt(row.createdAt ?? row.created_at);
+            const rowTenantId = typeof row.tenantId === 'string'
+              ? row.tenantId
+              : typeof row.tenant_id === 'string'
+                ? row.tenant_id
+                : null;
+            if (
+              !postResetIds[collection]?.has(row.id) ||
+              !Number.isFinite(createdAt) ||
+              createdAt <= resetAtMs ||
+              (rowTenantId && rowTenantId !== targetTenant)
+            ) return null;
+          }
+          const sanitized: Record<string, unknown> = { ...row };
+          for (const [key, nestedValue] of Object.entries(row)) {
+            const nestedCollection = collectionByPayloadKey[key];
+            if (!nestedCollection) continue;
+            const nested = sanitizePayload(nestedValue, nestedCollection);
+            if (nested === null || (Array.isArray(nested) && nested.length === 0)) {
+              delete sanitized[key];
+            } else {
+              sanitized[key] = nested;
+            }
+          }
+          return sanitized;
+        };
+
+        if (itemHasValidPostResetRow) {
+          retainableOutboxItems.push({
+            ...item,
+            payload: sanitizePayload(item.payload, rootCollection || null)
+          });
+        }
+      }
+    }
+
+    const retainPostResetRows = <T extends {
+      id?: string;
+      tenantId?: string;
+      tenant_id?: string;
+      createdAt?: string | number | null;
+      created_at?: string | number | null;
+    },>(rows: T[], collection: string): T[] => {
+      const preserveIds = postResetIds[collection];
+      if (!resetContext || !Number.isFinite(resetAtMs) || !preserveIds?.size) {
+        return removeRowsForTenant(rows, targetTenant);
+      }
+      const otherTenants = removeRowsForTenant(rows, targetTenant);
+      const validPostResetRows = filterRowsForTenant(rows, targetTenant).filter(row => {
+        const createdAt = parseStrictCreatedAt(row.createdAt ?? row.created_at);
+        return Boolean(
+          row.id &&
+          preserveIds.has(row.id) &&
+          Number.isFinite(createdAt) &&
+          createdAt > resetAtMs
+        );
+      });
+      return [...otherTenants, ...validPostResetRows];
+    };
+
+    const remainingInvoices = retainPostResetRows(financialStateRef.current.invoices, 'invoices');
+    const remainingTransactions = retainPostResetRows(financialStateRef.current.transactions, 'transactions');
+    const remainingChecks = retainPostResetRows(financialStateRef.current.checks, 'checks');
+    const remainingInstallments = retainPostResetRows(financialStateRef.current.installments, 'installments');
+    const remainingProjects = retainPostResetRows(financialStateRef.current.projects, 'projects');
+    const remainingEntries = retainPostResetRows(financialStateRef.current.accountingEntries, 'accountingEntries');
+    const remainingClients = retainPostResetRows(financialStateRef.current.clients, 'clients');
+    const remainingBanks = retainPostResetRows(financialStateRef.current.bankAccounts, 'bankAccounts');
     removeInvoiceSignatures(filterRowsForTenant(financialStateRef.current.invoices, targetTenant));
     const remainingInventory = preserveInventory
       ? financialStateRef.current.inventory
-      : removeRowsForTenant(financialStateRef.current.inventory, targetTenant);
+      : retainPostResetRows(financialStateRef.current.inventory, 'inventory');
 
     clearStoredPayrollDataForTenant(targetTenant);
     clearSavedFloatingTafsiliForTenant(targetTenant);
@@ -4576,6 +4761,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       ...(!preserveInventory ? [HabinoIndexedDbEngine.clearTenantStore('inventory', targetTenant)] : []),
       ...(mode === 'full' ? [HabinoIndexedDbEngine.deleteItem('companySettings', 'current')] : [])
     ]);
+    if (retainableOutboxItems.length > 0) {
+      await offlineOutbox.restoreTenantItems(targetTenant, retainableOutboxItems);
+    }
 
     localStorage.setItem('habino_invoices', JSON.stringify(remainingInvoices));
     localStorage.setItem('habino_checks', JSON.stringify(remainingChecks));
@@ -4583,7 +4771,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     localStorage.setItem('habino_installments', JSON.stringify(remainingInstallments));
     localStorage.setItem('habino_entries', JSON.stringify(remainingEntries));
     localStorage.setItem('habino_projects', JSON.stringify(remainingProjects));
-    localStorage.removeItem('habino_ocr_documents');
+    clearOcrDocumentsForTenant(targetTenant);
     if (mode === 'full') {
       HabinoConflictResolutionEngine.clearHistory();
       habinoFinancialAuditLogger.clear();
@@ -4596,47 +4784,44 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       setAuditLogs(remainingAuditLogs);
       setSettings(getTenantDefaultSettings(availableTenants.find(tenant => tenant.id === targetTenant)));
     }
-    localStorage.setItem(`habino_pnl_purged_for_testing_v2_${targetTenant}`, 'true');
+    localStorage.removeItem(`habino_deleted_clients_${targetTenant}`);
     const localPurgeTime = Date.now().toString();
-    localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, localPurgeTime);
-    if (targetTenant === 'tenant-main') {
-      localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
-      localStorage.setItem('habino_factory_reset_completed', localPurgeTime);
-    }
-    localStorage.setItem(`habino_factory_reset_${targetTenant}`, localPurgeTime);
-
+    const resetTimestamp = resetContext?.resetAt || localPurgeTime;
     // Guarantee tenant license & subscription are preserved during local reset purge
     localStorage.setItem('habino_license', JSON.stringify(preservedLicense));
     HabinoAuthEngine.saveTenants(preservedTenantsSnapshot);
     setLicense(preservedLicense);
     setAvailableTenants(preservedTenantsSnapshot);
 
-    try {
-      window.dispatchEvent(new CustomEvent('habino_factory_reset_occurred', {
-        detail: { tenantId: targetTenant, mode, resetTime: Number(localPurgeTime) }
-      }));
-    } catch (error) {
-      console.warn('[FactoryReset] Failed to notify payroll and other local views:', error);
-    }
-
     localStorage.setItem('habino_clients', JSON.stringify(remainingClients));
     localStorage.setItem('habino_banks', JSON.stringify(remainingBanks));
-    await verifyLocalClientsPurged(targetTenant);
     localStorage.setItem('habino_inventory', JSON.stringify(remainingInventory));
 
-    try {
-      await HabinoIndexedDbEngine.persistFullSnapshot({
-        invoices: remainingInvoices,
-        transactions: remainingTransactions,
-        clients: remainingClients,
-        checks: remainingChecks,
-        inventory: remainingInventory,
-        bankAccounts: remainingBanks,
-        installments: remainingInstallments,
-        projects: remainingProjects,
-        accountingEntries: remainingEntries
-      });
-    } catch (_) {}
+    await HabinoIndexedDbEngine.persistFullSnapshot({
+      invoices: remainingInvoices,
+      transactions: remainingTransactions,
+      clients: remainingClients,
+      checks: remainingChecks,
+      inventory: remainingInventory,
+      bankAccounts: remainingBanks,
+      installments: remainingInstallments,
+      projects: remainingProjects,
+      accountingEntries: remainingEntries
+    });
+    await verifyLocalClientsPurged(
+      targetTenant,
+      new Set(remainingClients.filter(client => filterRowsForTenant([client], targetTenant).length > 0).map(client => client.id))
+    );
+    localStorage.setItem(`habino_pnl_purged_for_testing_v2_${targetTenant}`, 'true');
+    localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, resetTimestamp);
+    if (targetTenant === 'tenant-main') {
+      localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
+      localStorage.setItem(
+        'habino_factory_reset_completed',
+        resetContext ? String(resetContext.version) : localPurgeTime
+      );
+    }
+    localStorage.setItem(`habino_factory_reset_${targetTenant}`, resetTimestamp);
 
     setInvoices(remainingInvoices);
     setChecks(remainingChecks);
@@ -4659,9 +4844,25 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       inventory: remainingInventory,
       bankAccounts: remainingBanks
     };
+
+    if (resetContext) {
+      localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, String(resetContext.version));
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('habino_factory_reset_occurred', {
+        detail: {
+          tenantId: targetTenant,
+          mode,
+          version: resetContext?.version,
+          resetTime: resetContext?.resetAt || Number(localPurgeTime)
+        }
+      }));
+    } catch (error) {
+      console.warn('[FactoryReset] Failed to notify payroll and other local views:', error);
+    }
   };
 
-  const verifyLocalClientsPurged = async (tenantId: string): Promise<void> => {
+  const verifyLocalClientsPurged = async (tenantId: string, allowedClientIds: Set<string> = new Set()): Promise<void> => {
     const rawClients = localStorage.getItem('habino_clients');
     const clients = rawClients ? JSON.parse(rawClients) : [];
     if (!Array.isArray(clients)) {
@@ -4669,9 +4870,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
 
     const remainingLocalClients = clients.filter((client: any) =>
-      (client?.tenantId || client?.tenant_id || 'tenant-main') === tenantId
+      (client?.tenantId || client?.tenant_id || 'tenant-main') === tenantId &&
+      !allowedClientIds.has(String(client?.id || ''))
     );
-    const remainingIndexedDbClients = await HabinoIndexedDbEngine.countTenantStoreRecords('clients', tenantId);
+    const remainingIndexedDbClients = allowedClientIds.size === 0
+      ? await HabinoIndexedDbEngine.countTenantStoreRecords('clients', tenantId)
+      : (await HabinoIndexedDbEngine.getAll<any>('clients')).filter((client: any) =>
+        (client?.tenantId || client?.tenant_id || 'tenant-main') === tenantId &&
+        !allowedClientIds.has(String(client?.id || ''))
+      ).length;
     if (remainingLocalClients.length > 0 || remainingIndexedDbClients > 0) {
       throw new Error(`پاکسازی محلی طرف‌حساب‌ها تأیید نشد (${remainingLocalClients.length} LocalStorage، ${remainingIndexedDbClients} IndexedDB).`);
     }
@@ -5036,6 +5243,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
       isRefreshingCloudData = true;
       try {
+        const resetSafe = await performAutoBootSyncRef.current?.(activeTenantId, { resetCheckOnly: true });
+        if (!resetSafe) return;
         const result = await syncFromSupabase(activeTenantId);
         if (!result.success) {
           console.warn('[Auto-Sync] Cloud refresh did not complete:', result.message);
@@ -5079,6 +5288,18 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         .channel(`habino-invoices-${tenantToSync}`)
         .on('postgres_changes', changeFilter, scheduleCloudRefresh)
         .on('postgres_changes', { ...changeFilter, table: 'inventory_items' }, scheduleCloudRefresh)
+        .on('postgres_changes', {
+          event: '*' as const,
+          schema: 'public',
+          table: 'company_settings',
+          ...(tenantToSync !== 'all' ? { filter: `tenant_id=eq.${tenantToSync}` } : {})
+        }, scheduleCloudRefresh)
+        .on('postgres_changes', {
+          event: '*' as const,
+          schema: 'public',
+          table: 'tenants',
+          ...(tenantToSync !== 'all' ? { filter: `id=eq.${tenantToSync}` } : {})
+        }, scheduleCloudRefresh)
         .subscribe(status => {
           if (!mounted) return;
 
@@ -5101,36 +5322,39 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }, 120000);
     };
 
-    const performAutoBootSync = async (tenantToSync?: string, options?: { readOnly?: boolean }) => {
-      if (!isLocalHydrationComplete) return;
+    const performAutoBootSync = async (
+      tenantToSync?: string,
+      options?: { readOnly?: boolean; resetCheckOnly?: boolean }
+    ): Promise<boolean> => {
+      if (!isLocalHydrationComplete) return false;
       const rawTargetTenant = tenantToSync || activeTenantId || 'tenant-main';
       const targetTenant = rawTargetTenant === 'all' ? resolveTenantId(rawTargetTenant) : rawTargetTenant;
       const readOnlyMode = options?.readOnly === true ||
         currentUser?.role === 'hubino_support' ||
         (impersonationSession?.isActive === true && impersonationSession.readOnly);
+      if (readOnlyMode && options?.resetCheckOnly) return false;
 
       // ۰. پایش همگرایی ریست فکتوری ابری میان دستگاه‌ها و مرورگرها (Multi-Device Reset Convergence Probe)
       // اگر مستأجر روی دستگاه یا محیط دیگری ریست شده باشد، این کلاینت فوراً کش کهنه خود را نابود می‌کند
       let remoteVersion = 0;
       let remoteMode: 'full' | 'preserve_inventory' | 'preserve_contacts_inventory' = 'preserve_inventory';
       let remoteResetAt: string | null = null;
-
-      // منبع ۱: استعلام مستقیم از اندپوینت اختصاصی سرور
-      if (!readOnlyMode) {
-        try {
-          const resetStatusRes = await fetch(`/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`);
-          if (resetStatusRes.ok) {
-            const resetStatus = await resetStatusRes.json();
-            if (resetStatus.success) {
-              remoteVersion = Number(resetStatus.factory_reset_version || 0);
-              remoteMode = resetStatus.factory_reset_mode || 'preserve_inventory';
-              remoteResetAt = resetStatus.factory_reset_at || null;
-            }
-          }
-        } catch (probeErr) {
-          console.debug('[AutoBoot] Reset status server probe skipped:', probeErr);
+      const mergeResetStamp = (stamp: any) => {
+        const candidateVersion = Number(stamp?.factory_reset_version || 0);
+        if (!Number.isSafeInteger(candidateVersion) || candidateVersion <= 0) return;
+        const candidateAt = typeof stamp?.factory_reset_at === 'string' ? stamp.factory_reset_at : null;
+        const candidateTime = candidateAt ? Date.parse(candidateAt) : 0;
+        const currentTime = remoteResetAt ? Date.parse(remoteResetAt) : 0;
+        if (candidateVersion > remoteVersion || (candidateVersion === remoteVersion && candidateTime > currentTime)) {
+          remoteVersion = candidateVersion;
+          remoteMode = stamp.factory_reset_mode === 'full'
+            ? 'full'
+            : stamp.factory_reset_mode === 'preserve_contacts_inventory'
+              ? 'preserve_contacts_inventory'
+              : 'preserve_inventory';
+          remoteResetAt = candidateAt;
         }
-      }
+      };
 
       // استعلام و همگام‌سازی پیکربندی سوپابیس با سرور در صورت عدم بارگذاری اولیه
       let config = getSupabaseConfig();
@@ -5142,50 +5366,73 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         startRealtimeSync(targetTenant);
       }
 
-      // منبع ۲: استعلام مستقیم و بلادرنگ از متادیتای company_settings در سوپابیس
+      let resetStatusVerified = false;
+      try {
+        const resetStatusRes = await fetch(
+          `/api/tenant/reset-status?tenantId=${encodeURIComponent(targetTenant)}`,
+          { cache: 'no-store' }
+        );
+        if (resetStatusRes.ok) {
+          const resetStatus = await resetStatusRes.json();
+          if (resetStatus.success) {
+            resetStatusVerified = true;
+            mergeResetStamp(resetStatus);
+          }
+        }
+      } catch (probeErr) {
+        console.debug('[AutoBoot] Reset status server probe skipped:', probeErr);
+      }
+
+      // منبع‌های مستقیم ابر: company_settings و tenants
       if (config.isConfigured) {
         try {
-          const { data: csRows } = await supabase
-            .from('company_settings')
-            .select('metadata')
-            .eq('tenant_id', targetTenant)
-            .limit(1);
-          if (csRows && csRows.length > 0 && csRows[0].metadata?.factory_reset_version) {
-            const dbVer = Number(csRows[0].metadata.factory_reset_version);
-            if (dbVer > remoteVersion) {
-              remoteVersion = dbVer;
-              remoteMode = csRows[0].metadata.factory_reset_mode || remoteMode;
-              remoteResetAt = csRows[0].metadata.factory_reset_at || null;
-            }
+          const [{ data: csRows, error: csError }, { data: tenantRow, error: tenantError }] =
+            await Promise.all([
+              supabase
+                .from('company_settings')
+                .select('metadata')
+                .eq('tenant_id', targetTenant)
+                .limit(1),
+              supabase
+                .from('tenants')
+                .select('metadata')
+                .eq('id', targetTenant)
+                .maybeSingle()
+            ]);
+          if (csError || tenantError) {
+            throw new Error(csError?.message || tenantError?.message || 'Supabase reset metadata query failed.');
           }
-        } catch (csErr) {
-          console.warn('[AutoBoot] Direct Supabase metadata reset probe warning:', csErr);
+          resetStatusVerified = true;
+          mergeResetStamp(csRows?.[0]?.metadata);
+          mergeResetStamp(tenantRow?.metadata);
+        } catch (cloudProbeError) {
+          resetStatusVerified = false;
+          console.warn('[AutoBoot] Direct Supabase reset metadata probe failed:', cloudProbeError);
         }
+      }
+
+      if (!resetStatusVerified) {
+        console.warn('[AutoBoot] Reset status could not be verified; cloud sync and queue flush are blocked.');
+        return false;
       }
 
       const localKnownVersion = Number(localStorage.getItem(`habino_last_known_reset_version_${targetTenant}`) || 0);
 
-      if (!readOnlyMode && remoteVersion > 0 && remoteVersion > localKnownVersion) {
-        if (remoteMode === 'full') {
-          console.log(`[AutoBoot] Full point-zero factory reset detected (${remoteVersion} > ${localKnownVersion}); completely zeroing all local collections...`);
-          await executeLocalPurgeOnly('full', targetTenant);
-        } else {
-          const localFinancialRecords = [
-            ...financialStateRef.current.invoices,
-            ...financialStateRef.current.accountingEntries
-          ];
-          const preserveLocalFinancialData = hasFinancialRecordsNotSafelyOlderThan(
-            localFinancialRecords,
-            remoteResetAt
-          );
-          if (preserveLocalFinancialData) {
-            console.warn(
-              `[AutoBoot] Reset version ${remoteVersion} is newer than the local marker, but local financial records are new or cannot be dated against the reset timestamp; preserving them.`
-            );
-          } else {
-            console.log(`[AutoBoot] Cloud factory reset detected (${remoteVersion} > ${localKnownVersion}); purging stale local cache...`);
-            await executeLocalPurgeOnly(remoteMode, targetTenant);
-          }
+      if (remoteVersion > 0 && remoteVersion > localKnownVersion) {
+        if (readOnlyMode) return false;
+        console.log(`[AutoBoot] Cloud factory reset detected (${remoteVersion} > ${localKnownVersion}); purging stale local cache...`);
+        pendingRemoteResetRef.current = {
+          tenantId: targetTenant,
+          version: remoteVersion,
+          resetAt: remoteResetAt
+        };
+        try {
+          await executeLocalPurgeOnly(remoteMode, targetTenant);
+        } catch (purgeError) {
+          console.error('[AutoBoot] Local reset convergence purge failed; reset marker was not advanced:', purgeError);
+          return false;
+        } finally {
+          pendingRemoteResetRef.current = null;
         }
         localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, String(remoteVersion));
         if (targetTenant === 'tenant-main') {
@@ -5199,13 +5446,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         } else {
           localStorage.setItem(`habino_factory_reset_${targetTenant}`, String(remoteVersion));
         }
-
-        try {
-          window.dispatchEvent(new CustomEvent('habino_factory_reset_occurred', {
-            detail: { tenantId: targetTenant, mode: remoteMode, version: remoteVersion, resetTime: remoteResetAt }
-          }));
-        } catch (_) {}
+        return false;
       }
+
+      if (options?.resetCheckOnly) return true;
 
       // ۱. دریافت و ادغام امضاهای سمت سرور
       if (!readOnlyMode) {
@@ -5222,14 +5466,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         } catch (_) {}
       }
 
-      if (!config.isConfigured) return;
+      if (!config.isConfigured) return true;
 
       // ۲. پایش ناهمگام ارتباط زنده پایگاه‌داده بدون مسدودسازی واکشی اطلاعات
       testSupabaseDirectConnection().then(pingResult => {
-        if (mounted && pingResult.ok) {
-          setIsSupabaseLive(true);
-        }
-      }).catch(() => {});
+        if (mounted) setIsSupabaseLive(pingResult.ok);
+      }).catch(error => {
+        if (!mounted) return;
+        setIsSupabaseLive(false);
+        console.warn('[SupabaseSync] Direct connection health check failed:', error);
+      });
 
       // ۳. واکشی و ادغام خودکار داده‌های ابری در شروع برنامه (Silent Auto-Hydration)
       if (mounted) {
@@ -5276,9 +5522,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           console.warn('[Auto-Hydration] Background cloud sync skipped/failed:', syncErr);
         }
       }
+      return mounted;
     };
 
     performAutoBootSyncRef.current = performAutoBootSync;
+    offlineOutbox.setBeforeTenantFlush(async tenantId => {
+      const resetChecker = performAutoBootSyncRef.current;
+      if (!resetChecker) return false;
+      return resetChecker(tenantId, { resetCheckOnly: true });
+    });
     performAutoBootSync();
 
     // ۴. گوش دادن به رویدادهای ثبت امضا، تغییرات استوریج، فوکوس پنجره و سیگنال‌های ریست کارخانه
@@ -5340,9 +5592,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const handleNetworkOnline = () => {
       performAutoBootSync();
     };
+    const handleNetworkOffline = () => {
+      setIsSupabaseLive(false);
+    };
 
     const handleConfigChanged = () => {
-      setIsSupabaseLive(getSupabaseConfig().isConfigured);
+      setIsSupabaseLive(false);
       performAutoBootSync();
     };
 
@@ -5353,9 +5608,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     window.addEventListener('habino_supabase_config_changed', handleConfigChanged);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleNetworkOnline);
+    window.addEventListener('offline', handleNetworkOffline);
 
     return () => {
       mounted = false;
+      offlineOutbox.setBeforeTenantFlush(null);
       if (fallbackSyncTimer) clearInterval(fallbackSyncTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
       if (realtimeChannel) void supabase.removeChannel(realtimeChannel);
@@ -5366,8 +5623,97 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       window.removeEventListener('habino_supabase_config_changed', handleConfigChanged);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleNetworkOnline);
+      window.removeEventListener('offline', handleNetworkOffline);
     };
   }, [activeTenantId, currentUser?.id, currentUser?.role, isLocalHydrationComplete, impersonationSession?.isActive, impersonationSession?.readOnly]);
+
+  const authSyncContextRef = useRef({
+    tenantId: activeTenantId,
+    isHydrated: isLocalHydrationComplete,
+    canMutate: currentUser?.role !== 'super_admin' && canMutateData('update').allowed
+  });
+  authSyncContextRef.current = {
+    tenantId: activeTenantId === 'all' ? currentUser?.tenantId || '' : activeTenantId,
+    isHydrated: isLocalHydrationComplete,
+    canMutate: currentUser?.role !== 'super_admin' && canMutateData('update').allowed
+  };
+
+  useEffect(() => {
+    let active = true;
+    let flushTimer: number | null = null;
+    let authSyncInProgress = false;
+    const config = getSupabaseConfig();
+    if (!config.isConfigured) {
+      setSupabaseAuthStatus('not_configured');
+      return;
+    }
+
+    const scheduleAuthenticatedSync = () => {
+      if (!authSyncContextRef.current.isHydrated || flushTimer !== null) return;
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        const syncContext = authSyncContextRef.current;
+        if (!active || authSyncInProgress || !syncContext.isHydrated ||
+            !syncContext.canMutate || !syncContext.tenantId) return;
+
+        authSyncInProgress = true;
+        void (async () => {
+          try {
+            await offlineOutbox.flushQueue({ tenantId: syncContext.tenantId });
+            await performAutoBootSyncRef.current?.(syncContext.tenantId);
+          } catch (error) {
+            console.warn('[SupabaseAuth] Queue sync after authentication failed:', error);
+          } finally {
+            authSyncInProgress = false;
+          }
+        })();
+      }, 0);
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT') {
+        setSupabaseAuthStatus('unauthenticated');
+        return;
+      }
+
+      setSupabaseAuthStatus(getSupabaseAuthStatus(session));
+      if (
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') &&
+        getSupabaseAuthStatus(session) === 'authenticated'
+      ) {
+        scheduleAuthenticatedSync();
+      }
+    });
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        console.warn('[SupabaseAuth] Could not read the initial Supabase session:', error.message);
+        setSupabaseAuthStatus('expired');
+        return;
+      }
+      setSupabaseAuthStatus(getSupabaseAuthStatus(data?.session));
+    }).catch(error => {
+      if (!active) return;
+      console.warn('[SupabaseAuth] Could not read the initial Supabase session:', error);
+      setSupabaseAuthStatus('expired');
+    });
+
+    return () => {
+      active = false;
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      subscription.unsubscribe();
+    };
+  }, [supabaseAuthConfigRevision]);
+
+  const checkFactoryResetBeforeSync = async (targetTenantId?: string): Promise<boolean> => {
+    const rawTenant = targetTenantId || activeTenantId || currentUser?.tenantId || 'tenant-main';
+    const tenantId = rawTenant === 'all' ? resolveTenantId(rawTenant) : rawTenant;
+    const resetChecker = performAutoBootSyncRef.current;
+    if (!resetChecker) return false;
+    return resetChecker(tenantId, { resetCheckOnly: true });
+  };
 
   const pushToSupabase = async (): Promise<{
     success: boolean;
@@ -5395,11 +5741,25 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       return { success: false, message: 'برای ارسال اطلاعات، یک مستأجر مشخص را انتخاب کنید.' };
     }
 
+    if (!(await checkFactoryResetBeforeSync(tenant))) {
+      return {
+        success: false,
+        message: 'وضعیت ریست ابری هنوز همگرا نشده است؛ پاکسازی محلی انجام شد یا استعلام ریست در دسترس نبود. پس از بررسی وضعیت دوباره تلاش کنید.'
+      };
+    }
+
     await offlineOutbox.flushQueue({
       retryFailed: true,
       tenantId: tenant,
       types: ['inventory']
     });
+
+    if (!(await checkFactoryResetBeforeSync(tenant))) {
+      return {
+        success: false,
+        message: 'وضعیت ریست پس از تخلیه صف تغییر کرد؛ ارسال متوقف شد تا داده‌های قدیمی دوباره به ابر بازنگردند.'
+      };
+    }
 
     const snapshot = financialStateRef.current;
     const result = await SupabaseSyncEngine.pushLocalDataToSupabase(tenant, {
@@ -5415,6 +5775,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       settings
     });
     if (!result.success) return result;
+
+    if (!(await checkFactoryResetBeforeSync(tenant))) {
+      return {
+        success: false,
+        message: 'ریست ابری هنگام ارسال شناسایی شد؛ پاکسازی محلی انجام و ادامه همگام‌سازی متوقف شد.'
+      };
+    }
 
     await offlineOutbox.flushQueue({
       retryFailed: true,
@@ -5779,6 +6146,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     // 🗄️ مرحله ۴: پاکسازی پایدار localStorage و ثبت نشانگرهای ممانعت از لود داده‌های اولیه
     const resetTime = Date.now();
+    const cloudResetVersion = Number(cloudPurgeResult?.factory_reset_version || 0);
+    const hasAuthoritativeCloudResetVersion = cloudPurgeResult?.success === true &&
+      Number.isSafeInteger(cloudResetVersion) &&
+      cloudResetVersion > 0;
+    const resetTimestamp = cloudPurgeResult?.success && typeof cloudPurgeResult.factory_reset_at === 'string'
+      ? cloudPurgeResult.factory_reset_at
+      : new Date(resetTime).toISOString();
     try {
       localStorage.setItem('habino_invoices', JSON.stringify(remainingInvoices));
       localStorage.setItem('habino_checks', JSON.stringify(remainingChecks));
@@ -5786,12 +6160,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       localStorage.setItem('habino_installments', JSON.stringify(remainingInstallments));
       localStorage.setItem('habino_entries', JSON.stringify(remainingEntries));
       localStorage.setItem('habino_projects', JSON.stringify(remainingProjects));
-      localStorage.removeItem('habino_ocr_documents');
-      localStorage.setItem(`habino_pnl_purged_for_testing_v2_${targetTenant}`, 'true');
-      localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, resetTime.toString());
-      if (targetTenant === 'tenant-main') {
-        localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
-      }
+      clearOcrDocumentsForTenant(localTargetTenant);
       if (mode === 'full') {
         HabinoConflictResolutionEngine.clearHistory();
         habinoFinancialAuditLogger.clear();
@@ -5804,15 +6173,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         localStorage.setItem('habino_user_audit_logs', JSON.stringify(remainingAuditLogs));
         setAuditLogs(remainingAuditLogs);
       }
-      if (targetTenant === 'tenant-main') {
-        localStorage.setItem('habino_factory_reset_completed', resetTime.toString());
-      }
-      localStorage.setItem(`habino_factory_reset_${targetTenant}`, resetTime.toString());
-      localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, resetTime.toString());
-
       localStorage.setItem('habino_clients', JSON.stringify(remainingClients));
       localStorage.setItem('habino_banks', JSON.stringify(remainingBanks));
-      await verifyLocalClientsPurged(targetTenant);
       localStorage.setItem('habino_inventory', JSON.stringify(remainingInventory));
       if (mode === 'full') {
         setSettings(getTenantDefaultSettings(availableTenants.find(tenant => tenant.id === targetTenant)));
@@ -5835,7 +6197,43 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         projects: remainingProjects,
         accountingEntries: remainingEntries
       });
-    } catch (_) {}
+    } catch (snapshotError) {
+      const message = snapshotError instanceof Error ? snapshotError.message : String(snapshotError);
+      localCleanupErrors.push(`IndexedDB snapshot: ${message}`);
+      console.error('[FactoryReset] Tenant IndexedDB snapshot persistence failed:', snapshotError);
+    }
+
+    try {
+      await verifyLocalClientsPurged(targetTenant);
+    } catch (verificationError) {
+      const message = verificationError instanceof Error ? verificationError.message : String(verificationError);
+      localCleanupErrors.push(`verification: ${message}`);
+      console.error('[FactoryReset] Tenant local purge verification failed:', verificationError);
+    }
+
+    if (localCleanupErrors.length === 0) {
+      try {
+        localStorage.setItem(`habino_pnl_purged_for_testing_v2_${targetTenant}`, 'true');
+        localStorage.setItem(`habino_pnl_purged_at_${targetTenant}`, resetTimestamp);
+        localStorage.setItem(`habino_factory_reset_${targetTenant}`, resetTimestamp);
+        if (targetTenant === 'tenant-main') {
+          localStorage.setItem('habino_pnl_purged_for_testing_v2', 'true');
+          localStorage.setItem(
+            'habino_factory_reset_completed',
+            hasAuthoritativeCloudResetVersion ? String(cloudResetVersion) : resetTime.toString()
+          );
+        }
+        if (hasAuthoritativeCloudResetVersion) {
+          localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, String(cloudResetVersion));
+        } else if (!cloudResetRequired) {
+          localStorage.setItem(`habino_last_known_reset_version_${targetTenant}`, resetTime.toString());
+        }
+      } catch (markerError) {
+        const message = markerError instanceof Error ? markerError.message : String(markerError);
+        localCleanupErrors.push(`reset markers: ${message}`);
+        console.error('[FactoryReset] Could not persist local reset markers:', markerError);
+      }
+    }
 
     try {
       window.dispatchEvent(new CustomEvent('habino_factory_reset_occurred', { detail: { tenantId: targetTenant, mode, resetTime } }));
@@ -6103,7 +6501,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     loadDemoData,
     switchToCleanMarketData,
     isSupabaseLive,
+    supabaseAuthStatus,
+    hasAuthenticatedSupabaseSession: supabaseAuthStatus === 'authenticated',
     syncFromSupabase,
+    checkFactoryResetBeforeSync,
     pushToSupabase,
     reconcileLedgerAndOpeningBalances,
     repairAndSelfHealSystem,
@@ -6119,7 +6520,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     isolatedAccountingEntries, invoices, clients, checks, transactions,
     accountingEntries, effectiveSettings, license, activeTenantId, isOnline,
     currentUser, activeTenant, availableTenants, tenantUsers, auditLogs, systemAuditLogs,
-    isSupabaseLive, impersonationSession
+    isSupabaseLive, supabaseAuthStatus, impersonationSession
   ]);
 
   return (

@@ -106,6 +106,43 @@ const runtimeTenantResetState: Record<
   }
 > = Object.create(null);
 
+type FactoryResetMode = 'full' | 'preserve_inventory' | 'preserve_contacts_inventory';
+type FactoryResetStamp = {
+  factory_reset_version: number;
+  factory_reset_mode: FactoryResetMode;
+  factory_reset_at: string | null;
+};
+
+const getFactoryResetStamp = (metadata: any): FactoryResetStamp => {
+  const rawVersion = Number(metadata?.factory_reset_version || 0);
+  return {
+    factory_reset_version: Number.isSafeInteger(rawVersion) && rawVersion > 0 ? rawVersion : 0,
+    factory_reset_mode: metadata?.factory_reset_mode === 'full'
+      ? 'full'
+      : metadata?.factory_reset_mode === 'preserve_contacts_inventory'
+        ? 'preserve_contacts_inventory'
+        : 'preserve_inventory',
+    factory_reset_at: typeof metadata?.factory_reset_at === 'string'
+      ? metadata.factory_reset_at
+      : null
+  };
+};
+
+const getLatestFactoryResetStamp = (...stamps: FactoryResetStamp[]): FactoryResetStamp =>
+  stamps.reduce((latest, candidate) => {
+    if (candidate.factory_reset_version > latest.factory_reset_version) return candidate;
+    if (candidate.factory_reset_version !== latest.factory_reset_version || candidate.factory_reset_version === 0) {
+      return latest;
+    }
+    const candidateAt = candidate.factory_reset_at ? Date.parse(candidate.factory_reset_at) : 0;
+    const latestAt = latest.factory_reset_at ? Date.parse(latest.factory_reset_at) : 0;
+    return candidateAt > latestAt ? candidate : latest;
+  }, {
+    factory_reset_version: 0,
+    factory_reset_mode: 'preserve_inventory' as FactoryResetMode,
+    factory_reset_at: null
+  });
+
 const publicSharedInvoicesStore: Record<string, any> = Object.create(null);
 const localSignaturesMap: Record<string, any> = Object.create(null);
 const consumedBazaarTokens = new Set<string>();
@@ -1843,6 +1880,102 @@ async function createApp() {
       else upserted.accountingEntries = r.count;
     }
 
+    if (payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)) {
+      const settings = payload.settings;
+      const settingsTenantId = String(settings.tenantId || settings.tenant_id || tenantId);
+      if (settingsTenantId !== tenantId) {
+        res.status(403).json({
+          success: false,
+          error: 'تضاد شناسه مستأجر در تنظیمات ارسالی شناسایی شد و درخواست مسدود گردید.'
+        });
+        return;
+      }
+
+      const serviceClient = createServiceSupabaseClient();
+      if (!serviceClient) {
+        errors.settings = 'سرویس پایگاه داده برای حفظ فرادادهٔ تنظیمات در دسترس نیست.';
+      } else {
+        const { data: existingSettings, error: settingsReadError } = await serviceClient
+          .from('company_settings')
+          .select('id, metadata')
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+        if (settingsReadError) {
+          errors.settings = settingsReadError.message;
+        } else {
+          const existingMetadata = existingSettings?.metadata && typeof existingSettings.metadata === 'object'
+            ? existingSettings.metadata
+            : {};
+          const metadata = {
+            ...existingMetadata,
+            name: settings.name,
+            ownerName: settings.ownerName,
+            legalName: settings.legalName,
+            nationalId: settings.nationalId,
+            economicCode: settings.economicCode,
+            registrationNumber: settings.registrationNumber,
+            phone: settings.phone,
+            email: settings.email,
+            address: settings.address,
+            postalCode: settings.postalCode,
+            lat: settings.lat ?? settings.latitude,
+            lng: settings.lng ?? settings.longitude,
+            latitude: settings.lat ?? settings.latitude,
+            longitude: settings.lng ?? settings.longitude,
+            website: settings.website,
+            currency: settings.currency,
+            defaultTaxRate: Number(settings.defaultTaxRate ?? 10),
+            invoiceNote: settings.invoiceNote,
+            invoiceTerms: settings.invoiceTerms,
+            defaultInvoiceTemplate: settings.defaultInvoiceTemplate,
+            defaultInvoiceDesign: settings.defaultInvoiceDesign,
+            openingPeriodStatus: settings.openingPeriodStatus,
+            allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess === true,
+            supportAccessGrantedUntil: settings.supportAccessGrantedUntil || null,
+            guild: settings.guild,
+            ssoConfig: settings.ssoConfig || undefined
+          };
+          const settingsRow: Record<string, any> = {
+            ...(existingSettings?.id ? { id: existingSettings.id } : { id: crypto.randomUUID() }),
+            tenant_id: tenantId,
+            name: settings.name || 'شرکت هابینو',
+            owner_name: settings.ownerName || null,
+            legal_name: settings.legalName || null,
+            economic_code: settings.economicCode || null,
+            national_id: settings.nationalId || null,
+            registration_number: settings.registrationNumber || null,
+            phone: settings.phone || null,
+            email: settings.email || null,
+            address: settings.address || null,
+            postal_code: settings.postalCode || null,
+            website: settings.website || null,
+            currency: settings.currency || 'IRT',
+            tax_rate: Number(settings.defaultTaxRate ?? 10),
+            default_tax_rate: Number(settings.defaultTaxRate ?? 10),
+            invoice_note: settings.invoiceNote || null,
+            invoice_terms: settings.invoiceTerms || null,
+            default_template: settings.defaultInvoiceTemplate || 'professional',
+            template: settings.defaultInvoiceTemplate || 'professional',
+            logo_url: settings.logoUrl || null,
+            stamp_url: settings.stampUrl || null,
+            signature_url: settings.signatureUrl || null,
+            design_config: settings.defaultInvoiceDesign || null,
+            default_invoice_design: settings.defaultInvoiceDesign || null,
+            metadata,
+            updated_at: nowIso
+          };
+          const settingsResult = await adaptiveServerUpsert(
+            ctx.cleanUrl,
+            ctx.serviceKey,
+            'company_settings',
+            [settingsRow]
+          );
+          if (settingsResult.error) errors.settings = settingsResult.error;
+          else upserted.settings = settingsResult.count;
+        }
+      }
+    }
+
     const hasErrors = Object.keys(errors).length > 0;
     res.status(hasErrors ? 500 : 200).json({
       success: !hasErrors,
@@ -2111,12 +2244,49 @@ async function createApp() {
     const ctx = getEffectiveSupabaseServerContext();
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ctx.serviceKey;
     const serviceClient = createServiceSupabaseClient();
+    if (!serviceClient) {
+      res.status(503).json({
+        success: false,
+        error: 'سرویس پایگاه داده برای خواندن و ثبت نشانگر یکنوای ریست در دسترس نیست.'
+      });
+      return;
+    }
+
+    const [{ data: companySettingsBefore, error: companySettingsReadError }, { data: tenantBefore, error: tenantReadError }] =
+      await Promise.all([
+        serviceClient
+          .from('company_settings')
+          .select('metadata')
+          .eq('tenant_id', tenantId)
+          .maybeSingle(),
+        serviceClient
+          .from('tenants')
+          .select('metadata')
+          .eq('id', tenantId)
+          .maybeSingle()
+      ]);
+    if (companySettingsReadError || tenantReadError) {
+      res.status(503).json({
+        success: false,
+        error: 'خواندن نسخهٔ قبلی ریست از پایگاه داده ناموفق بود؛ برای جلوگیری از نسخهٔ تکراری، عملیات متوقف شد.',
+        details: {
+          company_settings: companySettingsReadError?.message || null,
+          tenants: tenantReadError?.message || null
+        }
+      });
+      return;
+    }
+    if (!tenantBefore) {
+      res.status(404).json({ success: false, error: 'رکورد مستأجر برای ثبت نشانگر ریست یافت نشد.' });
+      return;
+    }
+    const prevMemoryVer = runtimeTenantResetState[tenantId]?.factory_reset_version || 0;
+    const prevDbCsVer = getFactoryResetStamp(companySettingsBefore?.metadata).factory_reset_version;
+    const prevDbTenantVer = getFactoryResetStamp(tenantBefore.metadata).factory_reset_version;
 
     // Preserve active license / subscription BEFORE purging financial or metadata tables
     let preservedTenantSubscription: any = null;
-    if (serviceClient) {
-      preservedTenantSubscription = await reconcileTenantSubscriptionWithPlatformLicenses(serviceClient, tenantId);
-    }
+    preservedTenantSubscription = await reconcileTenantSubscriptionWithPlatformLicenses(serviceClient, tenantId);
 
     let rpcExecuted = false;
     let auditedRpcUnavailable = false;
@@ -2198,16 +2368,15 @@ async function createApp() {
     }
 
     const deletedCounts = rpcResultPayload?.deleted_counts || {};
-    const resetAt = new Date().toISOString();
-    const prevVersion = runtimeTenantResetState[tenantId]?.factory_reset_version || 0;
-    const nextVersion = prevVersion + 1;
+    const nowEpochMs = Date.now();
+    const nextVersion = Math.max(
+      prevMemoryVer + 1,
+      prevDbCsVer + 1,
+      prevDbTenantVer + 1,
+      nowEpochMs
+    );
+    const resetAt = new Date(nowEpochMs).toISOString();
     const resetMode: 'full' | 'preserve_inventory' = preserveInventory ? 'preserve_inventory' : 'full';
-
-    runtimeTenantResetState[tenantId] = {
-      factory_reset_version: nextVersion,
-      factory_reset_mode: resetMode,
-      factory_reset_at: resetAt
-    };
 
     // Preserve active license / subscription BEFORE purging financial or metadata tables
     const cloud_verification: Record<string, number> = {};
@@ -2221,49 +2390,80 @@ async function createApp() {
           }
         }
       }
-      if (preservedTenantSubscription) {
-        const { data: freshTenant } = await serviceClient
+      const stampErrors: string[] = [];
+      const { data: freshTenant, error: freshTenantError } = await serviceClient
+        .from('tenants')
+        .select('metadata')
+        .eq('id', tenantId)
+        .maybeSingle();
+      if (freshTenantError || !freshTenant) {
+        stampErrors.push(`tenants: ${freshTenantError?.message || 'tenant row not found'}`);
+      } else {
+        const tenantMetadata = {
+          ...(freshTenant.metadata || {}),
+          ...(preservedTenantSubscription ? { subscription: preservedTenantSubscription } : {}),
+          factory_reset_version: nextVersion,
+          factory_reset_at: resetAt,
+          factory_reset_mode: resetMode
+        };
+        const { error: tenantStampError } = await serviceClient
           .from('tenants')
-          .select('metadata')
-          .eq('id', tenantId)
-          .maybeSingle();
-        if (freshTenant) {
-          await serviceClient
-            .from('tenants')
-            .update({
-              metadata: {
-                ...(freshTenant.metadata || {}),
-                subscription: preservedTenantSubscription,
-                factory_reset_version: nextVersion,
-                factory_reset_at: resetAt,
-                factory_reset_mode: resetMode
-              },
-              updated_at: resetAt
-            })
-            .eq('id', tenantId);
-        }
+          .update({ metadata: tenantMetadata, updated_at: resetAt })
+          .eq('id', tenantId);
+        if (tenantStampError) stampErrors.push(`tenants: ${tenantStampError.message}`);
       }
 
-      // Stamp company_settings metadata with factory_reset_version so other devices converge
-      const { data: csRows } = await serviceClient
+      const { data: companySettingsRows, error: companySettingsAfterReadError } = await serviceClient
         .from('company_settings')
         .select('id, metadata')
         .eq('tenant_id', tenantId)
         .limit(1);
-      if (csRows && csRows.length > 0) {
-        await serviceClient
-          .from('company_settings')
-          .update({
-            metadata: {
-              ...(csRows[0].metadata || {}),
-              factory_reset_version: nextVersion,
-              factory_reset_at: resetAt,
-              factory_reset_mode: resetMode
-            },
-            updated_at: resetAt
-          })
-          .eq('id', csRows[0].id);
+      if (companySettingsAfterReadError) {
+        stampErrors.push(`company_settings: ${companySettingsAfterReadError.message}`);
+      } else {
+        const currentCompanySettings = companySettingsRows?.[0];
+        const companyMetadata = {
+          ...(currentCompanySettings?.metadata || {}),
+          ...(preservedTenantSubscription ? { subscription: preservedTenantSubscription } : {}),
+          factory_reset_version: nextVersion,
+          factory_reset_at: resetAt,
+          factory_reset_mode: resetMode
+        };
+        const stampResult = currentCompanySettings?.id
+          ? await serviceClient
+            .from('company_settings')
+            .update({ metadata: companyMetadata, updated_at: resetAt })
+            .eq('id', currentCompanySettings.id)
+          : await serviceClient
+            .from('company_settings')
+            .upsert({
+              id: crypto.randomUUID(),
+              tenant_id: tenantId,
+              name: 'شرکت هابینو',
+              currency: 'IRT',
+              metadata: companyMetadata,
+              updated_at: resetAt
+            }, { onConflict: 'tenant_id' });
+        if (stampResult.error) stampErrors.push(`company_settings: ${stampResult.error.message}`);
       }
+
+      if (stampErrors.length > 0) {
+        res.status(503).json({
+          success: false,
+          error: 'ریست ابری انجام شد، اما ثبت دوگانهٔ نشانگر ریست کامل نشد؛ وضعیت را بررسی و همگام‌سازی را تکرار کنید.',
+          factory_reset_version: nextVersion,
+          factory_reset_at: resetAt,
+          mode: resetMode,
+          results: { reset_stamps: stampErrors }
+        });
+        return;
+      }
+
+      runtimeTenantResetState[tenantId] = {
+        factory_reset_version: nextVersion,
+        factory_reset_mode: resetMode,
+        factory_reset_at: resetAt
+      };
 
       // Verify critical tenant tables including clients and system_audit_events status
       for (const tbl of ['invoices', 'accounting_entries', 'transactions', 'checks', 'clients', 'system_audit_events']) {
@@ -2294,31 +2494,55 @@ async function createApp() {
   app.get('/api/tenant/reset-status', async (req, res) => {
     const tenantId = String(req.query.tenantId || 'tenant-main').trim();
     const localState = runtimeTenantResetState[tenantId];
-    let version = localState?.factory_reset_version || 0;
-    let mode = localState?.factory_reset_mode || 'preserve_inventory';
-    let resetAt = localState?.factory_reset_at || null;
+    const resetStamps = [
+      getFactoryResetStamp(localState)
+    ];
 
     const serviceClient = createServiceSupabaseClient();
     if (serviceClient && tenantId && tenantId !== 'all') {
-      const { data: csRows } = await serviceClient
-        .from('company_settings')
-        .select('metadata')
-        .eq('tenant_id', tenantId)
-        .limit(1);
-      const dbVer = Number(csRows?.[0]?.metadata?.factory_reset_version || 0);
-      if (dbVer > version) {
-        version = dbVer;
-        mode = csRows?.[0]?.metadata?.factory_reset_mode || mode;
-        resetAt = csRows?.[0]?.metadata?.factory_reset_at || resetAt;
+      const [{ data: csRows, error: csError }, { data: tenantRow, error: tenantError }] =
+        await Promise.all([
+          serviceClient
+            .from('company_settings')
+            .select('metadata')
+            .eq('tenant_id', tenantId)
+            .limit(1),
+          serviceClient
+            .from('tenants')
+            .select('metadata')
+            .eq('id', tenantId)
+            .maybeSingle()
+        ]);
+      if (csError || tenantError) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.status(503).json({
+          success: false,
+          error: 'خواندن وضعیت ریست از مرجع ابری ناموفق بود.',
+          details: {
+            company_settings: csError?.message || null,
+            tenants: tenantError?.message || null
+          }
+        });
+        return;
       }
+      resetStamps.push(
+        getFactoryResetStamp(csRows?.[0]?.metadata),
+        getFactoryResetStamp(tenantRow?.metadata)
+      );
     }
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    const latestStamp = getLatestFactoryResetStamp(...resetStamps);
     res.json({
       success: true,
       tenantId,
-      factory_reset_version: version,
-      factory_reset_mode: mode,
-      factory_reset_at: resetAt
+      factory_reset_version: latestStamp.factory_reset_version,
+      factory_reset_mode: latestStamp.factory_reset_mode,
+      factory_reset_at: latestStamp.factory_reset_at
     });
   });
 

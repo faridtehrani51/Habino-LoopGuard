@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
+import { requestSupabaseLogin } from '../lib/supabaseAuth';
 import { CurrencyType, InvoiceTemplate, InvoiceDesignConfig, SSODisketteConfig } from '../types';
 import {
   Settings as SettingsIcon,
@@ -54,7 +55,21 @@ export interface SettingsProps {
 }
 
 export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
-  const { settings, updateSettings, license, triggerManualBackup, isSupabaseLive, activeTenant, activeTenantId, currentUser, auditLogs } = useAccounting();
+  const {
+    settings,
+    updateSettings,
+    license,
+    triggerManualBackup,
+    isSupabaseLive,
+    isOnline,
+    hasAuthenticatedSupabaseSession,
+    activeTenant,
+    activeTenantId,
+    currentUser,
+    auditLogs
+  } = useAccounting();
+  const isCloudAuthenticated = isSupabaseLive && hasAuthenticatedSupabaseSession && isOnline;
+  const needsCloudLogin = isSupabaseLive && !hasAuthenticatedSupabaseSession && isOnline;
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const [isUpdatingSupportAccess, setIsUpdatingSupportAccess] = useState(false);
   const [supportAccessFeedback, setSupportAccessFeedback] = useState<string | null>(null);
@@ -462,10 +477,25 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
             </div>
             <div>
               <span className="text-xs font-bold text-slate-800">وضعیت پایگاه داده ابری</span>
-              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
-                <span className={`w-2 h-2 rounded-full ${isSupabaseLive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
-                <span>{isSupabaseLive ? 'متصل به سرور ابری سوپابیس' : 'ذخیره‌ساز محلی (آفلاین / صف امن)'}</span>
-              </p>
+              <button
+                type="button"
+                onClick={needsCloudLogin ? requestSupabaseLogin : undefined}
+                disabled={!needsCloudLogin}
+                className={`text-xs mt-1 flex items-center gap-1.5 ${
+                  needsCloudLogin ? 'text-amber-700 font-semibold cursor-pointer' : 'text-slate-400'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${
+                  isCloudAuthenticated ? 'bg-emerald-500 animate-pulse' : needsCloudLogin ? 'bg-amber-500' : 'bg-amber-400'
+                }`} />
+                <span>
+                  {isCloudAuthenticated
+                    ? 'متصل به سرور ابری سوپابیس'
+                    : needsCloudLogin
+                      ? 'نیازمند ورود مجدد برای همگام‌سازی ابری'
+                      : 'ذخیره‌ساز محلی (آفلاین / صف امن)'}
+                </span>
+              </button>
             </div>
           </div>
           <button

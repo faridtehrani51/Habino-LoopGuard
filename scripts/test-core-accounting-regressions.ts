@@ -3064,6 +3064,14 @@ await (async () => {
   assert.equal((occRpcSql.match(/UPDATE public\.clients[\s\S]*?version = COALESCE\(version, 1\) \+ 1/gi) || []).length, 4);
   assert.match(occRpcSql, /NOTIFY pgrst,\s*'reload schema'/i);
 
+  const occTriggerMigration = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261205_fix_equal_version_occ_updates.sql'),
+    'utf8'
+  );
+  assert.match(occTriggerMigration, /NEW\.version\s*<\s*OLD\.version/i);
+  assert.doesNotMatch(occTriggerMigration, /NEW\.version\s*<=\s*OLD\.version/i);
+  assert.match(occTriggerMigration, /NEW\.version\s*:=\s*COALESCE\(OLD\.version,\s*0\)\s*\+\s*1/i);
+
   let upsertCalls = 0;
   let capturedVersionAfterRetry = 0;
   const mockOccClient = {
@@ -4730,6 +4738,169 @@ await (async () => {
     assert.match(invoiceSource, /<option key=\{invItem\.id\} value=\{invItem\.id\}>\s*\{invItem\.name\}\s*<\/option>/);
 
     console.log('✔ Phase 8 invoice localized numeric drafts, quantity controls, inventory labels, and advanced settings verified');
+  })();
+
+  // Phase 9: Supabase network/auth status separation, refresh, automatic queue recovery, and bridge security
+  await (async () => {
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const syncEngineSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+    const outboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const authSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseAuth.ts'), 'utf8');
+    const invoiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'), 'utf8');
+    const settingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Settings.tsx'), 'utf8');
+    const dataSourceBadgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'DataSourceSyncBadge.tsx'), 'utf8');
+    const outboxBadgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+    const desktopSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoDesktop.tsx'), 'utf8');
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const { getFreshSupabaseAccessToken } = await import('../src/lib/supabaseAuth');
+
+    assert.match(invoiceSource, /isSupabaseLive\s*&&\s*hasAuthenticatedSupabaseSession/);
+    assert.match(settingsSource, /isSupabaseLive\s*&&\s*hasAuthenticatedSupabaseSession/);
+    assert.match(dataSourceBadgeSource, /isSupabaseNetworkConnected\s*&&\s*hasAuthenticatedSupabaseSession/);
+    assert.match(dataSourceBadgeSource, /نشست Auth: \{authStatusLabel\}/);
+    assert.match(invoiceSource, /نیازمند ورود مجدد برای همگام‌سازی ابری/);
+    assert.match(settingsSource, /نیازمند ورود مجدد برای همگام‌سازی ابری/);
+    assert.match(storeSource, /onAuthStateChange/);
+    assert.match(storeSource, /getSupabaseAuthStatus\(session\)/);
+    assert.match(storeSource, /event === 'SIGNED_IN'[\s\S]*event === 'TOKEN_REFRESHED'/);
+    assert.match(storeSource, /event === 'SIGNED_OUT'[\s\S]*setSupabaseAuthStatus\('unauthenticated'\)/);
+    assert.match(storeSource, /offlineOutbox\.flushQueue\(\{ tenantId: syncContext\.tenantId \}\)/);
+    assert.match(storeSource, /performAutoBootSyncRef\.current\?\.\(syncContext\.tenantId\)/);
+    assert.match(storeSource, /currentUser\?\.role !== 'super_admin' && canMutateData\('update'\)\.allowed/);
+    assert.match(storeSource, /hasAuthenticatedSupabaseSession:\s*supabaseAuthStatus === 'authenticated'/);
+
+    const invoiceSyncSource = syncEngineSource.slice(syncEngineSource.indexOf('static async syncInvoice('));
+    assert.match(invoiceSyncSource, /const initialAuth = await getFreshSupabaseAccessToken\(client\)/);
+    assert.match(invoiceSyncSource, /bridgeRes\.status === 401/);
+    assert.match(invoiceSyncSource, /getFreshSupabaseAccessToken\(client,\s*true\)/);
+    assert.match(invoiceSyncSource, /Authorization\s*=\s*`Bearer \$\{accessToken\}`/);
+
+    const invoiceOutboxPrecheck = outboxSource.slice(
+      outboxSource.indexOf("if (item.type === 'invoice')"),
+      outboxSource.indexOf("if (item.type === 'inventory'", outboxSource.indexOf("if (item.type === 'invoice')"))
+    );
+    assert.match(invoiceOutboxPrecheck, /getFreshSupabaseAccessToken\(getSupabaseClient\(\)\)/);
+    assert.match(invoiceOutboxPrecheck, /نیازمند ورود مجدد برای همگام‌سازی ابری/);
+    assert.match(authSource, /client\.auth\.refreshSession\(\)/);
+    assert.match(authSource, /isViteDev\s*&&\s*isLoopbackHost/);
+    assert.doesNotMatch(authSource, /isViteDev\s*\|\|/);
+    assert.match(outboxBadgeSource, /isAuthDeferredSyncError\(item\.errorMessage\)/);
+    assert.match(outboxBadgeSource, /ورود \/ تایید نشست ابری/);
+    assert.match(appSource, /SUPABASE_LOGIN_REQUEST_EVENT/);
+    assert.match(desktopSource, /SUPABASE_LOGIN_REQUEST_EVENT/);
+    assert.doesNotMatch(outboxSource, /item\.attempts\s*=\s*Math\.max\(0,\s*item\.attempts\s*-\s*1\)/);
+
+    const bridgeGuardStart = serverSource.indexOf('const verifySupabaseBridgeTenantAccess');
+    const bridgeRouteStart = serverSource.indexOf("app.post('/api/supabase/data/sync-invoice'");
+    const bridgeGuardSource = serverSource.slice(bridgeGuardStart, bridgeRouteStart);
+    assert.match(bridgeGuardSource, /options\?\.allowLocalDevUnauthenticated/);
+    assert.match(bridgeGuardSource, /process\.env\.NODE_ENV !== 'production'/);
+    assert.match(bridgeGuardSource, /isLoopbackPeer/);
+    assert.match(bridgeGuardSource, /!authorization/);
+    assert.match(serverSource.slice(bridgeRouteStart), /verifySupabaseBridgeTenantAccess\(req,\s*res,\s*requestedTenantId,\s*\{\s*allowLocalDevUnauthenticated:\s*true\s*\}\)/);
+
+    const expiredSession = {
+      access_token: 'expired-access-token',
+      expires_at: Math.floor(Date.now() / 1000) - 1,
+      user: { id: 'auth-user', app_metadata: { tenant_id: 'tenant-auth-regression' } }
+    } as any;
+    const refreshedSession = {
+      access_token: 'refreshed-access-token',
+      expires_at: Math.floor(Date.now() / 1000) + 600,
+      user: expiredSession.user
+    } as any;
+    let refreshCalls = 0;
+    const mockAuthClient = {
+      auth: {
+        getSession: async () => ({ data: { session: expiredSession }, error: null }),
+        refreshSession: async () => {
+          refreshCalls += 1;
+          return { data: { session: refreshedSession }, error: null };
+        }
+      }
+    };
+    const tokenResult = await getFreshSupabaseAccessToken(mockAuthClient as any);
+    assert.equal(tokenResult.accessToken, 'refreshed-access-token');
+    assert.equal(refreshCalls, 1, 'Expired invoice sessions must refresh once before sync');
+
+    console.log('✔ Phase 9 Supabase auth refresh, status clarity, queue recovery, and loopback-only bridge security verified');
+  })();
+
+  // Phase 10: Cross-device factory reset convergence and anti-zombie synchronization
+  (() => {
+    const resetStoreSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const resetServerSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    const resetOutboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const resetBadgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'DataSourceSyncBadge.tsx'), 'utf8');
+
+    const localPurgeStart = resetStoreSource.indexOf('const executeLocalPurgeOnly = async');
+    const localPurgeEnd = resetStoreSource.indexOf('const verifyLocalClientsPurged', localPurgeStart);
+    const localPurgeSource = resetStoreSource.slice(localPurgeStart, localPurgeEnd);
+    const localPersistIndex = localPurgeSource.indexOf('await HabinoIndexedDbEngine.persistFullSnapshot');
+    const localVerifyIndex = localPurgeSource.indexOf('await verifyLocalClientsPurged');
+    const localVersionMarkerIndex = localPurgeSource.indexOf('habino_last_known_reset_version_${targetTenant}');
+    assert.ok(localPurgeStart >= 0 && localPurgeEnd > localPurgeStart);
+    assert.ok(localPersistIndex >= 0 && localVerifyIndex > localPersistIndex);
+    assert.ok(localVersionMarkerIndex > localVerifyIndex, 'Reset version advances only after persistent purge verification');
+    assert.match(localPurgeSource, /createdAt\s*>\s*resetAtMs/);
+    assert.match(localPurgeSource, /sanitizePayload/);
+    assert.match(localPurgeSource, /offlineOutbox\.restoreTenantItems/);
+    assert.match(localPurgeSource, /clearOcrDocumentsForTenant\(targetTenant\)/);
+
+    const bulkPushStart = resetStoreSource.indexOf('const pushToSupabase = async');
+    const bulkPushEnd = resetStoreSource.indexOf('const reconcileLedgerAndOpeningBalances', bulkPushStart);
+    const bulkPushSource = resetStoreSource.slice(bulkPushStart, bulkPushEnd);
+    const firstInventoryFlush = bulkPushSource.indexOf('await offlineOutbox.flushQueue');
+    const guardAfterFirstFlush = bulkPushSource.indexOf('checkFactoryResetBeforeSync(tenant)', firstInventoryFlush);
+    const bulkPayloadPush = bulkPushSource.indexOf('SupabaseSyncEngine.pushLocalDataToSupabase');
+    const guardAfterPush = bulkPushSource.indexOf('checkFactoryResetBeforeSync(tenant)', bulkPayloadPush);
+    assert.ok(firstInventoryFlush >= 0 && guardAfterFirstFlush > firstInventoryFlush);
+    assert.ok(bulkPayloadPush > guardAfterFirstFlush && guardAfterPush > bulkPayloadPush);
+
+    const autoBootStart = resetStoreSource.indexOf('const performAutoBootSync = async');
+    const autoBootEnd = resetStoreSource.indexOf('const resetChecker', autoBootStart);
+    const autoBootSource = resetStoreSource.slice(autoBootStart, autoBootEnd);
+    const resetDetectedIndex = autoBootSource.indexOf('if (remoteVersion > 0 && remoteVersion > localKnownVersion)');
+    const resetPurgeIndex = autoBootSource.indexOf('await executeLocalPurgeOnly(remoteMode, targetTenant)');
+    const resetReturnIndex = autoBootSource.indexOf('return false;', resetPurgeIndex);
+    assert.ok(resetDetectedIndex >= 0 && resetPurgeIndex > resetDetectedIndex);
+    assert.ok(resetReturnIndex > resetPurgeIndex);
+    assert.doesNotMatch(autoBootSource.slice(resetPurgeIndex, resetReturnIndex), /syncFromSupabase|pushLocalDataToSupabase/);
+
+    const beforeFlushStart = resetOutboxSource.indexOf('if (this.beforeTenantFlush && pending.length > 0)');
+    const beforeFlushEnd = resetOutboxSource.indexOf('let currentTenantId', beforeFlushStart);
+    const beforeFlushSource = resetOutboxSource.slice(beforeFlushStart, beforeFlushEnd);
+    assert.match(beforeFlushSource, /await this\.beforeTenantFlush\(tenantId\)/);
+    assert.match(beforeFlushSource, /return \{ synced: 0, failed: 0 \}/);
+
+    const forceAlignmentStart = resetBadgeSource.indexOf('const handleForceCloudAlignment');
+    const forceAlignmentEnd = resetBadgeSource.indexOf('// 1. Push Local Data to Supabase', forceAlignmentStart);
+    const forceAlignmentSource = resetBadgeSource.slice(forceAlignmentStart, forceAlignmentEnd);
+    assert.match(forceAlignmentSource, /checkFactoryResetBeforeSync\(targetTenant\)/);
+    const finalResetCheckIndex = forceAlignmentSource.lastIndexOf('checkFactoryResetBeforeSync(targetTenant)');
+    const finalPullIndex = forceAlignmentSource.indexOf('syncFromSupabase(targetTenant)');
+    assert.ok(finalResetCheckIndex >= 0 && finalPullIndex > finalResetCheckIndex);
+
+    const resetRouteStart = resetServerSource.indexOf('const handleFactoryResetPurge');
+    const resetRouteEnd = resetServerSource.indexOf("app.post('/api/supabase/purge-financial-data'", resetRouteStart);
+    const resetHandlerSource = resetServerSource.slice(resetRouteStart, resetRouteEnd);
+    assert.match(resetHandlerSource, /factory_reset_version:\s*nextVersion/);
+    assert.match(resetHandlerSource, /const nowEpochMs = Date\.now\(\)/);
+    assert.match(resetHandlerSource, /Math\.max\([\s\S]*?nowEpochMs/);
+    assert.match(resetHandlerSource, /\.\.\.\(freshTenant\.metadata\s*\|\|\s*\{\}\)/);
+    assert.match(resetHandlerSource, /\.\.\.\(currentCompanySettings\?\.metadata\s*\|\|\s*\{\}\)/);
+    assert.match(resetHandlerSource, /\.from\('company_settings'\)\s*\.upsert/);
+
+    const resetStatusStart = resetServerSource.indexOf("app.get('/api/tenant/reset-status'");
+    const resetStatusEnd = resetServerSource.indexOf('// Auth, Tenant Registration', resetStatusStart);
+    const resetStatusSource = resetServerSource.slice(resetStatusStart, resetStatusEnd);
+    assert.match(resetStatusSource, /Cache-Control/);
+    assert.match(resetStatusSource, /getLatestFactoryResetStamp/);
+    assert.match(resetStatusSource, /\.from\('company_settings'\)/);
+    assert.match(resetStatusSource, /\.from\('tenants'\)/);
+
+    console.log('✔ Phase 10 factory reset convergence, monotonic markers, scoped cleanup, and anti-zombie sync verified');
   })();
 
   console.log('All core accounting regression tests passed.');

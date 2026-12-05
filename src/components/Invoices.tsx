@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
+import { requestSupabaseLogin } from '../lib/supabaseAuth';
 import { Invoice, InvoiceItem, InvoiceTemplate, InvoiceType, InvoiceDesignConfig, Client } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { applyInvoiceWideDiscount, calculateItemTotal, calculateSubtotal, calculateTotalTax, calculateTotalDiscount } from '../lib/calculations';
@@ -321,8 +322,11 @@ export const Invoices: React.FC = () => {
     syncFromSupabase,
     pushToSupabase,
     isSupabaseLive,
+    hasAuthenticatedSupabaseSession,
     isOnline
   } = useAccounting();
+  const isCloudAuthenticated = isSupabaseLive && hasAuthenticatedSupabaseSession && isOnline;
+  const needsCloudLogin = isSupabaseLive && !hasAuthenticatedSupabaseSession && isOnline;
   const recentClientIds = useMemo(() => {
     const activity = new Map<string, { count: number; lastInvoiceIndex: number }>();
     invoices.forEach((invoice, index) => {
@@ -1870,12 +1874,26 @@ export const Invoices: React.FC = () => {
             <h2 className="text-xl font-bold text-slate-800" id="invoices-title">
               مدیریت فاکتورها، پیش‌فاکتورها و مرجوعی‌ها
             </h2>
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
-              isSupabaseLive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'
-            }`}>
+            <button
+              type="button"
+              onClick={needsCloudLogin ? requestSupabaseLogin : undefined}
+              disabled={!needsCloudLogin}
+              aria-label={needsCloudLogin ? 'ورود مجدد برای همگام‌سازی ابری' : undefined}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
+                isCloudAuthenticated
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : needsCloudLogin
+                    ? 'bg-amber-50 text-amber-800 border border-amber-300 cursor-pointer'
+                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+              }`}
+            >
               <Cloud className="w-3 h-3" />
-              {isSupabaseLive ? 'متصل به سوپابیس' : 'حالت ذخیره امن'}
-            </span>
+              {isCloudAuthenticated
+                ? 'متصل به سوپابیس'
+                : needsCloudLogin
+                  ? 'نیازمند ورود مجدد برای همگام‌سازی ابری'
+                  : 'حالت ذخیره امن'}
+            </button>
           </div>
           <p className="text-sm text-slate-500 mt-0.5">
             امکان ویرایش آسانگیر، همگام‌سازی ابری با دیتابیس، ۴ قالب استاندارد، و چاپ بدون نقص A4
