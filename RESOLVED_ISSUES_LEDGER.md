@@ -25,6 +25,11 @@
 - **فایل‌ها و قید ممنوعه:** `src/lib/inventoryInputUtils.ts`، `src/lib/inventoryLifecycle.ts`، `src/components/Inventory.tsx`، `src/components/StockInBarcodeModal.tsx`، `src/components/BarcodeScannerStudio.tsx`، `src/lib/store.tsx`، `src/lib/supabaseSyncEngine.ts`، `src/lib/offlineOutboxQueue.ts`، `src/lib/offlineOutboxOrdering.ts`، `src/components/OutboxSyncBadge.tsx`، `server.ts` — هرگز از `<input type="number">` در فرم‌های انبار/بارکد استفاده نکنید و حذف کالا را با `method: 'DELETE'` جایگزین tombstone نکنید.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 1 — `npm run test:core-accounting`).
 
+### `BUG-INV-FAC-01` — ناپایداری ورود اعداد فاکتور و تراکم انتخابگر/فرم در موبایل
+- **ریشه دقیق:** فیلدهای عددی HTML و چیدمان متراکم ردیف‌ها، پیش‌نویس تایپ و نام قلم انبار را در دسترس نگه نمی‌داشتند.
+- **فایل‌ها و قید ممنوعه:** `src/components/Invoices.tsx` — ورودی عددی از نوع `number` و نمایش کد داخلی در فهرست کالا ممنوع؛ منطق اتمیک و محاسبات هسته و ساختار `Invoice`/`InvoiceItem` تغییر نکنند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 8 — `npm run test:core-accounting`; تأییدشده در `npm run verify:release`).
+
 ### `BUG-SEC-01` — نشت راهنمای راه‌اندازی یا مودال زیرساختی در محیط مستأجران (`SEC-CLEAN-TENANT-UI-01`)
 - **ریشه دقیق:** وجود فایل‌ها یا ارجاعات موازی مثل `TutorialsTab.tsx`، `BazaarOnboardingModal.tsx` یا `showSqlModal` در محیط تنظیمات/کامپوننت‌های مستأجر.
 - **فایل‌ها و قید ممنوعه:** `src/components/Settings.tsx`، `src/components/admin/*` — ابزارهای SQL، راهنمای راه‌اندازی زیرساختی و مدیریت مستأجران منحصراً در پنل `/admin` نگهداری شوند و هیچ فایلی با نام `TutorialsTab.tsx` یا `BazaarOnboardingModal.tsx` در `src/components/` قرار نگیرد.

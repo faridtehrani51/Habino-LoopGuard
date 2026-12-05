@@ -4712,6 +4712,26 @@ await (async () => {
     console.log('✔ Phase 7 mobile pinch-zoom, drawer scroll isolation, Clients name display, & ClientStatementModal layout verified');
   })();
 
+  // Phase 8: Invoice numeric drafts, clean inventory selection, and compact responsive form
+  (() => {
+    const invoiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'), 'utf8');
+
+    assert.doesNotMatch(invoiceSource, /type\s*=\s*["']number["']/i, 'Invoice-related numeric fields must use text inputs');
+    assert.doesNotMatch(invoiceSource, /\{invItem\.code\}/, 'Inventory item codes must not be displayed in invoice choices');
+    assert.match(invoiceSource, /normalizeInventoryNumberDraft/);
+    assert.match(invoiceSource, /parseInventoryNumberInput/);
+    assert.match(invoiceSource, /itemNumberDrafts/);
+    assert.match(invoiceSource, /onBlur=\{e => commitItemNumberDraft\(idx, 'quantity', e\.currentTarget\.value\)\}/);
+    assert.match(invoiceSource, /aria-label=\{`تعداد \$\{item\.description \|\| 'قلم فاکتور'\}`\}/);
+    assert.match(invoiceSource, /aria-label="افزایش تعداد"/);
+    assert.match(invoiceSource, /aria-label="کاهش تعداد"/);
+    assert.match(invoiceSource, /تخفیف \/ جزئیات بیشتر قلم/);
+    assert.match(invoiceSource, /تنظیمات تکمیلی سند \(تاریخ، شماره، پروژه، قالب چاپ، تخفیف کل و توضیحات\)/);
+    assert.match(invoiceSource, /<option key=\{invItem\.id\} value=\{invItem\.id\}>\s*\{invItem\.name\}\s*<\/option>/);
+
+    console.log('✔ Phase 8 invoice localized numeric drafts, quantity controls, inventory labels, and advanced settings verified');
+  })();
+
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {
   console.error(err);
