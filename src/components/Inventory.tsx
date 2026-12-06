@@ -1,8 +1,14 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { useAccounting } from '../lib/store';
-import { InventoryItem } from '../types';
+import { InventoryItem, InventoryOpeningSource } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
+import { normalizeClientName } from '../lib/clientLifecycle';
+import {
+  generateNextTafsiliCode,
+  getUnifiedFloatingTafsiliList,
+  saveFloatingTafsili
+} from '../lib/floatingTafsiliEngine';
 import {
   Plus,
   Trash2,
@@ -19,7 +25,8 @@ import {
   PackagePlus,
   Camera,
   RefreshCw,
-  Cloud
+  Cloud,
+  UserPlus
 } from 'lucide-react';
 import { BarcodeScannerStudio } from './BarcodeScannerStudio';
 import { StockInBarcodeModal } from './StockInBarcodeModal';
@@ -29,6 +36,9 @@ import { offlineOutbox } from '../lib/offlineOutboxQueue';
 export const Inventory: React.FC = () => {
   const {
     inventory,
+    clients,
+    bankAccounts,
+    accountingEntries,
     settings,
     addInventoryItem,
     updateInventoryItem,
@@ -40,6 +50,11 @@ export const Inventory: React.FC = () => {
     currentUser
   } = useAccounting();
   const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
+  const tenantId = activeTenantId && activeTenantId !== 'all'
+    ? activeTenantId
+    : currentUser?.tenantId && currentUser.tenantId !== 'all'
+      ? currentUser.tenantId
+      : 'tenant-main';
   const [showModal, setShowModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showStockInModal, setShowStockInModal] = useState(false);
@@ -165,9 +180,71 @@ export const Inventory: React.FC = () => {
   const [barcode, setBarcode] = useState('');
   const [unit, setUnit] = useState('ساعت');
   const [buyPrice, setBuyPrice] = useState('0');
+  const [openingPriceMode, setOpeningPriceMode] = useState<'unit' | 'total'>('unit');
   const [sellPrice, setSellPrice] = useState('0');
   const [stock, setStock] = useState('0');
   const [type, setType] = useState<'service' | 'good'>('service');
+  const [openingSourceMode, setOpeningSourceMode] = useState<InventoryOpeningSource['mode']>('opening_balance');
+  const [selectedPartnerCode, setSelectedPartnerCode] = useState('');
+  const [newPartnerName, setNewPartnerName] = useState('');
+  const [partnerRefresh, setPartnerRefresh] = useState(0);
+  const [partnerError, setPartnerError] = useState<string | null>(null);
+  const [partnerSuccess, setPartnerSuccess] = useState<string | null>(null);
+  const newPartnerInputRef = useRef<HTMLInputElement>(null);
+
+  const tenantPartners = useMemo(() => (
+    getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts)
+      .filter(partner => partner.type === 'partner' && partner.isActive !== false && partner.tenantId === tenantId)
+  ), [clients, bankAccounts, tenantId, partnerRefresh]);
+
+  const handleQuickAddPartner = () => {
+    const title = newPartnerName.trim();
+    setPartnerError(null);
+    setPartnerSuccess(null);
+    if (!title) {
+      setPartnerError('ابتدا نام شریک یا مالک را وارد کنید.');
+      newPartnerInputRef.current?.focus();
+      return;
+    }
+
+    const normalizedTitle = normalizeClientName(title);
+    const existingPartner = tenantPartners.find(partner =>
+      normalizeClientName(partner.title) === normalizedTitle
+    );
+    if (existingPartner) {
+      setSelectedPartnerCode(existingPartner.code);
+      setNewPartnerName('');
+      setPartnerSuccess(`شریک «${existingPartner.title}» انتخاب شد.`);
+      return;
+    }
+
+    const usedCodes = new Set(
+      getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts).map(account => account.code)
+    );
+    const generatedCode = generateNextTafsiliCode('partner', tenantId);
+    let nextCode = Number(generatedCode);
+    if (!Number.isSafeInteger(nextCode) || nextCode < 0) {
+      setPartnerError('تولید کد تفصیلی معتبر برای این مستأجر ناموفق بود.');
+      return;
+    }
+    while (usedCodes.has(String(nextCode))) nextCode += 1;
+
+    const result = saveFloatingTafsili({
+      code: String(nextCode),
+      title,
+      type: 'partner',
+      tenantId,
+      isActive: true
+    });
+    if (!result.success || !result.account) {
+      setPartnerError(result.message || 'افزودن شریک ناموفق بود.');
+      return;
+    }
+    setPartnerRefresh(value => value + 1);
+    setSelectedPartnerCode(result.account.code);
+    setNewPartnerName('');
+    setPartnerSuccess(`شریک «${result.account.title}» اضافه و انتخاب شد.`);
+  };
 
   // Filtered inventory list
   const filteredInventory = useMemo(() => {
@@ -198,6 +275,15 @@ export const Inventory: React.FC = () => {
     return { totalServices, totalGoods, totalGoodsValue };
   }, [inventory]);
 
+  const parsedStockPreview = parseInventoryNumberInput(stock) ?? 0;
+  const parsedBuyPricePreview = parseInventoryNumberInput(buyPrice) ?? 0;
+  const unitBuyPricePreview = openingPriceMode === 'total' && parsedStockPreview > 0
+    ? parsedBuyPricePreview / parsedStockPreview
+    : parsedBuyPricePreview;
+  const totalOpeningValuePreview = openingPriceMode === 'total'
+    ? parsedBuyPricePreview
+    : parsedStockPreview * unitBuyPricePreview;
+
   const openCreateModal = () => {
     setEditingItem(null);
     setName('');
@@ -205,9 +291,15 @@ export const Inventory: React.FC = () => {
     setBarcode('');
     setUnit('ساعت / پروژه');
     setBuyPrice('0');
+    setOpeningPriceMode('unit');
     setSellPrice('0');
     setStock('0');
     setType('service');
+    setOpeningSourceMode('opening_balance');
+    setSelectedPartnerCode(tenantPartners[0]?.code || '');
+    setNewPartnerName('');
+    setPartnerError(null);
+    setPartnerSuccess(null);
     setFormError(null);
     setShowModal(true);
   };
@@ -219,9 +311,29 @@ export const Inventory: React.FC = () => {
     setBarcode(item.barcode || '');
     setUnit(item.unit);
     setBuyPrice(String(item.buyPrice ?? 0));
+    setOpeningPriceMode('unit');
     setSellPrice(String(item.sellPrice ?? 0));
     setStock(String(item.stock ?? 0));
     setType(item.type);
+    const openingDocNumber = `DOC-OPN-INV-${item.id.substring(0, 8).toUpperCase()}`;
+    const openingCreditEntry = accountingEntries.find(entry =>
+      entry.documentNumber === openingDocNumber &&
+      entry.referenceId === item.id &&
+      (Number(entry.credit) || 0) > 0
+    );
+    if (openingCreditEntry?.accountCode === '30101') {
+      setOpeningSourceMode('partner_capital');
+      setSelectedPartnerCode(openingCreditEntry.tafsiliCode || tenantPartners[0]?.code || '');
+    } else if (openingCreditEntry?.accountCode === '30102') {
+      setOpeningSourceMode('partner_current');
+      setSelectedPartnerCode(openingCreditEntry.tafsiliCode || tenantPartners[0]?.code || '');
+    } else {
+      setOpeningSourceMode('opening_balance');
+      setSelectedPartnerCode(tenantPartners[0]?.code || '');
+    }
+    setNewPartnerName('');
+    setPartnerError(null);
+    setPartnerSuccess(null);
     setFormError(null);
     setShowModal(true);
   };
@@ -230,6 +342,8 @@ export const Inventory: React.FC = () => {
     setShowModal(false);
     setEditingItem(null);
     setFormError(null);
+    setPartnerError(null);
+    setPartnerSuccess(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -248,6 +362,43 @@ export const Inventory: React.FC = () => {
       setFormError('قیمت و موجودی باید عدد معتبر و نامنفی باشند.');
       return;
     }
+    if (
+      type === 'good' &&
+      isOpeningPeriod &&
+      openingPriceMode === 'total' &&
+      parsedBuyPrice > 0 &&
+      parsedStock <= 0
+    ) {
+      setFormError('برای محاسبه بهای هر واحد، تعداد موجودی اول دوره باید بیشتر از صفر باشد.');
+      return;
+    }
+
+    const unitBuyPrice = type === 'good' && isOpeningPeriod &&
+      openingPriceMode === 'total' && parsedStock > 0
+      ? parsedBuyPrice / parsedStock
+      : parsedBuyPrice;
+    const totalOpeningValue = type === 'good' && isOpeningPeriod
+      ? openingPriceMode === 'total'
+        ? parsedBuyPrice
+        : parsedStock * unitBuyPrice
+      : 0;
+    let openingSource: InventoryOpeningSource | undefined;
+    if (type === 'good' && isOpeningPeriod && parsedStock > 0 && totalOpeningValue > 0) {
+      if (openingSourceMode === 'partner_capital' || openingSourceMode === 'partner_current') {
+        const partner = tenantPartners.find(item => item.code === selectedPartnerCode);
+        if (!partner) {
+          setFormError('لطفاً شریک یا مالک مربوطه را انتخاب کنید یا شریک جدید بیفزایید.');
+          return;
+        }
+        openingSource = {
+          mode: openingSourceMode,
+          partnerTafsiliCode: partner.code,
+          partnerTafsiliTitle: partner.title
+        };
+      } else {
+        openingSource = { mode: 'opening_balance' };
+      }
+    }
 
     submitLockRef.current = true;
     setIsSavingItem(true);
@@ -259,22 +410,22 @@ export const Inventory: React.FC = () => {
           code,
           barcode: barcode.trim() || undefined,
           unit,
-          buyPrice: parsedBuyPrice,
+          buyPrice: unitBuyPrice,
           sellPrice: parsedSellPrice,
           ...(isOpeningPeriod ? { stock: parsedStock } : {}),
           type
-        });
+        }, openingSource);
       } else {
         await addInventoryItem({
           name,
           code: code || `SKU-${Date.now().toString().slice(-4)}`,
           barcode: barcode.trim() || undefined,
           unit,
-          buyPrice: parsedBuyPrice,
+          buyPrice: unitBuyPrice,
           sellPrice: parsedSellPrice,
           stock: isOpeningPeriod ? parsedStock : 0,
           type
-        });
+        }, openingSource);
       }
       closeItemModal();
     } catch (error) {
@@ -733,10 +884,38 @@ export const Inventory: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">
-                    {type === 'service' ? 'هزینه پایه خدمت (اختیاری)' : 'قیمت خرید / بهای تمام‌شده کالا'}
-                  </label>
+                  {type === 'good' && isOpeningPeriod ? (
+                    <>
+                      <label className="font-semibold text-slate-600 block mb-1">مبنای ورود بهای موجودی اول دوره</label>
+                      <div className="grid grid-cols-2 gap-1 mb-1.5" role="group" aria-label="مبنای بهای موجودی اول دوره">
+                        <button
+                          type="button"
+                          aria-pressed={openingPriceMode === 'unit'}
+                          onClick={() => setOpeningPriceMode('unit')}
+                          className={`rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${openingPriceMode === 'unit' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
+                        >
+                          بهای خرید هر واحد
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={openingPriceMode === 'total'}
+                          onClick={() => setOpeningPriceMode('total')}
+                          className={`rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${openingPriceMode === 'total' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
+                        >
+                          ارزش کل موجودی اول دوره
+                        </button>
+                      </div>
+                      <label htmlFor="inventory-opening-buy-price" className="sr-only">
+                        {openingPriceMode === 'unit' ? 'بهای خرید هر واحد' : 'ارزش کل موجودی اول دوره'}
+                      </label>
+                    </>
+                  ) : (
+                    <label className="font-semibold text-slate-600 block mb-1">
+                      {type === 'service' ? 'هزینه پایه خدمت (اختیاری)' : 'بهای خرید هر واحد کالا'}
+                    </label>
+                  )}
                   <input
+                    id="inventory-opening-buy-price"
                     type="text"
                     inputMode="decimal"
                     value={buyPrice || ''}
@@ -745,6 +924,13 @@ export const Inventory: React.FC = () => {
                     placeholder={type === 'service' ? 'در صورت برون‌سپاری وارد کنید' : '0'}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono disabled:opacity-60"
                   />
+                  {type === 'good' && isOpeningPeriod && (
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      {openingPriceMode === 'unit'
+                        ? 'مبلغ واردشده بهای هر یک واحد کالا است.'
+                        : 'مبلغ واردشده ارزش کل تعداد موجودی است؛ فی واحد به‌صورت خودکار محاسبه و ذخیره می‌شود.'}
+                    </p>
+                  )}
                   {type === 'service' && (
                     <p className="mt-1 text-[10px] text-slate-500">
                       برای خدمت داخلی خالی بگذارید؛ برای خدمت برون‌سپاری‌شده فقط هزینه پایه برآوردی را وارد کنید. هزینه قطعی باید با فاکتور خرید ثبت شود.
@@ -777,8 +963,112 @@ export const Inventory: React.FC = () => {
                     onChange={e => setStock(normalizeInventoryNumberDraft(e.target.value))}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                   />
+                  <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] text-emerald-900">
+                    ارزش کل موجودی اول دوره این کالا: <strong>{formatCurrency(totalOpeningValuePreview, 'IRT')}</strong>
+                    {' '}({toPersianDigits(parsedStockPreview)} {unit || 'عدد'} × {formatCurrency(unitBuyPricePreview, 'IRT')})
+                  </p>
                 </div>
               )}
+              {type === 'good' && isOpeningPeriod &&
+                parsedStockPreview > 0 && totalOpeningValuePreview > 0 && (
+                  <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <label className="block font-bold text-slate-800">
+                      منشأ موجودی اول دوره کالا در دفتر کل
+                    </label>
+                    <div className="space-y-1.5">
+                      <label className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer ${openingSourceMode === 'partner_capital' ? 'border-emerald-500 bg-emerald-50/70' : 'border-slate-200 bg-white'}`}>
+                        <input
+                          type="radio"
+                          name="inventoryOpeningSource"
+                          checked={openingSourceMode === 'partner_capital'}
+                          onChange={() => setOpeningSourceMode('partner_capital')}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">آورده مستقیم غیرنقدی شریک / مالک (۳۰۱۰۱)</strong>
+                          <span className="text-[10px] text-slate-500">موجودی کالا به‌عنوان آورده سرمایه ثبت و دفتر سرمایه شرکا نیز به‌روزرسانی می‌شود.</span>
+                        </span>
+                      </label>
+                      <label className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer ${openingSourceMode === 'partner_current' ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 bg-white'}`}>
+                        <input
+                          type="radio"
+                          name="inventoryOpeningSource"
+                          checked={openingSourceMode === 'partner_current'}
+                          onChange={() => setOpeningSourceMode('partner_current')}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">واگذاری کالا در حساب جاری شرکا (۳۰۱۰۲)</strong>
+                          <span className="text-[10px] text-slate-500">ارزش کالا به حساب جاری شریک ثبت می‌شود و آورده سرمایه ثبتی نیست.</span>
+                        </span>
+                      </label>
+                      <label className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer ${openingSourceMode === 'opening_balance' ? 'border-amber-500 bg-amber-50/70' : 'border-slate-200 bg-white'}`}>
+                        <input
+                          type="radio"
+                          name="inventoryOpeningSource"
+                          checked={openingSourceMode === 'opening_balance'}
+                          onChange={() => setOpeningSourceMode('opening_balance')}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">مانده انتقالی از دوره قبل / تراز افتتاحیه (۳۰۱۰۳)</strong>
+                          <span className="text-[10px] text-slate-500">
+                            اگر کالا از دوره قبل منتقل شده یا بدهی خرید آن در بخش طرف‌حساب‌ها ثبت می‌شود، این گزینه را انتخاب کنید تا خالص سرمایه پس از ثبت بدهی‌ها در بخش سرمایه شرکا طبقه‌بندی شود.
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                    {(openingSourceMode === 'partner_capital' || openingSourceMode === 'partner_current') && (
+                      <div className="space-y-2 border-t border-slate-200 pt-2">
+                        <label className="block font-semibold text-slate-700">انتخاب شریک / مالک *</label>
+                        <select
+                          value={selectedPartnerCode}
+                          onChange={event => setSelectedPartnerCode(event.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white p-2"
+                        >
+                          <option value="">
+                            {tenantPartners.length === 0 ? 'هنوز شریکی تعریف نشده است' : '-- انتخاب شریک --'}
+                          </option>
+                          {tenantPartners.map(partner => (
+                            <option key={partner.code} value={partner.code}>
+                              {partner.code} - {partner.title}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            ref={newPartnerInputRef}
+                            type="text"
+                            value={newPartnerName}
+                            onChange={event => {
+                              setNewPartnerName(event.target.value);
+                              setPartnerError(null);
+                              setPartnerSuccess(null);
+                            }}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                handleQuickAddPartner();
+                              }
+                            }}
+                            placeholder="نام شریک جدید برای افزودن سریع"
+                            className="min-h-10 flex-1 rounded-lg border border-slate-300 bg-white p-2"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleQuickAddPartner}
+                            className="flex min-h-10 items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 text-white"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" />
+                            افزودن شریک
+                          </button>
+                        </div>
+                        {partnerError && <p role="alert" className="text-rose-700">{partnerError}</p>}
+                        {partnerSuccess && <p role="status" className="text-emerald-700">{partnerSuccess}</p>}
+                      </div>
+                    )}
+                  </div>
+                )}
               {type === 'good' && !isOpeningPeriod && (
                 <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
                   موجودی فعلی تغییر نمی‌کند؛ افزایش موجودی فقط با ثبت فاکتور خرید امکان‌پذیر است.

@@ -49,7 +49,14 @@ export interface InventoryItem {
   minStock?: number;
   description?: string;
   type?: 'good' | 'service';
+  updatedAt?: string;
   metadata?: Record<string, any>; // JSONB guild-specific strategy parameters (e.g. batch, expiry, specs)
+}
+
+export interface InventoryOpeningSource {
+  mode: 'opening_balance' | 'partner_capital' | 'partner_current';
+  partnerTafsiliCode?: string;
+  partnerTafsiliTitle?: string;
 }
 
 export interface BarcodeScanRecord {

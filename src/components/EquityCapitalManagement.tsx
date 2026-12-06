@@ -390,7 +390,7 @@ export const EquityCapitalManagement: React.FC = () => {
     const title = newPartnerTitle.trim();
     if (!title) return;
     const result = saveFloatingTafsili({
-      code: generateNextTafsiliCode('partner'),
+      code: generateNextTafsiliCode('partner', tenantId),
       title,
       type: 'partner',
       tenantId,

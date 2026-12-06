@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { requestSupabaseLogin } from '../lib/supabaseAuth';
@@ -302,6 +302,22 @@ const normalizeClientPhoneForMatch = (value: string) =>
     })
     .replace(/\D/g, '');
 
+const getNextInvoiceNumber = (invoices: Invoice[], tenantId: string): string => {
+  const highestNumber = invoices.reduce((highest, invoice) => {
+    if ((invoice.tenantId || 'tenant-main') !== tenantId) return highest;
+    const normalized = String(invoice.invoiceNumber || '')
+      .replace(/[۰-۹٠-٩]/g, digit => {
+        const persianIndex = '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit);
+        return String(persianIndex >= 0 ? persianIndex : '٠١٢٣٤٥٦٧٨٩'.indexOf(digit));
+      })
+      .trim();
+    if (!/^\d+$/.test(normalized)) return highest;
+    return Math.max(highest, Number(normalized));
+  }, 999);
+
+  return String(highestNumber + 1);
+};
+
 export const Invoices: React.FC = () => {
   const {
     invoices,
@@ -409,7 +425,15 @@ export const Invoices: React.FC = () => {
     confirmText?: string;
     isLoading?: boolean;
     onConfirm: () => void | Promise<void>;
+    onCancel?: () => void;
   } | null>(null);
+  const submitLockRef = useRef(false);
+  const [isSubmittingInvoice, setIsSubmittingInvoice] = useState(false);
+
+  const releaseInvoiceSubmitLock = () => {
+    submitLockRef.current = false;
+    setIsSubmittingInvoice(false);
+  };
 
   const showFeedback = (text: string, isError = false, durationMs = isError ? 6000 : 4500) => {
     setActionFeedback({ text, isError });
@@ -441,7 +465,9 @@ export const Invoices: React.FC = () => {
     invoiceType === 'proforma' ||
     (editingInvoice ? (editingInvoice.type === 'proforma_sale' || editingInvoice.type === 'proforma_purchase' || editingInvoice.type === 'proforma') : false);
   const [clientId, setClientId] = useState<string>('');
-  const [invoiceNumber, setInvoiceNumber] = useState<string>(() => `${1000 + invoices.length + 1}`);
+  const [invoiceNumber, setInvoiceNumber] = useState<string>(() =>
+    getNextInvoiceNumber(invoices, activeTenant?.id || 'tenant-main')
+  );
   const [date, setDate] = useState<string>(getCurrentJalaliDate);
   const [dueDate, setDueDate] = useState<string>('');
   const [template, setTemplate] = useState<InvoiceTemplate>(settings.defaultInvoiceTemplate || 'professional');
@@ -686,13 +712,13 @@ export const Invoices: React.FC = () => {
   // بستن سریع فرم صدور/ویرایش با کلید Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && showModal) {
+      if (e.key === 'Escape' && showModal && !confirmDialogState && !isSubmittingInvoice) {
         closeInvoiceModal();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showModal]);
+  }, [showModal, confirmDialogState, isSubmittingInvoice]);
 
   const restoreDraft = (customData?: any) => {
     const target = customData || draftData || checkExistingDraft();
@@ -870,7 +896,7 @@ export const Invoices: React.FC = () => {
     setClientId('');
     setProjectId('');
     setCustomPreviousBalance(null);
-    setInvoiceNumber(`${1000 + invoices.length + 1}`);
+    setInvoiceNumber(getNextInvoiceNumber(invoices, activeTenant?.id || 'tenant-main'));
     setDate(getCurrentJalaliDate());
     setDueDate('');
     setTemplate(settings.defaultInvoiceTemplate || 'professional');
@@ -1076,6 +1102,7 @@ export const Invoices: React.FC = () => {
       const selectedGood = inventory.find(i => i.id === value);
       if (selectedGood) {
         newItems[index].description = selectedGood.name;
+        newItems[index].code = selectedGood.code;
         newItems[index].unitPrice = isPurchaseContext ? selectedGood.buyPrice : selectedGood.sellPrice;
         newItems[index].metadata = {
           ...(newItems[index].metadata || {}),
@@ -1433,7 +1460,12 @@ export const Invoices: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    setIsSubmittingInvoice(true);
+    let deferLockRelease = false;
 
+    try {
     const hasUnlabeledItem = items.some(item =>
       !item.description.trim() &&
       (
@@ -1574,6 +1606,7 @@ export const Invoices: React.FC = () => {
         showFeedback(creditCheck.messageFa, true);
         return;
       } else if (creditCheck.isExceeded) {
+        deferLockRelease = true;
         setConfirmDialogState({
           title: 'هشدار سقف اعتبار طرف‌حساب',
           message: `${creditCheck.messageFa}\n\nآیا با تایید مدیر مالی مایل به ثبت نهایی این سند هستید؟`,
@@ -1581,14 +1614,22 @@ export const Invoices: React.FC = () => {
           confirmText: 'تایید و ثبت نهایی',
           onConfirm: async () => {
             setConfirmDialogState(null);
-            await persistInvoiceSubmission(submissionPayload);
-          }
+            try {
+              await persistInvoiceSubmission(submissionPayload);
+            } finally {
+              releaseInvoiceSubmitLock();
+            }
+          },
+          onCancel: releaseInvoiceSubmitLock
         });
         return;
       }
     }
 
     await persistInvoiceSubmission(submissionPayload);
+    } finally {
+      if (!deferLockRelease) releaseInvoiceSubmitLock();
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -2862,12 +2903,23 @@ export const Invoices: React.FC = () => {
                               <option value="">انتخاب از انبار...</option>
                               {inventory.map(invItem => (
                                 <option key={invItem.id} value={invItem.id}>
-                                  {invItem.name}
+                                  {invItem.name}{invItem.type !== 'service'
+                                    ? ` — موجودی ${toPersianDigits(invItem.stock)} ${invItem.unit}`
+                                    : ''}
                                 </option>
                               ))}
                             </select>
                           )}
                         </div>
+                        {item.itemId && inventory.some(invItem =>
+                          invItem.id === item.itemId && invItem.type !== 'service'
+                        ) && (
+                          <p className="text-[10px] text-emerald-700">
+                            موجودی فعلی انبار:{' '}
+                            {toPersianDigits(inventory.find(invItem => invItem.id === item.itemId)?.stock || 0)}{' '}
+                            {inventory.find(invItem => invItem.id === item.itemId)?.unit}
+                          </p>
+                        )}
                       </div>
 
                       <div className="col-span-6 md:col-span-2 space-y-1">
@@ -3148,10 +3200,15 @@ export const Invoices: React.FC = () => {
                   )}
                   <button
                     type="submit"
-                    disabled={!isProformaType && (!clientId || String(clientId).trim() === '')}
-                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-xs cursor-pointer"
+                    disabled={isSubmittingInvoice || (!isProformaType && (!clientId || String(clientId).trim() === ''))}
+                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-xs cursor-pointer inline-flex items-center justify-center gap-2"
                   >
-                    {editingInvoice 
+                    {isSubmittingInvoice ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>در حال ثبت...</span>
+                      </>
+                    ) : editingInvoice
                       ? (isProformaType ? 'ذخیره پیش‌فاکتور' : 'ذخیره') 
                       : (isProformaType ? 'ثبت پیش‌فاکتور' : `ثبت سند (${INVOICE_TYPE_METADATA[invoiceType].label})`)}
                   </button>
@@ -3950,7 +4007,10 @@ export const Invoices: React.FC = () => {
         confirmText={confirmDialogState?.confirmText || 'تایید'}
         isLoading={Boolean(confirmDialogState?.isLoading)}
         onConfirm={() => confirmDialogState?.onConfirm()}
-        onCancel={() => setConfirmDialogState(null)}
+        onCancel={() => {
+          confirmDialogState?.onCancel?.();
+          setConfirmDialogState(null);
+        }}
       />
 
       {actionFeedback && typeof document !== 'undefined' && createPortal(

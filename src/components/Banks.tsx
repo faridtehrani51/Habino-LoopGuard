@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
+import { normalizeClientName } from '../lib/clientLifecycle';
 import { BankAccount, BankOpeningSource } from '../types';
 import {
   generateNextTafsiliCode,
@@ -51,9 +52,10 @@ export const Banks: React.FC = () => {
     updateBankAccount,
     deleteBankAccount
   } = useAccounting();
-  const tenantId = activeTenant?.id && activeTenant.id !== 'all'
+  const resolvedTenantId = activeTenant?.id && activeTenant.id !== 'all'
     ? activeTenant.id
-    : currentUser?.tenantId || 'tenant-main';
+    : currentUser?.tenantId;
+  const tenantId = resolvedTenantId && resolvedTenantId !== 'all' ? resolvedTenantId : 'tenant-main';
   const cashAndBankAccounts = getAllAccountMoeins().filter(account => account.kolCode === '10');
   const isOpeningPeriod = settings.openingPeriodStatus !== 'completed';
   const [showModal, setShowModal] = useState(false);
@@ -68,7 +70,10 @@ export const Banks: React.FC = () => {
   const [openingSourceMode, setOpeningSourceMode] = useState<BankOpeningSource['mode']>('opening_balance');
   const [selectedPartnerCode, setSelectedPartnerCode] = useState('');
   const [newPartnerName, setNewPartnerName] = useState('');
+  const newPartnerInputRef = useRef<HTMLInputElement>(null);
   const [partnerRefresh, setPartnerRefresh] = useState(0);
+  const [partnerQuickError, setPartnerQuickError] = useState<string | null>(null);
+  const [partnerQuickSuccess, setPartnerQuickSuccess] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -83,22 +88,54 @@ export const Banks: React.FC = () => {
 
   const handleQuickAddPartner = () => {
     const title = newPartnerName.trim();
-    if (!title) return;
+    setPartnerQuickError(null);
+    setPartnerQuickSuccess(null);
+    if (!title) {
+      setPartnerQuickError('ابتدا نام شریک یا مالک را در کادر بالا وارد کنید.');
+      newPartnerInputRef.current?.focus();
+      return;
+    }
+
+    const normalizedTitle = normalizeClientName(title);
+    const existingPartner = tenantPartners.find(
+      partner => normalizeClientName(partner.title) === normalizedTitle
+    );
+    if (existingPartner) {
+      setSelectedPartnerCode(existingPartner.code);
+      setNewPartnerName('');
+      setFormError(null);
+      setPartnerQuickSuccess(`شریک «${existingPartner.title}» با کد ${existingPartner.code} انتخاب شد.`);
+      return;
+    }
+
+    const usedCodes = new Set(
+      getUnifiedFloatingTafsiliList(clients, tenantId, bankAccounts).map(account => account.code)
+    );
+    const generatedCode = generateNextTafsiliCode('partner', tenantId);
+    let nextCode = Number(generatedCode);
+    if (!Number.isSafeInteger(nextCode) || nextCode < 0) {
+      setPartnerQuickError('تولید کد تفصیلی معتبر برای این مستأجر ناموفق بود.');
+      return;
+    }
+    while (usedCodes.has(String(nextCode))) nextCode += 1;
+
     const res = saveFloatingTafsili({
-      code: generateNextTafsiliCode('partner'),
+      code: String(nextCode),
       title,
       type: 'partner',
       tenantId,
       isActive: true
     });
     if (!res.success || !res.account) {
-      setFormError(res.message || 'ایجاد شریک ناموفق بود.');
+      setPartnerQuickError(res.message || 'ایجاد شریک ناموفق بود.');
       return;
     }
     setPartnerRefresh(v => v + 1);
     setSelectedPartnerCode(res.account.code);
     setNewPartnerName('');
     setFormError(null);
+    setPartnerQuickError(null);
+    setPartnerQuickSuccess(`شریک «${res.account.title}» با کد ${res.account.code} اضافه و انتخاب شد.`);
   };
 
   const resetModalState = (type: 'cash' | 'bank') => {
@@ -113,6 +150,8 @@ export const Banks: React.FC = () => {
     setOpeningSourceMode('opening_balance');
     setSelectedPartnerCode(tenantPartners[0]?.code || '');
     setNewPartnerName('');
+    setPartnerQuickError(null);
+    setPartnerQuickSuccess(null);
     setFormError(null);
   };
 
@@ -215,6 +254,8 @@ export const Banks: React.FC = () => {
       setSelectedPartnerCode(tenantPartners[0]?.code || '');
     }
     setNewPartnerName('');
+    setPartnerQuickError(null);
+    setPartnerQuickSuccess(null);
     setFormError(null);
     setActionError(null);
     setShowModal(true);
@@ -821,7 +862,7 @@ export const Banks: React.FC = () => {
 
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl my-auto">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-6 space-y-4 shadow-2xl my-auto">
             <h3 className="text-lg font-bold text-slate-900 border-b pb-3">
               {editingAccount
                 ? `ویرایش ${accountType === 'cash' ? 'صندوق' : 'حساب بانکی'}`
@@ -958,7 +999,11 @@ export const Banks: React.FC = () => {
                               onChange={e => setSelectedPartnerCode(e.target.value)}
                               className="w-full p-2 bg-white border border-slate-300 rounded-xl"
                             >
-                              <option value="">-- انتخاب شریک --</option>
+                              <option value="">
+                                {tenantPartners.length === 0
+                                  ? 'هنوز شریکی تعریف نشده است — از کادر زیر شریک را اضافه کنید'
+                                  : '-- انتخاب شریک --'}
+                              </option>
                               {tenantPartners.map(partner => (
                                 <option key={partner.code} value={partner.code}>
                                   {partner.code} - {partner.title}
@@ -966,23 +1011,44 @@ export const Banks: React.FC = () => {
                               ))}
                             </select>
                           </div>
-                          <div className="flex gap-1.5">
+                          <div className={`flex flex-col sm:flex-row gap-2 rounded-xl ${tenantPartners.length === 0 ? 'p-2 border border-amber-300 bg-amber-50/60' : ''}`}>
                             <input
+                              ref={newPartnerInputRef}
                               type="text"
                               value={newPartnerName}
-                              onChange={e => setNewPartnerName(e.target.value)}
+                              onChange={e => {
+                                setNewPartnerName(e.target.value);
+                                setPartnerQuickError(null);
+                                setPartnerQuickSuccess(null);
+                              }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleQuickAddPartner();
+                                }
+                              }}
                               placeholder="نام شریک جدید برای افزودن سریع..."
-                              className="flex-1 p-2 bg-white border border-slate-300 rounded-xl"
+                              className="flex-1 min-h-[42px] p-2 bg-white border border-slate-300 rounded-xl"
                             />
                             <button
                               type="button"
                               onClick={handleQuickAddPartner}
-                              className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                              className="min-h-[42px] px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer"
                             >
                               <UserPlus className="w-3.5 h-3.5" />
                               افزودن شریک
                             </button>
                           </div>
+                          {partnerQuickError && (
+                            <p role="alert" className="text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                              {partnerQuickError}
+                            </p>
+                          )}
+                          {partnerQuickSuccess && (
+                            <p role="status" className="text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                              {partnerQuickSuccess}
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>

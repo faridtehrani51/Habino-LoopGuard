@@ -1,3 +1,8 @@
 {
-    "python.terminal.useEnvFile": true
+    "python.terminal.useEnvFile": true,
+    "git.addAICoAuthor": "all",
+    "git.alwaysShowStagedChangesResourceGroup": true,
+    "git.branchRandomName.enable": true,
+    "git.diagnosticsCommitHook.enabled": true,
+    "git.enableCommitSigning": true
 }

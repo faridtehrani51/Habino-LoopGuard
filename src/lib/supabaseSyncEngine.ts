@@ -1212,7 +1212,12 @@ export class SupabaseSyncEngine {
           signedAt: row.signed_at || meta.signedAt || undefined,
           shareToken: row.share_token || meta.shareToken || undefined,
           signatureMetadata: row.signature_metadata || meta.signatureMetadata || undefined,
-          metadata: meta,
+          metadata: {
+            ...meta,
+            ...(meta.originalId || row.original_id
+              ? { originalId: meta.originalId || row.original_id }
+              : {})
+          },
           is_deleted: row.is_deleted === true || meta.is_deleted === true,
           deleted_at: row.deleted_at || meta.deleted_at
         };
@@ -1279,18 +1284,28 @@ export class SupabaseSyncEngine {
         .map((row: any) => {
         const meta = parseInventoryMetadata(row.metadata);
 
-        // Prioritize non-zero values across direct columns and JSONB metadata
+        const hasAuthoritativeStockTimestamp = Boolean(meta.stockUpdatedAt);
+        const firstFiniteValue = (values: unknown[]): number | undefined => {
+          const value = values.find(candidate =>
+            candidate !== undefined && candidate !== null && Number.isFinite(Number(candidate))
+          );
+          return value === undefined ? undefined : Number(value);
+        };
         const rawBuyList = [row.buy_price, meta.buyPrice, meta.buy_price, row.purchase_price, row.purchasePrice];
-        const buyPrice = Number(rawBuyList.find(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0) ??
-                               rawBuyList.find(v => v !== undefined && v !== null && !isNaN(Number(v))) ?? 0);
+        const buyPrice = hasAuthoritativeStockTimestamp
+          ? firstFiniteValue(rawBuyList) ?? 0
+          : Number(rawBuyList.find(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0) ??
+              rawBuyList.find(v => v !== undefined && v !== null && !isNaN(Number(v))) ?? 0);
 
         const rawSellList = [row.sell_price, row.unit_price, meta.sellPrice, meta.sell_price, meta.unit_price, row.price];
         const sellPrice = Number(rawSellList.find(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0) ??
                                 rawSellList.find(v => v !== undefined && v !== null && !isNaN(Number(v))) ?? 0);
 
         const rawStockList = [row.stock_quantity, row.stock, meta.stock, meta.stock_quantity];
-        const stock = Number(rawStockList.find(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0) ??
-                             rawStockList.find(v => v !== undefined && v !== null && !isNaN(Number(v))) ?? 0);
+        const stock = hasAuthoritativeStockTimestamp
+          ? firstFiniteValue(rawStockList) ?? 0
+          : Number(rawStockList.find(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0) ??
+              rawStockList.find(v => v !== undefined && v !== null && !isNaN(Number(v))) ?? 0);
 
         const minStock = Number(row.min_stock ?? row.minStock ?? meta.minStock ?? meta.min_stock ?? 0);
         const barcode = (row.barcode || meta.barcode || '').trim() || undefined;
@@ -1310,6 +1325,7 @@ export class SupabaseSyncEngine {
           stock,
           minStock,
           description: row.description || '',
+          updatedAt: row.updated_at || meta.updatedAt || meta.stockUpdatedAt,
           metadata: meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : undefined
         };
       });
@@ -1699,6 +1715,7 @@ export class SupabaseSyncEngine {
             signature_metadata: i.signatureMetadata || null,
             metadata: {
               ...(i.metadata || {}),
+              ...(i.id !== ensureValidUuid(i.id, 'invoice') ? { originalId: i.id } : {}),
               persian_date: i.date,
               persian_due_date: i.dueDate,
               designConfig: i.designConfig,
@@ -2328,6 +2345,8 @@ export class SupabaseSyncEngine {
       const minStock = Number(item.minStock) || 0;
       const metadata = {
         ...(item.metadata || {}),
+        ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+        ...(item.metadata?.stockUpdatedAt ? { stockUpdatedAt: item.metadata.stockUpdatedAt } : {}),
         barcode: item.barcode || null,
         buyPrice,
         buy_price: buyPrice,
@@ -2355,6 +2374,7 @@ export class SupabaseSyncEngine {
         min_stock: minStock,
         barcode: item.barcode || null,
         description: item.description || null,
+        updated_at: item.updatedAt || item.metadata?.stockUpdatedAt || new Date().toISOString(),
         metadata
       };
       const altRow = {
@@ -3572,8 +3592,13 @@ export class SupabaseSyncEngine {
        ? localStorage.getItem('habino_active_tenant_id')
        : null;
      const tId = tenantId || invoice.tenantId || storedTenantId || 'tenant-main';
+     const safeId = ensureValidUuid(invoice.id, 'invoice');
      const invoiceForSync: Invoice = {
        ...invoice,
+       metadata: {
+         ...(invoice.metadata || {}),
+         ...(invoice.id !== safeId ? { originalId: invoice.id } : {})
+       },
        ...resolveInvoiceFinancialSummary(invoice)
      };
      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_STARTED', tId, 'PENDING', correlationId);
@@ -3610,18 +3635,16 @@ export class SupabaseSyncEngine {
      };
 
      if (!getSupabaseConfig().isConfigured) {
-       enqueueInvoice(invoice, 'SUPABASE_NOT_CONFIGURED');
+       enqueueInvoice(invoiceForSync, 'SUPABASE_NOT_CONFIGURED');
        return false;
      }
 
     const client = getSupabaseClient();
     if (!client) {
       // Offline fallback: enqueue to outbox queue
-      enqueueInvoice(invoice);
+      enqueueInvoice(invoiceForSync);
       return false;
     }
-    const safeId = ensureValidUuid(invoiceForSync.id, 'invoice');
-
     const tryServerBridgeSync = async (
       invToSync: Invoice,
       initialAuth?: FreshSupabaseAccessToken
@@ -3802,7 +3825,12 @@ export class SupabaseSyncEngine {
         total_debt: totalDebt,
         notes: effectiveInvoice.notes || null,
         terms: effectiveInvoice.terms || null,
-        metadata: { ...sanitizedMeta, previousBalance, totalDebt },
+        metadata: {
+          ...sanitizedMeta,
+          ...(invoiceForSync.id !== safeId ? { originalId: invoiceForSync.id } : {}),
+          previousBalance,
+          totalDebt
+        },
         created_at: effectiveInvoice.created_at || new Date().toISOString()
       };
 

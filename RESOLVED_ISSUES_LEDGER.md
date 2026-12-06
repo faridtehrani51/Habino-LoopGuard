@@ -69,3 +69,23 @@
 - **ریشه دقیق:** ستون‌های قدیمی با مقدار پیش‌فرض صفر، به‌علت اولویت نادرست `??` مقادیر مالی canonical را می‌پوشاندند و نمایش فاکتور بدون تطبیق با اقلام بود.
 - **فایل‌ها و قید ممنوعه:** `calculations.ts`، `supabaseSyncEngine.ts`، `server.ts`، `InvoicePreview.tsx`، `PublicInvoiceView.tsx`، `Invoices.tsx` — ثبت اتمیک و محاسبات دفتر کل دست‌نخورده بمانند؛ `showTaxColumn` نباید مالیات رسمی یا جمع کل را پنهان کند.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 12 — `npm run verify:release`).
+
+### `BUG-MOB-DOC-01` — نمایش تکراری فاکتور موبایل و ثبت دوباره شماره سند
+- **ریشه دقیق:** شناسه‌های محلی غیراستاندارد با UUID ابری یکی نمی‌شدند و ارسال سریع/شماره‌گذاری مبتنی بر تعداد، مسیر ثبت تکراری باز می‌گذاشت.
+- **فایل‌ها و قید ممنوعه:** `accountingKernel.ts`، `invoiceSync.ts`، `store.tsx`، `supabaseSyncEngine.ts`، `Invoices.tsx`، `atomicTransactionWrapper.ts` — کلید Canonical همیشه مستأجرمحور باشد و ادغام بین مستأجرها ممنوع است.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (UUID v4، ادغام فاکتور/دفترکل، و جلوگیری از شماره تکراری — `npm run verify:release`).
+
+### `BUG-BANK-PARTNER-01` — شکست افزودن شریک از فرم مانده اولیه صندوق و بانک
+- **ریشه دقیق:** نام خالی بی‌هشدار برمی‌گشت، Enter فرم اصلی را ثبت می‌کرد، و کد تفصیلی به tenant فعال محلی وابسته بود؛ بازخورد محلی/چیدمان موبایل نیز ناکافی بود.
+- **فایل‌ها و قید ممنوعه:** `Banks.tsx`، `floatingTafsiliEngine.ts`، `Clients.tsx`، `EquityCapitalManagement.tsx` — کدها باید صریحاً tenant-scoped و یکتا باشند؛ برای tenant دیگری رکورد را ویرایش یا حذف نکنید.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 13: تولید کد tenant-scoped، ذخیره و نمایش فوری شریک، و قراردادهای ورودی/موبایل — `npm run verify:release`).
+
+### `BUG-INV-STOCK-SYNC-01` — بازگشت موجودی قدیمی پس از فروش کالا
+- **ریشه دقیق:** موجودی محاسبه‌شدهٔ فاکتور در snapshot محلی/IndexedDB و Supabase پایدار نمی‌شد و ادغام ابر، مقدار مثبت قدیمی را بر کاهش یا صفر محلی ترجیح می‌داد.
+- **فایل‌ها و قید ممنوعه:** `store.tsx`، `invoiceSync.ts`، `supabaseSyncEngine.ts`، `Invoices.tsx` — موجودی باید قبل از سند فاکتور sync شود، outbox و timestamp حفظ شوند و فروش نتواند موجودی منفی ایجاد کند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (فروش ۵۰٬۰۰۰٬۰۰۰ به ۳۸٬۵۰۰٬۰۰۰، COGS برابر ۱۱٬۵۰۰٬۰۰۰، بازخوانی LocalStorage و ادغام موجودی ابری — `npm run verify:release`).
+
+### `BUG-INV-OPENING-01` — ابهام ارزش کل و نبود سند افتتاحیهٔ کالای انبار
+- **ریشه دقیق:** فرم قیمت را فقط بهای واحد فرض می‌کرد و ثبت موجودی اول دوره به دفتر کل/تفصیلی شریک متصل نبود.
+- **فایل‌ها و قید ممنوعه:** `Inventory.tsx`، `accountingKernel.ts`، `store.tsx` — بهای واحد و ارزش کل صریح بمانند؛ منشأهای ۳۰۱۰۱/۳۰۱۰۲ با تفصیلی شریک و ۳۰۱۰۳ به‌عنوان مانده انتقالی ثبت شوند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (تراز افتتاحیه برای هر سه منشأ و همگام‌سازی سرمایهٔ ۳۰۱۰۱ — `npm run verify:release`).

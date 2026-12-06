@@ -659,6 +659,24 @@ export class HabinoAtomicTransactionWrapper {
                          invoiceData.type === 'proforma_purchase' || 
                          invoiceData.type === 'proforma';
       const isReturn = invoiceData.type === 'sale_return' || invoiceData.type === 'purchase_return';
+      if (!explicitInvoiceId) {
+        const getInvoiceNumberGroup = (type: Invoice['type']): string => {
+          if (type === 'service') return 'sale';
+          if (type === 'proforma') return 'proforma_sale';
+          return type;
+        };
+        const documentNumber = String(invoiceData.invoiceNumber || '').trim();
+        const documentGroup = getInvoiceNumberGroup(invoiceData.type);
+        if (documentNumber && snapshot.invoices.some(invoice =>
+          String(invoice.invoiceNumber || '').trim() === documentNumber &&
+          getInvoiceNumberGroup(invoice.type) === documentGroup &&
+          (invoice.tenantId || tenantId) === tenantId &&
+          invoice.is_deleted !== true &&
+          invoice.status !== 'cancelled'
+        )) {
+          throw new Error(`شماره سند «${documentNumber}» برای این نوع سند در مستأجر فعال است.`);
+        }
+      }
       const originalInvoiceId = invoiceData.metadata?.originalInvoiceId;
       if (isReturn && !originalInvoiceId && !explicitInvoiceId) {
         throw new Error('صدور فاکتور برگشت باید از روی فاکتور مرجع انجام شود.');
@@ -1082,7 +1100,7 @@ export class HabinoAtomicTransactionWrapper {
         metadata: { error: error?.message || String(error) }
       });
       console.warn('[AtomicTransactionWrapper] Transaction aborted. Rolling back:', error?.message || error);
-      const msg = error?.message?.includes('برگشت') || error?.message?.includes('مرجع') || error?.message?.includes('تسویه نقدی') || error?.message?.includes('فاکتور برگشت') || error?.message?.includes('بازپرداخت') || error?.message?.includes('موجودی')
+      const msg = error?.message?.includes('برگشت') || error?.message?.includes('مرجع') || error?.message?.includes('تسویه نقدی') || error?.message?.includes('فاکتور برگشت') || error?.message?.includes('بازپرداخت') || error?.message?.includes('موجودی') || error?.message?.includes('شماره سند')
         ? error.message
         : error?.message?.includes('فهرست طرف‌های حساب')
         ? error.message

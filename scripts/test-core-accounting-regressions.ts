@@ -58,13 +58,26 @@ import {
   parseInventoryNumberInput
 } from '../src/lib/inventoryInputUtils';
 import {
+  dedupeAccountingEntriesByCanonicalId,
+  dedupeInvoicesByCanonicalId,
   filterRowsForTenant,
+  mergeCloudAccountingEntriesWithLocal,
   mergeCloudInventoryWithLocal,
+  mergeCloudInvoicesWithLocal,
   mergeCloudRowsWithLocal,
   recoverLocalRowsFromSnapshot
 } from '../src/lib/invoiceSync';
 import { recordInventoryTombstones } from '../src/lib/inventoryLifecycle';
-import { AccountingEntry, AppUser, FixedAssetRecord, Invoice, InvoiceItem, InventoryItem, Tenant } from '../src/types';
+import {
+  AccountingEntry,
+  AppUser,
+  FixedAssetRecord,
+  Invoice,
+  InvoiceItem,
+  InventoryItem,
+  InventoryOpeningSource,
+  Tenant
+} from '../src/types';
 import { HabinoAuthEngine } from '../src/lib/authEngine';
 import { validateFixedAssetOpeningRegister } from '../src/lib/openingPeriodValidation';
 import { buildOpeningEquityClassificationJournal } from '../src/lib/equityCapitalEngine';
@@ -72,6 +85,7 @@ import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine'
 import {
   calculateFloatingTafsiliStatement,
   clearSavedFloatingTafsiliForTenant,
+  generateNextTafsiliCode,
   getSavedFloatingTafsili,
   getUnifiedFloatingTafsiliList,
   saveFloatingTafsili
@@ -151,11 +165,360 @@ const createInvoice = (
   };
 };
 
+const mobileLegacyInvoiceId = 'habino-m12345-abc';
+const canonicalMobileInvoiceId = ensureValidUuid(mobileLegacyInvoiceId, 'invoice');
+const mobileInvoice = {
+  ...createInvoice('client-mobile-sync-regression', 'sale', '1005', createItem('mobile-item', 1)),
+  id: mobileLegacyInvoiceId,
+  tenantId
+} as Invoice;
+const cloudMobileInvoice: Invoice = {
+  ...mobileInvoice,
+  id: canonicalMobileInvoiceId
+};
+const mergedMobileInvoices = mergeCloudInvoicesWithLocal(
+  [mobileInvoice],
+  [cloudMobileInvoice],
+  tenantId
+);
+assert.equal(mergedMobileInvoices.length, 1, 'raw mobile invoice id and deterministic Supabase UUID must merge to one row');
+assert.equal(mergedMobileInvoices[0].id, canonicalMobileInvoiceId);
+assert.equal(
+  dedupeInvoicesByCanonicalId([mobileInvoice, cloudMobileInvoice]).length,
+  1,
+  'local hydration must collapse raw and canonical invoice ids'
+);
+console.log('✔ legacy mobile invoice and canonical cloud invoice merge without duplicates');
+
+const mobileEntry: AccountingEntry = {
+  id: 'habino-entry-mobile-12345',
+  tenantId,
+  documentNumber: 'DOC-MOBILE-1005',
+  date: '1405/01/02',
+  description: 'آرتیکل آزمون همگام‌سازی موبایل',
+  accountCode: '10201',
+  accountTitle: 'حساب‌های دریافتنی تجاری',
+  debit: 1_000,
+  credit: 0
+};
+const mergedMobileEntries = mergeCloudAccountingEntriesWithLocal(
+  [mobileEntry],
+  [{ ...mobileEntry, id: ensureValidUuid(mobileEntry.id, 'entry') }],
+  tenantId
+);
+assert.equal(mergedMobileEntries.length, 1, 'raw mobile entry id and deterministic cloud UUID must merge to one row');
+assert.equal(dedupeAccountingEntriesByCanonicalId([
+  mobileEntry,
+  { ...mobileEntry, id: ensureValidUuid(mobileEntry.id, 'entry') }
+]).length, 1, 'local hydration must collapse raw and canonical entry ids');
+console.log('✔ legacy mobile accounting entry does not duplicate its cloud canonical row');
+
+const nativeCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+try {
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues: (bytes: Uint8Array) => {
+        bytes.fill(0xab);
+        return bytes;
+      }
+    }
+  });
+  const generatedWithGetRandomValues = HabinoAccountingKernel.generateUUID();
+  assert.equal(isValidUuid(generatedWithGetRandomValues), true);
+  assert.equal(generatedWithGetRandomValues[14], '4');
+  assert.ok(['8', '9', 'a', 'b'].includes(generatedWithGetRandomValues[19].toLowerCase()));
+
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+  assert.equal(isValidUuid(HabinoAccountingKernel.generateUUID()), true);
+} finally {
+  if (nativeCryptoDescriptor) {
+    Object.defineProperty(globalThis, 'crypto', nativeCryptoDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'crypto');
+  }
+}
+console.log('✔ UUID generation remains RFC 4122 v4 without crypto.randomUUID');
+
+const duplicateNumberClientState = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+  createEmptyState(),
+  { name: 'مشتری آزمون یکتایی شماره سند' },
+  tenantId
+);
+const firstNumberedInvoice = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+  duplicateNumberClientState.nextState,
+  createInvoice(
+    duplicateNumberClientState.client.id,
+    'sale',
+    '1005',
+    createItem('duplicate-number-item', 1)
+  ),
+  tenantId
+);
+assert.throws(
+  () => HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+    firstNumberedInvoice.nextState,
+    createInvoice(
+      duplicateNumberClientState.client.id,
+      'sale',
+      '1005',
+      createItem('duplicate-number-item-2', 1)
+    ),
+    tenantId
+  ),
+  /شماره سند «1005»/
+);
+console.log('✔ duplicate active invoice numbers are rejected within a tenant');
+
 const assertBalanced = (entries: FinancialStateSnapshot['accountingEntries'], documentNumber: string) => {
   const documentEntries = entries.filter(entry => entry.documentNumber === documentNumber);
   assert.ok(documentEntries.length > 0, `expected ledger entries for ${documentNumber}`);
   HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(documentEntries, documentNumber);
 };
+
+// Regression: physical inventory sales reduce quantity/value and stale cloud rows cannot restore stock.
+(() => {
+  const saleTenant = 'tenant-inventory-sale-regression';
+  const openingItems: InventoryItem[] = [
+    {
+      id: 'opening-physical-a',
+      tenantId: saleTenant,
+      name: 'کالای فیزیکی الف',
+      code: 'SKU-PHYS-A',
+      unit: 'عدد',
+      buyPrice: 1_500_000,
+      sellPrice: 3_000_000,
+      stock: 20,
+      type: 'good'
+    },
+    {
+      id: 'opening-physical-b',
+      tenantId: saleTenant,
+      name: 'کالای فیزیکی ب',
+      code: 'SKU-PHYS-B',
+      unit: 'عدد',
+      buyPrice: 2_000_000,
+      sellPrice: 4_000_000,
+      stock: 10,
+      type: 'good'
+    }
+  ];
+  const registeredSaleClient = HabinoAtomicTransactionWrapper.atomicRegisterClient(
+    createEmptyState(openingItems),
+    { name: 'مشتری آزمون کسر موجودی' },
+    saleTenant
+  );
+  const saleItems: InvoiceItem[] = [
+    {
+      id: 'sale-physical-line-a',
+      itemId: openingItems[0].id,
+      code: openingItems[0].code,
+      description: openingItems[0].name,
+      quantity: 5,
+      unitPrice: 3_000_000,
+      discount: 0,
+      taxRate: 0,
+      total: 15_000_000
+    },
+    {
+      id: 'sale-physical-line-b',
+      itemId: openingItems[1].id,
+      code: openingItems[1].code,
+      description: openingItems[1].name,
+      quantity: 2,
+      unitPrice: 4_000_000,
+      discount: 0,
+      taxRate: 0,
+      total: 8_000_000
+    }
+  ];
+  const saleSubtotal = saleItems.reduce((sum, item) => sum + item.total, 0);
+  const registeredSale = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+    registeredSaleClient.nextState,
+    {
+      tenantId: saleTenant,
+      invoiceNumber: 'INV-INVENTORY-COGS',
+      clientId: registeredSaleClient.client.id,
+      clientName: registeredSaleClient.client.name,
+      type: 'sale',
+      status: 'pending',
+      template: 'professional',
+      date: '1405/01/02',
+      items: saleItems,
+      subtotal: saleSubtotal,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: saleSubtotal,
+      amountPaid: 0,
+      remainingAmount: saleSubtotal
+    },
+    saleTenant
+  );
+  const soldInventory = registeredSale.nextState.inventory || [];
+  assert.deepEqual(
+    soldInventory.map(item => item.stock),
+    [15, 8],
+    'sale quantity must be removed from both physical inventory items'
+  );
+  assert.equal(
+    soldInventory.reduce((sum, item) => sum + item.stock * item.buyPrice, 0),
+    38_500_000,
+    'inventory value should fall from 50,000,000 to 38,500,000'
+  );
+  const cogsEntries = registeredSale.nextState.accountingEntries.filter(entry =>
+    entry.documentNumber === 'DOC-COGS-INV-INVENTORY-COGS'
+  );
+  assert.equal(
+    cogsEntries.find(entry => entry.accountCode === '50101')?.debit,
+    11_500_000,
+    'sold goods should debit COGS by the cost of the issued units'
+  );
+  assert.equal(
+    cogsEntries.find(entry => entry.accountCode === '10301')?.credit,
+    11_500_000,
+    'sold goods should credit inventory by the same COGS amount'
+  );
+  assertBalanced(registeredSale.nextState.accountingEntries, 'DOC-COGS-INV-INVENTORY-COGS');
+
+  const stockTimestamp = '2026-12-06T18:00:00.000Z';
+  const timestampedInventory = soldInventory.map(item => ({
+    ...item,
+    updatedAt: stockTimestamp,
+    metadata: { ...(item.metadata || {}), stockUpdatedAt: stockTimestamp }
+  }));
+  const previousStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const inventoryStorage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => inventoryStorage.get(key) || null,
+      setItem: (key: string, value: string) => inventoryStorage.set(key, value),
+      removeItem: (key: string) => inventoryStorage.delete(key),
+      clear: () => inventoryStorage.clear()
+    }
+  });
+  let reloadedLocalInventory: InventoryItem[];
+  try {
+    localStorage.setItem('habino_inventory', JSON.stringify(timestampedInventory));
+    reloadedLocalInventory = JSON.parse(localStorage.getItem('habino_inventory') || '[]') as InventoryItem[];
+  } finally {
+    if (previousStorageDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', previousStorageDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  }
+  const staleCloudInventory = openingItems.map(item => ({
+    ...item,
+    updatedAt: '2026-12-05T18:00:00.000Z',
+    metadata: { stockUpdatedAt: '2026-12-05T18:00:00.000Z' }
+  }));
+  const mergedInventory = mergeCloudInventoryWithLocal(
+    reloadedLocalInventory,
+    staleCloudInventory,
+    saleTenant
+  );
+  assert.deepEqual(mergedInventory.map(item => item.stock), [15, 8]);
+
+  const zeroStockItem: InventoryItem = {
+    ...reloadedLocalInventory[0],
+    stock: 0,
+    updatedAt: stockTimestamp,
+    metadata: { stockUpdatedAt: stockTimestamp }
+  };
+  const zeroStockMerge = mergeCloudInventoryWithLocal(
+    [zeroStockItem],
+    [{ ...staleCloudInventory[0], stock: 20, stock_quantity: 20 }],
+    saleTenant
+  );
+  assert.equal(zeroStockMerge[0].stock, 0, 'a fresh local zero must not be overwritten by stale positive cloud stock');
+
+  const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+  const inventoryComponentSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Inventory.tsx'), 'utf8');
+  assert.match(storeSource, /persistFullSnapshot\(\{[\s\S]*?inventory:\s*nextInventory/);
+  assert.match(storeSource, /await syncInventoryChanges\(currentTenant,\s*inventoryChanges\.changedItems\)/);
+  assert.match(inventoryComponentSource, /openingPriceMode === 'total' && parsedStock > 0[\s\S]*?parsedBuyPrice \/ parsedStock/);
+  assert.match(inventoryComponentSource, /formatCurrency\(totalOpeningValuePreview,\s*'IRT'\)/);
+  console.log('✔ inventory sales persist and sync exact quantity/value/COGS; stale cloud stock cannot resurrect');
+})();
+
+// Regression: opening inventory can be funded by 30101, 30102, or 30103 and balances the opening sheet.
+(() => {
+  const openingSources: InventoryOpeningSource[] = [
+    { mode: 'partner_capital', partnerTafsiliCode: '3001', partnerTafsiliTitle: 'شریک آزمون' },
+    { mode: 'partner_current', partnerTafsiliCode: '3001', partnerTafsiliTitle: 'شریک آزمون' },
+    { mode: 'opening_balance' }
+  ];
+  const openingItems: InventoryItem[] = [
+    {
+      id: 'capopen1-inventory',
+      tenantId,
+      name: 'موجودی آورده شریک',
+      code: 'OPEN-CAPITAL',
+      unit: 'عدد',
+      stock: 20,
+      buyPrice: 1_500_000,
+      sellPrice: 2_000_000,
+      type: 'good'
+    },
+    {
+      id: 'curopen1-inventory',
+      tenantId,
+      name: 'موجودی جاری شریک',
+      code: 'OPEN-CURRENT',
+      unit: 'عدد',
+      stock: 10,
+      buyPrice: 2_000_000,
+      sellPrice: 2_500_000,
+      type: 'good'
+    },
+    {
+      id: 'balopen1-inventory',
+      tenantId,
+      name: 'موجودی انتقالی',
+      code: 'OPEN-BALANCE',
+      unit: 'عدد',
+      stock: 10,
+      buyPrice: 2_000_000,
+      sellPrice: 2_500_000,
+      type: 'good'
+    }
+  ];
+  const expectedCreditAccounts = ['30101', '30102', '30103'];
+  const allOpeningEntries = openingItems.flatMap((item, index) =>
+    HabinoAccountingKernel.createDoubleEntryForInventoryOpeningBalance(
+      item,
+      tenantId,
+      openingSources[index]
+    )
+  );
+  openingItems.forEach((item, index) => {
+    const documentNumber = `DOC-OPN-INV-${item.id.substring(0, 8).toUpperCase()}`;
+    const itemEntries = allOpeningEntries.filter(entry => entry.documentNumber === documentNumber);
+    assert.equal(itemEntries.find(entry => entry.accountCode === '10301')?.debit, item.stock * item.buyPrice);
+    const creditEntry = itemEntries.find(entry => entry.credit > 0);
+    assert.equal(creditEntry?.accountCode, expectedCreditAccounts[index]);
+    if (expectedCreditAccounts[index] !== '30103') {
+      assert.equal(creditEntry?.tafsiliCode, '3001');
+      assert.equal(creditEntry?.tafsiliType, 'partner');
+    }
+    assertBalanced(allOpeningEntries, documentNumber);
+  });
+  const openingSheet = HabinoAccountingKernel.createOpeningBalanceSheetSummary({
+    clients: [],
+    inventory: openingItems,
+    bankAccounts: [],
+    entries: allOpeningEntries
+  });
+  assert.equal(openingSheet.totalInventoryAssets, 70_000_000);
+  assert.equal(openingSheet.isBalanced, true);
+
+  const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+  assert.match(storeSource, /DOC-OPN-INV-/);
+  assert.match(storeSource, /syncEquityCapitalForOpening30101Delta\(currentTenant,\s*previousEntries,\s*nextEntries\)/);
+  assert.match(storeSource, /syncOpeningInventoryEntries\(currentTenant,\s*previousEntries,\s*nextEntries\)/);
+  console.log('✔ inventory opening journals balance for partner capital, partner current, and prior-period equity');
+})();
 
 const projectEntries = [
   {
@@ -4745,7 +5108,7 @@ await (async () => {
     assert.match(invoiceSource, /aria-label="کاهش تعداد"/);
     assert.match(invoiceSource, /تخفیف \/ جزئیات بیشتر قلم/);
     assert.match(invoiceSource, /تنظیمات تکمیلی سند \(تاریخ، شماره، پروژه، قالب چاپ، تخفیف کل و توضیحات\)/);
-    assert.match(invoiceSource, /<option key=\{invItem\.id\} value=\{invItem\.id\}>\s*\{invItem\.name\}\s*<\/option>/);
+    assert.match(invoiceSource, /<option key=\{invItem\.id\} value=\{invItem\.id\}>[\s\S]*?invItem\.name[\s\S]*?toPersianDigits\(invItem\.stock\)/);
 
     console.log('✔ Phase 8 invoice localized numeric drafts, quantity controls, inventory labels, and advanced settings verified');
   })();
@@ -5103,6 +5466,90 @@ await (async () => {
     assert.match(serverSource, /total_debt:\s*totalDebt/);
 
     console.log('✔ Phase 12 invoice financial recovery, tax invariants, and separated summaries verified');
+  })();
+
+  // Phase 13: tenant-scoped partner tafsili code generation and immediate quick-add visibility
+  (() => {
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    const testStorageValues = new Map<string, string>();
+    const testStorage = {
+      getItem: (key: string) => (testStorageValues.has(key) ? testStorageValues.get(key)! : null),
+      setItem: (key: string, value: string) => { testStorageValues.set(key, value); },
+      removeItem: (key: string) => { testStorageValues.delete(key); },
+      clear: () => testStorageValues.clear(),
+      key: (index: number) => Array.from(testStorageValues.keys())[index] ?? null,
+      get length() { return testStorageValues.size; }
+    };
+    (globalThis as any).window = { localStorage: testStorage };
+    (globalThis as any).localStorage = testStorage;
+
+    try {
+      testStorage.setItem('habino_active_tenant_id', 'tenant-main');
+      const tenantId = 'tenant-partner-quick-add-regression';
+      const otherTenant = 'tenant-partner-quick-add-other';
+      assert.equal(saveFloatingTafsili({
+        code: '4010',
+        title: 'تفصیلی قبلی همان مستأجر',
+        type: 'cost_center',
+        tenantId,
+        isActive: true
+      }).success, true);
+      assert.equal(saveFloatingTafsili({
+        code: '4014',
+        title: 'تفصیلی مستأجر دیگر',
+        type: 'partner',
+        tenantId: otherTenant,
+        isActive: true
+      }).success, true);
+
+      const generatedCode = generateNextTafsiliCode('partner', tenantId);
+      assert.equal(generatedCode, '4011', 'explicit non-default tenant must determine the next code');
+      assert.equal(
+        getSavedFloatingTafsili(otherTenant).some(account => account.code === generatedCode),
+        false,
+        'code generation must not collide with another tenant record'
+      );
+
+      const savedPartner = saveFloatingTafsili({
+        code: generatedCode,
+        title: 'شریک سریع جدید',
+        type: 'partner',
+        tenantId,
+        isActive: true
+      });
+      assert.equal(savedPartner.success, true, savedPartner.message);
+      assert.ok(savedPartner.account);
+      assert.equal(
+        getUnifiedFloatingTafsiliList([], tenantId).some(
+          account => account.code === generatedCode && account.title === 'شریک سریع جدید'
+        ),
+        true,
+        'a saved partner must be available to the unified list immediately'
+      );
+      assert.equal(
+        generateNextTafsiliCode('partner', tenantId),
+        '4012',
+        'the next generated code must skip previously saved codes for the same tenant'
+      );
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = originalWindow;
+      if (originalLocalStorage === undefined) delete (globalThis as any).localStorage;
+      else (globalThis as any).localStorage = originalLocalStorage;
+    }
+
+    const banksSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Banks.tsx'), 'utf8');
+    const clientsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Clients.tsx'), 'utf8');
+    const equitySource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'EquityCapitalManagement.tsx'), 'utf8');
+    assert.match(banksSource, /generateNextTafsiliCode\('partner', tenantId\)/);
+    assert.match(banksSource, /ابتدا نام شریک یا مالک را در کادر بالا وارد کنید/);
+    assert.match(banksSource, /e\.preventDefault\(\);[\s\S]*?handleQuickAddPartner\(\)/);
+    assert.match(banksSource, /flex flex-col sm:flex-row gap-2/);
+    assert.match(banksSource, /max-h-\[92dvh\] overflow-y-auto/);
+    assert.match(clientsSource, /generateNextTafsiliCode\('partner', tenantId\)/);
+    assert.match(equitySource, /generateNextTafsiliCode\('partner', tenantId\)/);
+    console.log('✔ Phase 13 tenant-scoped partner codes and quick-add regression verified');
   })();
 
   console.log('All core accounting regression tests passed.');

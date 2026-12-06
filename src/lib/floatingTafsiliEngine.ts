@@ -250,12 +250,12 @@ export function saveFloatingTafsili(account: Omit<FloatingTafsiliAccount, 'id' |
  */
 export function generateNextTafsiliCode(_type: TafsiliType, tenantId = getActiveTenantId()): string {
   const existing = getSavedFloatingTafsili(tenantId);
-  const numericCodes = existing.map(t => parseInt(t.code, 10)).filter(n => !isNaN(n) && n >= 4000);
-  
-  if (numericCodes.length === 0) {
-    return '4010';
-  }
-  return (Math.max(...numericCodes) + 1).toString();
+  const usedCodes = new Set(existing.map(account => String(account.code)));
+  const numericCodes = existing.map(account => parseInt(account.code, 10)).filter(n => !isNaN(n) && n >= 4000);
+  let nextCode = numericCodes.length === 0 ? 4010 : Math.max(...numericCodes) + 1;
+
+  while (usedCodes.has(String(nextCode))) nextCode += 1;
+  return String(nextCode);
 }
 
 export interface TafsiliMoeinTurnover {

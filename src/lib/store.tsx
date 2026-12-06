@@ -6,6 +6,7 @@ import {
   Client,
   ClientOpeningSource,
   InventoryItem,
+  InventoryOpeningSource,
   Installment,
   BankAccount,
   BankOpeningSource,
@@ -105,6 +106,8 @@ import { getAllAccountMoeins } from './chartOfAccountsData';
 import {
   hasFinancialRecordsNotSafelyOlderThan,
   filterRowsForTenant,
+  dedupeAccountingEntriesByCanonicalId,
+  dedupeInvoicesByCanonicalId,
   mergeCloudAccountingEntriesWithLocal,
   mergeCloudClientsWithLocal,
   mergeCloudInventoryWithLocal,
@@ -247,8 +250,12 @@ interface AccountingContextType {
   updateClient: (id: string, client: Partial<Client>, openingBalanceUpdate?: boolean, openingSource?: ClientOpeningSource) => Promise<void>;
   deleteClient: (id: string) => Promise<void>;
   
-  addInventoryItem: (item: Omit<InventoryItem, 'id'>) => Promise<InventoryItem>;
-  updateInventoryItem: (id: string, item: Partial<InventoryItem>) => Promise<void>;
+  addInventoryItem: (item: Omit<InventoryItem, 'id'>, openingSource?: InventoryOpeningSource) => Promise<InventoryItem>;
+  updateInventoryItem: (
+    id: string,
+    item: Partial<InventoryItem>,
+    openingSource?: InventoryOpeningSource
+  ) => Promise<void>;
   deleteInventoryItem: (id: string) => Promise<void>;
   
   addInstallment: (installment: Pick<Installment, 'invoiceId' | 'installmentNumber' | 'totalInstallments' | 'amount' | 'dueDate' | 'clientId'> & Partial<Pick<Installment, 'clientName' | 'status'>>) => Promise<Installment>;
@@ -476,7 +483,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
             return inv;
           });
 
-          return hydrated;
+          return dedupeInvoicesByCanonicalId(hydrated);
         }
       } catch (e) {
         console.error('Error parsing invoices:', e);
@@ -599,7 +606,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed.filter((e: any) => !isMockId(e.id));
+        if (Array.isArray(parsed)) {
+          return dedupeAccountingEntriesByCanonicalId(parsed.filter((e: any) => !isMockId(e.id)));
+        }
       } catch (e) {
         console.error('Error loading entries:', e);
       }
@@ -887,11 +896,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           ? retainDataAfterPnLPurge(snapshot.projects || [], hydrationTenantId)
           : snapshot.projects || [];
 
-        const recoveredInvoices = recoverLocalRowsFromSnapshot(
+        const recoveredInvoices = dedupeInvoicesByCanonicalId(recoverLocalRowsFromSnapshot(
           invoices,
           filterRowsForTenant(snapshot.invoices || [], hydrationTenantId),
           hydrationTenantId
-        );
+        ));
         const recoveredTransactions = recoverLocalRowsFromSnapshot(
           transactions,
           filterRowsForTenant(snapshotTransactions, hydrationTenantId),
@@ -930,11 +939,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           filterRowsForTenant(snapshotProjects, hydrationTenantId),
           hydrationTenantId
         );
-        const recoveredEntries = recoverLocalRowsFromSnapshot(
+        const recoveredEntries = dedupeAccountingEntriesByCanonicalId(recoverLocalRowsFromSnapshot(
           accountingEntries,
           filterRowsForTenant(snapshot.accountingEntries || [], hydrationTenantId),
           hydrationTenantId
-        );
+        ));
 
         if (recoveredInvoices !== invoices) setInvoices(recoveredInvoices);
         if (recoveredTransactions !== transactions) setTransactions(recoveredTransactions);
@@ -2120,6 +2129,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw error;
     }
 
+    const inventoryChanges = nextState.inventory
+      ? markChangedInventoryItems(currentStateSnapshot.inventory, nextState.inventory, currentTenant)
+      : { inventory: financialStateRef.current.inventory, changedItems: [] };
+    if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
+      nextState.inventory = inventoryChanges.inventory;
+      await persistInventoryLocally(nextState.inventory);
+    }
+
     financialStateRef.current = {
       ...financialStateRef.current,
       invoices: nextState.invoices,
@@ -2168,6 +2185,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
+    await syncInventoryChanges(currentTenant, inventoryChanges.changedItems);
     SupabaseSyncEngine.syncInvoice(invoice, currentTenant, nextState.accountingEntries, true, correlationId)
       .then(synced => {
         if (!synced) {
@@ -2289,6 +2307,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw error;
     }
 
+    const inventoryChanges = nextState.inventory
+      ? markChangedInventoryItems(currentSnapshot.inventory, nextState.inventory, currentTenant)
+      : { inventory: financialStateRef.current.inventory, changedItems: [] };
+    if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
+      nextState.inventory = inventoryChanges.inventory;
+      await persistInventoryLocally(nextState.inventory);
+    }
+
     financialStateRef.current = {
       ...financialStateRef.current,
       invoices: nextState.invoices,
@@ -2340,6 +2366,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
+    await syncInventoryChanges(currentTenant, inventoryChanges.changedItems);
     const updatedInv = nextState.invoices.find(i => i.id === id);
     if (updatedInv) {
       SupabaseSyncEngine.syncInvoice(updatedInv, currentTenant, nextState.accountingEntries, true, correlationId).catch(error => {
@@ -2386,6 +2413,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       true
     );
 
+    const inventoryChanges = nextState.inventory
+      ? markChangedInventoryItems(currentSnapshot.inventory, nextState.inventory, currentTenant)
+      : { inventory: financialStateRef.current.inventory, changedItems: [] };
+    if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
+      nextState.inventory = inventoryChanges.inventory;
+      await persistInventoryLocally(nextState.inventory);
+    }
+
     financialStateRef.current = {
       ...financialStateRef.current,
       invoices: nextState.invoices,
@@ -2422,6 +2457,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       console.warn('LocalStorage save failed:', e);
     }
 
+    await syncInventoryChanges(currentTenant, inventoryChanges.changedItems);
     if (getIsSupabaseConfigured()) {
       SupabaseSyncEngine.deleteInvoiceFromSupabase(id, currentTenant)
         .then(synced => {
@@ -3151,48 +3187,199 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
   };
 
-  const persistInventoryLocally = (nextInventory: InventoryItem[]) => {
+  const persistInventoryLocally = async (
+    nextInventory: InventoryItem[],
+    nextAccountingEntries?: AccountingEntry[]
+  ) => {
     financialStateRef.current = { ...financialStateRef.current, inventory: nextInventory };
     setInventory(nextInventory);
+    if (nextAccountingEntries) {
+      financialStateRef.current = {
+        ...financialStateRef.current,
+        accountingEntries: nextAccountingEntries
+      };
+      setAccountingEntries(nextAccountingEntries);
+    }
     try {
       localStorage.setItem('habino_inventory', JSON.stringify(nextInventory));
+      if (nextAccountingEntries) {
+        localStorage.setItem('habino_entries', JSON.stringify(nextAccountingEntries));
+      }
     } catch (error) {
       console.warn('[Inventory] Could not persist local inventory:', error);
     }
-    void HabinoIndexedDbEngine.persistFullSnapshot({ inventory: nextInventory }).catch(error => {
-      console.warn('[Inventory] Could not persist inventory in IndexedDB:', error);
-    });
+    try {
+      await HabinoIndexedDbEngine.persistFullSnapshot({
+        inventory: nextInventory,
+        ...(nextAccountingEntries ? { accountingEntries: nextAccountingEntries } : {})
+      });
+    } catch (error) {
+      console.warn('[Inventory] Could not persist inventory snapshot in IndexedDB:', error);
+    }
   };
 
-  const syncInventoryMutation = (
+  const syncInventoryMutation = async (
     tenantId: string,
     payload: { operation: 'upsert'; item: InventoryItem } | { operation: 'delete'; id: string; item: InventoryItem }
-  ) => {
-    void (async () => {
-      let synced = false;
-      try {
-        synced = payload.operation === 'delete'
-          ? await SupabaseSyncEngine.deleteInventoryItemFromSupabase(payload.id, tenantId, false, payload.item)
-          : await SupabaseSyncEngine.syncInventoryItem(payload.item, tenantId);
-      } catch (error) {
-        console.warn('[InventorySync] Direct and bridge sync failed; queueing mutation:', error);
-      }
+  ): Promise<void> => {
+    let synced = false;
+    try {
+      synced = payload.operation === 'delete'
+        ? await SupabaseSyncEngine.deleteInventoryItemFromSupabase(payload.id, tenantId, false, payload.item)
+        : await SupabaseSyncEngine.syncInventoryItem(payload.item, tenantId);
+    } catch (error) {
+      console.warn('[InventorySync] Direct and bridge sync failed; queueing mutation:', error);
+    }
 
-      if (synced) return;
-      console.warn('[InventorySync] Mutation was not confirmed by Supabase; queueing for retry.', {
-        tenantId,
-        operation: payload.operation,
-        itemId: payload.operation === 'delete' ? payload.id : payload.item.id
-      });
-      try {
-        offlineOutbox.enqueue('inventory', payload, tenantId);
-      } catch (error) {
-        console.error('[InventorySync] Failed to queue inventory mutation:', error);
-      }
-    })();
+    if (synced) return;
+    console.warn('[InventorySync] Mutation was not confirmed by Supabase; queueing for retry.', {
+      tenantId,
+      operation: payload.operation,
+      itemId: payload.operation === 'delete' ? payload.id : payload.item.id
+    });
+    try {
+      offlineOutbox.enqueue('inventory', payload, tenantId);
+    } catch (error) {
+      console.error('[InventorySync] Failed to queue inventory mutation:', error);
+    }
   };
 
-  const addInventoryItem = async (itemData: Omit<InventoryItem, 'id'>): Promise<InventoryItem> => {
+  const markChangedInventoryItems = (
+    previousInventory: InventoryItem[],
+    nextInventory: InventoryItem[],
+    tenantId: string
+  ): { inventory: InventoryItem[]; changedItems: InventoryItem[] } => {
+    const previousById = new Map(previousInventory.map(item => [item.id, item]));
+    const changedItems: InventoryItem[] = [];
+    const inventory = nextInventory.map(item => {
+      const previous = previousById.get(item.id);
+      if (
+        !previous ||
+        (item.tenantId || 'tenant-main') !== tenantId ||
+        (previous.tenantId || 'tenant-main') !== tenantId ||
+        (Number(previous.stock) === Number(item.stock) &&
+          Number(previous.buyPrice) === Number(item.buyPrice))
+      ) {
+        return item;
+      }
+
+      const updatedAt = new Date().toISOString();
+      const changedItem: InventoryItem = {
+        ...item,
+        updatedAt,
+        metadata: {
+          ...(item.metadata || {}),
+          updatedAt,
+          stockUpdatedAt: updatedAt
+        }
+      };
+      changedItems.push(changedItem);
+      return changedItem;
+    });
+    return { inventory, changedItems };
+  };
+
+  const syncInventoryChanges = async (tenantId: string, changedItems: InventoryItem[]) => {
+    await Promise.all(changedItems.map(item =>
+      syncInventoryMutation(tenantId, { operation: 'upsert', item })
+    ));
+  };
+
+  const getInventoryOpeningDocNumber = (itemId: string) =>
+    `DOC-OPN-INV-${itemId.substring(0, 8).toUpperCase()}`;
+
+  const resolveInventoryOpeningSource = (
+    entries: AccountingEntry[],
+    itemId: string,
+    requestedSource?: InventoryOpeningSource
+  ): InventoryOpeningSource => {
+    if (requestedSource) return requestedSource;
+    const docNumber = getInventoryOpeningDocNumber(itemId);
+    const creditEntry = entries.find(entry =>
+      entry.documentNumber === docNumber && (Number(entry.credit) || 0) > 0
+    );
+    if (creditEntry?.accountCode === '30101') {
+      return {
+        mode: 'partner_capital',
+        partnerTafsiliCode: creditEntry.tafsiliCode,
+        partnerTafsiliTitle: creditEntry.tafsiliTitle
+      };
+    }
+    if (creditEntry?.accountCode === '30102') {
+      return {
+        mode: 'partner_current',
+        partnerTafsiliCode: creditEntry.tafsiliCode,
+        partnerTafsiliTitle: creditEntry.tafsiliTitle
+      };
+    }
+    return { mode: 'opening_balance' };
+  };
+
+  const replaceInventoryOpeningEntries = (
+    entries: AccountingEntry[],
+    item: InventoryItem,
+    tenantId: string,
+    openingSource?: InventoryOpeningSource
+  ): AccountingEntry[] => {
+    const documentNumber = getInventoryOpeningDocNumber(item.id);
+    const retainedEntries = entries.filter(entry =>
+      entry.documentNumber !== documentNumber ||
+      (entry.tenantId || 'tenant-main') !== tenantId
+    );
+    const isOpeningGood = item.type !== 'service';
+    const newEntries = isOpeningGood
+      ? HabinoAccountingKernel.createDoubleEntryForInventoryOpeningBalance(
+          item,
+          tenantId,
+          resolveInventoryOpeningSource(entries, item.id, openingSource)
+        )
+      : [];
+    return [...retainedEntries, ...newEntries];
+  };
+
+  const syncOpeningInventoryEntries = async (
+    tenantId: string,
+    previousEntries: AccountingEntry[],
+    nextEntries: AccountingEntry[]
+  ) => {
+    const previousById = new Map(previousEntries.map(entry => [entry.id, JSON.stringify(entry)]));
+    const changedEntries = nextEntries.filter(entry =>
+      (entry.tenantId || 'tenant-main') === tenantId &&
+      entry.documentNumber?.startsWith('DOC-OPN-INV-') &&
+      previousById.get(entry.id) !== JSON.stringify(entry)
+    );
+    const nextIds = new Set(nextEntries.map(entry => entry.id));
+    const removedEntryIds = previousEntries
+      .filter(entry =>
+        (entry.tenantId || 'tenant-main') === tenantId &&
+        entry.documentNumber?.startsWith('DOC-OPN-INV-') &&
+        !nextIds.has(entry.id)
+      )
+      .map(entry => entry.id);
+
+    if (changedEntries.length > 0) {
+      try {
+        await SupabaseSyncEngine.syncAccountingEntries(changedEntries, tenantId);
+      } catch (error) {
+        console.warn('[Inventory] Opening journal sync failed; queueing entries:', error);
+        offlineOutbox.enqueue('entries', changedEntries, tenantId);
+      }
+    }
+    if (removedEntryIds.length > 0) {
+      try {
+        const deleted = await SupabaseSyncEngine.deleteAccountingEntries(removedEntryIds, tenantId);
+        if (!deleted) offlineOutbox.enqueue('entries_delete', removedEntryIds, tenantId);
+      } catch (error) {
+        console.warn('[Inventory] Opening journal cleanup failed; queueing deletion:', error);
+        offlineOutbox.enqueue('entries_delete', removedEntryIds, tenantId);
+      }
+    }
+  };
+
+  const addInventoryItem = async (
+    itemData: Omit<InventoryItem, 'id'>,
+    openingSource?: InventoryOpeningSource
+  ): Promise<InventoryItem> => {
     assertCanMutateData('create');
     const currentTenant = resolveTenantId();
     const stock = Number(itemData.stock ?? 0);
@@ -3219,6 +3406,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw new Error(`کد یا بارکد واردشده قبلاً برای «${duplicate.name}» ثبت شده است.`);
     }
 
+    const updatedAt = new Date().toISOString();
+    const resolvedOpeningSource = openingSource || { mode: 'opening_balance' as const };
+    const hasOpeningBalance = settings.openingPeriodStatus !== 'completed' &&
+      itemData.type !== 'service' && stock > 0 && buyPrice > 0;
     const newItem: InventoryItem = {
       ...itemData,
       name: itemData.name.trim(),
@@ -3229,14 +3420,31 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       stock,
       minStock,
       id: HabinoAccountingKernel.generateUUID(),
-      tenantId: currentTenant
+      tenantId: currentTenant,
+      updatedAt,
+      metadata: {
+        ...(itemData.metadata || {}),
+        updatedAt,
+        stockUpdatedAt: updatedAt,
+        ...(hasOpeningBalance ? { inventoryOpeningSource: resolvedOpeningSource } : {})
+      }
     };
-    persistInventoryLocally([...currentInventory, newItem]);
-    syncInventoryMutation(currentTenant, { operation: 'upsert', item: newItem });
+    const previousEntries = financialStateRef.current.accountingEntries;
+    const nextEntries = hasOpeningBalance
+      ? replaceInventoryOpeningEntries(previousEntries, newItem, currentTenant, resolvedOpeningSource)
+      : previousEntries;
+    await persistInventoryLocally([...currentInventory, newItem], nextEntries);
+    await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
+    await syncInventoryMutation(currentTenant, { operation: 'upsert', item: newItem });
+    await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
     return newItem;
   };
 
-  const updateInventoryItem = async (id: string, updated: Partial<InventoryItem>) => {
+  const updateInventoryItem = async (
+    id: string,
+    updated: Partial<InventoryItem>,
+    openingSource?: InventoryOpeningSource
+  ) => {
     assertCanMutateData('update');
     const currentTenant = resolveTenantId();
     const currentInventory = financialStateRef.current.inventory;
@@ -3284,6 +3492,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw new Error('تغییر ماهیت کالای دارای موجودی پس از پایان اول دوره مجاز نیست.');
     }
 
+    const updatedAt = new Date().toISOString();
+    const selectedOpeningSource = resolveInventoryOpeningSource(
+      financialStateRef.current.accountingEntries,
+      existingItem.id,
+      openingSource
+    );
     const nextItem: InventoryItem = {
       ...existingItem,
       ...updated,
@@ -3291,7 +3505,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       tenantId: existingItem.tenantId || currentTenant,
       name: updated.name !== undefined ? updated.name.trim() : existingItem.name,
       code: updated.code !== undefined ? updated.code.trim() : existingItem.code,
-      barcode: updated.barcode !== undefined ? updated.barcode.trim() || undefined : existingItem.barcode
+      barcode: updated.barcode !== undefined ? updated.barcode.trim() || undefined : existingItem.barcode,
+      updatedAt,
+      metadata: {
+        ...(existingItem.metadata || {}),
+        ...(updated.metadata || {}),
+        updatedAt,
+        ...(updated.stock !== undefined || updated.buyPrice !== undefined
+          ? { stockUpdatedAt: updatedAt }
+          : {}),
+        ...(openingSource ? { inventoryOpeningSource: openingSource } : {})
+      }
     };
     if (!nextItem.name || !nextItem.code) {
       throw new Error('نام و کد کالا یا خدمت الزامی است.');
@@ -3306,9 +3530,26 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw new Error(`کد یا بارکد واردشده قبلاً برای «${duplicate.name}» ثبت شده است.`);
     }
 
+    const previousEntries = financialStateRef.current.accountingEntries;
+    const openingDocNumber = getInventoryOpeningDocNumber(existingItem.id);
+    const shouldMaintainOpeningJournal = settings.openingPeriodStatus !== 'completed' ||
+      previousEntries.some(entry =>
+        entry.documentNumber === openingDocNumber &&
+        (entry.tenantId || 'tenant-main') === currentTenant
+      );
+    const nextEntries = shouldMaintainOpeningJournal
+      ? replaceInventoryOpeningEntries(
+          previousEntries,
+          nextItem,
+          currentTenant,
+          selectedOpeningSource
+        )
+      : previousEntries;
     const nextInventory = currentInventory.map(item => item.id === id ? nextItem : item);
-    persistInventoryLocally(nextInventory);
-    syncInventoryMutation(currentTenant, { operation: 'upsert', item: nextItem });
+    await persistInventoryLocally(nextInventory, nextEntries);
+    await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
+    await syncInventoryMutation(currentTenant, { operation: 'upsert', item: nextItem });
+    await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
   };
 
   const deleteInventoryItem = async (id: string) => {
@@ -3327,8 +3568,19 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       throw new Error('حذف کالای دارای موجودی پس از پایان اول دوره مجاز نیست؛ ابتدا با سند مربوط موجودی را تعیین تکلیف کنید.');
     }
     recordInventoryTombstones(currentTenant, [item.id]);
-    persistInventoryLocally(currentInventory.filter(existing => existing.id !== id));
-    syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
+    const previousEntries = financialStateRef.current.accountingEntries;
+    const openingDocNumber = getInventoryOpeningDocNumber(item.id);
+    const nextEntries = previousEntries.filter(entry =>
+      entry.documentNumber !== openingDocNumber ||
+      (entry.tenantId || 'tenant-main') !== currentTenant
+    );
+    await persistInventoryLocally(
+      currentInventory.filter(existing => existing.id !== id),
+      nextEntries
+    );
+    await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
+    await syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
+    await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
   };
 
   const createInstallmentPlan = async (input: CreateInstallmentPlanInput): Promise<Installment[]> => {
@@ -3466,7 +3718,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const accumulate = (entries: AccountingEntry[], sign: 1 | -1) => {
       entries.forEach(entry => {
         if ((entry.tenantId || 'tenant-main') !== tenantId) return;
-        if (!entry.documentNumber?.startsWith('DOC-OPN-BNK-')) return;
+        if (
+          !entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
+          !entry.documentNumber?.startsWith('DOC-OPN-INV-')
+        ) return;
         if (entry.accountCode !== '30101' || !entry.tafsiliCode) return;
         const netCredit = (Number(entry.credit) || 0) - (Number(entry.debit) || 0);
         if (Math.abs(netCredit) <= 0.001) return;

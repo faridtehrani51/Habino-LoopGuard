@@ -2,6 +2,8 @@ import { AccountingEntry, Client, Invoice, InventoryItem } from '../types';
 import { cleanDateStr, toPostgresDate } from './dateUtils';
 import { ensureDeterministicClientUuid } from './clientLifecycle';
 import { getPendingDeletedInventoryIds, isInventoryTombstoneRow } from './inventoryLifecycle';
+import { ensureValidUuid } from './accountingEntryNormalization';
+import { offlineOutbox } from './offlineOutboxQueue';
 
 interface TenantScopedRow {
   id: string;
@@ -75,14 +77,80 @@ export const getInvoiceAccountingEntries = (
   });
 };
 
+const getCanonicalInvoiceKey = (invoice: Invoice): string => {
+  const rawId = typeof invoice.metadata?.originalId === 'string' && invoice.metadata.originalId.trim()
+    ? invoice.metadata.originalId.trim()
+    : invoice.id;
+  return `${getRowTenantId(invoice)}:${ensureValidUuid(rawId, 'invoice')}`;
+};
+
+const preferCanonicalInvoice = (left: Invoice, right: Invoice): Invoice => {
+  const leftCanonicalId = ensureValidUuid(
+    typeof left.metadata?.originalId === 'string' && left.metadata.originalId.trim()
+      ? left.metadata.originalId.trim()
+      : left.id,
+    'invoice'
+  );
+  const rightCanonicalId = ensureValidUuid(
+    typeof right.metadata?.originalId === 'string' && right.metadata.originalId.trim()
+      ? right.metadata.originalId.trim()
+      : right.id,
+    'invoice'
+  );
+  const leftIsCanonical = left.id === leftCanonicalId;
+  const rightIsCanonical = right.id === rightCanonicalId;
+  const preferred = rightIsCanonical && !leftIsCanonical ? right : left;
+  const fallback = preferred === left ? right : left;
+
+  return {
+    ...fallback,
+    ...preferred,
+    metadata: { ...(fallback.metadata || {}), ...(preferred.metadata || {}) },
+    signatureUrl: preferred.signatureUrl || fallback.signatureUrl,
+    isSigned: preferred.isSigned || fallback.isSigned,
+    signedAt: preferred.signedAt || fallback.signedAt,
+    shareToken: preferred.shareToken || fallback.shareToken,
+    signatureMetadata: preferred.signatureMetadata || fallback.signatureMetadata
+  };
+};
+
+export const dedupeInvoicesByCanonicalId = (invoices: Invoice[]): Invoice[] => {
+  const rowsByKey = new Map<string, Invoice>();
+  let hasDuplicates = false;
+  for (const invoice of invoices) {
+    const key = getCanonicalInvoiceKey(invoice);
+    const existing = rowsByKey.get(key);
+    if (existing) hasDuplicates = true;
+    rowsByKey.set(key, existing ? preferCanonicalInvoice(existing, invoice) : invoice);
+  }
+  return hasDuplicates ? Array.from(rowsByKey.values()) : invoices;
+};
+
+const getCanonicalEntryKey = (entry: AccountingEntry): string =>
+  `${getRowTenantId(entry)}:${ensureValidUuid(entry.id, 'entry')}`;
+
+export const dedupeAccountingEntriesByCanonicalId = (entries: AccountingEntry[]): AccountingEntry[] => {
+  const rowsByKey = new Map<string, AccountingEntry>();
+  let hasDuplicates = false;
+  for (const entry of entries) {
+    const key = getCanonicalEntryKey(entry);
+    if (rowsByKey.has(key)) hasDuplicates = true;
+    rowsByKey.set(key, entry);
+  }
+  return hasDuplicates ? Array.from(rowsByKey.values()) : entries;
+};
+
 export const mergeCloudInvoicesWithLocal = (
   localInvoices: Invoice[],
-  remoteInvoices: Invoice[],
+  remoteInvoices: Invoice[] | undefined,
   tenantId: string,
   signatures: Record<string, Partial<Invoice>> = {}
 ): Invoice[] => {
+  if (remoteInvoices === undefined) {
+    return dedupeInvoicesByCanonicalId(localInvoices);
+  }
   if (remoteInvoices.length === 0 && !getTenantResetAt(tenantId)) {
-    return localInvoices;
+    return dedupeInvoicesByCanonicalId(localInvoices);
   }
   const localForTenant = localInvoices.filter(invoice =>
     (tenantId === 'all' || getRowTenantId(invoice) === tenantId) &&
@@ -91,14 +159,16 @@ export const mergeCloudInvoicesWithLocal = (
   const otherTenantInvoices = tenantId === 'all'
     ? []
     : localInvoices.filter(invoice => getRowTenantId(invoice) !== tenantId);
-  const localById = new Map(localForTenant.map(invoice => [invoice.id, invoice]));
-  const remoteForTenant = remoteInvoices.filter(invoice =>
-    tenantId === 'all' || getRowTenantId(invoice) === tenantId
+  const localByCanonicalKey = new Map(
+    dedupeInvoicesByCanonicalId(localForTenant).map(invoice => [getCanonicalInvoiceKey(invoice), invoice])
   );
-  const remoteIds = new Set(remoteForTenant.map(invoice => invoice.id));
+  const remoteForTenant = dedupeInvoicesByCanonicalId(remoteInvoices.filter(invoice =>
+    tenantId === 'all' || getRowTenantId(invoice) === tenantId
+  ));
+  const remoteCanonicalKeys = new Set(remoteForTenant.map(getCanonicalInvoiceKey));
 
   const mergedRemoteInvoices = remoteForTenant.map(remoteInvoice => {
-    const localInvoice = localById.get(remoteInvoice.id);
+    const localInvoice = localByCanonicalKey.get(getCanonicalInvoiceKey(remoteInvoice));
     const signature = signatures[remoteInvoice.id] ||
       (remoteInvoice.shareToken ? signatures[remoteInvoice.shareToken] : undefined);
     const signatureUrl = remoteInvoice.signatureUrl ||
@@ -107,6 +177,10 @@ export const mergeCloudInvoicesWithLocal = (
 
     return {
       ...remoteInvoice,
+      metadata: {
+        ...(localInvoice?.metadata || {}),
+        ...(remoteInvoice.metadata || {})
+      },
       signatureUrl,
       isSigned: remoteInvoice.isSigned || signature?.isSigned || localInvoice?.isSigned || Boolean(signatureUrl),
       signedAt: remoteInvoice.signedAt || signature?.signedAt || localInvoice?.signedAt,
@@ -118,9 +192,13 @@ export const mergeCloudInvoicesWithLocal = (
   });
 
   const unsyncedLocalInvoices = localForTenant
-    .filter(invoice => !remoteIds.has(invoice.id));
+    .filter(invoice => !remoteCanonicalKeys.has(getCanonicalInvoiceKey(invoice)));
 
-  return [...otherTenantInvoices, ...mergedRemoteInvoices, ...unsyncedLocalInvoices];
+  return dedupeInvoicesByCanonicalId([
+    ...otherTenantInvoices,
+    ...mergedRemoteInvoices,
+    ...unsyncedLocalInvoices
+  ]);
 };
 
 export const mergeCloudAccountingEntriesWithLocal = (
@@ -129,10 +207,10 @@ export const mergeCloudAccountingEntriesWithLocal = (
   tenantId: string = 'tenant-main'
 ): AccountingEntry[] => {
   if (remoteEntries === undefined) {
-    return localEntries;
+    return dedupeAccountingEntriesByCanonicalId(localEntries);
   }
   if (remoteEntries.length === 0 && !getTenantResetAt(tenantId)) {
-    return localEntries;
+    return dedupeAccountingEntriesByCanonicalId(localEntries);
   }
   const localForTenant = localEntries.filter(entry =>
     (tenantId === 'all' || getRowTenantId(entry) === tenantId) &&
@@ -141,11 +219,13 @@ export const mergeCloudAccountingEntriesWithLocal = (
   const otherTenantEntries = tenantId === 'all'
     ? []
     : localEntries.filter(entry => getRowTenantId(entry) !== tenantId);
-  const entriesById = new Map(localForTenant.map(entry => [entry.id, entry]));
+  const entriesById = new Map(
+    dedupeAccountingEntriesByCanonicalId(localForTenant).map(entry => [getCanonicalEntryKey(entry), entry])
+  );
   remoteEntries
     .filter(entry => tenantId === 'all' || getRowTenantId(entry) === tenantId)
-    .forEach(entry => entriesById.set(entry.id, entry));
-  return [...otherTenantEntries, ...entriesById.values()];
+    .forEach(entry => entriesById.set(getCanonicalEntryKey(entry), entry));
+  return dedupeAccountingEntriesByCanonicalId([...otherTenantEntries, ...entriesById.values()]);
 };
 
 export const mergeCloudRowsWithLocal = <T extends TenantScopedRow>(
@@ -372,14 +452,46 @@ export const mergeCloudInventoryWithLocal = (
     const localItem = localById.get(remoteItem.id);
     if (!localItem) return remoteItem;
 
-    // Preserve non-zero stock, buyPrice, sellPrice from local if remote has 0 or missing
-    const stock = Number(remoteItem.stock) > 0
-      ? Number(remoteItem.stock)
-      : (Number(localItem.stock) || 0);
+    const localStockUpdatedAt =
+      localItem.metadata?.stockUpdatedAt || localItem.updatedAt || localItem.metadata?.updatedAt;
+    const remoteStockUpdatedAt =
+      remoteItem.metadata?.stockUpdatedAt || remoteItem.updatedAt || remoteItem.metadata?.updatedAt;
+    const localStockTimestamp = localStockUpdatedAt ? Date.parse(localStockUpdatedAt) : 0;
+    const remoteStockTimestamp = remoteStockUpdatedAt ? Date.parse(remoteStockUpdatedAt) : 0;
+    const pendingStockMutation = offlineOutbox.getPendingItems().some(outboxItem => {
+      if (outboxItem.tenantId !== tenantId) return false;
+      if (outboxItem.type === 'inventory') {
+        return outboxItem.payload?.operation === 'upsert' &&
+          (outboxItem.payload?.item?.id === localItem.id ||
+            (localItem.code && outboxItem.payload?.item?.code === localItem.code));
+      }
+      if (outboxItem.type !== 'invoice') return false;
+      const invoice = outboxItem.payload?.invoice || outboxItem.payload;
+      return Array.isArray(invoice?.items) && invoice.items.some((invoiceItem: any) =>
+        invoiceItem?.itemId === localItem.id ||
+        (localItem.code && invoiceItem?.code === localItem.code)
+      );
+    });
+    const preserveLocalStock = pendingStockMutation ||
+      (localStockTimestamp > 0 && (!remoteStockTimestamp || localStockTimestamp > remoteStockTimestamp));
+    const remoteStockIsAuthoritative = Number.isFinite(remoteStockTimestamp) && remoteStockTimestamp > 0;
 
-    const buyPrice = Number(remoteItem.buyPrice) > 0
-      ? Number(remoteItem.buyPrice)
-      : (Number(localItem.buyPrice) || 0);
+    // Preserve non-zero stock, buyPrice, sellPrice from local if remote has 0 or missing
+    const stock = preserveLocalStock
+      ? Number(localItem.stock) || 0
+      : remoteStockIsAuthoritative
+        ? Number(remoteItem.stock) || 0
+        : Number(remoteItem.stock) > 0
+          ? Number(remoteItem.stock)
+          : (Number(localItem.stock) || 0);
+
+    const buyPrice = preserveLocalStock
+      ? Number(localItem.buyPrice) || 0
+      : remoteStockIsAuthoritative
+        ? Number(remoteItem.buyPrice) || 0
+        : Number(remoteItem.buyPrice) > 0
+          ? Number(remoteItem.buyPrice)
+          : (Number(localItem.buyPrice) || 0);
 
     const sellPrice = Number(remoteItem.sellPrice) > 0
       ? Number(remoteItem.sellPrice)
@@ -390,10 +502,14 @@ export const mergeCloudInventoryWithLocal = (
       ...remoteItem,
       stock,
       buyPrice,
+      ...(preserveLocalStock ? { updatedAt: localItem.updatedAt } : {}),
       sellPrice,
       metadata: {
         ...(localItem.metadata || {}),
-        ...(remoteItem.metadata || {})
+        ...(remoteItem.metadata || {}),
+        ...(preserveLocalStock && localStockUpdatedAt
+          ? { stockUpdatedAt: localStockUpdatedAt }
+          : {})
       }
     };
   });

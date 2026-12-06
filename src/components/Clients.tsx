@@ -650,7 +650,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
       return;
     }
     const res = saveFloatingTafsili({
-      code: generateNextTafsiliCode('partner'),
+      code: generateNextTafsiliCode('partner', tenantId),
       title: trimmed,
       type: 'partner',
       isActive: true,

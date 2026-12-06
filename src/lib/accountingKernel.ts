@@ -4,7 +4,7 @@
  * مطابق دستورالعمل قطعی و ACID پلتفرم هابینو
  */
 
-import { AccountingEntry, Client, ClientOpeningSource, Invoice, Check, Transaction, Project, InventoryItem, BankAccount, BankOpeningSource, TafsiliType } from '../types';
+import { AccountingEntry, Client, ClientOpeningSource, Invoice, Check, Transaction, Project, InventoryItem, InventoryOpeningSource, BankAccount, BankOpeningSource, TafsiliType } from '../types';
 import { toBaseCurrency, BASE_FINANCIAL_CURRENCY, IRT_TO_IRR_MULTIPLIER } from './currencyUtils';
 import { resolveAccountCoding } from './chartOfAccountsData';
 import { getTransactionAccountCode, getTransactionPurpose } from './transactionAccounting';
@@ -40,10 +40,34 @@ export class HabinoAccountingKernel {
    * تولید شناسه یکتای جهانی (UUID)
    */
   public static generateUUID(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
+    const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+    if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+      try {
+        return cryptoApi.randomUUID();
+      } catch {
+        // Fall through to the RFC 4122 byte-based implementation.
+      }
     }
-    return 'habino-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 9);
+
+    const bytes = new Uint8Array(16);
+    if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+      try {
+        cryptoApi.getRandomValues(bytes);
+      } catch {
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+    } else {
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
 
   /**
@@ -880,16 +904,45 @@ export class HabinoAccountingKernel {
    */
   public static createDoubleEntryForInventoryOpeningBalance(
     item: InventoryItem,
-    tenantId: string
+    tenantId: string,
+    openingSource?: InventoryOpeningSource
   ): AccountingEntry[] {
     const stock = Number(item.stock) || 0;
     const buyPrice = Number(item.buyPrice) || 0;
     const totalVal = stock * buyPrice;
     if (totalVal <= 0) return [];
 
+    const sourceMode = openingSource?.mode || 'opening_balance';
+    const partnerCode = openingSource?.partnerTafsiliCode?.trim();
+    const partnerTitle = openingSource?.partnerTafsiliTitle?.trim();
+    if ((sourceMode === 'partner_capital' || sourceMode === 'partner_current') && (!partnerCode || !partnerTitle)) {
+      throw new Error(
+        sourceMode === 'partner_capital'
+          ? 'برای ثبت موجودی اول دوره در حساب سرمایه شرکا، انتخاب شریک معتبر الزامی است.'
+          : 'برای ثبت موجودی اول دوره در حساب جاری شرکا، انتخاب شریک معتبر الزامی است.'
+      );
+    }
+
     const docNum = `DOC-OPN-INV-${item.id.substring(0, 8).toUpperCase()}`;
     const dateStr = new Date().toLocaleDateString('fa-IR');
     const baseAmount = toBaseCurrency(totalVal, 'IRT');
+    const creditAccountCode = sourceMode === 'partner_capital'
+      ? '30101'
+      : sourceMode === 'partner_current'
+        ? '30102'
+        : '30103';
+    const creditCoding = resolveAccountCoding(creditAccountCode);
+    const creditAccountTitle = sourceMode === 'partner_capital'
+      ? 'سرمایه شرکا و حقوق صاحبان سهام'
+      : sourceMode === 'partner_current'
+        ? 'جاری شرکا و سهامداران'
+        : 'حساب تراز افتتاحیه';
+    const inventoryCoding = resolveAccountCoding('10301');
+    const creditDescription = sourceMode === 'partner_capital'
+      ? `آورده مستقیم غیرنقدی شریک (${partnerTitle}) بابت موجودی کالای اول دوره ${item.name}`
+      : sourceMode === 'partner_current'
+        ? `واگذاری کالا در حساب جاری شریک (${partnerTitle}) بابت موجودی اول دوره ${item.name}`
+        : `تراز افتتاحیه / حساب مقابل موجودی کالا - ${item.name}`;
 
     return [
       {
@@ -897,9 +950,12 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / موجودی کالای اول دوره - ${item.name} (${stock} عدد به بهای ${buyPrice})`,
+        description: `موجودی کالای اول دوره - ${item.name} (${stock} عدد به بهای واحد ${buyPrice})`,
         accountCode: '10301',
         accountTitle: 'موجودی کالا و قطعات مصرفی',
+        groupCode: inventoryCoding.group?.code || '1',
+        kolCode: inventoryCoding.kol?.code || '10',
+        moeinCode: inventoryCoding.moein?.code || '10301',
         debit: totalVal,
         credit: 0,
         referenceId: item.id,
@@ -914,9 +970,19 @@ export class HabinoAccountingKernel {
         tenantId,
         documentNumber: docNum,
         date: dateStr,
-        description: `تراز افتتاحیه / حساب مقابل موجودی کالا - ${item.name}`,
-        accountCode: '30103',
-        accountTitle: 'حساب تراز افتتاحیه',
+        description: creditDescription,
+        accountCode: creditAccountCode,
+        accountTitle: creditCoding.moein?.title || creditAccountTitle,
+        groupCode: creditCoding.group?.code || '5',
+        kolCode: creditCoding.kol?.code || (creditAccountCode === '30102' ? '51' : '50'),
+        moeinCode: creditCoding.moein?.code || creditAccountCode,
+        ...(sourceMode === 'partner_capital' || sourceMode === 'partner_current'
+          ? {
+              tafsiliCode: partnerCode,
+              tafsiliTitle: partnerTitle,
+              tafsiliType: 'partner' as TafsiliType
+            }
+          : {}),
         debit: 0,
         credit: totalVal,
         referenceId: item.id,
