@@ -8,6 +8,8 @@ import { createServer as createViteServer } from 'vite';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { GoogleGenAI } from '@google/genai';
 import { toPostgresDate } from './src/lib/dateUtils';
+import { resolveInvoiceFinancialSummary } from './src/lib/calculations';
+import { getInvoiceBalanceDelta } from './src/lib/invoiceBalance';
 import {
   isValidUuid,
   ensureValidUuid,
@@ -1708,6 +1710,12 @@ async function createApp() {
 
     const nowIso = toIsoTimestampOrNow(undefined);
     const invoiceUuid = ensureValidUuid(String(inv.id), 'invoice');
+    const financialSummary = resolveInvoiceFinancialSummary(inv);
+    const previousBalance = toSafeFiniteNumber(inv.previousBalance ?? inv.previous_balance);
+    const totalDebt = previousBalance + getInvoiceBalanceDelta(
+      inv.type || 'sale',
+      financialSummary.remainingAmount
+    );
     const invoiceRow = {
       id: invoiceUuid,
       tenant_id: requestedTenantId,
@@ -1719,19 +1727,36 @@ async function createApp() {
       client_id: ensureUuidOrNull(inv.clientId, 'client'),
       client_name: inv.clientName || 'مشتری',
       client_phone: inv.clientPhone || null,
-      subtotal: toSafeFiniteNumber(inv.subtotal),
-      total_discount: toSafeFiniteNumber(inv.totalDiscount),
-      total_tax: toSafeFiniteNumber(inv.totalTax),
-      grand_total: toSafeFiniteNumber(inv.grandTotal),
-      amount_paid: toSafeFiniteNumber(inv.amountPaid),
-      remaining_amount: toSafeFiniteNumber(inv.remainingAmount),
-      payment_method: inv.paymentMethod || 'cash',
+      subtotal: financialSummary.subtotal,
+      total_discount: financialSummary.totalDiscount,
+      total_tax: financialSummary.totalTax,
+      grand_total: financialSummary.grandTotal,
+      amount_paid: financialSummary.amountPaid,
+      remaining_amount: financialSummary.remainingAmount,
+      previous_balance: previousBalance,
+      total_debt: totalDebt,
+      total_amount: financialSummary.grandTotal,
+      discount_amount: financialSummary.totalDiscount,
+      tax_amount: financialSummary.totalTax,
+      total: financialSummary.subtotal,
+      discount: financialSummary.totalDiscount,
+      tax: financialSummary.totalTax,
+      payment_method: financialSummary.amountPaid >= financialSummary.grandTotal && financialSummary.grandTotal > 0
+        ? 'paid'
+        : inv.paymentMethod || 'cash',
       items: Array.isArray(inv.items) ? inv.items : [],
       notes: inv.notes || null,
       share_token: inv.shareToken || null,
       signature_url: inv.signatureUrl || null,
       is_signed: Boolean(inv.isSigned),
       signed_at: inv.signedAt ? toIsoTimestampOrNow(inv.signedAt) : null,
+      metadata: {
+        ...(inv.metadata && typeof inv.metadata === 'object' && !Array.isArray(inv.metadata)
+          ? inv.metadata
+          : {}),
+        previousBalance,
+        totalDebt
+      },
       version: Math.max(1, Number(inv.version || 1)),
       created_at: toIsoTimestampOrNow(inv.created_at),
       updated_at: nowIso

@@ -293,7 +293,7 @@ export const Inventory: React.FC = () => {
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <Package className="w-5 h-5 text-emerald-600" />
-              خدمات و کالا
+              انبار
             </h2>
             {isSupabaseLive ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200" title="متصل به دیتابیس زنده سوپابیس">

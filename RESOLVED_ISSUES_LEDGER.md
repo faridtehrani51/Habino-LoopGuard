@@ -59,3 +59,13 @@
 - **ریشه دقیق:** نبود نشانگر ابری یکنواخت و گارد پیش از همگام‌سازی باعث می‌شد کش یا صف آفلاین قدیمی دستگاه دیگر دوباره به ابر ارسال شود.
 - **فایل‌ها و قید ممنوعه:** `server.ts`، `src/lib/store.tsx`، `src/lib/offlineOutboxQueue.ts` و `src/components/DataSourceSyncBadge.tsx` — نسخهٔ محلی فقط پس از پاکسازی/تأیید پایدار جلو برود؛ داده و صف tenantهای دیگر دست‌نخورده بمانند.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 10، در `npm run verify:release`) و `scripts/test-factory-reset-pipeline.ts`.
+
+### `BUG-INV-DESIGN-01` — مچاله‌شدن پیش‌نمایش فاکتور، تکرار مشخصات و ابهام در جمع مالیات
+- **ریشه دقیق:** عرض شیت از viewport موبایل قفل می‌شد، مشخصات صادرکننده تکرار می‌شد و جمع نهایی به نمایش ستون مالیات وابسته بود.
+- **فایل‌ها و قید ممنوعه:** `InvoicePreview.tsx`، `PublicInvoiceView.tsx`، `Invoices.tsx`، خروجی CSV/ESC-POS و عناوین انبار — عرض پایه کاغذ و چاپ A4/A5، محاسبات مالی هسته و عناوین رسمی اسناد حفظ شوند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 11 — `npm run verify:release`).
+
+### `BUG-INV-FIN-SYNC-01` — صفرشدن مبلغ فاکتور و محوشدن مالیات در بازیابی ابری
+- **ریشه دقیق:** ستون‌های قدیمی با مقدار پیش‌فرض صفر، به‌علت اولویت نادرست `??` مقادیر مالی canonical را می‌پوشاندند و نمایش فاکتور بدون تطبیق با اقلام بود.
+- **فایل‌ها و قید ممنوعه:** `calculations.ts`، `supabaseSyncEngine.ts`، `server.ts`، `InvoicePreview.tsx`، `PublicInvoiceView.tsx`، `Invoices.tsx` — ثبت اتمیک و محاسبات دفتر کل دست‌نخورده بمانند؛ `showTaxColumn` نباید مالیات رسمی یا جمع کل را پنهان کند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (Phase 12 — `npm run verify:release`).

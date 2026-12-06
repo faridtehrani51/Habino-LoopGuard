@@ -240,7 +240,7 @@ export const DEMO_VS_MARKET_COMPARISON: DemoVsMarketFeature[] = [
   {
     id: 'feat-inventory',
     category: 'خدمات و انبار',
-    title: 'تعرفه خدمات تخصصی و انبار کالا',
+    title: 'انبار',
     description: 'محاسبه بهای تمام‌شده، قیمت فروش، کنترل نقطه سفارش حداقل موجودی و جستجو و ویرایش آسان',
     demoStatus: 'فعال با خدمات و قطعات نمونه',
     bazaarStatus: 'کاملاً فعال و آماده تعریف تعرفه‌های کسب‌وکار',

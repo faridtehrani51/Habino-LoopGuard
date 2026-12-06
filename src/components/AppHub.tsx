@@ -241,7 +241,7 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
     },
     {
       id: 'inventory',
-      title: 'خدمات و تعرفه‌ها',
+      title: 'انبار',
       description: 'تعرفه خدمات تخصصی، بهای تمام‌شده و کالاهای موجود با کنترل حداقل',
       icon: Wrench,
       color: 'bg-emerald-50 text-emerald-600'

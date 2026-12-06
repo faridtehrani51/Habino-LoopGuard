@@ -160,16 +160,25 @@ export class EscPosPrinterEngine {
     pushString(this.makeSeparator(width, '='));
 
     // 5. سرجمع مالی و مالیات بر ارزش افزوده
-    pushString(this.formatTwoColumns(data.subtotal.toLocaleString('fa-IR') + ' ت', 'جمع کل اقلام:', width));
+    const hasVat = Number(data.vat10Percent || 0) > 0;
+    pushString(this.formatTwoColumns(
+      data.subtotal.toLocaleString('fa-IR') + ' ت',
+      hasVat ? 'جمع اقلام (قبل از مالیات):' : 'جمع کل اقلام:',
+      width
+    ));
     if (data.discount && data.discount > 0) {
       pushString(this.formatTwoColumns(data.discount.toLocaleString('fa-IR') + ' ت', 'تخفیف:', width));
     }
-    pushString(this.formatTwoColumns(data.vat10Percent.toLocaleString('fa-IR') + ' ت', 'مالیات بر ارزش افزوده (۱۰٪):', width));
+    if (hasVat) {
+      pushString(this.formatTwoColumns(data.vat10Percent.toLocaleString('fa-IR') + ' ت', 'مالیات بر ارزش افزوده (۱۰٪):', width));
+    }
 
     pushBytes(...this.CMD.BOLD_ON);
-    pushBytes(...this.CMD.DOUBLE_SIZE);
     pushBytes(...this.CMD.ALIGN_CENTER);
-    pushString(`مبلغ قابل پرداخت: ${data.finalTotal.toLocaleString('fa-IR')} تومان`);
+    const totalLabel = hasVat ? 'جمع کل اقلام با مالیات ارزش افزوده:' : 'مبلغ نهایی فاکتور:';
+    pushString(totalLabel);
+    pushBytes(...this.CMD.DOUBLE_SIZE);
+    pushString(`${data.finalTotal.toLocaleString('fa-IR')} تومان`);
     pushBytes(...this.CMD.NORMAL_SIZE);
     pushBytes(...this.CMD.BOLD_OFF);
 
@@ -264,9 +273,17 @@ export class EscPosPrinterEngine {
       lines.push(this.formatTwoColumns(item.total.toLocaleString('fa-IR'), `${item.name} x${item.qty}`, width));
     }
     lines.push(sepEqual);
-    lines.push(this.formatTwoColumns(data.subtotal.toLocaleString('fa-IR'), 'جمع اقلام:', width));
-    lines.push(this.formatTwoColumns(data.vat10Percent.toLocaleString('fa-IR'), 'مالیات ارزش افزوده (۱۰٪):', width));
-    lines.push(this.formatTwoColumns(data.finalTotal.toLocaleString('fa-IR') + ' ت', 'مبلغ کل:', width));
+    const hasVat = Number(data.vat10Percent || 0) > 0;
+    lines.push(this.formatTwoColumns(
+      data.subtotal.toLocaleString('fa-IR'),
+      hasVat ? 'جمع اقلام (قبل از مالیات):' : 'جمع کل اقلام:',
+      width
+    ));
+    if (hasVat) {
+      lines.push(this.formatTwoColumns(data.vat10Percent.toLocaleString('fa-IR'), 'مالیات بر ارزش افزوده (۱۰٪):', width));
+    }
+    lines.push(hasVat ? 'جمع کل اقلام با مالیات ارزش افزوده:' : 'مبلغ نهایی فاکتور:');
+    lines.push(`${data.finalTotal.toLocaleString('fa-IR')} تومان`);
     lines.push(sepDash);
     if (data.taxpayerId) {
       lines.push(`شناسه ۲۲ رقمی مودیان:\n${data.taxpayerId}`);

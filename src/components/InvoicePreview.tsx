@@ -5,7 +5,7 @@ import { jsPDF } from 'jspdf';
 import { Invoice, InvoiceDesignConfig, InvoiceTemplate } from '../types';
 import { useAccounting } from '../lib/store';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
-import { calculateItemTotal } from '../lib/calculations';
+import { calculateItemTotal, resolveInvoiceFinancialSummary } from '../lib/calculations';
 import { InvoiceSettingsModal } from './InvoiceSettingsModal';
 import { 
   Printer, 
@@ -67,10 +67,9 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const { settings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser } = useAccounting();
   const printRef = useRef<HTMLDivElement>(null);
   const previewViewportRef = useRef<HTMLDivElement>(null);
-  const previewSheetRef = useRef<HTMLDivElement>(null);
   const previewDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [previewScale, setPreviewScale] = useState<number>(1);
-  const [previewSheetSize, setPreviewSheetSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [previewSheetHeight, setPreviewSheetHeight] = useState<number>(0);
   const [previewOffset, setPreviewOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPreviewDragging, setIsPreviewDragging] = useState<boolean>(false);
 
@@ -160,6 +159,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const [paperSize, setPaperSize] = useState<PaperFormat>('a4');
   const [isPreviewMaximized, setIsPreviewMaximized] = useState<boolean>(false);
   const [previewZoom, setPreviewZoom] = useState<number>(1);
+  const [previewFitMode, setPreviewFitMode] = useState<'page' | 'width'>('page');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
   const [isDownloadingImage, setIsDownloadingImage] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -220,17 +220,15 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const resolvedNotes = (invoice.notes && invoice.notes.trim()) || (settings.invoiceNote && settings.invoiceNote.trim()) || '';
   const resolvedTerms = (invoice.terms && invoice.terms.trim()) || (settings.invoiceTerms && settings.invoiceTerms.trim()) || '';
 
-  const resolvedGrandTotal = design.showTaxColumn
-    ? invoice.grandTotal
-    : invoice.subtotal - invoice.totalDiscount;
-  const resolvedRemainingAmount = design.showTaxColumn
-    ? invoice.remainingAmount
-    : Math.max(0, resolvedGrandTotal - invoice.amountPaid);
+  const financialSummary = resolveInvoiceFinancialSummary(invoice);
+  const resolvedGrandTotal = financialSummary.grandTotal;
+  const resolvedRemainingAmount = financialSummary.remainingAmount;
   const invoiceBalanceDelta = getInvoiceBalanceDelta(invoice.type, resolvedRemainingAmount);
+  const invoiceForBalance = { ...invoice, ...financialSummary };
   const resolvedPreviousBalance = client
     ? getClientBalanceBeforeInvoice(
         accountingEntries,
-        invoice,
+        invoiceForBalance,
         invoice.previousBalance ?? client.balance ?? 0,
         client.name
       )
@@ -646,9 +644,22 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const isA5Landscape = paperSize === 'a5_landscape';
   const isCompact = isA5Portrait || isA5Landscape;
   const containerMaxWidth = isA5Portrait ? 'max-w-xl' : 'max-w-4xl';
+  const baseSheetWidth = isA5Portrait ? 560 : 794;
+  const getHeaderFontSize = (text: string, maxSize: number, widthRatio = 0.43) =>
+    Math.max(10, Math.min(maxSize, (baseSheetWidth * widthRatio) / (Math.max(text.trim().length, 1) * 0.58)));
+  const hasVat = financialSummary.totalTax > 0;
+  const invoiceTaxRates = Array.from(new Set(
+    (invoice.items || [])
+      .map(item => Number(item.taxRate || 0))
+      .filter(rate => rate > 0)
+  ));
+  const vatSummaryLabel = invoiceTaxRates.length === 1
+    ? `جمع مالیات بر ارزش افزوده (٪${toPersianDigits(invoiceTaxRates[0])}):`
+    : 'جمع مالیات بر ارزش افزوده:';
+  const documentTitle = getInvoiceTypeTitle(invoice.type);
 
   const handlePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (isInline || previewZoom <= 1 || event.button !== 0 || !previewViewportRef.current) return;
+    if (isInline || event.pointerType !== 'mouse' || previewZoom <= 1 || event.button !== 0 || !previewViewportRef.current) return;
     event.preventDefault();
     previewDragRef.current = {
       pointerId: event.pointerId,
@@ -666,8 +677,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     const viewport = previewViewportRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !viewport) return;
 
-    const maxX = Math.max(0, (previewSheetSize.width * previewScale * previewZoom - viewport.clientWidth) / 2);
-    const maxY = Math.max(0, (previewSheetSize.height * previewScale * previewZoom - viewport.clientHeight) / 2);
+    const maxX = Math.max(0, (baseSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
     const nextX = drag.originX + event.clientX - drag.startX;
     const nextY = drag.originY + event.clientY - drag.startY;
     setPreviewOffset({
@@ -686,21 +697,22 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   };
 
   useEffect(() => {
-    if (isInline) return;
-
     const viewport = previewViewportRef.current;
-    const sheet = previewSheetRef.current;
-    if (!viewport || !sheet) return;
+    const sheet = printRef.current;
+    if (!viewport || !sheet || isPrintPortalReady) return;
 
     const updatePreviewScale = () => {
-      const sheetWidth = sheet.offsetWidth;
       const sheetHeight = sheet.offsetHeight;
-      const availableWidth = Math.max(0, viewport.clientWidth - 24);
+      const availableWidth = Math.max(0, viewport.clientWidth - (isInline ? 32 : 24));
       const availableHeight = Math.max(0, viewport.clientHeight - 24);
-      if (!sheetWidth || !sheetHeight || !availableWidth || !availableHeight) return;
+      if (!sheetHeight || !availableWidth || (!isInline && !availableHeight)) return;
 
-      setPreviewSheetSize({ width: sheetWidth, height: sheetHeight });
-      setPreviewScale(Math.min(1, availableWidth / sheetWidth, availableHeight / sheetHeight));
+      const widthScale = Math.min(1, availableWidth / baseSheetWidth);
+      const scale = isInline || previewFitMode === 'width'
+        ? widthScale
+        : Math.min(widthScale, availableHeight / sheetHeight);
+      setPreviewSheetHeight(sheetHeight);
+      setPreviewScale(scale);
     };
 
     const observer = new ResizeObserver(updatePreviewScale);
@@ -709,7 +721,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     updatePreviewScale();
 
     return () => observer.disconnect();
-  }, [isInline, invoice, paperSize, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
+  }, [isInline, isPrintPortalReady, invoice, paperSize, baseSheetWidth, previewFitMode, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
 
   useEffect(() => {
     if (previewZoom <= 1) {
@@ -720,21 +732,21 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     }
 
     const viewport = previewViewportRef.current;
-    if (!viewport) return;
-    const maxX = Math.max(0, (previewSheetSize.width * previewScale * previewZoom - viewport.clientWidth) / 2);
-    const maxY = Math.max(0, (previewSheetSize.height * previewScale * previewZoom - viewport.clientHeight) / 2);
+    if (!viewport || isInline) return;
+    const maxX = Math.max(0, (baseSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
     setPreviewOffset(current => ({
       x: Math.max(-maxX, Math.min(maxX, current.x)),
       y: Math.max(-maxY, Math.min(maxY, current.y))
     }));
-  }, [isInline, previewZoom, previewScale, previewSheetSize]);
+  }, [isInline, previewZoom, previewScale, previewSheetHeight, baseSheetWidth]);
 
   const paperContent = (
     <div
       ref={printRef}
       id="printable-invoice"
       className={`paper-${paperSize} ${isCompact ? 'p-4 sm:p-6 text-xs' : 'p-6 sm:p-10 md:p-12 text-slate-900'} bg-white ${fontClass} relative select-text`}
-      style={{ minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
+      style={{ width: baseSheetWidth, minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
     >
       {design.showWatermark && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.04] overflow-hidden">
@@ -751,12 +763,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       )}
 
       <div className={`space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}>
-          <div className={`flex items-center justify-between border px-4 py-2.5 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
-            <span>نرم افزار حسابداری ابری هابینو</span>
+          <div className={`flex items-center justify-end border px-4 py-2.5 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
             <span>{isProforma ? 'پیش‌فاکتور' : invoice.status === 'paid' ? 'تسویه‌شده' : 'سند مالی'}</span>
           </div>
-          <div className="flex justify-between items-start border-b pb-6" style={{ borderColor: primaryHex }}>
-            <div className="flex items-start gap-4">
+          <div className="flex justify-between items-start gap-4 border-b pb-6" style={{ borderColor: primaryHex }}>
+            <div className="flex flex-1 min-w-0 items-start gap-3">
               {design.showLogo && (
                 <div
                   className="w-14 h-14 rounded-2xl flex items-center justify-center text-white font-bold text-2xl shadow-xs shrink-0"
@@ -765,70 +776,50 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   {settings.name.charAt(0) || 'هـ'}
                 </div>
               )}
-              <div>
-                <h1 className="text-2xl font-black text-slate-900">{settings.name}</h1>
-                {settings.legalName && <p className="text-xs text-slate-600 font-semibold">{settings.legalName}</p>}
-                <p className="text-xs text-slate-500 mt-1">{settings.address}</p>
-                <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5">
+              <div className="min-w-0 flex-1">
+                <h1
+                  className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
+                  style={{ fontSize: `${getHeaderFontSize(settings.name || '', 24, 0.54)}px` }}
+                >
+                  {settings.name}
+                </h1>
+                {settings.legalName && <p className="text-xs text-slate-600 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{settings.legalName}</p>}
+                <p className="text-xs text-slate-500 mt-1 whitespace-nowrap overflow-hidden text-ellipsis">{settings.address}</p>
+                <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5 whitespace-nowrap">
                   <span>تلفن: {toPersianDigits(settings.phone)}</span>
                   {settings.economicCode && <span>کد اقتصادی: {toPersianDigits(settings.economicCode)}</span>}
                 </div>
               </div>
             </div>
 
-            <div className="text-left">
-              <span className="text-lg md:text-xl font-bold block" style={{ color: primaryHex }}>
-                {getInvoiceTypeTitle(invoice.type)}
+            <div className="text-left shrink-0 max-w-[43%]">
+              <span
+                className="font-bold block whitespace-nowrap overflow-hidden text-ellipsis"
+                style={{ color: primaryHex, fontSize: `${getHeaderFontSize(documentTitle, 20)}px` }}
+              >
+                {documentTitle}
               </span>
-              <div className="text-xs text-slate-600 mt-2 space-y-1">
-                <p>شماره سند: <span className="font-mono font-bold text-slate-900">#{invoice.invoiceNumber}</span></p>
-                <p>تاریخ صدور: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span></p>
-                <p>ساعت ثبت: <span className="font-semibold text-slate-800">{formatDocumentTime(invoice.created_at)}</span></p>
+              <div className="text-xs text-slate-600 mt-2 space-y-1 shrink-0">
+                <p className="whitespace-nowrap">شماره سند: <span className="font-mono font-bold text-slate-900">#{invoice.invoiceNumber}</span></p>
+                <p className="whitespace-nowrap">تاریخ صدور: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span></p>
+                <p className="whitespace-nowrap">ساعت ثبت: <span className="font-semibold text-slate-800">{formatDocumentTime(invoice.created_at)}</span></p>
                 {invoice.dueDate && (
-                  <p>تاریخ سررسید: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.dueDate)}</span></p>
+                  <p className="whitespace-nowrap">تاریخ سررسید: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.dueDate)}</span></p>
                 )}
               </div>
             </div>
           </div>
 
-          <div className={`grid grid-cols-2 gap-4 p-4 text-xs border ${presentation.partyCard}`}>
-            {isPurchaseType ? (
-              <>
-                <div className="border-l border-slate-200 pl-4">
-                  <span className="font-bold block mb-1" style={{ color: primaryHex }}>
-                    مشخصات فروشنده / تأمین‌کننده:
-                  </span>
-                  <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
-                  {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
-                  {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
-                  {client?.address && <p className="text-slate-500">نشانی: {client.address}</p>}
-                </div>
-                <div>
-                  <span className="font-bold text-slate-700 block mb-1">مشخصات خریدار (ما):</span>
-                  <p className="text-slate-900 font-bold text-sm">{settings.name}</p>
-                  <p className="text-slate-500">نشانی: {settings.address}</p>
-                  <p className="text-slate-500">تلفن: {toPersianDigits(settings.phone)}</p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="border-l border-slate-200 pl-4">
-                  <span className="font-bold text-slate-700 block mb-1">مشخصات فروشنده (ما):</span>
-                  <p className="text-slate-900 font-bold text-sm">{settings.name}</p>
-                  <p className="text-slate-500">نشانی: {settings.address}</p>
-                  <p className="text-slate-500">تلفن: {toPersianDigits(settings.phone)}</p>
-                </div>
-                <div>
-                  <span className="font-bold block mb-1" style={{ color: primaryHex }}>
-                    مشخصات خریدار / کارفرما:
-                  </span>
-                  <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
-                  {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
-                  {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
-                  {client?.address && <p className="text-slate-500">نشانی: {client.address}</p>}
-                </div>
-              </>
-            )}
+          <div className={`p-4 text-xs border ${presentation.partyCard}`}>
+            <span className="font-bold block mb-1" style={{ color: primaryHex }}>
+              {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / کارفرما:'}
+            </span>
+            <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
+            {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
+            {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
+            {client?.address && <p className="text-slate-500">نشانی: {client.address}</p>}
+            {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
+            {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
           </div>
 
           <table className="w-full text-right text-xs border-collapse">
@@ -861,15 +852,15 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                     </td>
                   )}
                   <td className="p-3 text-left font-mono font-bold text-slate-900">
-                    {formatCurrency(calculateItemTotal(it, design.showTaxColumn), settings.currency)}
+                    {formatCurrency(calculateItemTotal(it), settings.currency)}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
 
-          <div className="flex justify-between items-end pt-4 border-t border-slate-100">
-            <div className="w-1/2 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:justify-between items-end gap-4 pt-4 border-t border-slate-100">
+            <div className="w-full sm:flex-1 space-y-3">
               {resolvedNotes && (
                 <div className="text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-slate-700">
                   <span className="font-bold block mb-1 text-slate-900">{design.notesTitle}</span>
@@ -878,38 +869,66 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               )}
             </div>
 
-            <div className={`w-80 space-y-2 text-xs p-4 border ${presentation.totalsCard}`}>
-              <div className="flex justify-between text-slate-600">
-                <span>جمع کل اقلام:</span>
-                <span className="font-mono font-medium">{formatCurrency(invoice.subtotal, settings.currency)}</span>
+            <div className={`w-full sm:w-80 sm:shrink-0 space-y-2 text-xs p-4 border ${presentation.totalsCard}`}>
+              <div className="flex justify-between gap-3 text-slate-600">
+                <span>جمع اقلام:</span>
+                <span className="font-mono font-medium tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
               </div>
-              {invoice.totalDiscount > 0 && (
-                <div className="flex justify-between text-rose-600">
+              {financialSummary.totalDiscount > 0 && (
+                <>
+                <div className="flex justify-between gap-3 text-rose-600">
                   <span>تخفیف کل:</span>
-                  <span className="font-mono font-medium">{formatCurrency(invoice.totalDiscount, settings.currency)}</span>
+                  <span className="font-mono font-medium tabular-nums">-{formatCurrency(financialSummary.totalDiscount, settings.currency)}</span>
                 </div>
-              )}
-              {design.showTaxColumn && invoice.totalTax > 0 && (
-                <div className="flex justify-between text-slate-600">
-                  <span>مالیات بر ارزش افزوده:</span>
-                  <span className="font-mono font-medium">{formatCurrency(invoice.totalTax, settings.currency)}</span>
+                <div className="flex justify-between gap-3 text-slate-600">
+                  <span>جمع پس از تخفیف (مشمول مالیات):</span>
+                  <span className="font-mono font-medium tabular-nums">{formatCurrency(financialSummary.netSubtotal, settings.currency)}</span>
                 </div>
+                </>
               )}
-              <div className="flex justify-between text-base font-bold border-t pt-2 border-slate-200" style={{ color: primaryHex }}>
-                <span>{isProforma ? 'جمع مبلغ پیش‌فاکتور:' : 'مبلغ نهایی فاکتور:'}</span>
-                <span className="font-mono">{formatCurrency(resolvedGrandTotal, settings.currency)}</span>
+              <div className="flex justify-between gap-3 text-slate-600">
+                <span>{vatSummaryLabel}</span>
+                <span className="font-mono font-medium tabular-nums">
+                  {hasVat
+                    ? formatCurrency(financialSummary.totalTax, settings.currency)
+                    : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
+                </span>
               </div>
+              <div className="flex justify-between gap-3 text-base font-bold border-t pt-2 border-slate-200" style={{ color: primaryHex }}>
+                <span>
+                  {hasVat
+                    ? isProforma ? 'جمع کل برآورد پیش‌فاکتور (با مالیات ارزش افزوده):' : 'جمع کل فاکتور (با مالیات ارزش افزوده):'
+                    : isProforma ? 'جمع کل برآورد پیش‌فاکتور:' : 'جمع کل فاکتور:'}
+                </span>
+                <span className="font-mono tabular-nums">{formatCurrency(resolvedGrandTotal, settings.currency)}</span>
+              </div>
+              {!isProforma && financialSummary.amountPaid > 0 && (
+                <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                  <div className="flex justify-between gap-3 text-emerald-700">
+                    <span>مبلغ پرداخت‌شده / پیش‌پرداخت:</span>
+                    <span className="font-mono font-medium tabular-nums">
+                      {formatCurrency(financialSummary.amountPaid, settings.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3 text-amber-700">
+                    <span>مانده قابل پرداخت این فاکتور:</span>
+                    <span className="font-mono font-medium tabular-nums">
+                      {formatCurrency(resolvedRemainingAmount, settings.currency)}
+                    </span>
+                  </div>
+                </div>
+              )}
               {design.showPreviousBalance && !isProforma && (
                 <div className="space-y-1.5 border-t border-slate-200 pt-2">
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between gap-3 text-slate-600">
                     <span>مانده حساب از قبل:</span>
-                    <span className="font-mono font-medium">
+                    <span className="font-mono font-medium tabular-nums">
                       {formatCurrency(Math.abs(resolvedPreviousBalance), settings.currency)} {getBalanceStatusText(resolvedPreviousBalance)}
                     </span>
                   </div>
-                  <div className="flex justify-between font-bold text-slate-800">
-                    <span>جمع کل بدهی طرف‌حساب:</span>
-                    <span className="font-mono">
+                  <div className="flex justify-between gap-3 font-bold text-slate-800">
+                    <span>{resolvedTotalDebt > 0 ? 'جمع کل بدهی طرف‌حساب:' : 'مانده نهایی حساب طرف‌حساب:'}</span>
+                    <span className="font-mono tabular-nums">
                       {formatCurrency(Math.abs(resolvedTotalDebt), settings.currency)} {getBalanceStatusText(resolvedTotalDebt)}
                     </span>
                   </div>
@@ -961,6 +980,9 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     </div>
   );
 
+  const effectivePreviewZoom = isInline ? 1 : previewZoom;
+  const measuredSheetHeight = previewSheetHeight || (isA5Portrait ? 480 : isA5Landscape ? 380 : 650);
+
   return (
     <>
     <div className={isInline ? "w-full" : `fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center overflow-hidden ${isPreviewMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
@@ -969,23 +991,23 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
-          <div className="bg-slate-900 text-white p-4 flex items-center justify-between no-print">
-            <div className="flex items-center gap-3">
+          <div className="bg-slate-900 text-white p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 no-print">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-bold">
                 هـ
               </div>
-              <div>
-                <h3 className="text-sm font-bold">پیش‌نمایش و مدیریت سند #{invoice.invoiceNumber}</h3>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold break-words">پیش‌نمایش و مدیریت سند #{invoice.invoiceNumber}</h3>
                 <p className="text-xs text-slate-400">سیستم حسابداری هابینو</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 w-full sm:w-auto sm:mr-auto">
               <button
                 type="button"
                 onClick={() => setIsPreviewMaximized(true)}
                 disabled={isPreviewMaximized}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
                 title="نمایش پیش‌نمایش در تمام صفحه"
                 aria-label="نمایش پیش‌نمایش در تمام صفحه"
               >
@@ -995,7 +1017,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 type="button"
                 onClick={() => setIsPreviewMaximized(false)}
                 disabled={!isPreviewMaximized}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
                 title="کوچک‌کردن پیش‌نمایش"
                 aria-label="کوچک‌کردن پیش‌نمایش"
               >
@@ -1004,7 +1026,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowSignatureCanvas(true)}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                className="min-h-10 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
               >
                 <PenTool className="w-3.5 h-3.5" />
                 <span>{invoice.isSigned ? 'ویرایش امضای فیزیکی' : 'امضای فیزیکی سند'}</span>
@@ -1013,7 +1035,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-10 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>اشتراک‌گذاری</span>
@@ -1022,7 +1044,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <button
                 type="button"
                 onClick={handlePrint}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
+                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
                 title="چاپ سند"
               >
                 <Printer className="w-4 h-4" />
@@ -1032,7 +1054,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 type="button"
                 onClick={handleDownloadPdf}
                 disabled={isDownloadingPdf}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-50"
                 title="دانلود PDF"
               >
                 {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
@@ -1041,7 +1063,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="min-h-10 min-w-10 p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                aria-label="بستن پیش‌نمایش"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1050,12 +1073,12 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         )}
 
         {!isInline && (
-          <div className="shrink-0 px-3 py-2 bg-slate-800 border-t border-slate-700 flex items-center justify-center gap-3 text-white no-print">
+          <div className="shrink-0 px-2 py-2 bg-slate-800 border-t border-slate-700 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-white no-print">
             <button
               type="button"
               onClick={() => setPreviewZoom(value => Math.max(0.5, Math.round((value - 0.1) * 100) / 100))}
               disabled={previewZoom <= 0.5}
-              className="p-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
               title="کوچک‌نمایی"
               aria-label="کوچک‌نمایی"
             >
@@ -1068,7 +1091,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               step="0.05"
               value={previewZoom}
               onChange={event => setPreviewZoom(Number(event.target.value))}
-              className="w-36 sm:w-56 accent-blue-400 cursor-pointer"
+              className="w-24 sm:w-56 accent-blue-400 cursor-pointer"
               dir="ltr"
               aria-label="بزرگنمایی پیش‌نمایش فاکتور"
               aria-valuetext={`${Math.round(previewZoom * 100)} درصد`}
@@ -1080,7 +1103,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               type="button"
               onClick={() => setPreviewZoom(value => Math.min(2, Math.round((value + 0.1) * 100) / 100))}
               disabled={previewZoom >= 2}
-              className="p-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
               title="بزرگ‌نمایی"
               aria-label="بزرگ‌نمایی"
             >
@@ -1090,13 +1113,26 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               type="button"
               onClick={() => {
                 setPreviewZoom(1);
+                setPreviewFitMode('width');
                 setPreviewOffset({ x: 0, y: 0 });
               }}
-              className="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
+              className="min-h-10 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
+              title="تناسب پیش‌نمایش با عرض"
+            >
+              تناسب با عرض
+              <RotateCcw className="w-3 h-3 inline-block mr-1" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewZoom(1);
+                setPreviewFitMode('page');
+                setPreviewOffset({ x: 0, y: 0 });
+              }}
+              className="min-h-10 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
               title="بازگشت به نمای کامل"
             >
               نمای کامل
-              <RotateCcw className="w-3 h-3 inline-block mr-1" />
             </button>
           </div>
         )}
@@ -1111,35 +1147,34 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
         {/* Paper Container */}
         <div
-          ref={isInline ? undefined : previewViewportRef}
+          ref={previewViewportRef}
           className={`flex-1 min-h-0 bg-slate-100 printable-invoice-container ${
-            isInline ? 'overflow-visible p-4 sm:p-6' : 'overflow-hidden p-2 sm:p-3 flex items-center justify-center'
+            isInline ? 'overflow-auto p-2 sm:p-4 flex justify-center' : 'overflow-auto p-2 sm:p-3 flex items-center justify-center'
           } ${!isInline && previewZoom > 1 ? (isPreviewDragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
           onPointerDown={handlePreviewPointerDown}
           onPointerMove={handlePreviewPointerMove}
           onPointerUp={handlePreviewPointerUp}
           onPointerCancel={handlePreviewPointerUp}
-          style={!isInline && previewZoom > 1 ? { touchAction: 'none' } : undefined}
+          style={{ touchAction: 'pan-x pan-y pinch-zoom' }}
         >
           <div
             className="relative mx-auto shrink-0"
-            style={!isInline && previewSheetSize.width ? {
-              width: previewSheetSize.width * previewScale * previewZoom,
-              height: previewSheetSize.height * previewScale * previewZoom,
-              transform: `translate(${previewOffset.x}px, ${previewOffset.y}px)`
-            } : undefined}
+            style={{
+              width: baseSheetWidth * previewScale * effectivePreviewZoom,
+              height: measuredSheetHeight * previewScale * effectivePreviewZoom,
+              transform: isInline ? undefined : `translate(${previewOffset.x}px, ${previewOffset.y}px)`
+            }}
           >
             <div
-              ref={isInline ? undefined : previewSheetRef}
-              className="max-w-3xl mx-auto shadow-lg rounded-2xl overflow-hidden bg-white"
-              style={!isInline && previewSheetSize.width ? {
+              className="absolute top-0 left-0 shadow-lg rounded-2xl overflow-hidden bg-white"
+              style={{
                 position: 'absolute',
                 top: 0,
-                left: '50%',
-                width: previewSheetSize.width,
-                transform: `translateX(-50%) scale(${previewScale * previewZoom})`,
-                transformOrigin: 'top center'
-              } : undefined}
+                left: 0,
+                width: baseSheetWidth,
+                transform: `scale(${previewScale * effectivePreviewZoom})`,
+                transformOrigin: 'top left'
+              }}
             >
               {!isPrintPortalReady && paperContent}
             </div>

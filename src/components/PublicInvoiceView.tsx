@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { Invoice, InvoiceSignature } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { resolveInvoiceFinancialSummary } from '../lib/calculations';
+import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { buildSharingLinks } from '../lib/signatureService';
 import { getSupabaseClient } from '../lib/supabase';
@@ -242,16 +244,58 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
     );
   }
 
+  const financialSummary = resolveInvoiceFinancialSummary(invoice);
+  const resolvedPreviousBalance = Number(invoice.previousBalance ?? invoice.metadata?.previousBalance ?? 0);
+  const resolvedTotalDebt = resolvedPreviousBalance + getInvoiceBalanceDelta(
+    invoice.type,
+    financialSummary.remainingAmount
+  );
   const sharingLinks = buildSharingLinks({
     invoiceNumber: invoice.invoiceNumber,
     clientName: invoice.clientName,
-    grandTotal: invoice.grandTotal,
+    grandTotal: financialSummary.grandTotal,
     currencyLabel: settings.currency === 'USD' ? 'دلار' : settings.currency === 'IRR' ? 'ریال' : 'تومان',
     shareToken: token,
     baseUrl: typeof window !== 'undefined' ? window.location.origin : ''
   });
 
   const isProforma = invoice.type?.includes('proforma') || invoice.type === 'service';
+  const isInvoiceProforma = invoice.type === 'proforma_sale' || invoice.type === 'proforma_purchase' || invoice.type === 'proforma';
+  const hasVat = financialSummary.totalTax > 0;
+  const invoiceTaxRates = Array.from(new Set(
+    (invoice.items || [])
+      .map(item => Number(item.taxRate || 0))
+      .filter(rate => rate > 0)
+  ));
+  const vatSummaryLabel = invoiceTaxRates.length === 1
+    ? `جمع مالیات بر ارزش افزوده (٪${toPersianDigits(invoiceTaxRates[0])}):`
+    : 'جمع مالیات بر ارزش افزوده:';
+  const showPreviousBalance = invoice.designConfig?.showPreviousBalance ??
+    settings.defaultInvoiceDesign?.showPreviousBalance ?? false;
+  const getBalanceStatusText = (value: number) =>
+    value > 0 ? '(بدهکار)' : value < 0 ? '(بستانکار)' : '(تسویه)';
+  const invoiceTypeTitle = invoice.designConfig?.headerTitle?.trim() || (() => {
+    switch (invoice.type) {
+      case 'purchase':
+        return 'فاکتور خرید کالا و خدمات';
+      case 'proforma_sale':
+      case 'proforma':
+        return 'پیش‌فاکتور';
+      case 'proforma_purchase':
+        return 'پیش‌فاکتور خرید کالا و خدمات';
+      case 'sale_return':
+        return 'صورت‌حساب برگشت از فروش و اصلاحی';
+      case 'purchase_return':
+        return 'صورت‌حساب برگشت از خرید و مرجوعی';
+      case 'service':
+        return 'فاکتور خدمات مهندسی';
+      case 'sale':
+      default:
+        return 'فاکتور فروش کالا و خدمات';
+    }
+  })();
+  const getPublicHeaderFontSize = (text: string, maxSize: number, width: number) =>
+    Math.max(10, Math.min(maxSize, width / (Math.max(text.trim().length, 1) * 0.58)));
   const hasSignature = Boolean(invoice.signatureUrl || signature?.signature_url);
   const activeSignatureUrl = invoice.signatureUrl || signature?.signature_url;
 
@@ -375,8 +419,8 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         className="max-w-4xl mx-auto bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden p-6 sm:p-10 space-y-8"
       >
         {/* Invoice Top Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 border-b-2 border-slate-900 pb-6">
-          <div className="space-y-1.5">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b-2 border-slate-900 pb-6">
+          <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-3">
               {settings.logoUrl ? (
                 <img src={settings.logoUrl} alt="Logo" className="w-12 h-12 object-contain rounded-xl border border-slate-200" />
@@ -385,46 +429,60 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
                   هـ
                 </div>
               )}
-              <div>
-                <h1 className="text-xl sm:text-2xl font-black text-slate-900">
+              <div className="min-w-0">
+                <h1
+                  className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
+                  style={{ fontSize: `${getPublicHeaderFontSize(settings.name || 'شرکت ارائه‌دهنده خدمات', 24, 350)}px` }}
+                >
                   {settings.name || 'شرکت ارائه‌دهنده خدمات'}
                 </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  ارائه‌دهنده خدمات تخصصی، پیمانکاری و فروش کالا
-                </p>
+                {settings.legalName && (
+                  <p className="text-xs text-slate-500 mt-0.5 whitespace-nowrap overflow-hidden text-ellipsis">
+                    {settings.legalName}
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">
               {settings.phone && (
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1 whitespace-nowrap">
                   <Phone className="w-3.5 h-3.5 text-slate-400" />
                   {toPersianDigits(settings.phone)}
                 </span>
               )}
               {settings.address && (
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1 whitespace-nowrap overflow-hidden text-ellipsis">
                   <MapPin className="w-3.5 h-3.5 text-slate-400" />
                   {settings.address}
                 </span>
+              )}
+              {settings.economicCode && (
+                <span className="whitespace-nowrap">کد اقتصادی: {toPersianDigits(settings.economicCode)}</span>
               )}
             </div>
           </div>
 
           {/* Invoice Document Metadata */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5 min-w-[200px] text-right">
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5 w-full sm:w-auto sm:min-w-[220px] sm:shrink-0 text-right">
+            <h2
+              className="font-black text-blue-900 whitespace-nowrap overflow-hidden text-ellipsis text-center"
+              style={{ fontSize: `${getPublicHeaderFontSize(invoiceTypeTitle, 18, 185)}px` }}
+            >
+              {invoiceTypeTitle}
+            </h2>
             <div className="flex justify-between items-center font-bold">
               <span className="text-slate-500">شماره سند:</span>
-              <span className="font-mono text-sm font-black text-blue-900">#{invoice.invoiceNumber}</span>
+              <span className="font-mono text-sm font-black text-blue-900 whitespace-nowrap">#{invoice.invoiceNumber}</span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-slate-500">تاریخ صدور:</span>
-              <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span>
+              <span className="font-semibold text-slate-800 whitespace-nowrap">{toPersianDigits(invoice.date)}</span>
             </div>
             {invoice.dueDate && (
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">مهلت تسویه:</span>
-                <span className="font-semibold text-slate-800">{toPersianDigits(invoice.dueDate)}</span>
+                <span className="font-semibold text-slate-800 whitespace-nowrap">{toPersianDigits(invoice.dueDate)}</span>
               </div>
             )}
             <div className="flex justify-between items-center">
@@ -453,7 +511,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
             <div>
               <span className="text-slate-500 block mb-0.5">وضعیت پرداخت:</span>
               <span className="font-bold text-emerald-700">
-                {invoice.remainingAmount === 0 ? 'تسویه کامل' : 'در انتظار تسویه'}
+                {financialSummary.remainingAmount === 0 ? 'تسویه کامل' : 'در انتظار تسویه'}
               </span>
             </div>
           </div>
@@ -530,31 +588,71 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
           </div>
 
           {/* Totals Table */}
-          <div className="w-full sm:w-72 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>جمع جزء (قبل از کسورات):</span>
-              <span className="font-mono font-semibold">{formatCurrency(invoice.subtotal, settings.currency)}</span>
+          <div className="w-full sm:w-80 sm:shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
+            <div className="flex justify-between items-center gap-3 text-slate-600">
+              <span>جمع اقلام:</span>
+              <span className="font-mono font-semibold tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
             </div>
-            {invoice.totalDiscount > 0 && (
-              <div className="flex justify-between items-center text-rose-600 font-medium">
-                <span>مجموع تخفیف‌ها:</span>
-                <span className="font-mono">-{formatCurrency(invoice.totalDiscount, settings.currency)}</span>
-              </div>
+            {financialSummary.totalDiscount > 0 && (
+              <>
+                <div className="flex justify-between items-center gap-3 text-rose-600 font-medium">
+                  <span>تخفیف کل:</span>
+                  <span className="font-mono tabular-nums">-{formatCurrency(financialSummary.totalDiscount, settings.currency)}</span>
+                </div>
+                <div className="flex justify-between items-center gap-3 text-slate-600">
+                  <span>جمع پس از تخفیف (مشمول مالیات):</span>
+                  <span className="font-mono font-semibold tabular-nums">{formatCurrency(financialSummary.netSubtotal, settings.currency)}</span>
+                </div>
+              </>
             )}
-            {invoice.totalTax > 0 && (
-              <div className="flex justify-between items-center text-slate-600">
-                <span>مالیات و عوارض قانونی:</span>
-                <span className="font-mono">+{formatCurrency(invoice.totalTax, settings.currency)}</span>
-              </div>
-            )}
-            <div className="border-t border-slate-300 pt-2 flex justify-between items-center font-black text-sm text-blue-900">
-              <span>مبلغ نهایی قابل پرداخت:</span>
-              <span className="font-mono text-base">{formatCurrency(invoice.grandTotal, settings.currency)}</span>
+            <div className="flex justify-between items-center gap-3 text-slate-600">
+              <span>{vatSummaryLabel}</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {hasVat
+                  ? formatCurrency(financialSummary.totalTax, settings.currency)
+                  : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
+              </span>
             </div>
-            {invoice.amountPaid > 0 && (
-              <div className="flex justify-between items-center text-emerald-700 font-semibold pt-1">
-                <span>مبلغ پرداخت شده:</span>
-                <span className="font-mono">{formatCurrency(invoice.amountPaid, settings.currency)}</span>
+            <div className="border-t border-slate-300 pt-2 flex justify-between items-center gap-3 font-black text-sm text-blue-900">
+              <span>
+                {hasVat
+                  ? isInvoiceProforma
+                    ? 'جمع کل برآورد پیش‌فاکتور (با مالیات ارزش افزوده):'
+                    : 'جمع کل فاکتور (با مالیات ارزش افزوده):'
+                  : isInvoiceProforma ? 'جمع کل برآورد پیش‌فاکتور:' : 'جمع کل فاکتور:'}
+              </span>
+              <span className="font-mono text-base tabular-nums">{formatCurrency(financialSummary.grandTotal, settings.currency)}</span>
+            </div>
+            {!isInvoiceProforma && (financialSummary.amountPaid > 0 || showPreviousBalance) && (
+              <div className="space-y-2 border-t border-slate-200 pt-2">
+                {financialSummary.amountPaid > 0 && (
+                  <>
+                    <div className="flex justify-between items-center gap-3 text-emerald-700 font-semibold">
+                      <span>مبلغ پرداخت‌شده / پیش‌پرداخت:</span>
+                      <span className="font-mono tabular-nums">{formatCurrency(financialSummary.amountPaid, settings.currency)}</span>
+                    </div>
+                    <div className="flex justify-between items-center gap-3 text-amber-700 font-semibold">
+                      <span>مانده قابل پرداخت این فاکتور:</span>
+                      <span className="font-mono tabular-nums">{formatCurrency(financialSummary.remainingAmount, settings.currency)}</span>
+                    </div>
+                  </>
+                )}
+                {showPreviousBalance && (
+                  <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                    <div className="flex justify-between items-center gap-3 text-slate-600">
+                      <span>مانده حساب از قبل:</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(Math.abs(resolvedPreviousBalance), settings.currency)} {getBalanceStatusText(resolvedPreviousBalance)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center gap-3 font-bold text-slate-800">
+                      <span>{resolvedTotalDebt > 0 ? 'جمع کل بدهی طرف‌حساب:' : 'مانده نهایی حساب طرف‌حساب:'}</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(Math.abs(resolvedTotalDebt), settings.currency)} {getBalanceStatusText(resolvedTotalDebt)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

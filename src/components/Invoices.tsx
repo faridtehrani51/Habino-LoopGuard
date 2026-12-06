@@ -1864,6 +1864,12 @@ export const Invoices: React.FC = () => {
     items,
     invoiceWideDiscount <= invoiceWideDiscountCapacity ? invoiceWideDiscount : 0
   );
+  const draftSubtotal = calculateSubtotal(invoiceItemsForTotals);
+  const draftTotalDiscount = calculateTotalDiscount(invoiceItemsForTotals);
+  const draftTotalTax = applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0;
+  const draftGrandTotal = draftSubtotal - draftTotalDiscount + draftTotalTax;
+  const hasDraftVat = draftTotalTax > 0;
+  const isDraftProforma = invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma';
 
   return (
     <div className="space-y-6" id="invoices-module">
@@ -2851,7 +2857,7 @@ export const Invoices: React.FC = () => {
                               value={item.itemId || ''}
                               onChange={e => handleItemChange(idx, 'itemId', e.target.value)}
                               className="w-full sm:w-auto sm:min-w-40 sm:max-w-64 p-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700"
-                              title="انتخاب سریع از لیست کالا و خدمات انبار"
+                              title="انتخاب سریع از انبار"
                             >
                               <option value="">انتخاب از انبار...</option>
                               {inventory.map(invItem => (
@@ -3030,60 +3036,76 @@ export const Invoices: React.FC = () => {
 
               {/* Live Invoice Financial Summary Card */}
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 space-y-2">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
                   <div className="bg-white p-2 rounded-lg border border-slate-100">
-                    <span className="text-slate-500 block mb-0.5 text-[10px]">جمع کل ناخالص</span>
-                    <span className="font-bold text-slate-800 font-mono">
-                      {formatCurrency(calculateSubtotal(invoiceItemsForTotals), settings.currency)}
+                    <span className="text-slate-500 block mb-0.5 text-[10px]">جمع اقلام</span>
+                    <span className="font-bold text-slate-800 font-mono tabular-nums">
+                      {formatCurrency(draftSubtotal, settings.currency)}
                     </span>
                   </div>
 
-                  <div className="bg-rose-50 p-2 rounded-lg border border-rose-200">
-                    <span className="text-rose-700 block mb-0.5 text-[10px] font-semibold">جمع تخفیف ردیف‌ها و سند</span>
-                    <span className="font-bold text-rose-800 font-mono">
-                      {formatCurrency(calculateTotalDiscount(invoiceItemsForTotals), settings.currency)}
-                    </span>
-                    {invoiceWideDiscount > invoiceWideDiscountCapacity && (
-                      <span className="mt-1 block text-[9px] font-semibold text-rose-800">
-                        مبلغ تخفیف از مانده اقلام بیشتر است.
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="bg-white p-2 rounded-lg border border-slate-100">
-                    <span className="text-blue-600 block mb-0.5 text-[10px] font-semibold">مالیات بر ارزش افزوده</span>
-                    <span className="font-bold text-blue-700 font-mono">
-                      {applyTax ? formatCurrency(calculateTotalTax(invoiceItemsForTotals), settings.currency) : 'غیرفعال (۰)'}
-                    </span>
-                  </div>
-
-                <div className="bg-blue-50/70 p-2 rounded-lg border border-blue-200/80">
-                    <span className="text-blue-900 block mb-0.5 text-[10px] font-bold">
-                      {(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma')
-                        ? 'جمع کل برآورد پیش‌فاکتور'
-                        : 'مبلغ نهایی قابل پرداخت'}
-                    </span>
-                    <span className="font-extrabold text-blue-900 font-mono text-sm">
-                      {formatCurrency(
-                        (calculateSubtotal(invoiceItemsForTotals) - calculateTotalDiscount(invoiceItemsForTotals)) + (applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0),
-                        settings.currency
+                  {(draftTotalDiscount > 0 || invoiceWideDiscount > invoiceWideDiscountCapacity) && (
+                    <div className="bg-rose-50 p-2 rounded-lg border border-rose-200">
+                      {draftTotalDiscount > 0 && (
+                        <>
+                          <span className="text-rose-700 block mb-0.5 text-[10px] font-semibold">تخفیف کل</span>
+                          <span className="font-bold text-rose-800 font-mono tabular-nums">
+                            -{formatCurrency(draftTotalDiscount, settings.currency)}
+                          </span>
+                        </>
                       )}
+                      {invoiceWideDiscount > invoiceWideDiscountCapacity && (
+                        <span className="mt-1 block text-[9px] font-semibold text-rose-800">
+                          مبلغ تخفیف از مانده اقلام بیشتر است.
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {draftTotalDiscount > 0 && (
+                    <div className="bg-white p-2 rounded-lg border border-slate-100">
+                      <span className="text-slate-500 block mb-0.5 text-[10px]">جمع پس از تخفیف (مشمول مالیات)</span>
+                      <span className="font-bold text-slate-800 font-mono tabular-nums">
+                        {formatCurrency(Math.max(0, draftSubtotal - draftTotalDiscount), settings.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="bg-white p-2 rounded-lg border border-slate-100">
+                    <span className="text-blue-600 block mb-0.5 text-[10px] font-semibold">جمع مالیات بر ارزش افزوده</span>
+                    <span className="font-bold text-blue-700 font-mono tabular-nums">
+                      {hasDraftVat
+                        ? formatCurrency(draftTotalTax, settings.currency)
+                        : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
+                    </span>
+                  </div>
+
+                  <div className="bg-blue-50/70 p-2 rounded-lg border border-blue-200/80">
+                    <span className="text-blue-900 block mb-0.5 text-[10px] font-bold">
+                      {hasDraftVat
+                        ? isDraftProforma ? 'جمع کل برآورد پیش‌فاکتور (با مالیات ارزش افزوده)' : 'جمع کل فاکتور (با مالیات ارزش افزوده)'
+                        : isDraftProforma ? 'جمع کل برآورد پیش‌فاکتور' : 'جمع کل فاکتور'}
+                    </span>
+                    <span className="font-extrabold text-blue-900 font-mono text-sm tabular-nums">
+                      {formatCurrency(draftGrandTotal, settings.currency)}
                     </span>
                   </div>
                 </div>
 
                 {amountPaid > 0 && !(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma') && (
-                  <div className="flex justify-between items-center px-1 text-xs pt-2 border-t border-slate-200/60">
-                    <span className="text-slate-600">مانده حساب پس از کسر پرداختی / بیعانه:</span>
-                    <span className="font-bold font-mono text-amber-700">
-                      {formatCurrency(
-                        Math.max(
-                          0,
-                          ((calculateSubtotal(invoiceItemsForTotals) - calculateTotalDiscount(invoiceItemsForTotals)) + (applyTax ? calculateTotalTax(invoiceItemsForTotals) : 0)) - amountPaid
-                        ),
-                        settings.currency
-                      )}
-                    </span>
+                  <div className="space-y-1 px-1 text-xs pt-2 border-t border-slate-200/60">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-600">مبلغ پرداخت‌شده / پیش‌پرداخت:</span>
+                      <span className="font-bold font-mono text-emerald-700 tabular-nums">
+                        {formatCurrency(amountPaid, settings.currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-600">مانده قابل پرداخت این فاکتور:</span>
+                      <span className="font-bold font-mono text-amber-700 tabular-nums">
+                        {formatCurrency(Math.max(0, draftGrandTotal - amountPaid), settings.currency)}
+                      </span>
+                    </div>
                   </div>
                 )}
 

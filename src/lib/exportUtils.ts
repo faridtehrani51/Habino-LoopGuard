@@ -297,6 +297,11 @@ export function exportSingleInvoiceToCsv(
   };
 
   const tenantName = settings.name || 'مجموعه اقتصادی';
+  const hasVat = Number(invoice.totalTax || 0) > 0;
+  const isProforma = invoice.type === 'proforma_sale' || invoice.type === 'proforma_purchase' || invoice.type === 'proforma';
+  const invoiceTotalLabel = hasVat
+    ? isProforma ? 'جمع کل برآورد با مالیات ارزش افزوده' : 'جمع کل اقلام با مالیات ارزش افزوده'
+    : isProforma ? 'مبلغ نهایی پیش‌فاکتور' : 'مبلغ نهایی قابل پرداخت';
   const metaLines = [
     `"خروجی رسمی سند مالی و فاکتور - ${tenantName}"`,
     `"نام مجموعه صادرکننده:","${tenantName}","شناسه اقتصادی:","${settings.economicCode || '—'}"`,
@@ -348,10 +353,10 @@ export function exportSingleInvoiceToCsv(
   const summaryLines = [
     '',
     `"--- خلاصه ارقام مالی فاکتور ---"`,
-    `"جمع ناخالص کل:","${Math.round(invoice.subtotal || 0)}"`,
+    `"${hasVat ? 'جمع اقلام (قبل از مالیات)' : 'جمع کل اقلام'}:","${Math.round(invoice.subtotal || 0)}"`,
     `"مجموع تخفیفات:","${Math.round(invoice.totalDiscount || 0)}"`,
-    `"مالیات بر ارزش افزوده:","${Math.round(invoice.totalTax || 0)}"`,
-    `"مبلغ نهایی قابل پرداخت:","${Math.round(invoice.grandTotal || 0)}"`,
+    ...(hasVat ? [`"مالیات بر ارزش افزوده:","${Math.round(invoice.totalTax || 0)}"`] : []),
+    `"${invoiceTotalLabel}:","${Math.round(invoice.grandTotal || 0)}"`,
     `"مبلغ پرداختی (نقدی/پوز/بیعانه):","${Math.round(invoice.amountPaid || 0)}"`,
     `"مانده حساب تسویه‌نشده این سند:","${Math.round(invoice.remainingAmount || 0)}"`,
     `"تراز پیشین طرف‌حساب:","${Math.round(invoice.previousBalance || 0)}"`,

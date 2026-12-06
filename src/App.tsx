@@ -458,7 +458,7 @@ const MainLayout: React.FC = () => {
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight },
     { id: 'clients', label: 'طرف‌های حساب', icon: Users },
     { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator },
-    { id: 'inventory', label: 'خدمات و کالا', icon: Wrench },
+    { id: 'inventory', label: 'انبار', icon: Wrench },
     { id: 'banks', label: 'بانک‌ها و صندوق', icon: Landmark },
     { id: 'projects', label: 'پروژه‌ها و مناقصات', icon: FolderKanban },
     { id: 'ledger', label: 'دفتر کل و روزنامه', icon: BookOpen },

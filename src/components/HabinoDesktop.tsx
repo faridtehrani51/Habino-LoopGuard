@@ -441,7 +441,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
     { id: 'installments', title: 'اقساط و وصولی', icon: Layers, color: 'from-violet-500 to-purple-700', category: 'مالی' },
     { id: 'transactions', title: 'درآمد و هزینه', icon: ArrowLeftRight, color: 'from-[#3aa98d] to-[#2aa99d]', category: 'مالی' },
     { id: 'clients', title: 'طرف‌های حساب', icon: Users, color: 'from-[#35a9a0] to-[#58c6b6]', category: 'پایگاه مشتریان' },
-    { id: 'inventory', title: 'خدمات و کالا', icon: Wrench, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'محصولات' },
+    { id: 'inventory', title: 'انبار', icon: Wrench, color: 'from-[#b79a4a] to-[#d4bd70]', category: 'محصولات' },
     { id: 'barcode_scanner', title: 'بارکدخوان و اسکنر کالا', icon: ScanLine, color: 'from-emerald-500 to-teal-700', category: 'محصولات و انبار' },
     { id: 'banks', title: 'بانک‌ها و صندوق', icon: Landmark, color: 'from-[#2d8eaf] to-[#277fc1]', category: 'بانک و چک' },
     { id: 'projects', title: 'پروژه‌ها و گزارش مالی', icon: FolderKanban, color: 'from-[#b79a4a] to-[#9f8439]', category: 'گزارش‌های مالی' },

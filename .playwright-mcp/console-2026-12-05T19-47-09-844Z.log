@@ -1,0 +1,6 @@
+[  124195ms] [ERROR] Failed to load resource: the server responded with a status of 503 (Service Unavailable) @ http://127.0.0.1:3000/api/tenant/reset-status?tenantId=tenant-main:1
+[  124909ms] [ERROR] Failed to load resource: the server responded with a status of 400 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/tenants?select=metadata&id=eq.tenant-main:1
+[  124910ms] [WARNING] [AutoBoot] Direct Supabase reset metadata probe failed: Error: invalid input syntax for type uuid: "tenant-main"
+    at Object.performAutoBootSync [as current] (http://127.0.0.1:3000/src/lib/store.tsx:4428:13)
+    at async refreshCloudData (http://127.0.0.1:3000/src/lib/store.tsx:4312:23) @ http://127.0.0.1:3000/src/lib/errorLogger.ts:250
+[  124911ms] [WARNING] [AutoBoot] Reset status could not be verified; cloud sync and queue flush are blocked. @ http://127.0.0.1:3000/src/lib/errorLogger.ts:250

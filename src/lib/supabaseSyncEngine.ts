@@ -14,7 +14,7 @@ import {
   isLocalSupabaseBridgeAllowed,
   type FreshSupabaseAccessToken
 } from './supabaseAuth';
-import { Invoice, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
+import { Invoice, InvoiceItem, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
 import { toPostgresDate, fromPostgresDate } from './dateUtils';
 import { HabinoOfflineQueue, OfflineQueueItem } from './offlineQueueEngine';
 import { HabinoAccountingKernel } from './accountingKernel';
@@ -27,6 +27,8 @@ import { isClientOpeningEntry } from './clientLedger';
 import { clearClientDeletedPending, getPendingDeletedClientIds, ensureDeterministicClientUuid } from './clientLifecycle';
 import { isInventoryTombstoneRow, parseInventoryMetadata, recordInventoryTombstones } from './inventoryLifecycle';
 import { getInvoiceAccountingEntries } from './invoiceSync';
+import { InvoiceFinancialSummary, resolveInvoiceFinancialSummary } from './calculations';
+import { getInvoiceBalanceDelta } from './invoiceBalance';
 import { fetchAllSupabasePages } from './supabasePagination';
 import { validateOpeningPeriodJournalEntries } from './openingPeriodValidation';
 import {
@@ -90,6 +92,46 @@ export interface HydratedSupabaseData {
   projects: Project[];
   accountingEntries?: AccountingEntry[];
   settings?: any;
+}
+
+const firstNonZeroFiniteNumber = (...values: unknown[]): number | undefined => {
+  const parsed = values
+    .filter(value => value !== null && value !== undefined && value !== '')
+    .map(value => Number(value))
+    .filter(value => Number.isFinite(value));
+  return parsed.find(value => value !== 0) ?? parsed[0];
+};
+
+export function resolveSupabaseInvoiceFinancialSummary(
+  row: Record<string, unknown>,
+  items: InvoiceItem[] = []
+): InvoiceFinancialSummary {
+  return resolveInvoiceFinancialSummary({
+    subtotal: firstNonZeroFiniteNumber(row.subtotal, row.total) ?? 0,
+    totalDiscount: firstNonZeroFiniteNumber(
+      row.total_discount,
+      row.discount_amount,
+      row.discount,
+      row.totalDiscount
+    ) ?? 0,
+    totalTax: firstNonZeroFiniteNumber(
+      row.total_tax,
+      row.tax_amount,
+      row.tax,
+      row.totalTax
+    ) ?? 0,
+    grandTotal: firstNonZeroFiniteNumber(
+      row.grand_total,
+      row.total_amount,
+      row.final_amount,
+      row.grandTotal,
+      row.finalAmount
+    ) ?? 0,
+    amountPaid: firstNonZeroFiniteNumber(row.amount_paid, row.amountPaid) ?? 0,
+    remainingAmount: firstNonZeroFiniteNumber(row.remaining_amount, row.remainingAmount) ?? 0,
+    status: row.status === 'paid' ? 'paid' : undefined,
+    items
+  });
 }
 
 export const isClientOutboxUpdateStale = (remoteMetadata: unknown, queuedAt: number): boolean => {
@@ -1133,14 +1175,17 @@ export class SupabaseSyncEngine {
           items = [];
         }
         const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        const subtotal = Number(row.subtotal ?? row.total ?? 0);
-        const totalTax = Number(row.tax_amount ?? row.tax ?? row.total_tax ?? row.totalTax ?? 0);
-        const totalDiscount = Number(row.discount_amount ?? row.discount ?? row.total_discount ?? row.totalDiscount ?? 0);
-        const grandTotal = Number(row.total_amount ?? row.grand_total ?? row.final_amount ?? row.finalAmount ?? (subtotal - totalDiscount + totalTax));
-        const amountPaid = Number(row.amount_paid ?? row.amountPaid ?? (row.status === 'paid' ? grandTotal : 0));
-        const remainingAmount = Number(row.remaining_amount ?? row.remainingAmount ?? Math.max(0, grandTotal - amountPaid));
-        const previousBalance = Number(row.previous_balance ?? row.previousBalance ?? meta.previousBalance ?? 0);
-        const totalDebt = Number(row.total_debt ?? row.totalDebt ?? meta.totalDebt ?? (remainingAmount + previousBalance));
+        const financialSummary = resolveSupabaseInvoiceFinancialSummary(row, items);
+        const previousBalance = firstNonZeroFiniteNumber(
+          row.previous_balance,
+          row.previousBalance,
+          meta.previousBalance
+        ) ?? 0;
+        const invoiceType = row.type || 'sale';
+        const totalDebt = previousBalance + getInvoiceBalanceDelta(
+          invoiceType,
+          financialSummary.remainingAmount
+        );
 
         return {
           id: row.id,
@@ -1149,12 +1194,7 @@ export class SupabaseSyncEngine {
           clientId: row.client_id || row.clientId || '',
           clientName: row.client_name || row.customer_name || row.clientName || 'مشتری نامشخص',
           items,
-          subtotal,
-          totalDiscount,
-          totalTax,
-          grandTotal,
-          amountPaid,
-          remainingAmount,
+          ...financialSummary,
           previousBalance,
           totalDebt,
           date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
@@ -1611,12 +1651,15 @@ export class SupabaseSyncEngine {
       if (data.invoices.length > 0) {
         const rows = data.invoices.map(i => {
           const invNum = i.invoiceNumber || (i as any).number || String(i.id);
-          const sub = Number(i.subtotal) || 0;
-          const disc = Number(i.totalDiscount) || 0;
-          const tx = Number(i.totalTax) || 0;
-          const grand = Number(i.grandTotal) || (sub - disc + tx);
+          const financialSummary = resolveInvoiceFinancialSummary(i);
+          const sub = financialSummary.subtotal;
+          const disc = financialSummary.totalDiscount;
+          const tx = financialSummary.totalTax;
+          const grand = financialSummary.grandTotal;
+          const amountPaid = financialSummary.amountPaid;
+          const remainingAmount = financialSummary.remainingAmount;
           const prevBal = Number(i.previousBalance) || 0;
-          const debt = Number(i.totalDebt) || (grand + prevBal);
+          const debt = prevBal + getInvoiceBalanceDelta(i.type, remainingAmount);
           const clientName = i.clientName || 'مشتری نامشخص';
           return {
             id: ensureValidUuid(i.id, 'invoice'),
@@ -1631,6 +1674,11 @@ export class SupabaseSyncEngine {
             customer_name: clientName,
             items: i.items || [],
             subtotal: sub,
+            total_discount: disc,
+            total_tax: tx,
+            grand_total: grand,
+            amount_paid: amountPaid,
+            remaining_amount: remainingAmount,
             total_amount: grand,
             discount: disc,
             discount_amount: disc,
@@ -1650,6 +1698,7 @@ export class SupabaseSyncEngine {
             share_token: i.shareToken || null,
             signature_metadata: i.signatureMetadata || null,
             metadata: {
+              ...(i.metadata || {}),
               persian_date: i.date,
               persian_due_date: i.dueDate,
               designConfig: i.designConfig,
@@ -1658,9 +1707,10 @@ export class SupabaseSyncEngine {
               signedAt: i.signedAt || null,
               shareToken: i.shareToken || null,
               signatureMetadata: i.signatureMetadata || null,
-              ...(i.metadata || {})
+              previousBalance: prevBal,
+              totalDebt: debt
             },
-            payment_method: (i.amountPaid && Number(i.amountPaid) >= grand) ? 'paid' : 'cash'
+            payment_method: amountPaid >= grand && grand > 0 ? 'paid' : 'cash'
           };
         });
 
@@ -3522,6 +3572,10 @@ export class SupabaseSyncEngine {
        ? localStorage.getItem('habino_active_tenant_id')
        : null;
      const tId = tenantId || invoice.tenantId || storedTenantId || 'tenant-main';
+     const invoiceForSync: Invoice = {
+       ...invoice,
+       ...resolveInvoiceFinancialSummary(invoice)
+     };
      recordDocumentDiagnosticEvent('DOCUMENT_SYNC_STARTED', tId, 'PENDING', correlationId);
      const invoiceLedgerEntries = accountingEntries === undefined
        ? undefined
@@ -3542,7 +3596,10 @@ export class SupabaseSyncEngine {
           throw new Error(reasonCode || 'ارسال فاکتور توسط Supabase رد شد؛ جزئیات خطا در گزارش sync ثبت شد.');
        }
        offlineOutbox.enqueue('invoice', {
-         invoice: invoiceToQueue,
+         invoice: {
+           ...invoiceToQueue,
+           ...resolveInvoiceFinancialSummary(invoiceToQueue)
+         },
          accountingEntries: invoiceLedgerEntries,
          tenantId: tId,
          correlationId
@@ -3563,7 +3620,7 @@ export class SupabaseSyncEngine {
       enqueueInvoice(invoice);
       return false;
     }
-    const safeId = ensureValidUuid(invoice.id, 'invoice');
+    const safeId = ensureValidUuid(invoiceForSync.id, 'invoice');
 
     const tryServerBridgeSync = async (
       invToSync: Invoice,
@@ -3602,18 +3659,18 @@ export class SupabaseSyncEngine {
     // بررسی نشست تازه‌شده پیش از ارسال ابری (Local-First Pre-Check)
     const initialAuth = await getFreshSupabaseAccessToken(client);
     if (!initialAuth.accessToken || !initialAuth.session?.user) {
-      const bridgeSynced = await tryServerBridgeSync(invoice, initialAuth);
+      const bridgeSynced = await tryServerBridgeSync(invoiceForSync, initialAuth);
       if (bridgeSynced) return true;
       const authError = initialAuth.error
         ? `نشست احراز هویت Supabase تمدید نشد: ${initialAuth.error}`
         : 'نشست احراز‌شده Supabase وجود ندارد.';
       console.warn('[SyncInvoice] No authenticated Supabase session; invoice safely enqueued in offline outbox.');
-      enqueueInvoice(invoice, authError);
+      enqueueInvoice(invoiceForSync, authError);
       return false;
     }
 
     // ۱. بررسی کنترل همزمانی خوش‌بینانه (OCC) و حل تعارض
-    let effectiveInvoice = invoice;
+    let effectiveInvoice = invoiceForSync;
     try {
       const { data: existingRow } = await client
         .from('invoices')
@@ -3623,11 +3680,11 @@ export class SupabaseSyncEngine {
 
       if (existingRow) {
         const remoteInvoice = existingRow as unknown as Invoice;
-        const conflictCheck = HabinoConflictResolutionEngine.detectConflict(invoice, remoteInvoice);
+        const conflictCheck = HabinoConflictResolutionEngine.detectConflict(invoiceForSync, remoteInvoice);
         if (conflictCheck.hasConflict) {
           const resolution = HabinoConflictResolutionEngine.resolveConflict(
             'invoice',
-            invoice,
+            invoiceForSync,
             remoteInvoice,
             'SMART_FINANCIAL_MERGE',
             tId
@@ -3638,6 +3695,10 @@ export class SupabaseSyncEngine {
     } catch (e) {
       console.warn('[SyncInvoice] OCC check bypassed due to network:', e);
     }
+    effectiveInvoice = {
+      ...effectiveInvoice,
+      ...resolveInvoiceFinancialSummary(effectiveInvoice)
+    };
 
     // ۲. اعتبارسنجی و پالایش اسکیمای JSONB
     let sanitizedItems = effectiveInvoice.items || [];
@@ -3656,10 +3717,17 @@ export class SupabaseSyncEngine {
     }
 
     const invNum = effectiveInvoice.invoiceNumber || (effectiveInvoice as any).number || String(effectiveInvoice.id);
-    const sub = Number(effectiveInvoice.subtotal) || 0;
-    const disc = Number(effectiveInvoice.totalDiscount) || 0;
-    const tx = Number(effectiveInvoice.totalTax) || 0;
-    const grand = Number(effectiveInvoice.grandTotal) || (sub - disc + tx);
+    const financialSummary = resolveInvoiceFinancialSummary({
+      ...effectiveInvoice,
+      items: sanitizedItems
+    });
+    const sub = financialSummary.subtotal;
+    const disc = financialSummary.totalDiscount;
+    const tx = financialSummary.totalTax;
+    const grand = financialSummary.grandTotal;
+    const previousBalance = Number(effectiveInvoice.previousBalance || 0);
+    const totalDebt = previousBalance +
+      getInvoiceBalanceDelta(effectiveInvoice.type, financialSummary.remainingAmount);
     const clientName = effectiveInvoice.clientName || 'مشتری نامشخص';
 
     // ۳. تلاش برای ثبت اتمیک از طریق RPC در پایگاه داده (ACID RPC)
@@ -3719,13 +3787,22 @@ export class SupabaseSyncEngine {
         items: sanitizedItems,
         subtotal: sub,
         totalDiscount: disc,
+        total_discount: disc,
         totalTax: tx,
+        total_tax: tx,
         grandTotal: grand,
-        amountPaid: Number(effectiveInvoice.amountPaid || 0),
-        remainingAmount: Number(effectiveInvoice.remainingAmount || 0),
+        grand_total: grand,
+        amountPaid: financialSummary.amountPaid,
+        amount_paid: financialSummary.amountPaid,
+        remainingAmount: financialSummary.remainingAmount,
+        remaining_amount: financialSummary.remainingAmount,
+        previousBalance,
+        previous_balance: previousBalance,
+        totalDebt,
+        total_debt: totalDebt,
         notes: effectiveInvoice.notes || null,
         terms: effectiveInvoice.terms || null,
-        metadata: sanitizedMeta,
+        metadata: { ...sanitizedMeta, previousBalance, totalDebt },
         created_at: effectiveInvoice.created_at || new Date().toISOString()
       };
 

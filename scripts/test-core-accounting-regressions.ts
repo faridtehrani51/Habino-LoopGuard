@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { calculateSubtotal, calculateTotal, calculateTotalTax } from '../src/lib/calculations';
+import {
+  calculateSubtotal,
+  calculateTotal,
+  calculateTotalTax,
+  resolveInvoiceFinancialSummary
+} from '../src/lib/calculations';
 import { HabinoAccountingKernel } from '../src/lib/accountingKernel';
 import {
   FinancialStateSnapshot,
@@ -33,7 +38,12 @@ import {
   offlineOutbox
 } from '../src/lib/offlineOutboxQueue';
 import { validateOpeningPeriodJournalEntries } from '../src/lib/openingPeriodValidation';
-import { adaptiveUpsert, SupabaseSyncEngine } from '../src/lib/supabaseSyncEngine';
+import {
+  adaptiveUpsert,
+  resolveSupabaseInvoiceFinancialSummary,
+  SupabaseSyncEngine
+} from '../src/lib/supabaseSyncEngine';
+import { getInvoiceBalanceDelta } from '../src/lib/invoiceBalance';
 import {
   ensureUuidOrNull,
   ensureValidUuid,
@@ -4901,6 +4911,198 @@ await (async () => {
     assert.match(resetStatusSource, /\.from\('tenants'\)/);
 
     console.log('✔ Phase 10 factory reset convergence, monotonic markers, scoped cleanup, and anti-zombie sync verified');
+  })();
+
+    // Phase 11: invoice header, paper scaling, VAT summaries, and inventory naming
+    await (async () => {
+      const invoicePreviewSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'InvoicePreview.tsx'), 'utf8');
+      const publicInvoiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'PublicInvoiceView.tsx'), 'utf8');
+      const invoiceFormSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'), 'utf8');
+      const exportSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'exportUtils.ts'), 'utf8');
+      const printerSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'escPosPrinterEngine.ts'), 'utf8');
+      const printStylesSource = fs.readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf8');
+      const appSource = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+      const desktopSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoDesktop.tsx'), 'utf8');
+      const inventorySource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Inventory.tsx'), 'utf8');
+      const appHubSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AppHub.tsx'), 'utf8');
+      const licenseSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'licenseEngine.ts'), 'utf8');
+
+      assert.doesNotMatch(invoicePreviewSource, /مشخصات فروشنده \(ما\)|مشخصات خریدار \(ما\)/);
+      assert.doesNotMatch(invoicePreviewSource, /نرم افزار حسابداری ابری هابینو/);
+      assert.match(invoicePreviewSource, /whitespace-nowrap/);
+      assert.match(invoicePreviewSource, /const baseSheetWidth = isA5Portrait \? 560 : 794/);
+      assert.doesNotMatch(invoicePreviewSource, /sheet\.offsetWidth/);
+      assert.match(invoicePreviewSource, /previewFitMode/);
+      assert.match(invoicePreviewSource, /تناسب با عرض/);
+      assert.match(invoicePreviewSource, /flex flex-col sm:flex-row/);
+      assert.match(invoicePreviewSource, /touchAction: 'pan-x pan-y pinch-zoom'/);
+      assert.match(invoicePreviewSource, /const resolvedGrandTotal = financialSummary\.grandTotal/);
+      assert.match(invoicePreviewSource, /calculateItemTotal\(it\)/);
+      assert.match(invoicePreviewSource, /جمع کل فاکتور \(با مالیات ارزش افزوده\)/);
+      assert.match(invoicePreviewSource, /بدون مالیات \/ معاف/);
+      assert.match(publicInvoiceSource, /whitespace-nowrap/);
+      assert.match(publicInvoiceSource, /جمع کل فاکتور \(با مالیات ارزش افزوده\)/);
+      assert.match(publicInvoiceSource, /جمع کل برآورد پیش‌فاکتور/);
+      assert.match(invoiceFormSource, /جمع کل فاکتور \(با مالیات ارزش افزوده\)/);
+      assert.match(invoiceFormSource, /مالیات بر ارزش افزوده/);
+      assert.match(exportSource, /const hasVat = Number\(invoice\.totalTax \|\| 0\) > 0/);
+      assert.match(exportSource, /جمع کل اقلام با مالیات ارزش افزوده/);
+      assert.match(printerSource, /if \(hasVat\)/);
+      assert.match(printerSource, /جمع کل اقلام با مالیات ارزش افزوده/);
+      assert.match(printStylesSource, /#printable-invoice\.paper-a4[\s\S]*?width: 100% !important/);
+
+      assert.match(appSource, /id: 'inventory', label: 'انبار'/);
+      assert.match(desktopSource, /id: 'inventory', title: 'انبار'/);
+      assert.match(inventorySource, /<Package[^>]*>[\s\S]*?انبار/);
+      assert.match(appHubSource, /id: 'inventory',[\s\S]*?title: 'انبار'/);
+      assert.match(licenseSource, /id: 'feat-inventory',[\s\S]*?title: 'انبار'/);
+      assert.match(invoiceFormSource, /title="انتخاب سریع از انبار"/);
+      assert.match(exportSource, /sale: 'فاکتور فروش کالا و خدمات'/);
+
+      const { EscPosPrinterEngine } = await import('../src/lib/escPosPrinterEngine');
+      const receiptBase = {
+        storeName: 'فروشگاه آزمون',
+        receiptNumber: 'R-1',
+        jalaliDate: '1405/01/01',
+        clientName: 'طرف‌حساب آزمون',
+        items: [{ name: 'قلم آزمون', qty: 1, unitPrice: 1_000, total: 1_000 }],
+        subtotal: 1_000,
+        discount: 0,
+        paymentMethod: 'نقدی'
+      };
+      const taxableReceiptData = {
+        ...receiptBase,
+        vat10Percent: 100,
+        finalTotal: 1_100
+      };
+      const taxableReceipt = EscPosPrinterEngine.generateReceiptTextPreview(taxableReceiptData);
+      assert.match(taxableReceipt, /مالیات بر ارزش افزوده/);
+      assert.match(taxableReceipt, /جمع کل اقلام با مالیات ارزش افزوده/);
+      const taxableReceiptBinary = new TextDecoder().decode(EscPosPrinterEngine.buildEscPosBinary(taxableReceiptData));
+      assert.match(taxableReceiptBinary, /مالیات بر ارزش افزوده/);
+      assert.match(taxableReceiptBinary, /جمع کل اقلام با مالیات ارزش افزوده/);
+
+      const nonTaxableReceiptData = {
+        ...receiptBase,
+        vat10Percent: 0,
+        finalTotal: 1_000
+      };
+      const nonTaxableReceipt = EscPosPrinterEngine.generateReceiptTextPreview(nonTaxableReceiptData);
+      assert.doesNotMatch(nonTaxableReceipt, /مالیات بر ارزش افزوده/);
+      assert.match(nonTaxableReceipt, /مبلغ نهایی فاکتور/);
+      const nonTaxableReceiptBinary = new TextDecoder().decode(EscPosPrinterEngine.buildEscPosBinary(nonTaxableReceiptData));
+      assert.doesNotMatch(nonTaxableReceiptBinary, /مالیات بر ارزش افزوده/);
+      assert.match(nonTaxableReceiptBinary, /مبلغ نهایی فاکتور/);
+
+      console.log('✔ Phase 11 invoice headers, paper scaling, VAT summaries, and inventory naming verified');
+    })();
+
+  // Phase 12: canonical invoice financial recovery and separated totals/payment summaries
+  await (async () => {
+    const vatItem: InvoiceItem = {
+      id: 'vat-item',
+      description: 'قلم مالیات‌دار',
+      quantity: 1,
+      unitPrice: 25_000_000,
+      discount: 0,
+      taxRate: 10,
+      total: 27_500_000
+    };
+    const vatInvoice: Partial<Invoice> = {
+      subtotal: 25_000_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 0,
+      amountPaid: 0,
+      remainingAmount: 0,
+      type: 'sale',
+      items: [vatItem],
+      designConfig: { showTaxColumn: false }
+    };
+    const hydratedSummary = resolveSupabaseInvoiceFinancialSummary({
+      tax_amount: 0,
+      total_amount: 0,
+      total_tax: 2_500_000,
+      grand_total: 27_500_000,
+      remaining_amount: 27_500_000,
+      subtotal: 25_000_000
+    }, [vatItem]);
+    assert.equal(hydratedSummary.totalTax, 2_500_000);
+    assert.equal(hydratedSummary.grandTotal, 27_500_000);
+
+    const recoveredSummary = resolveInvoiceFinancialSummary(vatInvoice);
+    assert.equal(recoveredSummary.totalTax, 2_500_000);
+    assert.equal(recoveredSummary.grandTotal, 27_500_000);
+    assert.equal(
+      recoveredSummary.grandTotal,
+      resolveInvoiceFinancialSummary({ ...vatInvoice, designConfig: { showTaxColumn: true } }).grandTotal,
+      'hiding the item tax column must not change the invoice total'
+    );
+    assert.equal(
+      200_000_000 + getInvoiceBalanceDelta('sale', recoveredSummary.remainingAmount),
+      227_500_000
+    );
+
+    const discountedPrepayment = resolveInvoiceFinancialSummary({
+      subtotal: 20_000_000,
+      totalDiscount: 1_000_000,
+      totalTax: 0,
+      grandTotal: 0,
+      amountPaid: 5_000_000,
+      remainingAmount: 0,
+      status: 'pending',
+      items: [{
+        id: 'discounted-item',
+        description: 'قلم تخفیف‌دار',
+        quantity: 2,
+        unitPrice: 10_000_000,
+        discount: 1_000_000,
+        taxRate: 10,
+        total: 20_900_000
+      }]
+    });
+    assert.equal(discountedPrepayment.netSubtotal, 19_000_000);
+    assert.equal(discountedPrepayment.totalTax, 1_900_000);
+    assert.equal(discountedPrepayment.grandTotal, 20_900_000);
+    assert.equal(discountedPrepayment.amountPaid, 5_000_000);
+    assert.equal(discountedPrepayment.remainingAmount, 15_900_000);
+
+    const invoicePreviewSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'components', 'InvoicePreview.tsx'),
+      'utf8'
+    );
+    const publicInvoiceSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'components', 'PublicInvoiceView.tsx'),
+      'utf8'
+    );
+    const invoiceFormSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'),
+      'utf8'
+    );
+    const syncEngineSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'),
+      'utf8'
+    );
+    const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+
+    for (const source of [invoicePreviewSource, publicInvoiceSource, invoiceFormSource]) {
+      assert.match(source, /جمع اقلام/);
+      assert.match(source, /تخفیف کل/);
+      assert.match(source, /جمع مالیات بر ارزش افزوده/);
+      assert.match(source, /جمع کل فاکتور/);
+      assert.match(source, /tabular-nums/);
+    }
+    assert.match(invoicePreviewSource, /resolveInvoiceFinancialSummary/);
+    assert.match(publicInvoiceSource, /resolveInvoiceFinancialSummary/);
+    assert.match(syncEngineSource, /row\.total_tax[\s\S]*row\.tax_amount/);
+    assert.match(syncEngineSource, /row\.grand_total[\s\S]*row\.total_amount/);
+    assert.match(serverSource, /total_discount:\s*financialSummary\.totalDiscount/);
+    assert.match(serverSource, /total_tax:\s*financialSummary\.totalTax/);
+    assert.match(serverSource, /grand_total:\s*financialSummary\.grandTotal/);
+    assert.match(serverSource, /previous_balance:\s*previousBalance/);
+    assert.match(serverSource, /total_debt:\s*totalDebt/);
+
+    console.log('✔ Phase 12 invoice financial recovery, tax invariants, and separated summaries verified');
   })();
 
   console.log('All core accounting regression tests passed.');
