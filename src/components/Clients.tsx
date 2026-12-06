@@ -37,7 +37,7 @@ import {
 } from '../lib/clientLifecycle';
 import { getStoredEmployees, PAYROLL_EDIT_EMPLOYEE_KEY } from '../lib/payrollEngine';
 import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
-import { exportClientsDirectoryToCsv } from '../lib/exportUtils';
+import { exportClientsDirectoryToCsv, ReportGenerationService } from '../lib/exportUtils';
 import {
   generateNextTafsiliCode,
   getUnifiedFloatingTafsiliList,
@@ -707,6 +707,30 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
     }
   };
 
+  const handleExportClientsDirectory = async () => {
+    try {
+      const reportMetadata = await ReportGenerationService.prepareValidatedReportMetadata(
+        tenantId,
+        settings,
+        'دفترچه مخاطبین'
+      );
+      exportClientsDirectoryToCsv(
+        filteredClients,
+        clientBalances,
+        settings.currency,
+        canViewFinancials,
+        clientMetricsMap,
+        reportMetadata.companyName
+      );
+    } catch (err: any) {
+      setSyncStatusMsg({
+        type: 'error',
+        text: 'خطا در اعتبارسنجی نام شرکت برای خروجی طرف‌حساب‌ها: ' + (err?.message || err)
+      });
+      setTimeout(() => setSyncStatusMsg(null), 4500);
+    }
+  };
+
   return (
     <div className="space-y-5" id="clients-module">
       {/* Top Header */}
@@ -740,7 +764,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
           </button>
           <button
             type="button"
-            onClick={() => exportClientsDirectoryToCsv(filteredClients, clientBalances, settings.currency, canViewFinancials, clientMetricsMap)}
+            onClick={handleExportClientsDirectory}
             disabled={filteredClients.length === 0}
             className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
             title="دریافت CSV دفترچه مخاطبین با رعایت مجوز اطلاعات مالی"

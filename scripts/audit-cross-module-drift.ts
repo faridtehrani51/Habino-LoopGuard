@@ -455,14 +455,14 @@ function runCleanCrossModuleVerification() {
     }
   }
 
-  assert.equal(cleanReport.checks.length, 17, 'موتور ممیزی باید دقیقاً ۱۷ بررسی عرضی انجام دهد');
+  assert.equal(cleanReport.checks.length, 20, 'موتور ممیزی باید دقیقاً ۲۰ بررسی عرضی انجام دهد');
   for (const chk of cleanReport.checks) {
     assert(
       chk.status === 'pass',
       `انتظار می‌رفت ${chk.id} در سناریوی تمیز PASS باشد، اما ${chk.status} شد: ${chk.details.join(' | ')}`
     );
   }
-  console.log(`  [VERIFIED] تمامی ${cleanReport.passedCount}/${cleanReport.totalChecks} بررسی یکپارچگی عرضی (شامل معادله ترازنامه، میانگین موزون، اقساط ۴۰۱۰۴/۲۰۵۰۱، حقوق ۵رقمی، مالیات خالص، انبار/COGS، چرخه چک و دارایی ثابت) PASS شدند.`);
+  console.log(`  [VERIFIED] تمامی ${cleanReport.passedCount}/${cleanReport.totalChecks} بررسی یکپارچگی عرضی (شامل معادله ترازنامه، میانگین موزون، فرمول فاکتورها، یکتایی سند و یکپارچگی انبار) PASS شدند.`);
 
   // ۷) راستی‌آزمایی میانگین موزون متحرک چندخریده + تثبیت تاریخی بهای تمام‌شده فروش + توازن معادله اساسی ترازنامه
   const multiPurchaseInv: InventoryItem = {
@@ -608,10 +608,10 @@ function runCleanCrossModuleVerification() {
     tenantId: TENANT_ID,
     ...wmaPurchase2.nextState
   });
-  assert.equal(wmaReport.checks.length, 17);
+  assert.equal(wmaReport.checks.length, 20);
   assert.equal(wmaReport.criticalCount, 0, `سناریوی میانگین موزون باید بدون خطای بحرانی باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
   assert.equal(wmaReport.warningCount, 0, `سناریوی میانگین موزون باید بدون هشدار باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
-  console.log('  [VERIFIED] فرمول میانگین موزون متحرک چندخریده، تثبیت COGS تاریخی فروش، تراز ۱۰۳۰۱ و معادله اساسی ترازنامه ۱۷/۱۷ PASS شد.');
+  console.log('  [VERIFIED] فرمول میانگین موزون متحرک چندخریده، تثبیت COGS تاریخی فروش، تراز ۱۰۳۰۱ و معادله اساسی ترازنامه ۲۰/۲۰ PASS شد.');
 }
 
 function runBugDetectionProbeVerification() {

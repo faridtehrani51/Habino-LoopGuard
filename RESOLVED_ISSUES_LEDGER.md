@@ -89,3 +89,18 @@
 - **ریشه دقیق:** فرم قیمت را فقط بهای واحد فرض می‌کرد و ثبت موجودی اول دوره به دفتر کل/تفصیلی شریک متصل نبود.
 - **فایل‌ها و قید ممنوعه:** `Inventory.tsx`، `accountingKernel.ts`، `store.tsx` — بهای واحد و ارزش کل صریح بمانند؛ منشأهای ۳۰۱۰۱/۳۰۱۰۲ با تفصیلی شریک و ۳۰۱۰۳ به‌عنوان مانده انتقالی ثبت شوند.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (تراز افتتاحیه برای هر سه منشأ و همگام‌سازی سرمایهٔ ۳۰۱۰۱ — `npm run verify:release`).
+
+### `AUTO-FAULT-01` — استقرار موتور عیب‌یابی اتوماتیک ۴لایه و توسعه پنل تشخیصی
+- **دامنه و معماری:** ترکیب آزمون چسبانندگی همگام‌سازی ابری موبایل/دسکتاپ، موتور فازی فرمول‌ها با Seed تکرارپذیر، ممیزی عرضی ۲۰گانه (`#18` تا `#20`) و تاریخچه بدون PII پایشگر روی عملیات انبار، و ماتریس ۳ نقش/Viewport.
+- **فایل‌ها و قید ممنوعه:** `src/lib/autonomousFaultDetectionEngine.ts`، `src/components/AutonomousFaultEnginePanel.tsx`، `DiagnosticModule.tsx`، `AccountingVerificationStudio.tsx`، `crossModuleReconciliationEngine.ts`، `crossModuleWatchdog.ts`، `store.tsx`، `.github/workflows/habino-verify.yml` — تاریخچه Watchdog هرگز نباید نام یا مبلغ مستأجر ذخیره کند و ابزار عیب‌یابی منحصراً در کنسول سوپرادمین بماند.
+- **تست رگرسیون:** `scripts/test-autonomous-fault-engine.ts` (`npm run test:fault-engine` و `npm run verify:release`).
+
+### `BUG-RESET-UUID-01` — توقف پروب ریست با شناسه‌های مستعار و تکرار همگام‌سازی بوت
+- **ریشه دقیق:** `tenant-main` و `all` به ستون‌های UUID جدول `tenants` می‌رسیدند؛ شکست پروب مستقیم نیز پاسخ موفق سرور را بی‌اعتبار می‌کرد.
+- **فایل‌ها و قید ممنوعه:** `store.tsx`، `server.ts`، `reportGenerationService.ts` — هر کوئری شناسه‌ای فقط پس از `isValidUuid`؛ هرگز برای شناسه نامعتبر از `tenant-main` به‌عنوان fallback ابری استفاده نشود.
+- **تست رگرسیون:** `scripts/test-factory-reset-pipeline.ts`، `scripts/test-autonomous-fault-engine.ts` و `npm run verify:release` (همه موفق).
+
+### `BUG-REPORT-BRAND-01` — هشدار کاذب نشست سوپرادمین و نشت نام پلتفرم در CSV طرف‌حساب‌ها
+- **ریشه دقیق:** شناسه‌های مستعار پس از حذف مستأجر دمو نام تأییدشده نداشتند؛ نشست `all` سوپرادمین شبیه مغایرت مستأجر دیده می‌شد و نام فایل خروجی ثابت بود.
+- **فایل‌ها و قید ممنوعه:** `reportGenerationService.ts`، `multiTenantIsolationTestEngine.ts`، `exportUtils.ts`، `Clients.tsx` — هشدار واقعی حفظ شود؛ رخداد تستی نتیجه امنیتی داشته باشد اما در کنسول واقعی لاگ نشود.
+- **تست رگرسیون:** سناریو ۹ در `scripts/test-cross-tenant-isolation.ts` (`npm run test:tenant-isolation`؛ تأیید موفق در `npm run verify:release`).

@@ -1,0 +1,252 @@
+[ 6745824ms] [ERROR] WebSocket connection to 'ws://localhost:24678/?token=gZtEPa7BAOYV' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ http://localhost:3000/@vite/client:948
+[ 6745824ms] [ERROR] [vite] failed to connect to websocket (Error: WebSocket closed without opened.).  @ http://localhost:3000/@vite/client:975
+[ 6745839ms] Error: WebSocket closed without opened.
+    at WebSocket.<anonymous> (http://localhost:3000/@vite/client:225:30)
+[ 6746249ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=bf16b952:15805
+[ 6962448ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/accounting_entries?select=*&tenant_id=eq.all:1
+[ 6962478ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/accounting_entries?select=*&tenant_id=eq.all:1
+[ 7672650ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7672651ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7676886ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7676896ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7682128ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7682129ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7686881ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7686889ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7691880ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7691882ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7696891ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7696889ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7701919ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7701918ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7706917ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7706918ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7711909ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7711909ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7716904ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7717400ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7721950ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7721951ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7726860ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7726859ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7733094ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7733093ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7737059ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7737063ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7741850ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7741848ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7746879ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7746877ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7751887ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7751886ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7756859ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7756861ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7761865ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7761864ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7766926ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7766926ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7771878ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7771878ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7776922ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7776922ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7781929ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7781929ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7786902ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7786901ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7792009ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7792008ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7797015ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7797014ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7801913ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7801912ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7806942ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7806941ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7811931ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7811931ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7817263ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7817262ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7822199ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7822197ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7826983ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7826981ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7832512ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7832509ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7837090ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7837087ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7842164ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7842162ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7846884ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7846881ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7851885ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7851883ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7856876ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7856874ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7861872ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7861871ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7866864ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7866862ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7872097ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7872095ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7877341ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7877342ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7882104ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7882105ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7887096ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7887097ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7892150ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7892152ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7897444ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7897448ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7898314ms] [VERBOSE] [DOM] Input elements should have autocomplete attributes (suggested: "current-password"): (More info: https://goo.gl/9p2vKq) %o @ http://localhost:3000/admin:1
+[ 7902068ms] [ERROR] Failed to load resource: the server responded with a status of 401 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/rpc/rpc_list_support_inbox:1
+[ 7902070ms] Error: permission denied for function rpc_list_support_inbox
+    at throwIfError (http://localhost:3000/src/lib/supportMessagingService.ts:6:9)
+    at listSupportConversations (http://localhost:3000/src/lib/supportMessagingService.ts:12:3)
+    at async http://localhost:3000/src/components/SupportMessagingCenter.tsx:97:16
+[ 7904610ms] [LOG] Habino Auto Backup triggered successfully for: Mon Dec 07 2026 @ http://localhost:3000/src/lib/backupEngine.ts:99
+[ 7914161ms] [ERROR] WebSocket connection to 'ws://localhost:24678/?token=gZtEPa7BAOYV' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ http://localhost:3000/@vite/client:948
+[ 7914162ms] [ERROR] [vite] failed to connect to websocket (Error: WebSocket closed without opened.).  @ http://localhost:3000/@vite/client:975
+[ 7914163ms] Error: WebSocket closed without opened.
+    at WebSocket.<anonymous> (http://localhost:3000/@vite/client:225:30)
+[ 7914288ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=bf16b952:15805
+[10349149ms] [ERROR] WebSocket connection to 'ws://localhost:24678/?token=gZtEPa7BAOYV' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ http://localhost:3000/@vite/client:948
+[10349149ms] [ERROR] [vite] failed to connect to websocket (Error: WebSocket closed without opened.).  @ http://localhost:3000/@vite/client:975
+[10349155ms] Error: WebSocket closed without opened.
+    at WebSocket.<anonymous> (http://localhost:3000/@vite/client:225:30)
+[10349410ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=bf16b952:15805
+[10818754ms] [ERROR] Failed to load resource: the server responded with a status of 403 () @ https://idstkiqwlcelswwiblmm.supabase.co/rest/v1/accounting_entries?columns=%22id%22%2C%22tenant_id%22%2C%22document_number%22%2C%22date%22%2C%22description%22%2C%22debit%22%2C%22credit%22%2C%22amount%22%2C%22debit_account%22%2C%22credit_account%22%2C%22account_code%22%2C%22account_title%22%2C%22client_id%22%2C%22project_tag%22%2C%22reference_id%22%2C%22reference_type%22%2C%22metadata%22%2C%22created_at%22%2C%22updated_at%22:1

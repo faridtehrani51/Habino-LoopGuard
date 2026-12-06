@@ -34,7 +34,8 @@ export function exportClientsDirectoryToCsv(
   balances: ReadonlyMap<string, number>,
   currency: CurrencyType,
   includeFinancials: boolean,
-  clientMetrics?: ReadonlyMap<string, { salesTotal: number; invoicesCount: number }>
+  clientMetrics?: ReadonlyMap<string, { salesTotal: number; invoicesCount: number }>,
+  companyName?: string
 ): void {
   const headers = [
     'نام طرف‌حساب',
@@ -80,7 +81,8 @@ export function exportClientsDirectoryToCsv(
     return row.map(escapeCsv).join(',');
   });
 
-  downloadCsvWithBom('habino-clients-directory.csv', [headers.map(escapeCsv).join(','), ...rows].join('\r\n'));
+  const safeCompanyName = (companyName || 'clients-directory').replace(/[/\\?%*:|"<> ]/g, '-');
+  downloadCsvWithBom(`${safeCompanyName}-clients-directory.csv`, [headers.map(escapeCsv).join(','), ...rows].join('\r\n'));
 }
 
 /**

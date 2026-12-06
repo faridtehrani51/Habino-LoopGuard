@@ -20,6 +20,7 @@ import {
   PAYROLL_PERIODS_KEY,
   PAYROLL_SLIPS_KEY
 } from '../src/lib/payrollEngine';
+import { isValidUuid } from '../src/lib/accountingEntryNormalization';
 
 interface TestCase {
   id: string;
@@ -572,6 +573,26 @@ async function runTestSuite() {
   const resetStatusStart = serverCode.indexOf("app.get('/api/tenant/reset-status'");
   const resetStatusEnd = serverCode.indexOf('// Auth, Tenant Registration', resetStatusStart);
   const resetStatusCode = serverCode.slice(resetStatusStart, resetStatusEnd);
+  const resetFactoryHandler = serverCode.slice(
+    serverCode.indexOf('const handleFactoryResetPurge'),
+    serverCode.indexOf("app.post('/api/supabase/purge-financial-data'")
+  );
+  const reportGenerationCode = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'reportGenerationService.ts'),
+    'utf8'
+  );
+  const directProbeFailureStart = storeCode.indexOf('} catch (cloudProbeError)');
+  const resetVerificationGuard = storeCode.indexOf('if (!resetStatusVerified)', directProbeFailureStart);
+  const directProbeFailureCode = storeCode.slice(directProbeFailureStart, resetVerificationGuard);
+  const invalidTenantIds = ['tenant-main', 'all'];
+  const resetStatusGuardsUuidBeforeTenantQueries =
+    directProbeFailureStart >= 0 &&
+    resetVerificationGuard > directProbeFailureStart &&
+    resetStatusCode.includes('if (serviceClient && isValidUuid(tenantId))') &&
+    resetFactoryHandler.includes('if (!isValidUuid(tenantId))') &&
+    storeCode.includes('if (!isValidUuid(targetTenant))') &&
+    /if\s*\(!isValidUuid\(targetTenant\)\)\s*\{\s*return false;\s*\}/.test(storeCode) &&
+    !/resetStatusVerified\s*=\s*false/.test(directProbeFailureCode);
   assertTest(
     'SRV-09-RESET-STATUS-NO-CACHE',
     'استعلام نسخه ریست از مرجع ابری بدون کش مرورگر یا پروکسی',
@@ -581,6 +602,31 @@ async function runTestSuite() {
       resetStatusCode.includes(".from('company_settings')") &&
       resetStatusCode.includes(".from('tenants')"),
     'پاسخ reset-status بدون کش است و جدیدترین نشانگر را از runtime و هر دو جدول مرجع انتخاب می‌کند.'
+  );
+  assertTest(
+    'UUID-01-RESET-STATUS-GUARD',
+    'رد شناسه‌های غیر UUID پیش از کوئری tenants و عبور بدون خطای tenant-main/all',
+    invalidTenantIds.every(tenantId => !isValidUuid(tenantId)) &&
+      isValidUuid('11111111-1111-4111-8111-111111111111') &&
+      resetStatusGuardsUuidBeforeTenantQueries &&
+      storeCode.includes('if (!isValidUuid(activeTenantId)) return;'),
+    'شناسه‌های tenant-main و all فقط وضعیت runtime را می‌گیرند؛ reset-status، ریست فکتوری و AutoBoot پیش از کوئری UUID-محور متوقف می‌شوند.'
+  );
+  assertTest(
+    'UUID-02-ROLE-SAFE-AUTOBOOT',
+    'حفظ مسیر UUID برای مستأجر، حذف probe جعلی سوپرادمین و حفظ حالت فقط‌خواندنی پشتیبان',
+    storeCode.includes('currentUser?.role === \'hubino_support\'') &&
+      storeCode.includes('impersonationSession.readOnly') &&
+      storeCode.includes('const fullSync = (async () => {') &&
+      storeCode.includes('autoBootInFlightByTenant'),
+    'مستأجر UUID معتبر به مسیر عادی sync می‌رود؛ سوپرادمین بدون مستأجر از probe عبور نمی‌کند و پشتیبان همچنان read-only می‌ماند.'
+  );
+  assertTest(
+    'UUID-03-REPORT-TENANT-GUARD',
+    'جلوگیری از کوئری UUID-محور tenants برای شناسه‌های مستعار در گزارش‌ها',
+    reportGenerationCode.includes('if (isValidUuid(currentTenantId))') &&
+      reportGenerationCode.includes('if (isValidUuid(tenantId))'),
+    'اعتبارسنجی هویت گزارش فقط برای UUID معتبر به جدول tenants مراجعه می‌کند و برای tenant-main/all از رجیستری محلی استفاده می‌شود.'
   );
 
   const convergencePurgeStart = storeCode.indexOf('const executeLocalPurgeOnly = async');

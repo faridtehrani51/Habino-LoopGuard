@@ -29,6 +29,8 @@ import {
   resolveInvoiceTenantId
 } from '../src/lib/invoiceSync';
 import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine';
+import { MultiTenantIsolationTestEngine } from '../src/lib/multiTenantIsolationTestEngine';
+import { exportClientsDirectoryToCsv } from '../src/lib/exportUtils';
 
 const memoryStorage = new Map<string, string>();
 (globalThis as any).localStorage = {
@@ -48,7 +50,7 @@ const TENANT_ALPHA = 'tenant-alpha-iso';
 const TENANT_BETA = 'tenant-beta-iso';
 
 function testCrossModuleReconciliationTenantIsolation() {
-  console.log('1. تست عدم نشتی موتور ممیزی عرضی ۱۷گانه بین دو مستأجر با شناسه‌های متصادم...');
+  console.log('1. تست عدم نشتی موتور ممیزی عرضی ۲۰گانه بین دو مستأجر با شناسه‌های متصادم...');
 
   // داده‌های آلوده و ناسالم برای مستأجر Alpha (با شناسه‌های عمداً هم‌نام با Beta)
   const alphaClient: Client = {
@@ -210,7 +212,7 @@ function testCrossModuleReconciliationTenantIsolation() {
   };
 
   const betaReport = runCrossModuleReconciliation({ ...mixedPayload, tenantId: TENANT_BETA });
-  assert.equal(betaReport.totalChecks, 17);
+  assert.equal(betaReport.totalChecks, 20);
   assert.equal(
     betaReport.criticalCount,
     0,
@@ -220,7 +222,7 @@ function testCrossModuleReconciliationTenantIsolation() {
 
   const alphaReport = runCrossModuleReconciliation({ ...mixedPayload, tenantId: TENANT_ALPHA });
   assert.ok(alphaReport.criticalCount >= 4, 'آلفا باید خطاهای خود را دقیقاً شناسایی کند');
-  console.log('  [PASS] ایزوله‌سازی کامل موتور ممیزی عرضی ۱۷گانه حتی با شناسه‌های متصادم بین مستأجران تأیید شد.');
+  console.log('  [PASS] ایزوله‌سازی کامل موتور ممیزی عرضی ۲۰گانه حتی با شناسه‌های متصادم بین مستأجران تأیید شد.');
 }
 
 function testClientCardexAndFloatingTafsiliTenantIsolation() {
@@ -607,6 +609,76 @@ async function testPreLaunchAuditDetectsSnakeCaseTenantLeak() {
   console.log('  [PASS] تشخیص دقیق نشت داده با هر دو کلید tenantId و tenant_id در موتور ممیزی تأیید شد.');
 }
 
+async function testScenario9ReportExportBrandIsolation() {
+  console.log('8. تست سناریو ۹: نشست سوپرادمین، بازیابی نام مستأجر و نام فایل خروجی...');
+
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+  let scenario;
+  try {
+    scenario = await MultiTenantIsolationTestEngine.testScenario9_ReportExportCompanyBrandingIsolation();
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.equal(scenario.passed, true, scenario.logs.join('\n'));
+  assert.equal(scenario.technicalDetails.simulatedSessionTenantId, 'all');
+  assert.equal(scenario.technicalDetails.simulatedSessionRole, 'super_admin');
+  assert.equal(scenario.technicalDetails.verifiedCompanyName, 'شرکت تجارت و بازرگانی نوین البرز');
+  assert.equal(scenario.technicalDetails.securityIncidentDetected, true);
+  assert.match(scenario.technicalDetails.errorMessage, /هابینو/);
+  assert.equal(
+    warnings.some(message => message.includes('SECURITY_ALERT')),
+    false,
+    'نشست شبیه‌سازی‌شده all/super_admin نباید هشدار امنیتی کاذب تولید کند'
+  );
+  assert.equal(
+    warnings.some(message => message.includes('BLOCKED_CROSS_TENANT_BRAND_LEAK')),
+    false,
+    'رخداد نشت برند در تست باید گزارش شود اما نباید در کنسول محیط واقعی ثبت گردد'
+  );
+
+  let downloadedFilename = '';
+  const originalDocument = (globalThis as any).document;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  (globalThis as any).document = {
+    createElement: () => ({
+      style: {},
+      setAttribute: (name: string, value: string) => {
+        if (name === 'download') downloadedFilename = value;
+      },
+      click: () => {}
+    }),
+    body: {
+      appendChild: () => {},
+      removeChild: () => {}
+    }
+  };
+  URL.createObjectURL = () => 'blob:test';
+  URL.revokeObjectURL = () => {};
+  try {
+    exportClientsDirectoryToCsv(
+      [],
+      new Map(),
+      'IRR',
+      false,
+      undefined,
+      scenario.technicalDetails.verifiedCompanyName
+    );
+  } finally {
+    (globalThis as any).document = originalDocument;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+
+  assert.ok(downloadedFilename, 'خروجی CSV طرف‌حساب باید دانلود شود');
+  assert.equal(downloadedFilename.toLowerCase().includes('habino'), false);
+  assert.ok(downloadedFilename.startsWith('شرکت-تجارت-و-بازرگانی-نوین-البرز'));
+  console.log('  [PASS] سناریو ۹، هویت سوپرادمین، نام واقعی شرکت و نام فایل CSV بدون برند هابینو تأیید شدند.');
+}
+
 async function main() {
   testCrossModuleReconciliationTenantIsolation();
   testClientCardexAndFloatingTafsiliTenantIsolation();
@@ -615,8 +687,9 @@ async function main() {
   testSilentWatchdogPrivacyAndTenantIsolation();
   testServerAndVisibilityBoundaryInvariants();
   await testPreLaunchAuditDetectsSnakeCaseTenantLeak();
+  await testScenario9ReportExportBrandIsolation();
 
-  console.log('\n✅ ALL STRICT CROSS-TENANT DATA LEAKAGE & PRIVACY ISOLATION TESTS PASSED (7/7).');
+  console.log('\n✅ ALL STRICT CROSS-TENANT DATA LEAKAGE & PRIVACY ISOLATION TESTS PASSED (8/8).');
 }
 
 void main().catch(err => {

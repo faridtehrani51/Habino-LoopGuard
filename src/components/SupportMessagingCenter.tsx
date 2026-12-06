@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Archive, ArchiveRestore, Bot, CheckCircle2, Headphones, Loader2, Mail, MailOpen, MessageCircle, Plus, RefreshCw, Send, UserRound, Wrench } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, ArrowRight, Bot, CheckCircle2, ChevronLeft, ChevronRight, Flag, Headphones, Loader2, Mail, MailOpen, MessageCircle, Plus, RefreshCw, Search, Send, UserRound, Users, Wrench, X } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { getSupabaseClient } from '../lib/supabase';
 import { collectSanitizedDiagnosticsBundle, formatDiagnosticBundleForSupport } from '../lib/clientDiagnosticsBundle';
@@ -11,15 +11,24 @@ import {
   createSupportConversation,
   getSupportSenderProfiles,
   handoffSupportConversation,
+  listSupportAgents,
   listSupportConversations,
+  listSupportInbox,
   listSupportMessages,
+  listSupportTicketEvents,
   markSupportConversationRead,
   requestSupportAssistantReply,
   reopenSupportConversation,
   sendSupportMessage,
+  SupportAgent,
   SupportConversation,
+  SupportInboxView,
   SupportMessage,
-  SupportSenderProfile
+  SupportSenderProfile,
+  SupportTicketCategory,
+  SupportTicketEvent,
+  SupportTicketPriority,
+  updateSupportTicketTriage
 } from '../lib/supportMessagingService';
 import { Tenant } from '../types';
 
@@ -40,6 +49,76 @@ const statusLabels: Record<SupportConversation['status'], string> = {
   answered: 'پاسخ داده‌شده',
   closed: 'بسته‌شده'
 };
+
+const categoryLabels: Record<SupportTicketCategory, string> = {
+  general: 'عمومی',
+  technical: 'فنی',
+  accounting: 'حسابداری',
+  license: 'لایسنس',
+  bug_report: 'گزارش خطا'
+};
+
+const inboxViewLabels: Record<SupportInboxView, string> = {
+  all: 'همه تیکت‌های باز',
+  urgent: 'نیاز به پاسخ فوری',
+  assigned: 'ارجاع‌شده به من',
+  escalated: 'گزارش‌شده به مدیر',
+  archived: 'بایگانی‌شده'
+};
+
+const ticketStatusClass = (conversation: SupportConversation): string => {
+  if (conversation.status === 'closed') return 'border-r-slate-400 bg-slate-50 text-slate-600';
+  if (conversation.escalated_to_manager) return 'border-r-rose-500 bg-rose-50 text-rose-800';
+  if (conversation.assigned_to) return 'border-r-indigo-500 bg-indigo-50 text-indigo-800';
+  if (conversation.is_unread) return 'border-r-blue-500 bg-blue-50 text-blue-800';
+  if (conversation.status === 'waiting_human') return 'border-r-amber-500 bg-amber-50 text-amber-800';
+  if (conversation.status === 'answered') return 'border-r-emerald-500 bg-emerald-50 text-emerald-800';
+  return 'border-r-sky-500 bg-sky-50 text-sky-800';
+};
+
+const ticketStatusText = (conversation: SupportConversation): string => {
+  if (conversation.status === 'closed') return statusLabels.closed;
+  if (conversation.escalated_to_manager) return 'گزارش به مدیر';
+  if (conversation.assigned_to) return 'ارجاع‌شده';
+  if (conversation.is_unread) return 'جدید / خوانده‌نشده';
+  return statusLabels[conversation.status];
+};
+
+const ticketEventPresentation = (event: SupportTicketEvent): { label: string; color: string; detail: string } => {
+  const details = event.details || {};
+  switch (event.event_type) {
+    case 'archived':
+      return { label: 'گفتگو بایگانی شد', color: 'border-slate-200 bg-slate-100 text-slate-700', detail: '' };
+    case 'reopened':
+      return { label: 'گفتگو از بایگانی بازگردانی شد', color: 'border-sky-200 bg-sky-50 text-sky-800', detail: '' };
+    case 'support_requested':
+      return { label: 'درخواست به صف پشتیبانی ارجاع شد', color: 'border-amber-200 bg-amber-50 text-amber-900', detail: '' };
+    case 'assigned':
+      return {
+        label: 'ارجاع به پشتیبان',
+        color: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+        detail: [details.to, details.reason].filter(Boolean).join(' · ')
+      };
+    case 'unassigned':
+      return { label: 'ارجاع پشتیبان برداشته شد', color: 'border-slate-200 bg-slate-50 text-slate-700', detail: '' };
+    case 'escalated':
+      return { label: 'گزارش به مدیر', color: 'border-rose-200 bg-rose-50 text-rose-800', detail: details.reason || '' };
+    case 'escalation_cleared':
+      return { label: 'گزارش مدیریتی بسته شد', color: 'border-slate-200 bg-slate-50 text-slate-700', detail: '' };
+    case 'category_changed':
+      return {
+        label: 'دسته‌بندی تغییر کرد',
+        color: 'border-cyan-200 bg-cyan-50 text-cyan-800',
+        detail: `${categoryLabels[details.to as SupportTicketCategory] || details.to || '—'}${details.from ? ` ← ${categoryLabels[details.from as SupportTicketCategory] || details.from}` : ''}`
+      };
+    case 'priority_changed':
+      return { label: 'اولویت تغییر کرد', color: 'border-amber-200 bg-amber-50 text-amber-900', detail: `${details.from || '—'} ← ${details.to || '—'}` };
+  }
+};
+
+type SupportTimelineItem =
+  | { kind: 'message'; timestamp: string; message: SupportMessage }
+  | { kind: 'event'; timestamp: string; event: SupportTicketEvent };
 
 const getWaitLabel = (timestamp: string): string => {
   const elapsedMinutes = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 60_000));
@@ -69,9 +148,24 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const [isHandoffLoading, setIsHandoffLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isNewConversation, setIsNewConversation] = useState(false);
-  const [inboxView, setInboxView] = useState<'active' | 'archive'>('active');
-  const [needsExpertOnly, setNeedsExpertOnly] = useState(false);
+  const [inboxView, setInboxView] = useState<SupportInboxView>('all');
   const [tenantSearch, setTenantSearch] = useState('');
+  const [inboxSearch, setInboxSearch] = useState('');
+  const [inboxCategory, setInboxCategory] = useState<SupportTicketCategory | ''>('');
+  const [inboxPage, setInboxPage] = useState(0);
+  const [inboxTotal, setInboxTotal] = useState(0);
+  const [needsExpertOnly, setNeedsExpertOnly] = useState(false);
+  const [ticketEvents, setTicketEvents] = useState<SupportTicketEvent[]>([]);
+  const [supportAgents, setSupportAgents] = useState<SupportAgent[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [assignmentReason, setAssignmentReason] = useState('');
+  const [escalationReason, setEscalationReason] = useState('');
+  const [isAssignDialogOpen, setIsAssignDialogOpen] = useState(false);
+  const [isEscalationFormOpen, setIsEscalationFormOpen] = useState(false);
+  const [isTenantDrawerOpen, setIsTenantDrawerOpen] = useState(false);
+  const [isArchiveLoading, setIsArchiveLoading] = useState(false);
+  const [isTriageLoading, setIsTriageLoading] = useState(false);
+  const [isAgentsLoading, setIsAgentsLoading] = useState(false);
   const [previewReason, setPreviewReason] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [quickNoteCategory, setQuickNoteCategory] = useState<SupportNoteCategory>('onboarding');
@@ -106,57 +200,56 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const previewConsentActive = previewTenant?.metadata.allowSupportReadOnlyAccess === true &&
     !!previewConsentUntil &&
     new Date(previewConsentUntil).getTime() > Date.now();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setInboxSearch(tenantSearch.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [tenantSearch]);
+  const timelineItems = useMemo<SupportTimelineItem[]>(() => [
+    ...messages.map(message => ({ kind: 'message' as const, timestamp: message.created_at, message })),
+    ...ticketEvents.map(event => ({ kind: 'event' as const, timestamp: event.created_at, event }))
+  ].sort((left, right) => new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime()), [messages, ticketEvents]);
+
   const visibleConversations = useMemo(() => {
     const query = tenantSearch.trim().toLocaleLowerCase();
-    const filtered = conversations.filter(conversation => {
-      if (!isSupport) return true;
-      if (inboxView === 'archive') return conversation.status === 'closed';
-      if (conversation.status === 'closed') return false;
-      if (needsExpertOnly && conversation.status !== 'waiting_human') return false;
+    if (isSupport) return conversations;
+    return conversations.filter(conversation => {
       if (!query) return true;
       const tenant = tenantsById.get(conversation.tenant_id);
-      return [
-        tenant?.name,
-        tenant?.ownerName,
-        tenant?.ownerPhone,
-        conversation.subject
-      ].some(value => value?.toLocaleLowerCase().includes(query));
+      return [tenant?.name, conversation.subject].some(value => value?.toLocaleLowerCase().includes(query));
     });
-    if (!isSupport || inboxView === 'archive') return filtered;
-    return filtered.sort((left, right) => {
-      const leftPriority = left.status === 'waiting_human' ? 0 : 1;
-      const rightPriority = right.status === 'waiting_human' ? 0 : 1;
-      if (leftPriority !== rightPriority) return leftPriority - rightPriority;
-      return new Date(left.last_message_at || left.updated_at).getTime() -
-        new Date(right.last_message_at || right.updated_at).getTime();
-    });
-  }, [conversations, inboxView, isSupport, needsExpertOnly, tenantSearch, tenantsById]);
+  }, [conversations, isSupport, tenantSearch, tenantsById]);
 
   const refreshConversations = useCallback(async () => {
-    const rows = await listSupportConversations(tenantId, isSupport);
+    if (isSupport) {
+      const page = await listSupportInbox({
+        view: inboxView,
+        search: inboxSearch,
+        category: inboxCategory,
+        limit: 25,
+        offset: inboxPage * 25
+      });
+      setConversations(page.conversations);
+      setInboxTotal(page.totalCount);
+      setSelectedId(current => current && page.conversations.some(row => row.id === current) ? current : null);
+      return;
+    }
+
+    const rows = await listSupportConversations(tenantId, false);
     setConversations(rows);
-    setSelectedId(current => current && rows.some(row => row.id === current)
-      ? current
-      : (isSupport ? null : rows[0]?.id || null));
-  }, [tenantId, isSupport]);
+    setSelectedId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || null);
+  }, [tenantId, isSupport, inboxView, inboxSearch, inboxCategory, inboxPage]);
 
   const refreshMessages = useCallback(async (conversationId: string) => {
-    const rows = await listSupportMessages(conversationId);
+    const rows = await listSupportMessages(conversationId, isSupport);
     setMessages(rows);
-  }, []);
+  }, [isSupport]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
-    listSupportConversations(tenantId, isSupport)
-      .then(rows => {
-        if (cancelled) return;
-        setConversations(rows);
-        setSelectedId(current => current && rows.some(row => row.id === current)
-          ? current
-          : (isSupport ? null : rows[0]?.id || null));
-      })
+    refreshConversations()
       .catch(cause => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : 'بارگذاری درخواست‌های پشتیبانی ناموفق بود.');
       })
@@ -198,6 +291,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   useEffect(() => {
     if (!selectedId) {
       setMessages([]);
+      setTicketEvents([]);
       lastLoadedMessageCountRef.current = 0;
       return;
     }
@@ -206,7 +300,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     lastLoadedMessageCountRef.current = 0;
     const load = async (markRead = false) => {
       try {
-        const rows = await listSupportMessages(selectedId);
+        const rows = await listSupportMessages(selectedId, isSupport);
         if (cancelled) return;
         const previousCount = lastLoadedMessageCountRef.current;
         lastLoadedMessageCountRef.current = rows.length;
@@ -271,6 +365,38 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
       void getSupabaseClient().removeChannel(channel);
     };
   }, [selectedId, refreshConversations, isSupport]);
+
+  useEffect(() => {
+    if (!isSupport || !selectedId) {
+      setTicketEvents([]);
+      return;
+    }
+
+    let cancelled = false;
+    const loadEvents = async () => {
+      try {
+        const rows = await listSupportTicketEvents(selectedId);
+        if (!cancelled) setTicketEvents(rows);
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'بارگذاری تاریخچه تیکت ناموفق بود.');
+      }
+    };
+    void loadEvents();
+    const channel = getSupabaseClient()
+      .channel(`support-ticket-events-${selectedId}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'support_ticket_events',
+        filter: `conversation_id=eq.${selectedId}`
+      }, () => { void loadEvents(); })
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void getSupabaseClient().removeChannel(channel);
+    };
+  }, [isSupport, selectedId]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -482,25 +608,164 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   };
 
   const handleClose = async () => {
-    if (!selectedConversation) return;
+    if (!selectedConversation || isArchiveLoading) return;
+    setIsArchiveLoading(true);
     setError('');
     try {
       await closeSupportConversation(selectedConversation.id);
+      setSelectedId(null);
+      setHandoffNotice('گفتگو با موفقیت بایگانی شد؛ سوابق آن در تب «بایگانی‌شده» باقی می‌ماند.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'بایگانی گفتگو ناموفق بود.');
+      return;
+    } finally {
+      setIsArchiveLoading(false);
+    }
+    try {
       await refreshConversations();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'بستن درخواست ناموفق بود.');
+      setError(`گفتگو بایگانی شد، اما تازه‌سازی فهرست ناموفق بود: ${cause instanceof Error ? cause.message : 'خطای نامشخص'}`);
     }
   };
 
   const handleReopen = async () => {
-    if (!selectedConversation) return;
+    if (!selectedConversation || isArchiveLoading) return;
+    setIsArchiveLoading(true);
     setError('');
     try {
       await reopenSupportConversation(selectedConversation.id);
-      setInboxView('active');
-      await refreshConversations();
+      setSelectedId(null);
+      setInboxView('all');
+      setInboxPage(0);
+      setHandoffNotice('گفتگو با موفقیت از بایگانی بازگردانی شد.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'بازگردانی درخواست از بایگانی ناموفق بود.');
+    }
+    setIsArchiveLoading(false);
+  };
+
+  const persistTriage = async (
+    conversation: SupportConversation,
+    values: {
+      category: SupportTicketCategory;
+      priority: SupportTicketPriority;
+      assignedTo: string | null;
+      assignmentReason?: string;
+      escalatedToManager: boolean;
+      escalationReason?: string;
+    }
+  ) => {
+    if (isTriageLoading) return;
+    setIsTriageLoading(true);
+    setError('');
+    try {
+      const updatedConversation = await updateSupportTicketTriage({
+        conversationId: conversation.id,
+        ...values
+      });
+      setConversations(current => current.map(item => item.id === conversation.id ? updatedConversation : item));
+      try {
+        await refreshConversations();
+      } catch (cause) {
+        setError(`تغییر تیکت ثبت شد، اما تازه‌سازی فهرست ناموفق بود: ${cause instanceof Error ? cause.message : 'خطای نامشخص'}`);
+      }
+      try {
+        setTicketEvents(await listSupportTicketEvents(conversation.id));
+      } catch (cause) {
+        setError(`تغییر تیکت ثبت شد، اما تاریخچه به‌روزرسانی نشد: ${cause instanceof Error ? cause.message : 'خطای نامشخص'}`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'ذخیره تغییرات تیکت ناموفق بود.');
+      throw cause;
+    } finally {
+      setIsTriageLoading(false);
+    }
+  };
+
+  const handleCategoryChange = async (category: SupportTicketCategory) => {
+    if (!selectedConversation) return;
+    try {
+      await persistTriage(selectedConversation, {
+        category,
+        priority: selectedConversation.priority || 'normal',
+        assignedTo: selectedConversation.assigned_to || null,
+        escalatedToManager: Boolean(selectedConversation.escalated_to_manager),
+        escalationReason: selectedConversation.escalation_reason || ''
+      });
+      setHandoffNotice('دسته‌بندی تیکت به‌روزرسانی شد.');
+    } catch {
+      // The shared handler has already surfaced the error.
+    }
+  };
+
+  const handlePriorityChange = async (priority: SupportTicketPriority) => {
+    if (!selectedConversation) return;
+    try {
+      await persistTriage(selectedConversation, {
+        category: selectedConversation.category || 'general',
+        priority,
+        assignedTo: selectedConversation.assigned_to || null,
+        escalatedToManager: Boolean(selectedConversation.escalated_to_manager),
+        escalationReason: selectedConversation.escalation_reason || ''
+      });
+      setHandoffNotice('اولویت تیکت به‌روزرسانی شد.');
+    } catch {
+      // The shared handler has already surfaced the error.
+    }
+  };
+
+  const openAssignmentDialog = async () => {
+    if (isAgentsLoading) return;
+    setIsAssignDialogOpen(true);
+    setIsAgentsLoading(true);
+    setError('');
+    try {
+      const agents = await listSupportAgents();
+      setSupportAgents(agents);
+      setSelectedAgentId(agents[0]?.id || '');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'فهرست پشتیبان‌ها بارگذاری نشد.');
+    } finally {
+      setIsAgentsLoading(false);
+    }
+  };
+
+  const handleAssign = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedConversation || !selectedAgentId || !assignmentReason.trim()) return;
+    try {
+      await persistTriage(selectedConversation, {
+        category: selectedConversation.category || 'general',
+        priority: selectedConversation.priority || 'normal',
+        assignedTo: selectedAgentId,
+        assignmentReason: assignmentReason.trim(),
+        escalatedToManager: Boolean(selectedConversation.escalated_to_manager),
+        escalationReason: selectedConversation.escalation_reason || ''
+      });
+      setIsAssignDialogOpen(false);
+      setAssignmentReason('');
+      setHandoffNotice('تیکت با موفقیت به پشتیبان انتخاب‌شده ارجاع شد.');
+    } catch {
+      // The shared handler has already surfaced the error.
+    }
+  };
+
+  const handleEscalate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedConversation || escalationReason.trim().length < 3) return;
+    try {
+      await persistTriage(selectedConversation, {
+        category: selectedConversation.category || 'general',
+        priority: 'urgent',
+        assignedTo: selectedConversation.assigned_to || null,
+        escalatedToManager: true,
+        escalationReason: escalationReason.trim()
+      });
+      setIsEscalationFormOpen(false);
+      setEscalationReason('');
+      setHandoffNotice('تیکت با اولویت فوری به مدیر گزارش شد.');
+    } catch {
+      // The shared handler has already surfaced the error.
     }
   };
 
@@ -510,6 +775,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const activeInboxCount = conversations.filter(conversation => conversation.status !== 'closed').length;
   const archivedInboxCount = conversations.filter(conversation => conversation.status === 'closed').length;
   const unreadInboxCount = conversations.filter(conversation => conversation.status !== 'closed' && conversation.is_unread).length;
+  const pageCount = Math.max(1, Math.ceil(inboxTotal / 25));
 
   return (
     <section
@@ -571,9 +837,415 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
         </p>
       )}
 
-      <div className={isSupport
-        ? `grid flex-1 min-h-0 gap-3 ${selectedConversation ? 'lg:grid-cols-[minmax(0,1fr)_300px_280px]' : 'lg:grid-cols-[minmax(0,1fr)_300px]'}`
-        : 'grid min-h-[440px] gap-4 lg:grid-cols-[minmax(0,1fr)_320px]'}>
+      {isSupport ? (
+        selectedConversation ? (
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => { setSelectedId(null); setError(''); setHandoffNotice(''); }}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  بازگشت به لیست تیکت‌ها
+                </button>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-black text-slate-900">{selectedConversation.subject}</h2>
+                  <p className="mt-1 truncate text-[11px] text-slate-500">
+                    {selectedConversation.tenant_name || tenantNames.get(selectedConversation.tenant_id) || selectedConversation.tenant_id}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded-lg border-r-4 px-3 py-1.5 text-[11px] font-bold ${ticketStatusClass(selectedConversation)}`}>
+                  {ticketStatusText(selectedConversation)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsTenantDrawerOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Users className="h-4 w-4" />
+                  پرونده مستأجر
+                </button>
+              </div>
+            </header>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+              <button
+                type="button"
+                disabled={isArchiveLoading}
+                onClick={() => selectedConversation.status === 'closed' ? void handleReopen() : void handleClose()}
+                className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[11px] font-bold disabled:opacity-50 ${
+                  selectedConversation.status === 'closed'
+                    ? 'bg-sky-100 text-sky-800 hover:bg-sky-200'
+                    : 'bg-slate-800 text-white hover:bg-slate-700'
+                }`}
+              >
+                {isArchiveLoading
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : selectedConversation.status === 'closed'
+                    ? <ArchiveRestore className="h-4 w-4" />
+                    : <Archive className="h-4 w-4" />}
+                {selectedConversation.status === 'closed' ? 'بازگردانی از بایگانی' : 'بایگانی گفتگو'}
+              </button>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-600">
+                دسته‌بندی تیکت
+                <select
+                  aria-label="دسته‌بندی تیکت"
+                  value={selectedConversation.category || 'general'}
+                  disabled={isTriageLoading || selectedConversation.status === 'closed'}
+                  onChange={event => void handleCategoryChange(event.target.value as SupportTicketCategory)}
+                  className="rounded-md border-0 bg-transparent py-1 text-[11px] font-semibold text-slate-800 outline-none"
+                >
+                  {Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-600">
+                اولویت
+                <select
+                  aria-label="اولویت تیکت"
+                  value={selectedConversation.priority || 'normal'}
+                  disabled={isTriageLoading || selectedConversation.status === 'closed' || selectedConversation.escalated_to_manager}
+                  onChange={event => void handlePriorityChange(event.target.value as SupportTicketPriority)}
+                  className="rounded-md border-0 bg-transparent py-1 text-[11px] font-semibold text-slate-800 outline-none"
+                >
+                  <option value="normal">عادی</option>
+                  <option value="high">بالا</option>
+                  <option value="urgent">فوری</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={isTriageLoading || selectedConversation.status === 'closed'}
+                onClick={() => void openAssignmentDialog()}
+                className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {isTriageLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Users className="h-4 w-4" />}
+                ارجاع به پشتیبان دیگر
+              </button>
+              <button
+                type="button"
+                disabled={isTriageLoading || selectedConversation.status === 'closed'}
+                onClick={() => setIsEscalationFormOpen(value => !value)}
+                className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+              >
+                <Flag className="h-4 w-4" />
+                {selectedConversation.escalated_to_manager ? 'ویرایش گزارش مدیر' : 'گزارش به مدیر'}
+              </button>
+              <span className="mr-auto text-[10px] font-semibold text-slate-500">
+                اولویت: {selectedConversation.priority === 'urgent' ? 'فوری' : selectedConversation.priority === 'high' ? 'بالا' : 'عادی'}
+              </span>
+            </div>
+
+            {isEscalationFormOpen && (
+              <form onSubmit={handleEscalate} className="flex flex-wrap items-end gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-3">
+                <label className="min-w-[220px] flex-1 text-[11px] font-bold text-rose-900">
+                  دلیل گزارش به مدیر
+                  <textarea
+                    value={escalationReason}
+                    onChange={event => setEscalationReason(event.target.value)}
+                    maxLength={500}
+                    minLength={3}
+                    required
+                    rows={2}
+                    placeholder="دلیل کوتاه و روشن گزارش را بنویسید"
+                    className="mt-1 w-full resize-y rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-normal text-slate-800"
+                  />
+                </label>
+                <button type="submit" disabled={isTriageLoading || escalationReason.trim().length < 3} className="rounded-lg bg-rose-700 px-4 py-2.5 text-[11px] font-bold text-white disabled:opacity-50">
+                  {isTriageLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'ثبت گزارش فوری'}
+                </button>
+                <button type="button" onClick={() => setIsEscalationFormOpen(false)} className="rounded-lg px-3 py-2.5 text-[11px] font-bold text-slate-600 hover:bg-white">انصراف</button>
+              </form>
+            )}
+
+            <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-4">
+              {timelineItems.map(item => item.kind === 'event' ? (() => {
+                const presentation = ticketEventPresentation(item.event);
+                return (
+                  <article key={`event-${item.event.id}`} className="mx-auto max-w-2xl rounded-xl border px-4 py-3 text-center shadow-sm">
+                    <div className={`inline-flex rounded-lg border px-3 py-1.5 text-[11px] font-black ${presentation.color}`}>
+                      {presentation.label}
+                    </div>
+                    {presentation.detail && <p className="mt-2 whitespace-pre-wrap text-xs text-slate-700">{presentation.detail}</p>}
+                    <p className="mt-2 text-[10px] text-slate-500">
+                      {item.event.actor_name} · {new Date(item.event.created_at).toLocaleString('fa-IR')}
+                    </p>
+                  </article>
+                );
+              })() : (() => {
+                const message = item.message;
+                const isOwn = message.sender_type === 'support';
+                const senderProfile = message.sender_id ? senderProfiles[message.sender_id] : undefined;
+                const name = message.sender_type === 'assistant'
+                  ? 'دستیار هابینو'
+                  : isOwn
+                    ? (message.sender_id === currentUser?.id ? currentUser.fullName : 'کارشناس هابینو')
+                    : senderProfile?.fullName || 'مستأجر';
+                return (
+                  <div key={`message-${message.id}`} className={`flex ${isOwn ? 'justify-start' : 'justify-end'}`}>
+                    <div className={`max-w-[88%] rounded-2xl px-3.5 py-3 text-sm leading-6 ${
+                      isOwn ? 'rounded-tr-sm bg-teal-600 text-white' :
+                        message.sender_type === 'assistant' ? 'rounded-tl-sm border border-violet-100 bg-violet-50 text-slate-800' :
+                          'rounded-tl-sm border border-slate-200 bg-white text-slate-800'
+                    }`}>
+                      <div className={`mb-1 flex items-center gap-1.5 text-[10px] font-bold ${isOwn ? 'text-teal-50' : 'text-slate-500'}`}>
+                        {message.sender_type === 'assistant' ? <Bot className="h-3.5 w-3.5" /> : message.sender_type === 'support' ? <Headphones className="h-3.5 w-3.5" /> : <UserRound className="h-3.5 w-3.5" />}
+                        {name}
+                      </div>
+                      <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                      <time className={`mt-1 block text-left text-[9px] ${isOwn ? 'text-teal-100' : 'text-slate-400'}`}>
+                        {new Date(message.created_at).toLocaleString('fa-IR')}
+                      </time>
+                    </div>
+                  </div>
+                );
+              })())}
+              {messages.length === 0 && ticketEvents.length === 0 && !loading && (
+                <p className="py-8 text-center text-xs text-slate-400">هنوز پیامی در این گفتگو ثبت نشده است.</p>
+              )}
+              {isAssistantWorking && <p className="flex items-center gap-2 text-xs text-violet-700"><Loader2 className="h-4 w-4 animate-spin" />دستیار در حال آماده‌سازی پاسخ است...</p>}
+              <div ref={messagesEndRef} />
+            </div>
+
+            <footer className="border-t border-slate-100 p-3">
+              {selectedConversation.status === 'closed' ? (
+                <p className="py-2 text-center text-xs text-slate-500">این گفتگو بایگانی شده و فقط قابل مشاهده است.</p>
+              ) : (
+                <>
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">پاسخ آماده:</span>
+                    {SUPPORT_MACROS.map(macro => (
+                      <button key={macro.id} type="button" onClick={() => setDraft(macro.content)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-teal-50">
+                        {macro.title}
+                      </button>
+                    ))}
+                  </div>
+                  <form onSubmit={handleSend} className="flex items-end gap-2">
+                    <textarea
+                      value={draft}
+                      onChange={event => setDraft(event.target.value)}
+                      maxLength={4000}
+                      rows={3}
+                      placeholder="پاسخ کارشناس..."
+                      className="min-h-[64px] flex-1 resize-y rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-teal-500"
+                    />
+                    <button type="submit" disabled={!canSend || isSending} aria-label="ارسال پیام" className="rounded-xl bg-teal-600 p-3 text-white hover:bg-teal-700 disabled:opacity-50">
+                      {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    </button>
+                  </form>
+                </>
+              )}
+            </footer>
+
+            {isAssignDialogOpen && (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/40 p-4" role="presentation">
+                <form onSubmit={handleAssign} role="dialog" aria-modal="true" aria-labelledby="support-assignment-title" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl">
+                  <div className="flex items-center justify-between">
+                    <h3 id="support-assignment-title" className="font-black text-slate-900">ارجاع به پشتیبان دیگر</h3>
+                    <button type="button" onClick={() => setIsAssignDialogOpen(false)} aria-label="بستن" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+                  </div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    پشتیبان مقصد
+                    <select
+                      value={selectedAgentId}
+                      onChange={event => setSelectedAgentId(event.target.value)}
+                      disabled={isAgentsLoading || supportAgents.length === 0}
+                      required
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"
+                    >
+                      {isAgentsLoading && <option value="">در حال بارگذاری...</option>}
+                      {!isAgentsLoading && supportAgents.length === 0 && <option value="">پشتیبان دیگری در دسترس نیست</option>}
+                      {supportAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.full_name}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-bold text-slate-700">
+                    علت ارجاع
+                    <textarea
+                      value={assignmentReason}
+                      onChange={event => setAssignmentReason(event.target.value)}
+                      maxLength={500}
+                      required
+                      rows={3}
+                      placeholder="یادداشت کوتاه برای پشتیبان مقصد"
+                      className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal"
+                    />
+                  </label>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setIsAssignDialogOpen(false)} className="rounded-lg px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100">انصراف</button>
+                    <button type="submit" disabled={isTriageLoading || isAgentsLoading || !selectedAgentId || !assignmentReason.trim()} className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                      {isTriageLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'ثبت ارجاع'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {isTenantDrawerOpen && (
+              <div className="fixed inset-0 z-30 bg-slate-950/30" onClick={() => setIsTenantDrawerOpen(false)}>
+                <aside
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="پرونده ۳۶۰ درجه مستأجر"
+                  onClick={event => event.stopPropagation()}
+                  className="absolute inset-y-0 right-0 w-full max-w-md space-y-4 overflow-y-auto bg-white p-5 shadow-2xl"
+                >
+                  {(() => {
+                    const tenant = tenantsById.get(selectedConversation.tenant_id);
+                    const subscription = tenant?.subscription;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                          <div>
+                            <h3 className="font-black text-slate-900">پرونده ۳۶۰ درجه مستأجر</h3>
+                            <p className="mt-1 text-xs text-slate-500">{selectedConversation.tenant_name || tenant?.name || selectedConversation.tenant_id}</p>
+                          </div>
+                          <button type="button" onClick={() => setIsTenantDrawerOpen(false)} aria-label="بستن پرونده" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+                        </div>
+                        <section className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
+                          <p className="font-bold text-slate-800">مالک: {tenant?.ownerName || 'ثبت‌نشده'}</p>
+                          <p className="text-slate-600">موبایل: {tenant?.ownerPhone || 'ثبت‌نشده'}</p>
+                          <p className="text-slate-600">پلن: {subscription?.planNameFa || 'نامشخص'}</p>
+                          <p className="text-slate-600">وضعیت: {tenant?.status === 'suspended' || subscription?.isSuspended ? 'تعلیق‌شده' : subscription?.status || 'نامشخص'}</p>
+                          <p className="text-slate-600">مشاهدهٔ فقط‌خواندنی: {previewConsentActive ? 'مجاز با رضایت مستأجر' : 'نیازمند ثبت دلیل'}</p>
+                        </section>
+                        {onRequestReadOnlyPreview && (
+                          <form onSubmit={event => { event.preventDefault(); void handleReadOnlyPreview(); }} className="space-y-2 rounded-xl border border-sky-100 p-3">
+                            <h4 className="text-xs font-black text-slate-800">مشاهده فقط‌خواندنی صفحه کاربر</h4>
+                            <input value={previewReason} onChange={event => setPreviewReason(event.target.value)} maxLength={180} placeholder="دلیل مشاهده" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                            <button type="submit" disabled={previewLoading || (!previewConsentActive && previewReason.trim().length < 8)} className="w-full rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                              {previewLoading ? 'در حال آماده‌سازی...' : 'شروع مشاهده زمان‌دار'}
+                            </button>
+                          </form>
+                        )}
+                        <button type="button" disabled={diagnosticLoading} onClick={() => void handleAttachDiagnostics(selectedConversation.tenant_id)} className="w-full rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 disabled:opacity-50">
+                          {diagnosticLoading ? 'در حال دریافت...' : 'دریافت خطاهای اخیر مستأجر'}
+                        </button>
+                        {onQuickCreateSupportNote && (
+                          <form onSubmit={handleQuickCreateNote} className="space-y-2 rounded-xl border border-indigo-100 p-3">
+                            <h4 className="text-xs font-black text-slate-800">ثبت یادداشت تماس</h4>
+                            <select value={quickNoteCategory} onChange={event => setQuickNoteCategory(event.target.value as SupportNoteCategory)} className="w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs" aria-label="دسته‌بندی یادداشت پشتیبانی">
+                              <option value="onboarding">راهنمایی اولیه</option>
+                              <option value="license">لایسنس</option>
+                              <option value="accounting_fix">اصلاح حسابداری</option>
+                              <option value="bug_report">گزارش خطا</option>
+                            </select>
+                            <textarea value={quickNoteContent} onChange={event => setQuickNoteContent(event.target.value)} maxLength={2000} rows={3} required placeholder="نتیجه تماس یا اقدام انجام‌شده..." className="w-full resize-y rounded-lg border border-slate-200 p-2 text-xs" />
+                            <button type="submit" disabled={quickNoteSaving || !quickNoteContent.trim()} className="w-full rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{quickNoteSaving ? 'در حال ثبت...' : 'ثبت یادداشت تماس'}</button>
+                          </form>
+                        )}
+                        {contextError && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{contextError}</p>}
+                        <section>
+                          <h4 className="mb-2 text-xs font-bold text-slate-700">آخرین یادداشت‌های تماس</h4>
+                          {supportNotes.length ? supportNotes.map(note => <article key={note.id} className="mb-2 rounded-lg bg-slate-50 p-3">
+                            <p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{note.content}</p>
+                            <time className="mt-1 block text-[10px] text-slate-400">{new Date(note.timestamp).toLocaleString('fa-IR')}</time>
+                          </article>) : !contextError && <p className="text-xs text-slate-400">یادداشتی ثبت نشده است.</p>}
+                        </section>
+                        <section>
+                          <h4 className="mb-2 text-xs font-bold text-slate-700">خطاها و همگام‌سازی اخیر</h4>
+                          {supportEvents.length ? supportEvents.map(event => <article key={event.id} className="mb-2 rounded-lg border border-amber-100 bg-amber-50 p-3">
+                            <p className="text-xs font-bold text-amber-900">{event.action}</p>
+                            <p className="mt-1 text-[10px] text-amber-800">{event.outcome} · {event.reasonCode || 'بدون کد علت'}</p>
+                            <time className="mt-1 block text-[10px] text-amber-700">{new Date(event.createdAt).toLocaleString('fa-IR')}</time>
+                          </article>) : !contextError && <p className="text-xs text-slate-400">خطای اخیری ثبت نشده است.</p>}
+                        </section>
+                      </>
+                    );
+                  })()}
+                </aside>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <header className="space-y-3 border-b border-slate-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-black text-slate-900">میز کار پشتیبانی</h2>
+                  <p className="mt-1 text-[11px] text-slate-500">{inboxTotal.toLocaleString('fa-IR')} تیکت مطابق فیلتر</p>
+                </div>
+                <button type="button" disabled={isRefreshing} onClick={() => void handleManualRefresh()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  تازه‌سازی
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2" role="tablist" aria-label="فیلتر تیکت‌ها">
+                {(Object.keys(inboxViewLabels) as SupportInboxView[]).map(view => (
+                  <button
+                    key={view}
+                    type="button"
+                    role="tab"
+                    aria-selected={inboxView === view}
+                    onClick={() => { setInboxView(view); setInboxPage(0); setSelectedId(null); setHandoffNotice(''); }}
+                    className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${inboxView === view ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                  >
+                    {inboxViewLabels[view]}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <label className="relative min-w-[220px] flex-1">
+                  <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={tenantSearch}
+                    onChange={event => { setTenantSearch(event.target.value); setInboxPage(0); }}
+                    placeholder="جستجوی موضوع یا نام مستأجر"
+                    aria-label="جستجوی تیکت‌ها"
+                    className="w-full rounded-lg border border-slate-200 py-2.5 pr-9 pl-3 text-xs outline-none focus:border-teal-500"
+                  />
+                </label>
+                <select
+                  aria-label="فیلتر دسته‌بندی تیکت"
+                  value={inboxCategory}
+                  onChange={event => { setInboxCategory(event.target.value as SupportTicketCategory | ''); setInboxPage(0); }}
+                  className="min-w-[150px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700"
+                >
+                  <option value="">همه دسته‌بندی‌ها</option>
+                  {Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {conversations.map(conversation => (
+                <button
+                  key={conversation.id}
+                  type="button"
+                  onClick={() => void handleSelectConversation(conversation.id)}
+                  className={`flex w-full items-center gap-3 border-b border-slate-100 border-r-4 px-4 py-3 text-right transition-colors hover:bg-slate-50 ${ticketStatusClass(conversation)}`}
+                >
+                  {conversation.is_unread ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-blue-600" title="خوانده‌نشده" /> : <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-transparent" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-black text-slate-800">{conversation.subject}</span>
+                    <span className="mt-1 block truncate text-[11px] text-slate-500">{conversation.tenant_name || tenantNames.get(conversation.tenant_id) || conversation.tenant_id}</span>
+                  </span>
+                  <span className="hidden max-w-[190px] truncate text-[10px] font-semibold text-slate-600 sm:block">
+                    {conversation.escalated_to_manager ? 'گزارش‌شده به مدیر' : conversation.assigned_to_name || 'بدون مسئول'}
+                  </span>
+                  <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${ticketStatusClass(conversation).split(' ').filter(token => token.startsWith('bg-') || token.startsWith('text-')).join(' ')}`}>
+                    {ticketStatusText(conversation)}
+                  </span>
+                  <time className="w-[82px] shrink-0 text-left text-[9px] text-slate-400">
+                    {new Date(conversation.last_message_at || conversation.updated_at).toLocaleString('fa-IR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </time>
+                </button>
+              ))}
+              {!loading && conversations.length === 0 && <p className="p-8 text-center text-xs text-slate-400">تیکتی مطابق فیلترهای انتخاب‌شده پیدا نشد.</p>}
+              {loading && conversations.length === 0 && <p className="flex items-center justify-center gap-2 p-8 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />در حال بارگذاری تیکت‌ها...</p>}
+            </div>
+            <footer className="flex items-center justify-between border-t border-slate-100 px-4 py-3">
+              <span className="text-[10px] text-slate-500">صفحه {(inboxPage + 1).toLocaleString('fa-IR')} از {pageCount.toLocaleString('fa-IR')}</span>
+              <div className="flex gap-2">
+                <button type="button" disabled={inboxPage <= 0 || loading} onClick={() => setInboxPage(page => Math.max(0, page - 1))} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-40"><ChevronRight className="h-3.5 w-3.5" />صفحه قبل</button>
+                <button type="button" disabled={inboxPage + 1 >= pageCount || loading} onClick={() => setInboxPage(page => Math.min(pageCount - 1, page + 1))} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-40">صفحه بعد<ChevronLeft className="h-3.5 w-3.5" /></button>
+              </div>
+            </footer>
+          </div>
+        )
+      ) : (
+      <div className="grid min-h-[440px] gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className={`${isSupport ? 'flex min-h-0 flex-col' : 'flex min-h-[440px] flex-col'} overflow-hidden rounded-2xl border border-slate-200`}>
           {isNewConversation && !isSupport ? (
             <form onSubmit={handleNewConversation} className="flex flex-1 flex-col gap-3 p-4">
@@ -838,21 +1510,21 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
                 <button
                   type="button"
-                  onClick={() => { setInboxView('active'); setNeedsExpertOnly(false); setSelectedId(null); }}
-                  className={`rounded-lg px-2 py-2 text-[10px] font-bold transition-colors ${inboxView === 'active' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}
+                  onClick={() => { setInboxView('all'); setNeedsExpertOnly(false); setSelectedId(null); }}
+                  className={`rounded-lg px-2 py-2 text-[10px] font-bold transition-colors ${inboxView === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}
                 >
                   همه تیکت‌های باز ({activeInboxCount})
                   {unreadInboxCount > 0 && <span className="mr-1 rounded-full bg-rose-100 px-1.5 py-0.5 text-rose-700">{unreadInboxCount} خوانده‌نشده</span>}
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setInboxView('archive'); setNeedsExpertOnly(false); setSelectedId(null); }}
-                  className={`rounded-lg px-2 py-2 text-[10px] font-bold transition-colors ${inboxView === 'archive' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}
+                  onClick={() => { setInboxView('archived'); setNeedsExpertOnly(false); setSelectedId(null); }}
+                  className={`rounded-lg px-2 py-2 text-[10px] font-bold transition-colors ${inboxView === 'archived' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}
                 >
                   بایگانی ({archivedInboxCount})
                 </button>
               </div>
-              {inboxView === 'active' && (
+              {inboxView === 'all' && (
                 <button
                   type="button"
                   aria-pressed={needsExpertOnly}
@@ -907,7 +1579,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
             ))}
             {!loading && visibleConversations.length === 0 && (
               <p className="p-5 text-center text-xs text-slate-400">
-                {isSupport ? inboxView === 'archive' ? 'درخواستی در بایگانی نیست.' : 'درخواست فعالی وجود ندارد.' : 'هنوز درخواستی ثبت نشده است.'}
+                {isSupport ? inboxView === 'archived' ? 'درخواستی در بایگانی نیست.' : 'درخواست فعالی وجود ندارد.' : 'هنوز درخواستی ثبت نشده است.'}
               </p>
             )}
           </div>
@@ -994,6 +1666,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
           </aside>
         )}
       </div>
+      )}
     </section>
   );
 };

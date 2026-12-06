@@ -91,6 +91,7 @@ import { getUnifiedFloatingTafsiliList, clearSavedFloatingTafsiliForTenant } fro
 import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions, clearEquityRecordsForTenant } from './equityRepository';
 import { getCurrentJalaliDate } from './dateUtils';
 import { getSupabaseAuthStatus, type SupabaseAuthStatus } from './supabaseAuth';
+import { isValidUuid } from './accountingEntryNormalization';
 
 export interface ImpersonationSession {
   isActive: boolean;
@@ -3437,6 +3438,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'upsert', item: newItem });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_INVENTORY_ITEM');
     return newItem;
   };
 
@@ -3550,6 +3552,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'upsert', item: nextItem });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'UPDATE_INVENTORY_ITEM');
   };
 
   const deleteInventoryItem = async (id: string) => {
@@ -3581,6 +3584,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'DELETE_INVENTORY_ITEM');
   };
 
   const createInstallmentPlan = async (input: CreateInstallmentPlanInput): Promise<Installment[]> => {
@@ -5488,9 +5492,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let isRefreshingCloudData = false;
     let refreshQueued = false;
+    const autoBootInFlightByTenant = new Map<string, {
+      fullSync?: Promise<boolean>;
+      resetCheck?: Promise<boolean>;
+    }>();
 
     const refreshCloudData = async () => {
       if (!mounted) return;
+      if (!isValidUuid(activeTenantId)) return;
       if (isRefreshingCloudData) {
         refreshQueued = true;
         return;
@@ -5581,9 +5590,51 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       tenantToSync?: string,
       options?: { readOnly?: boolean; resetCheckOnly?: boolean }
     ): Promise<boolean> => {
+      const targetTenant = tenantToSync || activeTenantId || 'tenant-main';
+      if (!isValidUuid(targetTenant)) {
+        return false;
+      }
+
+      const current = autoBootInFlightByTenant.get(targetTenant);
+      if (options?.resetCheckOnly) {
+        if (current?.fullSync) return current.fullSync;
+        if (current?.resetCheck) return current.resetCheck;
+
+        const resetCheck = runAutoBootSync(targetTenant, options);
+        autoBootInFlightByTenant.set(targetTenant, { ...current, resetCheck });
+        const clearResetCheck = () => {
+          const entry = autoBootInFlightByTenant.get(targetTenant);
+          if (entry?.resetCheck === resetCheck) {
+            delete entry.resetCheck;
+            if (!entry.fullSync) autoBootInFlightByTenant.delete(targetTenant);
+          }
+        };
+        resetCheck.then(clearResetCheck, clearResetCheck);
+        return resetCheck;
+      }
+
+      if (current?.fullSync) return current.fullSync;
+      const fullSync = (async () => {
+        if (current?.resetCheck) await current.resetCheck;
+        return runAutoBootSync(targetTenant, options);
+      })();
+      autoBootInFlightByTenant.set(targetTenant, { ...current, fullSync });
+      const clearFullSync = () => {
+        const entry = autoBootInFlightByTenant.get(targetTenant);
+        if (entry?.fullSync === fullSync) {
+          delete entry.fullSync;
+          if (!entry.resetCheck) autoBootInFlightByTenant.delete(targetTenant);
+        }
+      };
+      fullSync.then(clearFullSync, clearFullSync);
+      return fullSync;
+    };
+
+    const runAutoBootSync = async (
+      targetTenant: string,
+      options?: { readOnly?: boolean; resetCheckOnly?: boolean }
+    ): Promise<boolean> => {
       if (!isLocalHydrationComplete) return false;
-      const rawTargetTenant = tenantToSync || activeTenantId || 'tenant-main';
-      const targetTenant = rawTargetTenant === 'all' ? resolveTenantId(rawTargetTenant) : rawTargetTenant;
       const readOnlyMode = options?.readOnly === true ||
         currentUser?.role === 'hubino_support' ||
         (impersonationSession?.isActive === true && impersonationSession.readOnly);
@@ -5661,7 +5712,6 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           mergeResetStamp(csRows?.[0]?.metadata);
           mergeResetStamp(tenantRow?.metadata);
         } catch (cloudProbeError) {
-          resetStatusVerified = false;
           console.warn('[AutoBoot] Direct Supabase reset metadata probe failed:', cloudProbeError);
         }
       }
@@ -5994,6 +6044,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const tenant = resolveTenantId();
     if (!tenant || tenant === 'all') {
       return { success: false, message: 'برای ارسال اطلاعات، یک مستأجر مشخص را انتخاب کنید.' };
+    }
+    if (!isValidUuid(tenant)) {
+      return { success: false, message: 'برای همگام‌سازی ابری، شناسه UUID معتبر مستأجر لازم است.' };
     }
 
     if (!(await checkFactoryResetBeforeSync(tenant))) {

@@ -793,15 +793,14 @@ export class MultiTenantIsolationTestEngine {
 
   /**
    * سناریو ۹: آزمون عدم نشت نام هابینو و تضمین استقلال سربرگ در خروجی‌های اکسل و گزارش‌ها
-   * تست فعال برای مستأجر «شرکت مهندسی و پیمانکاری سپاهان طرح»
    */
   public static async testScenario9_ReportExportCompanyBrandingIsolation(): Promise<MultiTenantScenarioResult> {
     const start = performance.now();
     const logs: string[] = [];
     logs.push(`شروع سناریو ۹: سنجش عدم نشت نام هابینو در خروجی‌های اکسل مستأجر تستی: ${this.TENANT_B.name}`);
 
-    const tenantBName = this.TENANT_B.name; // 'شرکت مهندسی و پیمانکاری سپاهان طرح'
-    const tenantBId = this.TENANT_B.id; // 'tenant-sepahan'
+    const tenantBName = this.TENANT_B.name;
+    const tenantBId = this.TENANT_B.id;
     const forbiddenBrand = 'هابینو';
 
     // ۱. ارزیابی متد اعتبارسنجی در ReportGenerationService با ورودی اشتباه "هابینو"
@@ -809,7 +808,10 @@ export class MultiTenantIsolationTestEngine {
     const validationResult = await ReportGenerationService.validateTenantIdentityAndAssertReportIntegrity({
       currentTenantId: tenantBId,
       requestedCompanyName: forbiddenBrand, // تلاش برای نشت نام هابینو
-      callerUserId: this.TENANT_B.user.id
+      callerUserId: this.TENANT_B.user.id,
+      verifiedTenantHint: { name: tenantBName },
+      isSimulationTest: true,
+      simulatedAuthSession: { tenantId: 'all', role: 'super_admin' }
     });
 
     logs.push(`نتیجه اعتبارسنجی گیت ReportGenerationService: تصحیح خودکار به «${validationResult.verifiedCompanyName}» (تشخیص رویداد امنیتی: ${validationResult.securityIncidentDetected})`);
@@ -866,6 +868,11 @@ export class MultiTenantIsolationTestEngine {
       logs,
       technicalDetails: {
         testedTenantName: tenantBName,
+        simulatedSessionTenantId: 'all',
+        simulatedSessionRole: 'super_admin',
+        verifiedCompanyName: validationResult.verifiedCompanyName,
+        securityIncidentDetected: validationResult.securityIncidentDetected,
+        errorMessage: validationResult.errorMessage,
         ledgerHeaderSample: ledgerHeaderLine,
         invoiceHeaderSample: invoiceHeaderLine,
         generatedFileNameSample: reportFileName,

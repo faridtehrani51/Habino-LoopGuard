@@ -26,6 +26,8 @@ import { getProjectFinancialSummary } from './projectFinancials';
 import { ITaxpayerInvoicePacket, validateVerhoeffChecksum } from './taxpayerEngine';
 import { affectsProfitAndLoss } from './transactionAccounting';
 import { getAllAccountMoeins } from './chartOfAccountsData';
+import { resolveInvoiceFinancialSummary } from './calculations';
+import { ensureValidUuid } from './accountingEntryNormalization';
 
 export type ReconciliationSeverity = 'pass' | 'warning' | 'critical';
 
@@ -867,6 +869,170 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
         ? 'دارایی‌های ثابت مشهود، استهلاک انباشته و برش پایان دوره مالی کاملاً استاندارد است.'
         : `${fiscalDetails.length} مغایرت در دارایی‌های ثابت یا اسناد اختتامیه دوره شناسایی شد.`,
     details: fiscalDetails
+  });
+
+  // 18. کنترل صحت ریاضی اجزای فاکتور (جمع اقلام، تخفیف، مالیات ارزش افزوده و جمع کل بدون صفرشدن همگام‌سازی)
+  const formulaDriftDetails: string[] = [];
+  let maxFormulaDiff = 0;
+  invoices
+    .filter(inv => !inv.is_deleted && inv.status !== 'cancelled' && inv.status !== 'draft')
+    .forEach(inv => {
+      const expected = resolveInvoiceFinancialSummary(inv);
+      const rawSubtotal = Number(inv.subtotal || 0);
+      const rawDiscount = Number(inv.totalDiscount || 0);
+      const rawTax = Number(inv.totalTax || 0);
+      const rawGrand = Number(inv.grandTotal || 0);
+      const lineItemsGross = (inv.items || []).reduce(
+        (sum, item) => sum + (Number(item.quantity || 0) * Number(item.unitPrice || 0)),
+        0
+      );
+      const formulaGrand = Math.max(0, rawSubtotal - rawDiscount) + rawTax;
+      const diffGrand = Math.abs(rawGrand - expected.grandTotal);
+      const diffArithmetic = Math.abs(rawGrand - formulaGrand);
+      const diffTax = Math.abs(rawTax - expected.totalTax);
+      const worst = Math.max(diffGrand, diffArithmetic, diffTax);
+      if (worst > maxFormulaDiff) maxFormulaDiff = round2(worst);
+
+      if (rawGrand <= 0 && lineItemsGross > 0) {
+        formulaDriftDetails.push(
+          `فاکتور ${inv.invoiceNumber || inv.id}: مبلغ نهایی فاکتور صفر شده در حالی که جمع اقلام ${round2(lineItemsGross).toLocaleString('fa-IR')} است.`
+        );
+      } else if (diffGrand > 1 || diffArithmetic > 1 || diffTax > 1) {
+        formulaDriftDetails.push(
+          `فاکتور ${inv.invoiceNumber || inv.id}: ناهماهنگی جمع کل (${round2(rawGrand).toLocaleString('fa-IR')}) با فرمول خالص+مالیات (${round2(expected.grandTotal).toLocaleString('fa-IR')}).`
+        );
+      }
+    });
+  results.push({
+    id: 'invoice_formula_totals_integrity',
+    domain: 'reports_pnl',
+    titleFa: 'صحت فرمول سرجمع فاکتورها (جمع اقلام، تخفیف، مالیات و مبلغ نهایی)',
+    status: formulaDriftDetails.length === 0 ? 'pass' : 'critical',
+    discrepancy: formulaDriftDetails.length > 0 ? Math.max(maxFormulaDiff, formulaDriftDetails.length) : 0,
+    summaryFa:
+      formulaDriftDetails.length === 0
+        ? `فرمول مالیات، تخفیف و جمع کل در تمامی ${invoices.filter(i => !i.is_deleted).length} فاکتور ۱۰۰٪ دقیق است.`
+        : `${formulaDriftDetails.length} انحراف فرمولی یا صفرشدگی مبلغ در فاکتورها کشف شد.`,
+    details: formulaDriftDetails.slice(0, 10)
+  });
+
+  // 19. کنترل یکتایی شماره فاکتورهای فعال و نبود تکرار شناسه Canonical در همگام‌سازی موبایل/دسکتاپ
+  const duplicateInvoiceDetails: string[] = [];
+  const seenInvoiceNumbers = new Map<string, string>();
+  const seenCanonicalIds = new Map<string, string>();
+  invoices
+    .filter(inv => !inv.is_deleted && inv.status !== 'cancelled')
+    .forEach(inv => {
+      const normalizedNumber = String(inv.invoiceNumber || '').trim().toLowerCase();
+      if (normalizedNumber) {
+        const firstId = seenInvoiceNumbers.get(normalizedNumber);
+        if (firstId) {
+          duplicateInvoiceDetails.push(
+            `شماره فاکتور تکراری «${inv.invoiceNumber}» (شناسه‌های ${firstId} و ${inv.id}).`
+          );
+        } else {
+          seenInvoiceNumbers.set(normalizedNumber, inv.id);
+        }
+      }
+      const rawOriginId = typeof inv.metadata?.originalId === 'string' && inv.metadata.originalId.trim()
+        ? inv.metadata.originalId.trim()
+        : inv.id;
+      const canonicalId = ensureValidUuid(rawOriginId, 'invoice');
+      const existingByCanonical = seenCanonicalIds.get(canonicalId);
+      if (existingByCanonical) {
+        duplicateInvoiceDetails.push(
+          `تکرار همگام‌سازی یک سند واحد با شناسه Canonical مشترک (${inv.invoiceNumber || inv.id}).`
+        );
+      } else {
+        seenCanonicalIds.set(canonicalId, inv.id);
+      }
+    });
+  results.push({
+    id: 'invoice_number_uniqueness',
+    domain: 'gl_core',
+    titleFa: 'یکتایی شماره سند فاکتورها و نبود تکرار همگام‌سازی موبایل/دسکتاپ',
+    status: duplicateInvoiceDetails.length === 0 ? 'pass' : 'critical',
+    discrepancy: duplicateInvoiceDetails.length,
+    summaryFa:
+      duplicateInvoiceDetails.length === 0
+        ? 'هیچ فاکتور هم‌شماره یا تکراری ناشی از همگام‌سازی چنددستگاهی وجود ندارد.'
+        : `${duplicateInvoiceDetails.length} مورد تکرار شماره فاکتور یا شناسه همگام‌سازی شناسایی شد.`,
+    details: duplicateInvoiceDetails.slice(0, 10)
+  });
+
+  // 20. کنترل یکتایی کد/بارکد کالا، سند افتتاحیه انبار (30101/30102/30103) و اتصال سطر فاکتورها به SKU واقعی
+  const inventoryIntegrityDetails: string[] = [];
+  const seenSkuCodes = new Map<string, string>();
+  const seenSkuBarcodes = new Map<string, string>();
+  inventory.forEach(item => {
+    const codeKey = String(item.code || '').trim().toLowerCase();
+    if (codeKey) {
+      if (seenSkuCodes.has(codeKey)) {
+        inventoryIntegrityDetails.push(`کد کالای تکراری «${item.code}» بین «${seenSkuCodes.get(codeKey)}» و «${item.name}».`);
+      } else {
+        seenSkuCodes.set(codeKey, item.name);
+      }
+    }
+    const barcodeKey = String(item.barcode || '').trim().toLowerCase();
+    if (barcodeKey) {
+      if (seenSkuBarcodes.has(barcodeKey)) {
+        inventoryIntegrityDetails.push(`بارکد تکراری «${item.barcode}» بین «${seenSkuBarcodes.get(barcodeKey)}» و «${item.name}».`);
+      } else {
+        seenSkuBarcodes.set(barcodeKey, item.name);
+      }
+    }
+    if (
+      entries.length > 0 &&
+      item.type !== 'service' &&
+      Number(item.stock || 0) > 0 &&
+      Number(item.buyPrice || 0) > 0 &&
+      item.metadata?.inventoryOpeningSource
+    ) {
+      const expectedDoc = `DOC-OPN-INV-${item.id.substring(0, 8).toUpperCase()}`;
+      const openingDocs = entries.filter(
+        e =>
+          (e.documentNumber || '').toUpperCase() === expectedDoc ||
+          (e.referenceId === item.id && (e.documentNumber || '').toUpperCase().startsWith('DOC-OPN-INV-'))
+      );
+      if (openingDocs.length === 0) {
+        inventoryIntegrityDetails.push(`کالای اول‌دوره «${item.name}» فاقد سند افتتاحیه متناظر (${expectedDoc}) در دفتر کل است.`);
+      }
+    }
+  });
+  const physicalItemsByName = new Map<string, InventoryItem>();
+  inventory.filter(i => i.type !== 'service' && i.name).forEach(i => {
+    physicalItemsByName.set(i.name.trim().toLowerCase(), i);
+  });
+  invoices
+    .filter(inv => !inv.is_deleted && inv.status !== 'cancelled' && !['proforma', 'proforma_sale', 'proforma_purchase'].includes(inv.type))
+    .forEach(inv => {
+      (inv.items || []).forEach(it => {
+        const hasValidSkuLink = inventory.some(item =>
+          (it.itemId && item.id === it.itemId) ||
+          item.id === it.id ||
+          (it.code && item.code && it.code.trim().toLowerCase() === item.code.trim().toLowerCase())
+        );
+        if (!hasValidSkuLink && it.description) {
+          const matchedByName = physicalItemsByName.get(it.description.trim().toLowerCase());
+          if (matchedByName) {
+            inventoryIntegrityDetails.push(
+              `ردیف «${it.description}» در فاکتور ${inv.invoiceNumber || inv.id} بدون شناسه یا کد متصل به کالای انبار ثبت شده و موجودی را کسر/اضافه نمی‌کند.`
+            );
+          }
+        }
+      });
+    });
+  results.push({
+    id: 'inventory_opening_and_movement_integrity',
+    domain: 'inventory',
+    titleFa: 'یکپارچگی شناسه‌های انبار، سند افتتاحیه کالا و اتصال فاکتور به SKU',
+    status: inventoryIntegrityDetails.length === 0 ? 'pass' : 'critical',
+    discrepancy: inventoryIntegrityDetails.length,
+    summaryFa:
+      inventoryIntegrityDetails.length === 0
+        ? 'تمامی کالاها، کدهای SKU، اسناد افتتاحیه و ارجاعات فاکتور به انبار کاملاً یکپارچه‌اند.'
+        : `${inventoryIntegrityDetails.length} گسست بین اقلام فاکتور، سند افتتاحیه و کاردکس انبار یافت شد.`,
+    details: inventoryIntegrityDetails.slice(0, 10)
   });
 
   const passedCount = results.filter(r => r.status === 'pass').length;

@@ -28,6 +28,7 @@ import { SupabaseHealthMonitor } from './SupabaseHealthMonitor';
 import { habinoErrorLogger, HabinoLogEntry } from '../lib/errorLogger';
 import { Bug, Terminal, Copy, Trash, Download } from 'lucide-react';
 import { DocumentDiagnosticLogPanel } from './DocumentDiagnosticLogPanel';
+import { AutonomousFaultEnginePanel } from './AutonomousFaultEnginePanel';
 
 interface HealthCheckItem {
   id: string;
@@ -47,7 +48,7 @@ export const DiagnosticModule: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [autoFixRunning, setAutoFixRunning] = useState(false);
   const [autoFixResult, setAutoFixResult] = useState<{ message: string; success: boolean } | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('database_test_suite');
+  const [activeSubTab, setActiveSubTab] = useState<'fault_engine' | 'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('fault_engine');
   const [supabaseAuditReport, setSupabaseAuditReport] = useState<ComprehensiveAuditReport | null>(null);
   const [rpcTesting, setRpcTesting] = useState(false);
   const [rpcTestResult, setRpcTestResult] = useState<any>(null);
@@ -458,6 +459,19 @@ export const DiagnosticModule: React.FC = () => {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-2">
         <button
           type="button"
+          onClick={() => setActiveSubTab('fault_engine')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'fault_engine'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/70'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" />
+          <span>موتور عیب‌یابی اتوماتیک ۴لایه</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('database_test_suite')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
             activeSubTab === 'database_test_suite'
@@ -606,7 +620,9 @@ export const DiagnosticModule: React.FC = () => {
         </button>
       </div>
 
-      {activeSubTab === 'database_test_suite' ? (
+      {activeSubTab === 'fault_engine' ? (
+        <AutonomousFaultEnginePanel variant="light" />
+      ) : activeSubTab === 'database_test_suite' ? (
         <DatabaseTestModule />
       ) : activeSubTab === 'document_trace' ? (
         <DocumentDiagnosticLogPanel />

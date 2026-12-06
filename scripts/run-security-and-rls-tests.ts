@@ -911,6 +911,64 @@ assert(supportInboxHasPerAgentReadStateAndArchive, {
     : 'خطا: صندوق پشتیبانی فاقد ثبت پایدار وضعیت خواندن، پاسخ یا بایگانی است.'
 });
 
+const supportWorkspaceMigrationPath = path.join(migrationsDir, '20261207_support_ticket_workspace.sql');
+const supportWorkspaceSql = fs.existsSync(supportWorkspaceMigrationPath)
+  ? fs.readFileSync(supportWorkspaceMigrationPath, 'utf8')
+  : '';
+const supportTicketMutationsAreRoleBoundAndAudited =
+  supportWorkspaceSql.includes("current_platform_admin_tier(), '') NOT IN ('founder', 'support')") &&
+  supportWorkspaceSql.includes('CREATE OR REPLACE FUNCTION public.rpc_archive_support_conversation') &&
+  supportWorkspaceSql.includes('CREATE OR REPLACE FUNCTION public.rpc_reopen_support_conversation') &&
+  supportWorkspaceSql.includes('CREATE OR REPLACE FUNCTION public.rpc_update_support_ticket_triage') &&
+  supportWorkspaceSql.includes('CREATE TABLE IF NOT EXISTS public.support_ticket_events') &&
+  supportWorkspaceSql.includes('REVOKE UPDATE ON TABLE public.support_conversations FROM authenticated') &&
+  supportWorkspaceSql.includes('GRANT EXECUTE ON FUNCTION public.rpc_archive_support_conversation(UUID) TO authenticated') &&
+  supportWorkspaceSql.includes('GRANT EXECUTE ON FUNCTION public.rpc_reopen_support_conversation(UUID) TO authenticated');
+
+assert(supportTicketMutationsAreRoleBoundAndAudited, {
+  id: 'SEC-SUPPORT-07',
+  name: 'بایگانی و تریاژ اتمیک تیکت فقط برای پشتیبان و مدیر',
+  category: 'RPC_SECURITY',
+  message: supportTicketMutationsAreRoleBoundAndAudited
+    ? 'تایید شد: عملیات بایگانی، بازگردانی و تریاژ فقط از RPC نقش‌محدود انجام و در تاریخچه ثبت می‌شود.'
+    : 'خطا: RPCهای تیکت یا رویدادهای ممیزی فاقد محدودیت نقش/مجوز امن هستند.'
+});
+
+const supportInboxIsServerFilteredAndPaged =
+  supportWorkspaceSql.includes('p_view TEXT DEFAULT') &&
+  supportWorkspaceSql.includes('p_search TEXT DEFAULT') &&
+  supportWorkspaceSql.includes('p_category TEXT DEFAULT') &&
+  supportWorkspaceSql.includes('p_limit INTEGER DEFAULT') &&
+  supportWorkspaceSql.includes('p_offset INTEGER DEFAULT') &&
+  supportWorkspaceSql.includes('COUNT(*) OVER () AS total_count') &&
+  supportWorkspaceSql.includes('LIMIT v_limit OFFSET v_offset') &&
+  supportWorkspaceSql.includes("WHEN 'assigned' THEN conversation.status <> 'closed'") &&
+  supportWorkspaceSql.includes("WHEN 'escalated' THEN conversation.status <> 'closed'");
+
+assert(supportInboxIsServerFilteredAndPaged, {
+  id: 'SEC-SUPPORT-08',
+  name: 'فیلتر و صفحه‌بندی سمت سرور صندوق پشتیبانی',
+  category: 'RLS_ISOLATION',
+  message: supportInboxIsServerFilteredAndPaged
+    ? 'تایید شد: جستجو، دسته‌بندی، ارجاع و صفحه‌بندی در RPC محدودشدهٔ سمت سرور اجرا می‌شوند.'
+    : 'خطا: صندوق پشتیبانی برای فهرست‌های بزرگ فیلتر و صفحه‌بندی سمت سرور ندارد.'
+});
+
+const supportTicketEventsAreReadOnlyForSupport =
+  supportWorkspaceSql.includes('ALTER TABLE public.support_ticket_events FORCE ROW LEVEL SECURITY') &&
+  supportWorkspaceSql.includes("USING (public.current_platform_admin_tier() IN ('founder', 'support'))") &&
+  supportWorkspaceSql.includes('REVOKE ALL ON TABLE public.support_ticket_events FROM PUBLIC, anon, authenticated') &&
+  supportWorkspaceSql.includes('rpc_list_support_ticket_events');
+
+assert(supportTicketEventsAreReadOnlyForSupport, {
+  id: 'SEC-SUPPORT-09',
+  name: 'ایزولاسیون تاریخچه تیکت از کاربران مستأجر',
+  category: 'RLS_ISOLATION',
+  message: supportTicketEventsAreReadOnlyForSupport
+    ? 'تایید شد: رویدادهای تریاژ فقط از مسیر محدود پشتیبانی قابل مشاهده و نوشتن مستقیم آن‌ها مسدود است.'
+    : 'خطا: دسترسی مستأجر یا نوشتن مستقیم به تاریخچه تیکت ممکن است.'
+});
+
 const mockSuperAdmin = {
   id: 'sa-test-1',
   tenantId: 'tenant-master-admin',
@@ -1055,6 +1113,31 @@ assert(hasCleanTenantUi, {
   message: hasCleanTenantUi
     ? 'تایید شد: راهنمای موازی راه‌اندازی سریع و مودال SQL از تنظیمات مستأجر حذف شده‌اند.'
     : 'خطا: راهنمای راه‌اندازی سریع یا مودال زیرساختی هنوز در محیط مستأجر وجود دارد!'
+});
+
+const supportMessagingCenterSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SupportMessagingCenter.tsx'), 'utf8');
+const supportWorkspaceBranchStart = supportMessagingCenterSource.indexOf(
+  '{isSupport ? (',
+  supportMessagingCenterSource.indexOf('return (')
+);
+const supportWorkspaceTenantBranch = supportMessagingCenterSource.indexOf(
+  '<div className="grid min-h-[440px] gap-4',
+  supportWorkspaceBranchStart
+);
+const supportToolsAreSeparatedFromTenantMode =
+  supportWorkspaceBranchStart >= 0 &&
+  supportWorkspaceTenantBranch > supportWorkspaceBranchStart &&
+  supportMessagingCenterSource.indexOf('ارجاع به پشتیبان دیگر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('گزارش به مدیر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('پرونده ۳۶۰ درجه مستأجر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch;
+
+assert(supportToolsAreSeparatedFromTenantMode, {
+  id: 'SEC-SUPPORT-10',
+  name: 'جداسازی ابزارهای میز کار پشتیبانی از نمای مستأجر',
+  category: 'RLS_ISOLATION',
+  message: supportToolsAreSeparatedFromTenantMode
+    ? 'تایید شد: ابزارهای ارجاع، گزارش مدیر و پرونده مستأجر فقط در شاخه میز کار پشتیبانی رندر می‌شوند.'
+    : 'خطا: ابزارهای داخلی پشتیبانی از شاخه UI مستأجر جدا نشده‌اند.'
 });
 
 const loginModalSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'LoginModal.tsx'), 'utf8');

@@ -15,8 +15,60 @@ export interface CrossModuleWatchdogResult {
   throttled: boolean;
 }
 
+export interface WatchdogDiagnosticRecord {
+  id: string;
+  checkedAt: string;
+  tenantId: string;
+  triggerAction: string;
+  criticalCount: number;
+  warningCount: number;
+  failingCheckIds: string[];
+  warningCheckIds: string[];
+  recordCounts: {
+    invoices: number;
+    inventory: number;
+    clients: number;
+    entries: number;
+    banks: number;
+    checks: number;
+  };
+}
+
 const DEFAULT_THROTTLE_MS = 60_000;
+const MAX_WATCHDOG_HISTORY = 50;
 const recentTelemetryTimestamps = new Map<string, number>();
+const watchdogHistory: WatchdogDiagnosticRecord[] = [];
+const watchdogListeners = new Set<(records: WatchdogDiagnosticRecord[]) => void>();
+
+const notifyWatchdogListeners = () => {
+  const snapshot = [...watchdogHistory];
+  watchdogListeners.forEach(listener => {
+    try {
+      listener(snapshot);
+    } catch {
+      // Ignore listener failures
+    }
+  });
+};
+
+export function getCrossModuleWatchdogHistory(tenantId?: string): WatchdogDiagnosticRecord[] {
+  if (!tenantId || tenantId === 'all') return [...watchdogHistory];
+  return watchdogHistory.filter(rec => rec.tenantId === tenantId);
+}
+
+export function clearCrossModuleWatchdogHistory(): void {
+  watchdogHistory.length = 0;
+  notifyWatchdogListeners();
+}
+
+export function subscribeCrossModuleWatchdog(
+  listener: (records: WatchdogDiagnosticRecord[]) => void
+): () => void {
+  watchdogListeners.add(listener);
+  return () => {
+    watchdogListeners.delete(listener);
+  };
+}
 
 const sanitizeToken = (value: string, fallback: string): string => {
   const cleaned = String(value || '')
@@ -47,7 +99,7 @@ export function buildSanitizedDriftReasonCode(
 
 /**
  * Silent Cross-Module Watchdog (Super Admin Telemetry Only)
- * - Evaluates all 17 cross-module invariants silently in memory after financial mutations.
+ * - Evaluates all cross-module invariants silently in memory after financial mutations.
  * - Never blocks tenant mutations or throws.
  * - Never exposes PII, amounts, or tenant names in local or cloud telemetry.
  */
@@ -95,6 +147,31 @@ export function evaluateSilentCrossModuleWatchdog(
     const dedupKey = `${tenantId}::${failingCheckIds.join(',')}::${warningCheckIds.join(',')}`;
     const lastSentAt = recentTelemetryTimestamps.get(dedupKey);
     const isThrottled = lastSentAt !== undefined && nowMs - lastSentAt < throttleMs;
+
+    if (!isThrottled) {
+      watchdogHistory.unshift({
+        id: `wd-${nowMs}-${watchdogHistory.length}`,
+        checkedAt: report.generatedAt,
+        tenantId,
+        triggerAction: sanitizeToken(triggerAction, 'MUTATION'),
+        criticalCount: criticalChecks.length,
+        warningCount: warningChecks.length,
+        failingCheckIds,
+        warningCheckIds,
+        recordCounts: {
+          invoices: (input.invoices || []).length,
+          inventory: (input.inventory || []).length,
+          clients: (input.clients || []).length,
+          entries: (input.accountingEntries || []).length,
+          banks: (input.bankAccounts || []).length,
+          checks: (input.checks || []).length
+        }
+      });
+      if (watchdogHistory.length > MAX_WATCHDOG_HISTORY) {
+        watchdogHistory.length = MAX_WATCHDOG_HISTORY;
+      }
+      notifyWatchdogListeners();
+    }
 
     if (shouldEmit && !isThrottled) {
       recentTelemetryTimestamps.set(dedupKey, nowMs);
@@ -154,4 +231,6 @@ export function evaluateSilentCrossModuleWatchdog(
 
 export function resetCrossModuleWatchdogThrottleForTests(): void {
   recentTelemetryTimestamps.clear();
+  watchdogHistory.length = 0;
+  notifyWatchdogListeners();
 }

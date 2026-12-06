@@ -2225,6 +2225,10 @@ async function createApp() {
       res.status(400).json({ success: false, error: 'شناسه مستأجر معتبر برای ریست فکتوری الزامی است.' });
       return;
     }
+    if (!isValidUuid(tenantId)) {
+      res.status(400).json({ success: false, error: 'شناسه مستأجر باید UUID معتبر باشد.' });
+      return;
+    }
 
     const phraseValid =
       confirmPhrase === 'حذف داده‌های مالی' ||
@@ -2524,7 +2528,7 @@ async function createApp() {
     ];
 
     const serviceClient = createServiceSupabaseClient();
-    if (serviceClient && tenantId && tenantId !== 'all') {
+    if (serviceClient && isValidUuid(tenantId)) {
       const [{ data: csRows, error: csError }, { data: tenantRow, error: tenantError }] =
         await Promise.all([
           serviceClient

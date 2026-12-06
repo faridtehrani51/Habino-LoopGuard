@@ -42,6 +42,7 @@ import {
   CrossModuleAuditReport,
   CrossModuleCheckResult
 } from '../lib/crossModuleReconciliationEngine';
+import { AutonomousFaultEnginePanel } from './AutonomousFaultEnginePanel';
 
 interface AccountingVerificationStudioProps {
   onBack?: () => void;
@@ -68,7 +69,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
   // وضعیت کل بسته تست
   const [suiteSummary, setSuiteSummary] = useState<AccountingTestSuiteSummary | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'scenarios' | 'live_reconciliation' | 'trial_matrix' | 'ledger_turnover' | 'chaos_lab' | 'audit_cert' | 'stress_test'>('scenarios');
+  const [activeTab, setActiveTab] = useState<'scenarios' | 'live_reconciliation' | 'autonomous_fault_engine' | 'trial_matrix' | 'ledger_turnover' | 'chaos_lab' | 'audit_cert' | 'stress_test'>('scenarios');
   const [equityPositions, setEquityPositions] = useState<EquityOwnershipPosition[]>([]);
   const [liveStatusFilter, setLiveStatusFilter] = useState<'all' | 'critical' | 'warning' | 'pass'>('all');
   
@@ -456,6 +457,19 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
                 سالم
               </span>
             )}
+          </button>
+
+          <button
+            id="tab-btn-autonomous-fault-engine"
+            onClick={() => setActiveTab('autonomous_fault_engine')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium whitespace-nowrap transition-all ${
+              activeTab === 'autonomous_fault_engine'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
+                : 'text-slate-300 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <Cpu className="w-4 h-4 text-emerald-400" />
+            <span>موتور عیب‌یابی اتوماتیک (فازی + سینک)</span>
           </button>
 
           <button
@@ -1335,6 +1349,13 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
         {activeTab === 'stress_test' && (
           <div className="pt-2">
             <StressTestEngineStudio />
+          </div>
+        )}
+
+        {/* تب ۷: موتور عیب‌یابی اتوماتیک ۴ لایه */}
+        {activeTab === 'autonomous_fault_engine' && (
+          <div className="pt-2">
+            <AutonomousFaultEnginePanel variant="dark" />
           </div>
         )}
       </div>
