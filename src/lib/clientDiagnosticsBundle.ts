@@ -11,7 +11,6 @@ export interface SanitizedOutboxItem {
 
 export interface ClientDiagnosticsBundle {
   generatedAt: string;
-  tenantId: string;
   appOriginType: 'localhost' | 'lan_ip' | 'https_domain' | 'other';
   isOnline: boolean;
   serviceWorker: 'active' | 'waiting' | 'none';
@@ -23,9 +22,7 @@ export interface ClientDiagnosticsBundle {
   };
   lastSyncMeta: string | null;
   browserInfo: {
-    userAgent: string;
-    platform: string;
-    language: string;
+    browserFamily: 'Chrome' | 'Firefox' | 'Safari' | 'Edge' | 'Other';
   };
 }
 
@@ -40,8 +37,19 @@ const getOriginType = (hostname: string, protocol: string): ClientDiagnosticsBun
 
 const getErrorCode = (message?: string): string | null => {
   if (!message) return null;
-  const match = message.match(/\b([A-Z][A-Z0-9_]{2,39})\b/);
-  return match?.[1] || null;
+  if (/42501|permission denied|row-level security/i.test(message)) return 'ACCESS_DENIED';
+  if (/network|fetch|timeout|connection/i.test(message)) return 'NETWORK_FAILURE';
+  if (/schema|column|relation|does not exist/i.test(message)) return 'SCHEMA_MISMATCH';
+  if (/auth|jwt|token|session/i.test(message)) return 'AUTH_FAILURE';
+  return 'SYNC_FAILURE';
+};
+
+const getBrowserFamily = (userAgent: string): ClientDiagnosticsBundle['browserInfo']['browserFamily'] => {
+  if (/edg\//i.test(userAgent)) return 'Edge';
+  if (/firefox\//i.test(userAgent)) return 'Firefox';
+  if (/chrome\//i.test(userAgent)) return 'Chrome';
+  if (/safari\//i.test(userAgent)) return 'Safari';
+  return 'Other';
 };
 
 export async function collectSanitizedDiagnosticsBundle(tenantId: string): Promise<ClientDiagnosticsBundle> {
@@ -86,7 +94,6 @@ export async function collectSanitizedDiagnosticsBundle(tenantId: string): Promi
 
   return {
     generatedAt: new Date().toISOString(),
-    tenantId,
     appOriginType: getOriginType(window.location.hostname, window.location.protocol),
     isOnline: navigator.onLine,
     serviceWorker,
@@ -98,9 +105,7 @@ export async function collectSanitizedDiagnosticsBundle(tenantId: string): Promi
     },
     lastSyncMeta,
     browserInfo: {
-      userAgent: navigator.userAgent,
-      platform: navigator.platform || '',
-      language: navigator.language || ''
+      browserFamily: getBrowserFamily(navigator.userAgent)
     }
   };
 }
@@ -120,12 +125,11 @@ export function formatDiagnosticBundleForSupport(bundle: ClientDiagnosticsBundle
   return [
     '--- گزارش فنی هابینو (بدون اطلاعات مالی) ---',
     `زمان تهیه: ${new Date(bundle.generatedAt).toLocaleString('fa-IR')}`,
-    `شناسه فضای کاری: ${bundle.tenantId}`,
     `نوع اتصال: ${originLabel[bundle.appOriginType]} | اینترنت: ${bundle.isOnline ? 'متصل' : 'قطع'}`,
     `Service Worker: ${serviceWorkerLabel[bundle.serviceWorker]}`,
     `صف آفلاین: ${bundle.indexedDb.status === 'opened' ? 'قابل دسترس' : 'ناموجود'} | معلق/خطادار: ${bundle.indexedDb.pendingCount} | دارای کد خطا: ${bundle.indexedDb.failedCount}`,
     `آخرین همگام‌سازی موفق: ${bundle.lastSyncMeta || 'ثبت نشده'}`,
-    `مرورگر: ${bundle.browserInfo.platform} | زبان: ${bundle.browserInfo.language}`,
+    `مرورگر: ${bundle.browserInfo.browserFamily}`,
     '--- پایان گزارش فنی ---'
   ].join('\n');
 }

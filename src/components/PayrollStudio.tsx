@@ -575,16 +575,15 @@ export const PayrollStudio: React.FC = () => {
       )}
 
       {/* Hero Header */}
-      <div className="bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 sm:p-8 text-white border border-indigo-900/50 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="bg-white dark:bg-[#122329] text-[#172b33] dark:text-[#edf5f4] rounded-2xl p-6 sm:p-8 border border-[#dce8e7] dark:border-[#23454c] shadow-sm relative overflow-hidden">
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="px-3 py-1 bg-indigo-500/20 border border-indigo-400/40 rounded-full text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="px-3 py-1 bg-orange-50 dark:bg-[#1a2438] border border-orange-200 dark:border-[#334155] rounded-full text-xs font-semibold text-orange-800 dark:text-amber-300 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-orange-600 dark:text-amber-400" />
                 استاندارد قانون کار و تأمین اجتماعی ایران
               </span>
-              <span className="px-2.5 py-0.5 bg-emerald-500/20 border border-emerald-400/30 rounded-full text-xs font-medium text-emerald-300">
+              <span className="px-2.5 py-0.5 bg-slate-50 dark:bg-[#162032] border border-slate-200 dark:border-[#1e293b] rounded-full text-xs font-medium text-slate-600 dark:text-slate-300">
                 ماده ۸۴ مالیات‌ها و ماده ۳۹ بیمه
               </span>
               {currentPeriod?.status === 'posted_to_ledger' ? (
@@ -598,11 +597,11 @@ export const PayrollStudio: React.FC = () => {
                 </span>
               )}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-3">
-              <Calculator className="w-8 h-8 text-indigo-400" />
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-3">
+              <Calculator className="w-8 h-8 text-orange-600 dark:text-amber-400" />
               ماژول حقوق، دستمزد و بیمه تأمین اجتماعی
             </h1>
-            <p className="text-slate-300 text-sm leading-relaxed">
+            <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
               ارکستراسیون جامع محاسبات حقوق و مزایا، محاسبه هوشمند حق بیمه ۳۰٪، مالیات تکلیفی، تولید دیسکت‌های استاندارد تأمین اجتماعی (DSKKAR/DSKVOR) و صدور اتوماتیک سند دوبل متوازن در دفتر کل.
             </p>
           </div>
@@ -2055,7 +2054,7 @@ export const PayrollStudio: React.FC = () => {
       {activeTab === 'sira_audit' && auditReport && (
         <div className="space-y-6">
           {/* Audit Score Card */}
-          <div className="bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 rounded-xl p-6 text-white border border-indigo-900/50 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="bg-white dark:bg-[#122329] text-[#172b33] dark:text-[#edf5f4] rounded-xl p-6 border border-[#dce8e7] dark:border-[#23454c] shadow-sm flex flex-col md:flex-row items-center justify-between gap-6">
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-amber-400" />

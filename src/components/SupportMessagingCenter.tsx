@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Archive, ArchiveRestore, ArrowRight, Bot, CheckCircle2, ChevronLeft, ChevronRight, Flag, Headphones, Loader2, Mail, MailOpen, MessageCircle, Plus, RefreshCw, Search, Send, UserRound, Users, Wrench, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, Archive, ArchiveRestore, ArrowRight, Bot, CheckCircle2, ChevronLeft, ChevronRight, Flag, Headphones, Loader2, Mail, MailOpen, MessageCircle, Plus, RefreshCw, Search, Send, Sparkles, UserRound, Users, Wrench, X } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { getSupabaseClient } from '../lib/supabase';
 import { collectSanitizedDiagnosticsBundle, formatDiagnosticBundleForSupport } from '../lib/clientDiagnosticsBundle';
 import { SUPPORT_MACROS } from '../lib/supportMacros';
 import { listSupportNotes, SupportNote, SupportNoteCategory } from '../lib/platformSupportService';
 import { listSystemAuditEvents, SystemAuditEvent } from '../lib/systemAuditService';
+import SystemAuditLogPanel from './SystemAuditLogPanel';
 import {
   closeSupportConversation,
   createSupportConversation,
@@ -18,6 +20,7 @@ import {
   listSupportTicketEvents,
   markSupportConversationRead,
   requestSupportAssistantReply,
+  requestSupportCopilot,
   reopenSupportConversation,
   sendSupportMessage,
   SupportAgent,
@@ -55,6 +58,13 @@ const categoryLabels: Record<SupportTicketCategory, string> = {
   technical: 'فنی',
   accounting: 'حسابداری',
   license: 'لایسنس',
+  bug_report: 'گزارش خطا'
+};
+
+const supportNoteCategoryLabels: Record<SupportNoteCategory, string> = {
+  onboarding: 'راهنمایی اولیه',
+  license: 'لایسنس',
+  accounting_fix: 'اصلاح حسابداری',
   bug_report: 'گزارش خطا'
 };
 
@@ -136,7 +146,8 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
 }) => {
   const { activeTenant, currentUser } = useAccounting();
   const isSupport = mode === 'support';
-  const tenantId = isSupport ? undefined : activeTenant?.id;
+  const activeTenantId = activeTenant?.id && activeTenant.id !== 'all' ? activeTenant.id : undefined;
+  const tenantId = isSupport ? undefined : activeTenantId || currentUser?.tenantId;
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [senderProfiles, setSenderProfiles] = useState<Record<string, SupportSenderProfile>>({});
@@ -163,6 +174,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const [isAssignDialogOpen, setIsAssignDialogOpen] = useState(false);
   const [isEscalationFormOpen, setIsEscalationFormOpen] = useState(false);
   const [isTenantDrawerOpen, setIsTenantDrawerOpen] = useState(false);
+  const [auditReviewView, setAuditReviewView] = useState<'security' | 'technical' | null>(null);
   const [isArchiveLoading, setIsArchiveLoading] = useState(false);
   const [isTriageLoading, setIsTriageLoading] = useState(false);
   const [isAgentsLoading, setIsAgentsLoading] = useState(false);
@@ -171,6 +183,14 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const [quickNoteCategory, setQuickNoteCategory] = useState<SupportNoteCategory>('onboarding');
   const [quickNoteContent, setQuickNoteContent] = useState('');
   const [quickNoteSaving, setQuickNoteSaving] = useState(false);
+  const [supportWorkspaceView, setSupportWorkspaceView] = useState<'inbox' | 'notes'>('inbox');
+  const [supportNotesTenantId, setSupportNotesTenantId] = useState('');
+  const [supportNotesSearch, setSupportNotesSearch] = useState('');
+  const [supportNotesCategory, setSupportNotesCategory] = useState<SupportNoteCategory | ''>('');
+  const [supportNotesLoading, setSupportNotesLoading] = useState(false);
+  const [supportNotesError, setSupportNotesError] = useState('');
+  const [isCopilotWorking, setIsCopilotWorking] = useState(false);
+  const [copilotSummary, setCopilotSummary] = useState('');
   const [subject, setSubject] = useState('');
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
@@ -200,6 +220,17 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const previewConsentActive = previewTenant?.metadata.allowSupportReadOnlyAccess === true &&
     !!previewConsentUntil &&
     new Date(previewConsentUntil).getTime() > Date.now();
+  const filteredSupportNoteTenants = useMemo(() => {
+    const query = supportNotesSearch.trim().toLocaleLowerCase();
+    return tenants.filter(tenant =>
+      !query || [tenant.name, tenant.ownerName, tenant.ownerPhone]
+        .some(value => value?.toLocaleLowerCase().includes(query))
+    );
+  }, [tenants, supportNotesSearch]);
+  const visibleSupportNotes = useMemo(
+    () => supportNotes.filter(note => !supportNotesCategory || note.category === supportNotesCategory),
+    [supportNotes, supportNotesCategory]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => setInboxSearch(tenantSearch.trim()), 250);
@@ -235,10 +266,18 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
       return;
     }
 
-    const rows = await listSupportConversations(tenantId, false);
+    const rows = await listSupportConversations(false);
     setConversations(rows);
     setSelectedId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || null);
   }, [tenantId, isSupport, inboxView, inboxSearch, inboxCategory, inboxPage]);
+
+  const refreshConversationsSafely = useCallback(async () => {
+    try {
+      await refreshConversations();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'به‌روزرسانی فهرست درخواست‌های پشتیبانی ناموفق بود.');
+    }
+  }, [refreshConversations]);
 
   const refreshMessages = useCallback(async (conversationId: string) => {
     const rows = await listSupportMessages(conversationId, isSupport);
@@ -261,20 +300,19 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
-        table: 'support_conversations',
-        ...(!isSupport ? { filter: `tenant_id=eq.${tenantId}` } : {})
+        table: 'support_conversations'
       }, () => {
-        void refreshConversations();
+        void refreshConversationsSafely();
       })
       .subscribe();
     const conversationsTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void refreshConversations();
+        void refreshConversationsSafely();
       }
     }, 5_000);
     const handleFocusRefresh = () => {
       if (document.visibilityState === 'visible') {
-        void refreshConversations();
+        void refreshConversationsSafely();
       }
     };
     window.addEventListener('focus', handleFocusRefresh);
@@ -286,7 +324,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
       document.removeEventListener('visibilitychange', handleFocusRefresh);
       void getSupabaseClient().removeChannel(conversationsChannel);
     };
-  }, [tenantId, isSupport, refreshConversations]);
+  }, [tenantId, isSupport, refreshConversations, refreshConversationsSafely]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -342,7 +380,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
         table: 'support_messages',
         filter: `conversation_id=eq.${selectedId}`
       }, () => {
-        void Promise.all([load(true), refreshConversations()]);
+        void Promise.all([load(true), refreshConversationsSafely()]);
       })
       .subscribe();
     const timer = window.setInterval(() => {
@@ -352,7 +390,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     }, 5_000);
     const handleFocusMessages = () => {
       if (document.visibilityState === 'visible') {
-        void Promise.all([load(false), refreshConversations()]);
+        void Promise.all([load(false), refreshConversationsSafely()]);
       }
     };
     window.addEventListener('focus', handleFocusMessages);
@@ -364,7 +402,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
       document.removeEventListener('visibilitychange', handleFocusMessages);
       void getSupabaseClient().removeChannel(channel);
     };
-  }, [selectedId, refreshConversations, isSupport]);
+  }, [selectedId, refreshConversations, refreshConversationsSafely, isSupport]);
 
   useEffect(() => {
     if (!isSupport || !selectedId) {
@@ -416,10 +454,10 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     setContextError('');
     Promise.all([
       listSupportNotes(selectedConversation.tenant_id),
-      listSystemAuditEvents(selectedConversation.tenant_id)
+      listSystemAuditEvents(selectedConversation.tenant_id, 'technical')
     ]).then(([notes, events]) => {
       if (cancelled) return;
-      setSupportNotes(notes.slice(0, 3));
+      setSupportNotes(notes);
       setSupportEvents(events.filter(event =>
         event.outcome === 'failed' ||
         /ERROR|FAILED|SYNC/i.test(event.action)
@@ -434,6 +472,42 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     return () => { cancelled = true; };
   }, [isSupport, selectedConversation?.tenant_id]);
 
+  useEffect(() => {
+    if (!isSupport || selectedConversation || !supportNotesTenantId) {
+      if (!selectedConversation) setSupportNotes([]);
+      setSupportNotesError('');
+      setSupportNotesLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSupportNotesLoading(true);
+    setSupportNotesError('');
+    listSupportNotes(supportNotesTenantId)
+      .then(notes => {
+        if (!cancelled) setSupportNotes(notes);
+      })
+      .catch(cause => {
+        if (!cancelled) {
+          setSupportNotes([]);
+          setSupportNotesError(cause instanceof Error ? cause.message : 'بارگذاری سوابق تماس ناموفق بود.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSupportNotesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isSupport, selectedConversation?.tenant_id, supportNotesTenantId]);
+
+  useEffect(() => {
+    if (!isTenantDrawerOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsTenantDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isTenantDrawerOpen]);
+
   const handleAssistantReply = async (conversationId: string, messageId: string) => {
     setIsAssistantWorking(true);
     try {
@@ -446,8 +520,27 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     }
   };
 
+  const handleSupportCopilot = async () => {
+    if (!isSupport || !selectedConversation || isCopilotWorking) return;
+    setIsCopilotWorking(true);
+    setError('');
+    try {
+      const suggestion = await requestSupportCopilot(selectedConversation.id);
+      setCopilotSummary(
+        `${suggestion.summaryFa}\n\nپیشنهاد دسته‌بندی: ${categoryLabels[suggestion.suggestedCategory]} · اولویت: ${
+          suggestion.suggestedPriority === 'urgent' ? 'فوری' : suggestion.suggestedPriority === 'high' ? 'بالا' : 'عادی'
+        }`
+      );
+      setDraft(suggestion.suggestedReply);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'پیشنهاد دستیار پشتیبانی آماده نشد.');
+    } finally {
+      setIsCopilotWorking(false);
+    }
+  };
+
   const createNewTicket = async (directToHuman = false) => {
-    if (!currentUser?.id || !tenantId || !subject.trim() || !draft.trim() || isCreating) return;
+    if (!currentUser?.id || !subject.trim() || !draft.trim() || isCreating) return;
 
     setIsCreating(true);
     setError('');
@@ -498,13 +591,13 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
 
   const handleQuickCreateNote = async (event: React.FormEvent) => {
     event.preventDefault();
-    const targetTenantId = selectedConversation?.tenant_id;
+    const targetTenantId = selectedConversation?.tenant_id || supportNotesTenantId;
     if (!targetTenantId || !onQuickCreateSupportNote || !quickNoteContent.trim() || quickNoteSaving) return;
     setQuickNoteSaving(true);
     setError('');
     try {
       const note = await onQuickCreateSupportNote(targetTenantId, quickNoteCategory, quickNoteContent.trim());
-      setSupportNotes(notes => [note, ...notes.filter(item => item.id !== note.id)].slice(0, 3));
+      setSupportNotes(notes => [note, ...notes.filter(item => item.id !== note.id)]);
       setQuickNoteContent('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'ثبت یادداشت تماس ناموفق بود.');
@@ -582,6 +675,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     setSelectedId(conversationId);
     setIsNewConversation(false);
     setPreviewReason('');
+    setCopilotSummary('');
     setError('');
     setHandoffNotice('');
     if (!isSupport) return;
@@ -793,14 +887,25 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
             </h2>
             <p className="mt-1 text-xs text-slate-500">پرسش خود را مطرح کنید؛ در صورت نیاز آن را به کارشناس ارجاع دهید.</p>
           </div>
-          <button
-            type="button"
-            onClick={() => { setIsNewConversation(value => !value); setDraft(''); setError(''); }}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-700"
-          >
-            <Plus className="h-4 w-4" />
-            درخواست جدید
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              تازه‌سازی گفتگوها
+            </button>
+            <button
+              type="button"
+              onClick={() => { setIsNewConversation(value => !value); setDraft(''); setError(''); }}
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-700"
+            >
+              <Plus className="h-4 w-4" />
+              درخواست جدید
+            </button>
+          </div>
         </header>
       )}
 
@@ -934,10 +1039,25 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                 <Flag className="h-4 w-4" />
                 {selectedConversation.escalated_to_manager ? 'ویرایش گزارش مدیر' : 'گزارش به مدیر'}
               </button>
+              <button
+                type="button"
+                disabled={isCopilotWorking || selectedConversation.status === 'closed'}
+                onClick={() => void handleSupportCopilot()}
+                className="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-[11px] font-bold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+              >
+                {isCopilotWorking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                پیشنهاد پاسخ و خلاصه هوشمند
+              </button>
               <span className="mr-auto text-[10px] font-semibold text-slate-500">
                 اولویت: {selectedConversation.priority === 'urgent' ? 'فوری' : selectedConversation.priority === 'high' ? 'بالا' : 'عادی'}
               </span>
             </div>
+
+            {copilotSummary && (
+              <p role="status" className="whitespace-pre-wrap border-b border-violet-100 bg-violet-50 px-4 py-3 text-xs leading-6 text-violet-900">
+                {copilotSummary}
+              </p>
+            )}
 
             {isEscalationFormOpen && (
               <form onSubmit={handleEscalate} className="flex flex-wrap items-end gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-3">
@@ -1083,14 +1203,14 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
               </div>
             )}
 
-            {isTenantDrawerOpen && (
-              <div className="fixed inset-0 z-30 bg-slate-950/30" onClick={() => setIsTenantDrawerOpen(false)}>
+            {isTenantDrawerOpen && createPortal(
+              <div dir="rtl" className="fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[1px]" onClick={() => setIsTenantDrawerOpen(false)}>
                 <aside
                   role="dialog"
                   aria-modal="true"
                   aria-label="پرونده ۳۶۰ درجه مستأجر"
                   onClick={event => event.stopPropagation()}
-                  className="absolute inset-y-0 right-0 w-full max-w-md space-y-4 overflow-y-auto bg-white p-5 shadow-2xl"
+                  className="absolute inset-y-0 right-0 w-full max-w-[94vw] space-y-4 overflow-y-auto bg-white p-5 shadow-2xl sm:w-[440px] md:w-[480px]"
                 >
                   {(() => {
                     const tenant = tenantsById.get(selectedConversation.tenant_id);
@@ -1102,7 +1222,10 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                             <h3 className="font-black text-slate-900">پرونده ۳۶۰ درجه مستأجر</h3>
                             <p className="mt-1 text-xs text-slate-500">{selectedConversation.tenant_name || tenant?.name || selectedConversation.tenant_id}</p>
                           </div>
-                          <button type="button" onClick={() => setIsTenantDrawerOpen(false)} aria-label="بستن پرونده" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+                          <button type="button" onClick={() => setIsTenantDrawerOpen(false)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100" aria-label="بستن پرونده">
+                            <X className="h-4 w-4" />
+                            بستن پرونده
+                          </button>
                         </div>
                         <section className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
                           <p className="font-bold text-slate-800">مالک: {tenant?.ownerName || 'ثبت‌نشده'}</p>
@@ -1111,6 +1234,25 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                           <p className="text-slate-600">وضعیت: {tenant?.status === 'suspended' || subscription?.isSuspended ? 'تعلیق‌شده' : subscription?.status || 'نامشخص'}</p>
                           <p className="text-slate-600">مشاهدهٔ فقط‌خواندنی: {previewConsentActive ? 'مجاز با رضایت مستأجر' : 'نیازمند ثبت دلیل'}</p>
                         </section>
+                        {mode === 'support' && (
+                          <section className="grid gap-2 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
+                            <h4 className="text-xs font-black text-indigo-950">بازبینی لاگ‌های همین مستأجر</h4>
+                            <button
+                              type="button"
+                              onClick={() => setAuditReviewView('security')}
+                              className="w-full rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800"
+                            >
+                              بازبینی و دانلود لاگ امنیتی (کی/چه کاری)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAuditReviewView('technical')}
+                              className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-50"
+                            >
+                              لاگ فنی و همگام‌سازی
+                            </button>
+                          </section>
+                        )}
                         {onRequestReadOnlyPreview && (
                           <form onSubmit={event => { event.preventDefault(); void handleReadOnlyPreview(); }} className="space-y-2 rounded-xl border border-sky-100 p-3">
                             <h4 className="text-xs font-black text-slate-800">مشاهده فقط‌خواندنی صفحه کاربر</h4>
@@ -1138,10 +1280,14 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                         )}
                         {contextError && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{contextError}</p>}
                         <section>
-                          <h4 className="mb-2 text-xs font-bold text-slate-700">آخرین یادداشت‌های تماس</h4>
+                          <h4 className="mb-2 text-xs font-bold text-slate-700">تاریخچه کامل تماس‌ها و یادداشت‌ها</h4>
                           {supportNotes.length ? supportNotes.map(note => <article key={note.id} className="mb-2 rounded-lg bg-slate-50 p-3">
-                            <p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{note.content}</p>
-                            <time className="mt-1 block text-[10px] text-slate-400">{new Date(note.timestamp).toLocaleString('fa-IR')}</time>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                              <span className="font-bold text-slate-700">{note.authorId === currentUser?.id ? currentUser.fullName : `کارشناس ${note.authorId.slice(0, 8)}`}</span>
+                              <span className="rounded bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">{supportNoteCategoryLabels[note.category]}</span>
+                            </div>
+                            <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">{note.content}</p>
+                            <time className="mt-2 block text-[10px] text-slate-400">{new Date(note.timestamp).toLocaleString('fa-IR')}</time>
                           </article>) : !contextError && <p className="text-xs text-slate-400">یادداشتی ثبت نشده است.</p>}
                         </section>
                         <section>
@@ -1156,7 +1302,42 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                     );
                   })()}
                 </aside>
-              </div>
+              </div>,
+              document.body
+            )}
+            {auditReviewView && mode === 'support' && createPortal(
+              <div
+                dir="rtl"
+                className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm"
+                onClick={() => setAuditReviewView(null)}
+              >
+                <section
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="بازبینی لاگ‌های مستأجر"
+                  onClick={event => event.stopPropagation()}
+                  className="flex max-h-[94vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl"
+                >
+                  <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white p-4">
+                    <div>
+                      <h3 className="text-sm font-black text-slate-900">لاگ‌های مستأجر «{selectedConversation.tenant_name || tenantsById.get(selectedConversation.tenant_id)?.name || selectedConversation.tenant_id}»</h3>
+                      <p className="mt-1 text-[11px] text-slate-500">میز کار پشتیبانی بدون تغییر انتخاب مستأجر باز می‌ماند.</p>
+                    </div>
+                    <button type="button" onClick={() => setAuditReviewView(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                      بستن
+                    </button>
+                  </header>
+                  <div className="min-h-0 overflow-y-auto p-4">
+                    <SystemAuditLogPanel
+                      tenantId={selectedConversation.tenant_id}
+                      tenantName={selectedConversation.tenant_name || tenantsById.get(selectedConversation.tenant_id)?.name}
+                      consentActive={previewConsentActive}
+                      initialView={auditReviewView}
+                    />
+                  </div>
+                </section>
+              </div>,
+              document.body
             )}
           </div>
         ) : (
@@ -1164,50 +1345,80 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
             <header className="space-y-3 border-b border-slate-200 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-black text-slate-900">میز کار پشتیبانی</h2>
-                  <p className="mt-1 text-[11px] text-slate-500">{inboxTotal.toLocaleString('fa-IR')} تیکت مطابق فیلتر</p>
+                  <h2 className="text-base font-black text-slate-900">
+                    {supportWorkspaceView === 'notes' ? 'تماس‌ها و یادداشت‌های پشتیبانی' : 'میز کار پشتیبانی'}
+                  </h2>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {supportWorkspaceView === 'notes' ? 'جستجو، ثبت و مرور کامل سوابق تماس مستأجران' : `${inboxTotal.toLocaleString('fa-IR')} تیکت مطابق فیلتر`}
+                  </p>
                 </div>
                 <button type="button" disabled={isRefreshing} onClick={() => void handleManualRefresh()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
                   <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                   تازه‌سازی
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2" role="tablist" aria-label="فیلتر تیکت‌ها">
-                {(Object.keys(inboxViewLabels) as SupportInboxView[]).map(view => (
-                  <button
-                    key={view}
-                    type="button"
-                    role="tab"
-                    aria-selected={inboxView === view}
-                    onClick={() => { setInboxView(view); setInboxPage(0); setSelectedId(null); setHandoffNotice(''); }}
-                    className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${inboxView === view ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                  >
-                    {inboxViewLabels[view]}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <label className="relative min-w-[220px] flex-1">
-                  <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={tenantSearch}
-                    onChange={event => { setTenantSearch(event.target.value); setInboxPage(0); }}
-                    placeholder="جستجوی موضوع یا نام مستأجر"
-                    aria-label="جستجوی تیکت‌ها"
-                    className="w-full rounded-lg border border-slate-200 py-2.5 pr-9 pl-3 text-xs outline-none focus:border-teal-500"
-                  />
-                </label>
-                <select
-                  aria-label="فیلتر دسته‌بندی تیکت"
-                  value={inboxCategory}
-                  onChange={event => { setInboxCategory(event.target.value as SupportTicketCategory | ''); setInboxPage(0); }}
-                  className="min-w-[150px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700"
+              <div className="flex flex-wrap gap-2" role="tablist" aria-label="نمای میز کار پشتیبانی">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={supportWorkspaceView === 'inbox'}
+                  onClick={() => setSupportWorkspaceView('inbox')}
+                  className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${supportWorkspaceView === 'inbox' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                 >
-                  <option value="">همه دسته‌بندی‌ها</option>
-                  {Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
+                  صف تیکت‌ها
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={supportWorkspaceView === 'notes'}
+                  onClick={() => { setSupportWorkspaceView('notes'); setSelectedId(null); }}
+                  className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${supportWorkspaceView === 'notes' ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                >
+                  تماس‌ها و یادداشت‌های پشتیبانی
+                </button>
               </div>
+              {supportWorkspaceView === 'inbox' && (
+                <>
+                  <div className="flex flex-wrap gap-2" role="tablist" aria-label="فیلتر تیکت‌ها">
+                    {(Object.keys(inboxViewLabels) as SupportInboxView[]).map(view => (
+                      <button
+                        key={view}
+                        type="button"
+                        role="tab"
+                        aria-selected={inboxView === view}
+                        onClick={() => { setInboxView(view); setInboxPage(0); setSelectedId(null); setHandoffNotice(''); }}
+                        className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${inboxView === view ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                      >
+                        {inboxViewLabels[view]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="relative min-w-[220px] flex-1">
+                      <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        value={tenantSearch}
+                        onChange={event => { setTenantSearch(event.target.value); setInboxPage(0); }}
+                        placeholder="جستجوی موضوع یا نام مستأجر"
+                        aria-label="جستجوی تیکت‌ها"
+                        className="w-full rounded-lg border border-slate-200 py-2.5 pr-9 pl-3 text-xs outline-none focus:border-teal-500"
+                      />
+                    </label>
+                    <select
+                      aria-label="فیلتر دسته‌بندی تیکت"
+                      value={inboxCategory}
+                      onChange={event => { setInboxCategory(event.target.value as SupportTicketCategory | ''); setInboxPage(0); }}
+                      className="min-w-[150px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700"
+                    >
+                      <option value="">همه دسته‌بندی‌ها</option>
+                      {Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
+                </>
+              )}
             </header>
+            {supportWorkspaceView === 'inbox' ? (
+              <>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {conversations.map(conversation => (
                 <button
@@ -1242,6 +1453,127 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                 <button type="button" disabled={inboxPage + 1 >= pageCount || loading} onClick={() => setInboxPage(page => Math.min(pageCount - 1, page + 1))} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-40">صفحه بعد<ChevronLeft className="h-3.5 w-3.5" /></button>
               </div>
             </footer>
+              </>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto space-y-5 p-4">
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+                  <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <h3 className="text-sm font-black text-slate-800">انتخاب تماس‌گیرنده</h3>
+                    <label className="block text-xs font-bold text-slate-700">
+                      جستجو بر اساس نام کسب‌وکار یا موبایل مالک
+                      <input
+                        value={supportNotesSearch}
+                        onChange={event => setSupportNotesSearch(event.target.value)}
+                        placeholder="نام یا شماره موبایل"
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-normal"
+                      />
+                    </label>
+                    <label className="block text-xs font-bold text-slate-700">
+                      مستأجر
+                      <select
+                        value={supportNotesTenantId}
+                        onChange={event => setSupportNotesTenantId(event.target.value)}
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+                      >
+                        <option value="">انتخاب مستأجر</option>
+                        {supportNotesTenantId && tenantsById.has(supportNotesTenantId) &&
+                          !filteredSupportNoteTenants.some(tenant => tenant.id === supportNotesTenantId) && (
+                            <option value={supportNotesTenantId}>
+                              {tenantsById.get(supportNotesTenantId)?.name || supportNotesTenantId}
+                            </option>
+                          )}
+                        {filteredSupportNoteTenants.map(tenant => (
+                          <option key={tenant.id} value={tenant.id}>
+                            {tenant.name} · {tenant.ownerPhone || tenant.ownerName || tenant.id}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block text-xs font-bold text-slate-700">
+                      فیلتر دسته‌بندی تماس
+                      <select
+                        value={supportNotesCategory}
+                        onChange={event => setSupportNotesCategory(event.target.value as SupportNoteCategory | '')}
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+                      >
+                        <option value="">همه دسته‌بندی‌ها</option>
+                        {Object.entries(supportNoteCategoryLabels).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </section>
+
+                  {onQuickCreateSupportNote && supportNotesTenantId && (
+                    <form onSubmit={handleQuickCreateNote} className="space-y-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+                      <h3 className="text-sm font-black text-slate-800">
+                        ثبت یادداشت برای {tenantsById.get(supportNotesTenantId)?.name || 'مستأجر انتخاب‌شده'}
+                      </h3>
+                      <label className="block text-xs font-bold text-slate-700">
+                        دسته‌بندی تماس
+                        <select
+                          value={quickNoteCategory}
+                          onChange={event => setQuickNoteCategory(event.target.value as SupportNoteCategory)}
+                          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+                        >
+                          {Object.entries(supportNoteCategoryLabels).map(([value, label]) => (
+                            <option key={value} value={value}>{label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-xs font-bold text-slate-700">
+                        شرح تماس و اقدام انجام‌شده
+                        <textarea
+                          value={quickNoteContent}
+                          onChange={event => setQuickNoteContent(event.target.value)}
+                          maxLength={2000}
+                          rows={4}
+                          required
+                          placeholder="نتیجه تماس یا اقدام انجام‌شده را ثبت کنید..."
+                          className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-white p-3 text-xs font-normal"
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={quickNoteSaving || !quickNoteContent.trim()}
+                        className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        {quickNoteSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                        ثبت یادداشت تماس
+                      </button>
+                    </form>
+                  )}
+                </div>
+
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-black text-slate-800">تاریخچه تماس‌ها و یادداشت‌ها</h3>
+                    {supportNotesTenantId && <span className="text-[11px] text-slate-500">{visibleSupportNotes.length.toLocaleString('fa-IR')} یادداشت</span>}
+                  </div>
+                  {supportNotesError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs text-rose-700">{supportNotesError}</p>}
+                  {supportNotesLoading ? (
+                    <p className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />در حال بارگذاری سوابق تماس...</p>
+                  ) : !supportNotesTenantId ? (
+                    <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">برای مشاهده یا ثبت سوابق، ابتدا یک مستأجر را جستجو و انتخاب کنید.</p>
+                  ) : visibleSupportNotes.length ? (
+                    <div className="space-y-3">
+                      {visibleSupportNotes.map(note => (
+                        <article key={note.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800">{note.authorId === currentUser?.id ? currentUser.fullName : `کارشناس ${note.authorId.slice(0, 8)}`}</span>
+                            <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-bold text-indigo-700">{supportNoteCategoryLabels[note.category]}</span>
+                          </div>
+                          <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6 text-slate-700">{note.content}</p>
+                          <time className="mt-2 block text-[10px] text-slate-400">{new Date(note.timestamp).toLocaleString('fa-IR')}</time>
+                        </article>
+                      ))}
+                    </div>
+                  ) : !supportNotesError && (
+                    <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">برای این مستأجر یادداشتی در این دسته‌بندی ثبت نشده است.</p>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -1584,87 +1916,6 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
             )}
           </div>
         </aside>
-        {isSupport && selectedConversation && (
-          <aside className="flex min-h-0 flex-col space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
-            {(() => {
-              const tenant = tenantsById.get(selectedConversation.tenant_id);
-              const subscription = tenant?.subscription;
-              const consentActive = tenant?.metadata.allowSupportReadOnlyAccess === true &&
-                !!tenant.metadata.supportAccessGrantedUntil &&
-                new Date(tenant.metadata.supportAccessGrantedUntil).getTime() > Date.now();
-              return (
-                <section className="space-y-1.5 border-b border-slate-100 pb-3">
-                  <h3 className="text-xs font-black text-slate-800">گام ۳ · پروندهٔ ۳۶۰ درجه</h3>
-                  <p className="text-[11px] font-bold text-slate-700">{tenant?.name || selectedConversation.tenant_id}</p>
-                  <p className="text-[10px] text-slate-500">مالک: {tenant?.ownerName || 'ثبت‌نشده'}</p>
-                  <p className="text-[10px] text-slate-500">موبایل: {tenant?.ownerPhone || 'ثبت‌نشده'}</p>
-                  <p className="text-[10px] text-slate-500">پلن: {subscription?.planNameFa || 'نامشخص'}</p>
-                  <p className={`text-[10px] font-semibold ${consentActive ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    مشاهدهٔ فقط‌خواندنی: {consentActive ? 'مجاز با رضایت مستأجر' : 'نیازمند ثبت دلیل'}
-                  </p>
-                  <p className="text-[10px] text-slate-500">
-                    وضعیت: {tenant?.status === 'suspended' || subscription?.isSuspended
-                      ? 'تعلیق‌شده'
-                      : subscription?.status === 'trial'
-                        ? 'آزمایشی'
-                        : subscription?.status || 'نامشخص'}
-                  </p>
-                  {typeof subscription?.trialDaysRemaining === 'number' && (
-                    <p className="text-[10px] text-slate-500">روزهای باقی‌ماندهٔ آزمایشی: {subscription.trialDaysRemaining.toLocaleString('fa-IR')}</p>
-                  )}
-                </section>
-              );
-            })()}
-            {onQuickCreateSupportNote && (
-              <form onSubmit={handleQuickCreateNote} className="space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/50 p-2.5">
-                <h4 className="text-[10px] font-black text-slate-700">ثبت فوری نتیجه تماس / یادداشت</h4>
-                <select
-                  value={quickNoteCategory}
-                  onChange={event => setQuickNoteCategory(event.target.value as SupportNoteCategory)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-[10px]"
-                  aria-label="دسته‌بندی یادداشت پشتیبانی"
-                >
-                  <option value="onboarding">راهنمایی اولیه</option>
-                  <option value="license">لایسنس</option>
-                  <option value="accounting_fix">اصلاح حسابداری</option>
-                  <option value="bug_report">گزارش خطا</option>
-                </select>
-                <textarea
-                  value={quickNoteContent}
-                  onChange={event => setQuickNoteContent(event.target.value)}
-                  maxLength={2000}
-                  rows={3}
-                  required
-                  placeholder="نتیجه تماس یا اقدام انجام‌شده..."
-                  className="w-full resize-y rounded-lg border border-slate-200 bg-white p-2 text-[10px]"
-                />
-                <button type="submit" disabled={quickNoteSaving || !quickNoteContent.trim()} className="w-full rounded-lg bg-indigo-700 px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">
-                  {quickNoteSaving ? 'در حال ثبت...' : 'ثبت یادداشت تماس'}
-                </button>
-              </form>
-            )}
-            {contextError && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-[10px] leading-5 text-rose-700">{contextError}</p>}
-            <section>
-              <h4 className="mb-2 text-[11px] font-bold text-slate-700">آخرین یادداشت‌های تماس</h4>
-              {supportNotes.length ? supportNotes.map(note => (
-                <article key={note.id} className="mb-2 rounded-lg bg-slate-50 p-2">
-                  <p className="whitespace-pre-wrap text-[10px] leading-5 text-slate-700">{note.content}</p>
-                  <time className="mt-1 block text-[9px] text-slate-400">{new Date(note.timestamp).toLocaleString('fa-IR')}</time>
-                </article>
-              )) : !contextError && <p className="text-[10px] text-slate-400">یادداشتی ثبت نشده است.</p>}
-            </section>
-            <section>
-              <h4 className="mb-2 text-[11px] font-bold text-slate-700">خطاها و همگام‌سازی اخیر</h4>
-              {supportEvents.length ? supportEvents.map(event => (
-                <article key={event.id} className="mb-2 rounded-lg border border-amber-100 bg-amber-50 p-2">
-                  <p className="text-[10px] font-bold text-amber-900">{event.action}</p>
-                  <p className="mt-1 text-[9px] text-amber-800">{event.outcome} · {event.reasonCode || 'بدون کد علت'}</p>
-                  <time className="mt-1 block text-[9px] text-amber-700">{new Date(event.createdAt).toLocaleString('fa-IR')}</time>
-                </article>
-              )) : !contextError && <p className="text-[10px] text-slate-400">رویداد خطا یا همگام‌سازی اخیر یافت نشد.</p>}
-            </section>
-          </aside>
-        )}
       </div>
       )}
     </section>

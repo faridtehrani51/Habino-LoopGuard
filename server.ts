@@ -3190,6 +3190,125 @@ async function createApp() {
     });
   });
 
+  const resolveEffectiveSupportConsent = (
+    tenantMetadata: Record<string, any> | null | undefined,
+    tenantUpdatedAt: string | null | undefined,
+    settingsMetadata: Record<string, any> | null | undefined,
+    settingsUpdatedAt: string | null | undefined
+  ) => {
+    const candidates = [
+      { metadata: tenantMetadata || {}, updatedAt: tenantUpdatedAt || '' },
+      { metadata: settingsMetadata || {}, updatedAt: settingsUpdatedAt || '' }
+    ].map(({ metadata, updatedAt }) => {
+      const metadataTimestamp = Date.parse(String(metadata.supportAccessUpdatedAt || ''));
+      const rowTimestamp = Date.parse(updatedAt);
+      return {
+        allowSupportReadOnlyAccess: metadata.allowSupportReadOnlyAccess === true,
+        supportAccessGrantedUntil: typeof metadata.supportAccessGrantedUntil === 'string'
+          ? metadata.supportAccessGrantedUntil
+          : null,
+        supportAccessUpdatedAt: metadata.supportAccessUpdatedAt || null,
+        timestamp: Number.isFinite(metadataTimestamp)
+          ? metadataTimestamp
+          : Number.isFinite(rowTimestamp) ? rowTimestamp : 0
+      };
+    });
+    candidates.sort((left, right) => right.timestamp - left.timestamp);
+    const effective = candidates[0];
+    const expiresAt = effective.supportAccessGrantedUntil
+      ? Date.parse(effective.supportAccessGrantedUntil)
+      : Number.NaN;
+    return {
+      allowSupportReadOnlyAccess: effective.allowSupportReadOnlyAccess && Number.isFinite(expiresAt) && expiresAt > Date.now(),
+      supportAccessGrantedUntil: effective.supportAccessGrantedUntil,
+      supportAccessUpdatedAt: effective.supportAccessUpdatedAt
+    };
+  };
+
+  app.post('/api/support/access-consent', async (req, res) => {
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'برای ثبت رضایت پشتیبانی، نشست مالک لازم است.' });
+      return;
+    }
+    const authClient = createAuthVerificationClient();
+    const serviceClient = createServiceSupabaseClient();
+    if (!authClient || !serviceClient) {
+      res.status(503).json({ success: false, error: 'سرویس ثبت رضایت پشتیبانی در دسترس نیست.' });
+      return;
+    }
+    const { data: authData, error: authError } = await authClient.auth.getUser(authorization.slice(7).trim());
+    if (authError || !authData?.user) {
+      res.status(401).json({ success: false, error: 'اعتبارسنجی نشست مالک مستأجر ناموفق بود.' });
+      return;
+    }
+    const user = authData.user;
+    const tenantId = String(req.body?.tenantId || '').trim();
+    const tenantClaim = String(user.app_metadata?.tenant_id || '');
+    if (user.app_metadata?.role !== 'tenant_owner' || !tenantClaim || tenantClaim !== tenantId) {
+      res.status(403).json({ success: false, error: 'فقط مالک همان مستأجر می‌تواند مجوز پشتیبانی را تغییر دهد.' });
+      return;
+    }
+
+    const allowSupportReadOnlyAccess = req.body?.allowSupportReadOnlyAccess;
+    const supportAccessGrantedUntil = req.body?.supportAccessGrantedUntil;
+    const supportAccessUpdatedAt = req.body?.supportAccessUpdatedAt;
+    const updatedAtMs = typeof supportAccessUpdatedAt === 'string' ? Date.parse(supportAccessUpdatedAt) : Number.NaN;
+    const expiresAtMs = typeof supportAccessGrantedUntil === 'string' ? Date.parse(supportAccessGrantedUntil) : Number.NaN;
+    if (
+      typeof allowSupportReadOnlyAccess !== 'boolean' ||
+      !Number.isFinite(updatedAtMs) ||
+      (allowSupportReadOnlyAccess && !Number.isFinite(expiresAtMs)) ||
+      (!allowSupportReadOnlyAccess && supportAccessGrantedUntil !== null)
+    ) {
+      res.status(400).json({ success: false, error: 'مقادیر مجوز دسترسی پشتیبانی معتبر نیست.' });
+      return;
+    }
+    if (allowSupportReadOnlyAccess) {
+      const durationMinutes = (expiresAtMs - updatedAtMs) / 60_000;
+      if (
+        (Math.abs(durationMinutes - 30) > 1 && Math.abs(durationMinutes - 1440) > 1) ||
+        expiresAtMs <= Date.now()
+      ) {
+        res.status(400).json({ success: false, error: 'مدت مجوز باید دقیقاً ۳۰ دقیقه یا ۲۴ ساعت و در آینده باشد.' });
+        return;
+      }
+    }
+
+    const tenantResult = await serviceClient
+      .from('tenants')
+      .select('owner_email')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (tenantResult.error || !tenantResult.data) {
+      res.status(404).json({ success: false, error: 'فضای کاری مستأجر یافت نشد.' });
+      return;
+    }
+    const ownerEmail = String(tenantResult.data.owner_email || '').trim().toLowerCase();
+    if (ownerEmail && ownerEmail !== String(user.email || '').trim().toLowerCase()) {
+      res.status(403).json({ success: false, error: 'حساب واردشده با مالک ثبت‌شده این مستأجر مطابقت ندارد.' });
+      return;
+    }
+
+    const { error: rpcError } = await serviceClient.rpc('rpc_sync_support_access_consent', {
+      p_tenant_id: tenantId,
+      p_allow_support_read_only_access: allowSupportReadOnlyAccess,
+      p_support_access_granted_until: supportAccessGrantedUntil,
+      p_support_access_updated_at: supportAccessUpdatedAt
+    });
+    if (rpcError) {
+      const stale = /stale consent|conflicting consent/i.test(rpcError.message || '');
+      res.status(stale ? 409 : 500).json({
+        success: false,
+        error: stale
+          ? 'این تغییر از یک درخواست جدیدتر قدیمی‌تر است؛ صفحه را تازه‌سازی و دوباره تلاش کنید.'
+          : 'ذخیره هم‌زمان مجوز در تنظیمات و پرونده مستأجر ناموفق بود.'
+      });
+      return;
+    }
+    res.json({ success: true, tenantId, supportAccessUpdatedAt });
+  });
+
   app.get('/api/admin/tenants-summary', async (req, res) => {
     const context = await verifyPlatformOperator(req, res, ['founder', 'support', 'billing', 'sre']);
     if (!context) return;
@@ -3204,7 +3323,27 @@ async function createApp() {
       return;
     }
 
-    const tenants = (data || []).map((t: any) => ({
+    const tenantIds = (data || []).map((tenant: any) => String(tenant.id));
+    const { data: companySettings, error: settingsError } = tenantIds.length
+      ? await context.serviceClient
+        .from('company_settings')
+        .select('tenant_id,metadata,updated_at')
+        .in('tenant_id', tenantIds)
+      : { data: [], error: null };
+    if (settingsError) {
+      res.status(500).json({ success: false, error: 'خواندن مجوزهای ثبت‌شده در تنظیمات مستأجر ناموفق بود.' });
+      return;
+    }
+    const settingsByTenant = new Map((companySettings || []).map((row: any) => [String(row.tenant_id), row]));
+    const tenants = (data || []).map((t: any) => {
+      const companySettingsRow: any = settingsByTenant.get(String(t.id));
+      const consent = resolveEffectiveSupportConsent(
+        t.metadata,
+        t.updated_at,
+        companySettingsRow?.metadata,
+        companySettingsRow?.updated_at
+      );
+      return ({
       id: t.id,
       name: t.name,
       slug: t.slug,
@@ -3215,9 +3354,8 @@ async function createApp() {
       status: t.status || 'active',
       createdAt: t.created_at,
       subscription: t.metadata?.subscription || null,
-      allowSupportReadOnlyAccess: Boolean(t.metadata?.allowSupportReadOnlyAccess),
-      supportAccessGrantedUntil: t.metadata?.supportAccessGrantedUntil || null
-    }));
+      ...consent
+    });});
 
     res.json({ success: true, tenants });
   });
@@ -3342,9 +3480,18 @@ async function createApp() {
 
     const { data: tenantMetaRow } = await context.serviceClient
       .from('tenants')
-      .select('metadata')
+      .select('metadata,updated_at')
       .eq('id', tenantId)
       .maybeSingle();
+    const { data: settingsMetaRow, error: settingsMetaError } = await context.serviceClient
+      .from('company_settings')
+      .select('metadata,updated_at')
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (settingsMetaError) {
+      res.status(500).json({ success: false, error: 'بررسی رضایت مستأجر ناموفق بود.' });
+      return;
+    }
 
     await context.serviceClient.from('system_audit_events').insert({
       tenant_id: tenantId,
@@ -3358,7 +3505,13 @@ async function createApp() {
       event_source: 'application'
     });
 
-    const consentGranted = Boolean(tenantMetaRow?.metadata?.allowSupportReadOnlyAccess);
+    const consent = resolveEffectiveSupportConsent(
+      tenantMetaRow?.metadata,
+      tenantMetaRow?.updated_at,
+      settingsMetaRow?.metadata,
+      settingsMetaRow?.updated_at
+    );
+    const consentGranted = consent.allowSupportReadOnlyAccess;
     res.json({ success: true, consentGranted });
   });
 
@@ -3596,9 +3749,15 @@ async function createApp() {
 
     const userQuestion = String(messageRow.content || '').trim();
     let replyText = '';
+    const providerErrors: string[] = [];
     const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-    const systemPrompt =
-      'شما دستیار هوشمند پشتیبانی نرم‌افزار حسابداری هابینو هستید. به زبان فارسی، کوتاه، دقیق و محترمانه پاسخ دهید. اگر مسئله نیاز به بررسی کارشناس پشتیبانی دارد، راهنمایی کنید.';
+    const systemPrompt = [
+      'شما دستیار خط اول پشتیبانی نرم‌افزار حسابداری هابینو هستید. فقط به فارسی، کوتاه، روشن و محترمانه پاسخ دهید.',
+      'قابلیت‌های مستند محصول: صدور فاکتور، کاردکس انبار و محاسبه بهای میانگین موزون، ثبت/پیگیری چک صیادی، ثبت مانده افتتاحیه، مدیریت لایسنس، و همگام‌سازی ابری.',
+      'فقط درباره همین قابلیت‌ها و بر پایه متن پیام راهنمایی کنید. جزئیات مسیر یا قابلیت نامطمئن را نسازید، نتیجه عملیات یا رفع مشکل را وعده ندهید و درباره اطلاعاتی که در پیام نیست حدس نزنید.',
+      'برای خطا/باگ، مغایرت مالی یا موجودی، مشکل لایسنس/پرداخت، خطای همگام‌سازی یا درخواست پشتیبان، صریحاً اعلام کنید که درخواست به صف کارشناس ارجاع می‌شود.',
+      'هیچ سند مالی، فایل، داده دفتر کل، رقم یا اطلاعات مالی را درخواست یا بازسازی نکنید. اگر پاسخ قطعی ندارید، عدم قطعیت را اعلام و درخواست بررسی کارشناس کنید.'
+    ].join(' ');
 
     if (geminiKey) {
       try {
@@ -3608,46 +3767,58 @@ async function createApp() {
           contents: `${systemPrompt}\n\nسوال کاربر: ${userQuestion}`
         });
         replyText = (result.text || '').trim();
-      } catch {
-        replyText = '';
+      } catch (cause) {
+        providerErrors.push('Gemini');
       }
     }
 
     if (!replyText && isKiloAvailable()) {
-      const kiloRes = await generateKiloContent({
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userQuestion }
-        ],
-        maxTokens: 400
-      });
-      replyText = (kiloRes?.text || '').trim();
+      try {
+        const kiloRes = await generateKiloContent({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userQuestion }
+          ],
+          maxTokens: 400
+        });
+        replyText = (kiloRes?.text || '').trim();
+      } catch (cause) {
+        providerErrors.push('Kilo');
+      }
     }
 
     if (!replyText && isOpenAIAvailable()) {
-      const oaRes = await generateOpenAIContent({
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userQuestion }
-        ],
-        maxTokens: 400
-      });
-      replyText = (oaRes?.text || '').trim();
+      try {
+        const oaRes = await generateOpenAIContent({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userQuestion }
+          ],
+          maxTokens: 400
+        });
+        replyText = (oaRes?.text || '').trim();
+      } catch (cause) {
+        providerErrors.push('OpenAI');
+      }
     }
 
-    if (!replyText) {
-      replyText = HabinoSynapseReasoningEngine.generateVoiceResponse(userQuestion, {
-        userRole: role,
-        voiceAuthStatus: 'locked'
-      });
+    if (!replyText && providerErrors.length > 0) {
+      console.error('Support AI reply providers failed:', providerErrors);
     }
-
-    const safeReply = replyText.slice(0, 3800) || 'درخواست شما دریافت شد و در صف بررسی پشتیبانی قرار گرفت.';
+    const needsHumanByMessage =
+      /(خطا|ارور|باگ|اشکال|کار نمی‌کند|کار نمیکند|ناموفق|مغایرت|ناتراز|اختلاف مالی|اختلاف موجودی|پشتیبان|کارشناس)/i.test(userQuestion) ||
+      /(?:اختلاف|مغایرت|ناتراز|اشتباه|کمبود|کسری).{0,20}(?:مالی|حساب|موجودی|انبار)|(?:مالی|حساب|موجودی|انبار).{0,20}(?:اختلاف|مغایرت|ناتراز|اشتباه|کمبود|کسری)/i.test(userQuestion) ||
+      (/(?:لایسنس|پرداخت|همگام.?سازی|sync)/i.test(userQuestion) &&
+        /(?:مشکل|خطا|ناموفق|نمی‌شود|نمیشود|قطع)/i.test(userQuestion));
+    const needsHumanByReply = /(اطمینان ندارم|مطمئن نیستم|اطلاعات کافی ندارم|نیاز به بررسی|پاسخ قطعی ندارم|قطعی نیست|ممکن است|احتمالاً|احتمالا|نمی‌توانم تأیید کنم|نمی توانم تایید کنم|کارشناس بررسی)/i.test(replyText);
+    const needsHuman = needsHumanByMessage || needsHumanByReply || !replyText;
+    const safeReply = replyText.slice(0, 3800) ||
+      'درخواست شما دریافت شد. برای بررسی دقیق، آن را به صف پشتیبانی ارجاع دادیم و کارشناس پیگیری می‌کند.';
     const { data: stored, error: rpcErr } = await serviceClient.rpc('rpc_store_support_ai_reply', {
       p_conversation_id: conversationId,
       p_message_id: messageId,
       p_content: safeReply,
-      p_needs_human: false
+      p_needs_human: needsHuman
     });
 
     if (rpcErr) {
@@ -3656,6 +3827,139 @@ async function createApp() {
     }
 
     res.json({ success: true, stored: Boolean(stored) });
+  });
+
+  app.post('/api/support/ai-assist', async (req, res) => {
+    const context = await verifyPlatformOperator(req, res, ['founder', 'support']);
+    if (!context) return;
+
+    const conversationId = typeof req.body?.conversationId === 'string'
+      ? req.body.conversationId.trim()
+      : '';
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) {
+      res.status(400).json({ success: false, error: 'شناسه معتبر تیکت الزامی است.' });
+      return;
+    }
+
+    const { data: conversation, error: conversationError } = await context.serviceClient
+      .from('support_conversations')
+      .select('id, tenant_id, subject, category, priority')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (conversationError) {
+      res.status(500).json({ success: false, error: 'بازیابی تیکت برای دستیار پشتیبان ناموفق بود.' });
+      return;
+    }
+    if (!conversation) {
+      res.status(404).json({ success: false, error: 'تیکت انتخاب‌شده پیدا نشد.' });
+      return;
+    }
+
+    const { data: messageRows, error: messagesError } = await context.serviceClient
+      .from('support_messages')
+      .select('sender_type, content, created_at')
+      .eq('conversation_id', conversationId)
+      .eq('tenant_id', conversation.tenant_id)
+      .order('created_at', { ascending: true })
+      .limit(30);
+    if (messagesError) {
+      res.status(500).json({ success: false, error: 'بارگذاری پیام‌های تیکت برای دستیار پشتیبان ناموفق بود.' });
+      return;
+    }
+
+    const transcript = (messageRows || [])
+      .map((message: { sender_type: string; content: string; created_at: string }) =>
+        `${message.sender_type}: ${String(message.content || '').slice(0, 1800)}`
+      )
+      .join('\n')
+      .slice(0, 12000);
+    if (!transcript.trim()) {
+      res.status(400).json({ success: false, error: 'برای تهیه پیشنهاد، تیکت باید دست‌کم یک پیام داشته باشد.' });
+      return;
+    }
+
+    const systemPrompt = [
+      'شما دستیار کمکی کارشناسان پشتیبانی هابینو هستید. فقط از موضوع، دسته‌بندی و متن پیام‌های همین تیکت برای تحلیل استفاده کنید.',
+      'هیچ‌گاه به داده‌های دفتر کل، اسناد مالی، اطلاعات مستأجران دیگر یا منابع خارج از تیکت دسترسی ندارید؛ رقم یا نتیجه مالی نسازید.',
+      'قابلیت‌های مستند محصول: صدور فاکتور، کاردکس انبار و میانگین موزون، چک صیادی، افتتاحیه، لایسنس و همگام‌سازی ابری. اگر پاسخ قطعی از متن تیکت و این فهرست به‌دست نمی‌آید، پیشنهاد پاسخ باید شفاف بگوید موضوع در حال بررسی است و از وعده رفع قطعی خودداری کند.',
+      'خروجی فقط یک شیء JSON معتبر و بدون Markdown باشد با فیلدهای summaryFa (خلاصه فارسی ۲ تا ۳ خط)، suggestedCategory (یکی از general|technical|accounting|license|bug_report)، suggestedPriority (یکی از normal|high|urgent)، suggestedReply (پیش‌نویس کوتاه فارسی، محترمانه و دقیق).'
+    ].join(' ');
+    const prompt = `${systemPrompt}\n\nموضوع تیکت: ${String(conversation.subject || '').slice(0, 300)}\nدسته فعلی: ${String(conversation.category || 'general')}\nاولویت فعلی: ${String(conversation.priority || 'normal')}\nپیام‌های تیکت:\n${transcript}`;
+    let responseText = '';
+    const providerErrors: string[] = [];
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+    if (geminiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey: geminiKey });
+        const result = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+        responseText = (result.text || '').trim();
+      } catch (cause) {
+        providerErrors.push('Gemini');
+      }
+    }
+    if (!responseText && isKiloAvailable()) {
+      try {
+        const result = await generateKiloContent({
+          messages: [{ role: 'user', content: prompt }],
+          maxTokens: 900
+        });
+        responseText = (result?.text || '').trim();
+      } catch (cause) {
+        providerErrors.push('Kilo');
+      }
+    }
+    if (!responseText && isOpenAIAvailable()) {
+      try {
+        const result = await generateOpenAIContent({
+          messages: [{ role: 'user', content: prompt }],
+          maxTokens: 900
+        });
+        responseText = (result?.text || '').trim();
+      } catch (cause) {
+        providerErrors.push('OpenAI');
+      }
+    }
+    if (!responseText) {
+      console.error('Support AI assist providers failed:', providerErrors);
+      res.status(503).json({ success: false, error: 'سرویس هوش مصنوعی برای تهیه پیشنهاد در دسترس نیست.' });
+      return;
+    }
+
+    const jsonText = responseText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    let suggestion: {
+      summaryFa?: unknown;
+      suggestedCategory?: unknown;
+      suggestedPriority?: unknown;
+      suggestedReply?: unknown;
+    };
+    try {
+      suggestion = JSON.parse(jsonText);
+    } catch {
+      res.status(502).json({ success: false, error: 'پاسخ دستیار قالب ساختاریافته معتبری نداشت؛ دوباره تلاش کنید.' });
+      return;
+    }
+    const validCategories = ['general', 'technical', 'accounting', 'license', 'bug_report'];
+    const validPriorities = ['normal', 'high', 'urgent'];
+    if (
+      typeof suggestion.summaryFa !== 'string' || !suggestion.summaryFa.trim() ||
+      typeof suggestion.suggestedReply !== 'string' || !suggestion.suggestedReply.trim() ||
+      !validCategories.includes(String(suggestion.suggestedCategory)) ||
+      !validPriorities.includes(String(suggestion.suggestedPriority))
+    ) {
+      res.status(502).json({ success: false, error: 'پاسخ دستیار ناقص یا نامعتبر بود؛ دوباره تلاش کنید.' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      suggestion: {
+        summaryFa: suggestion.summaryFa.trim().slice(0, 1200),
+        suggestedCategory: suggestion.suggestedCategory,
+        suggestedPriority: suggestion.suggestedPriority,
+        suggestedReply: suggestion.suggestedReply.trim().slice(0, 3800)
+      }
+    });
   });
 
   app.post('/api/support/sender-profiles', async (req, res) => {
@@ -3739,19 +4043,113 @@ async function createApp() {
   // -------------------------------------------------------------------------
 
   const ALLOWED_SYSTEM_AUDIT_ACTIONS = new Set([
+    'APP_LOGIN',
+    'APP_LOGOUT',
     'USER_LOGIN',
     'USER_LOGOUT',
+    'LOGIN_FAILED',
+    'PASSWORD_CHANGED',
+    'QUICK_ROLE_SWITCH',
+    'TENANT_SWITCHED',
+    'TENANT_SWITCH',
+    'SETTINGS_UPDATED',
+    'SUPPORT_ACCESS_GRANTED',
+    'SUPPORT_ACCESS_REVOKED',
     'USER_CREATED',
+    'USER_UPDATED',
     'USER_DELETED',
     'TENANT_CREATED',
     'TENANT_UPDATED',
     'TENANT_FACTORY_RESET',
+    'FACTORY_RESET_EXECUTED',
     'LICENSE_UPGRADED',
+    'LICENSE_ACTIVATED',
+    'TRIAL_EXTENDED',
+    'INVOICE_CREATED',
+    'INVOICE_UPDATED',
     'INVOICE_REGISTERED',
     'INVOICE_DELETED',
+    'CHECK_CREATED',
+    'CHECK_STATUS_CHANGED',
+    'TRANSACTION_CREATED',
+    'INSTALLMENT_CREATED',
+    'LEDGER_ENTRY_CREATED',
+    'INVENTORY_UPDATED',
+    'PAYROLL_RECORDED',
+    'AUDIT_LOG_READ',
+    'SUPPORT_NOTE_CREATED',
+    'PLATFORM_LICENSE_ISSUED',
+    'PLATFORM_ADDON_LICENSE_ISSUED',
+    'TENANT_ACCOUNT_UPDATED',
+    'TENANT_TRIAL_EXTENDED',
+    'PLATFORM_IMPERSONATION_STARTED',
+    'PLATFORM_IMPERSONATION_ENDED',
+    'TENANT_FACTORY_RESET_REQUESTED',
+    'TENANT_FACTORY_RESET_COMPLETED',
+    'TENANT_BACKUP_EXPORTED',
+    'SUPABASE_PULL_REQUESTED',
+    'SUPABASE_PULL_COMPLETED',
+    'SUPABASE_PULL_FAILED',
+    'SUPABASE_PUSH_REQUESTED',
+    'SUPABASE_PUSH_COMPLETED',
+    'SUPABASE_PUSH_FAILED',
+    'SUPER_ADMIN_ROLE_CHANGED',
+    'CLIENT_RUNTIME_ERROR',
+    'SUPER_ADMIN_AUTH',
+    'CROSS_TENANT_BREACH_ATTEMPT_BLOCKED',
     'SUPPORT_IMPERSONATION_STARTED',
+    'OUTBOX_SYNC_FAILURE',
     'CROSS_MODULE_DRIFT_DETECTED'
   ]);
+
+  const TENANT_SECURITY_AUDIT_ACTIONS = [
+    'APP_LOGIN', 'APP_LOGOUT', 'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED',
+    'PASSWORD_CHANGED', 'QUICK_ROLE_SWITCH', 'TENANT_SWITCHED', 'TENANT_SWITCH',
+    'SETTINGS_UPDATED', 'SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED',
+    'USER_CREATED', 'USER_UPDATED', 'USER_DELETED', 'TENANT_CREATED', 'TENANT_UPDATED',
+    'TENANT_FACTORY_RESET', 'FACTORY_RESET_EXECUTED', 'LICENSE_UPGRADED', 'LICENSE_ACTIVATED',
+    'TRIAL_EXTENDED', 'INVOICE_CREATED', 'INVOICE_UPDATED', 'INVOICE_REGISTERED', 'INVOICE_DELETED',
+    'CHECK_CREATED', 'CHECK_STATUS_CHANGED', 'TRANSACTION_CREATED', 'INSTALLMENT_CREATED',
+    'LEDGER_ENTRY_CREATED', 'INVENTORY_UPDATED', 'PAYROLL_RECORDED', 'AUDIT_LOG_READ',
+    'PLATFORM_LICENSE_ISSUED', 'PLATFORM_ADDON_LICENSE_ISSUED', 'TENANT_ACCOUNT_UPDATED',
+    'TENANT_TRIAL_EXTENDED', 'PLATFORM_IMPERSONATION_STARTED', 'PLATFORM_IMPERSONATION_ENDED',
+    'TENANT_FACTORY_RESET_REQUESTED', 'TENANT_FACTORY_RESET_COMPLETED', 'TENANT_BACKUP_EXPORTED',
+    'SUPER_ADMIN_ROLE_CHANGED', 'SUPER_ADMIN_AUTH', 'CROSS_TENANT_BREACH_ATTEMPT_BLOCKED',
+    'SUPPORT_IMPERSONATION_STARTED', 'SUPPORT_NOTE_CREATED'
+  ];
+  const HABINO_TECHNICAL_AUDIT_ACTIONS = [
+    'SUPABASE_PULL_REQUESTED',
+    'SUPABASE_PULL_COMPLETED',
+    'SUPABASE_PULL_FAILED',
+    'SUPABASE_PUSH_REQUESTED',
+    'SUPABASE_PUSH_COMPLETED',
+    'SUPABASE_PUSH_FAILED',
+    'OUTBOX_SYNC_FAILURE',
+    'CLIENT_RUNTIME_ERROR',
+    'CROSS_MODULE_DRIFT_DETECTED'
+  ];
+  const TENANT_SECURITY_CATEGORY_ACTIONS: Record<string, string[]> = {
+    security: [
+      'APP_LOGIN', 'APP_LOGOUT', 'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED',
+      'PASSWORD_CHANGED', 'SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED',
+      'AUDIT_LOG_READ', 'SUPPORT_IMPERSONATION_STARTED', 'PLATFORM_IMPERSONATION_STARTED',
+      'PLATFORM_IMPERSONATION_ENDED', 'SUPER_ADMIN_AUTH', 'SUPER_ADMIN_ROLE_CHANGED',
+      'CROSS_TENANT_BREACH_ATTEMPT_BLOCKED'
+    ],
+    financial: [
+      'INVOICE_CREATED', 'INVOICE_UPDATED', 'INVOICE_REGISTERED', 'INVOICE_DELETED',
+      'CHECK_CREATED', 'CHECK_STATUS_CHANGED', 'TRANSACTION_CREATED', 'INSTALLMENT_CREATED',
+      'LEDGER_ENTRY_CREATED', 'INVENTORY_UPDATED', 'PAYROLL_RECORDED'
+    ],
+    settings_users: [
+      'QUICK_ROLE_SWITCH', 'TENANT_SWITCHED', 'TENANT_SWITCH', 'SETTINGS_UPDATED',
+      'USER_CREATED', 'USER_UPDATED', 'USER_DELETED', 'TENANT_CREATED', 'TENANT_UPDATED',
+      'TENANT_ACCOUNT_UPDATED', 'TENANT_TRIAL_EXTENDED', 'LICENSE_UPGRADED', 'LICENSE_ACTIVATED',
+      'TRIAL_EXTENDED', 'PLATFORM_LICENSE_ISSUED', 'PLATFORM_ADDON_LICENSE_ISSUED',
+      'TENANT_FACTORY_RESET', 'FACTORY_RESET_EXECUTED', 'TENANT_FACTORY_RESET_REQUESTED',
+      'TENANT_FACTORY_RESET_COMPLETED', 'TENANT_BACKUP_EXPORTED'
+    ]
+  };
 
   app.post('/api/system-audit/events', async (req, res) => {
     const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
@@ -3791,7 +4189,20 @@ async function createApp() {
     }
 
     const rawAction = String(req.body?.action || '').trim().toUpperCase();
-    const action = ALLOWED_SYSTEM_AUDIT_ACTIONS.has(rawAction) ? rawAction : 'USER_LOGIN';
+    if (!ALLOWED_SYSTEM_AUDIT_ACTIONS.has(rawAction)) {
+      res.status(400).json({ success: false, error: 'نوع رویداد ممیزی ناشناخته است.' });
+      return;
+    }
+    const expectedScope = HABINO_TECHNICAL_AUDIT_ACTIONS.includes(rawAction)
+      ? 'habino_technical'
+      : TENANT_SECURITY_AUDIT_ACTIONS.includes(rawAction)
+        ? 'tenant_security'
+        : null;
+    if (!expectedScope || req.body?.logScope !== expectedScope) {
+      res.status(400).json({ success: false, error: 'حوزه لاگ با نوع رویداد هم‌خوانی ندارد.' });
+      return;
+    }
+    const action = rawAction;
     const rawOutcome = String(req.body?.outcome || 'succeeded').trim();
     const outcome = ['succeeded', 'failed', 'started', 'observed'].includes(rawOutcome) ? rawOutcome : 'succeeded';
     const rawReasonCode = typeof req.body?.reasonCode === 'string'
@@ -3845,57 +4256,227 @@ async function createApp() {
       ? authData.user.app_metadata.tenant_id
       : '';
     const requestedTenantId = String(req.query.tenantId || tenantClaim || '').trim();
+    const requestedScope = String(req.query.logScope || '');
+    const logScope = requestedScope || (String(req.query.view || '') === 'technical' ? 'habino_technical' : 'tenant_security');
+    const isTechnicalScope = logScope === 'habino_technical';
 
+    if (!requestedTenantId || requestedTenantId === 'all') {
+      res.status(400).json({ success: false, error: 'برای مشاهده لاگ‌ها یک مستأجر مشخص انتخاب کنید.' });
+      return;
+    }
     if (!isPlatformActor && (!tenantClaim || requestedTenantId !== tenantClaim)) {
       res.status(403).json({ success: false, error: 'دسترسی به گزارش ممیزی سایر مستأجران مجاز نیست.' });
       return;
     }
+    if (!['tenant_security', 'habino_technical'].includes(logScope)) {
+      res.status(400).json({ success: false, error: 'حوزه لاگ معتبر نیست.' });
+      return;
+    }
+    if (isTechnicalScope && !isPlatformActor) {
+      res.status(403).json({ success: false, error: 'گزارش فنی فقط برای کارشناسان مجاز پشتیبانی قابل مشاهده است.' });
+      return;
+    }
 
-    const page = Math.max(1, Number(req.query.page || 1));
-    const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize || 50)));
+    const tenantResult = await serviceClient
+      .from('tenants')
+      .select('metadata,updated_at,owner_name,owner_email')
+      .eq('id', requestedTenantId)
+      .maybeSingle();
+    if (tenantResult.error || !tenantResult.data) {
+      res.status(404).json({ success: false, error: 'فضای کاری مستأجر برای گزارش ممیزی پیدا نشد.' });
+      return;
+    }
+    const settingsResult = await serviceClient
+      .from('company_settings')
+      .select('metadata,updated_at')
+      .eq('tenant_id', requestedTenantId)
+      .maybeSingle();
+    if (settingsResult.error) {
+      res.status(500).json({ success: false, error: 'بررسی مجوز مشاهده لاگ‌های مستأجر ناموفق بود.' });
+      return;
+    }
+    const effectiveConsent = resolveEffectiveSupportConsent(
+      tenantResult.data.metadata,
+      tenantResult.data.updated_at,
+      settingsResult.data?.metadata,
+      settingsResult.data?.updated_at
+    );
+    if (isPlatformActor && !isTechnicalScope && !effectiveConsent.allowSupportReadOnlyAccess) {
+      res.status(403).json({
+        success: false,
+        error: `مشاهده لاگ امنیتی «${String(tenantResult.data.owner_name || requestedTenantId).slice(0, 100)}» نیازمند مجوز فعال مستأجر است.`
+      });
+      return;
+    }
+
+    if (isPlatformActor) {
+      const { error: readAuditError } = await serviceClient.from('system_audit_events').insert({
+        tenant_id: requestedTenantId,
+        actor_id: authData.user.id,
+        actor_role: actorRole,
+        action: 'AUDIT_LOG_READ',
+        resource_type: 'system_audit_events',
+        resource_id: isTechnicalScope ? null : requestedTenantId,
+        outcome: 'observed',
+        reason_code: isTechnicalScope ? 'TECHNICAL_LOG_READ' : 'SECURITY_LOG_READ',
+        event_source: 'application'
+      });
+      if (readAuditError) {
+        res.status(500).json({ success: false, error: 'ثبت رویداد مشاهده لاگ ممیزی ناموفق بود.' });
+        return;
+      }
+    }
+
+    const category = String(req.query.category || 'all');
+    const allowedCategories = isTechnicalScope
+      ? ['all', 'technical']
+      : ['all', 'security', 'financial', 'settings_users'];
+    if (!allowedCategories.includes(category)) {
+      res.status(400).json({ success: false, error: 'دسته‌بندی لاگ معتبر نیست.' });
+      return;
+    }
+
+    const requestedPage = Number(req.query.page || 1);
+    const requestedPageSize = Number(req.query.pageSize || 50);
+    const page = Number.isFinite(requestedPage) ? Math.max(1, Math.floor(requestedPage)) : 1;
+    const pageSize = Number.isFinite(requestedPageSize) ? Math.min(100, Math.max(1, Math.floor(requestedPageSize))) : 50;
     const offset = (page - 1) * pageSize;
-    const days = Math.min(365, Math.max(1, Number(req.query.days || 30)));
-    const sinceIso = new Date(Date.now() - days * 86400_000).toISOString();
+    const daysValue = String(req.query.days || '30');
+    const days = daysValue === 'all' ? null : Math.min(365, Math.max(1, Number(daysValue) || 30));
+    const outcome = String(req.query.outcome || 'all');
+    if (!['all', 'succeeded', 'failed', 'started', 'observed'].includes(outcome)) {
+      res.status(400).json({ success: false, error: 'فیلتر وضعیت رویداد معتبر نیست.' });
+      return;
+    }
 
     let query = serviceClient
       .from('system_audit_events')
       .select('*', { count: 'exact' })
-      .gte('created_at', sinceIso)
-      .order('created_at', { ascending: false })
-      .range(offset, offset + pageSize - 1);
-
-    if (requestedTenantId && requestedTenantId !== 'all') {
-      query = query.eq('tenant_id', requestedTenantId);
+      .eq('tenant_id', requestedTenantId)
+      .order('created_at', { ascending: false });
+    query = query.in(
+      'action',
+      isTechnicalScope
+        ? HABINO_TECHNICAL_AUDIT_ACTIONS
+        : category === 'all'
+          ? TENANT_SECURITY_AUDIT_ACTIONS
+          : TENANT_SECURITY_CATEGORY_ACTIONS[category]
+    );
+    if (days !== null) {
+      query = query.gte('created_at', new Date(Date.now() - days * 86400_000).toISOString());
     }
-    const outcome = String(req.query.outcome || 'all');
-    if (outcome !== 'all') {
-      query = query.eq('outcome', outcome);
+    if (outcome !== 'all') query = query.eq('outcome', outcome);
+    const search = String(req.query.search || '')
+      .replace(/[(),%_*]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+    const pattern = `%${search}%`;
+    if (search && isTechnicalScope) {
+      query = query.ilike('action', pattern);
+    } else if (search) {
+      const usersResult = await serviceClient
+        .from('tenant_users')
+        .select('id')
+        .eq('tenant_id', requestedTenantId)
+        .or(`full_name.ilike.${pattern},email.ilike.${pattern}`)
+        .limit(100);
+      if (usersResult.error) {
+        res.status(500).json({ success: false, error: 'جستجوی نام و ایمیل عاملان رویداد ناموفق بود.' });
+        return;
+      }
+      const actorIds = (usersResult.data || [])
+        .map((row: any) => String(row.id))
+        .filter((id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+      const searchFilters = [
+        `action.ilike.${pattern}`,
+        `resource_id.ilike.${pattern}`,
+        `reason_code.ilike.${pattern}`,
+        ...([tenantResult.data.owner_name, tenantResult.data.owner_email]
+          .filter((value: unknown) => typeof value === 'string')
+          .some((value: string) => value.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+          ? ['actor_role.eq.tenant_owner']
+          : []),
+        ...(actorIds.length ? [`actor_id.in.(${actorIds.join(',')})`] : [])
+      ];
+      query = query.or(searchFilters.join(','));
     }
-
-    const { data, count, error } = await query;
+    const { data, count, error } = await query.range(offset, offset + pageSize - 1);
     if (error) {
       res.status(500).json({ success: false, error: error.message });
       return;
     }
 
-    const events = (data || []).map((row: any) => ({
-      id: row.id,
-      tenantId: row.tenant_id,
-      actorId: row.actor_id,
-      actorRole: row.actor_role,
-      action: row.action,
-      resourceType: row.resource_type,
-      resourceId: row.resource_id,
-      correlationId: row.correlation_id,
-      outcome: row.outcome,
-      reasonCode: row.reason_code,
-      eventSource: row.event_source,
-      createdAt: row.created_at
-    }));
+    if (isTechnicalScope) {
+      const events = (data || []).map((row: any) => ({
+        id: row.id,
+        tenantId: row.tenant_id,
+        actorId: null,
+        actorName: null,
+        actorEmail: null,
+        actorRole: 'system',
+        action: row.action,
+        resourceType: 'technical',
+        resourceId: null,
+        correlationId: null,
+        outcome: row.outcome,
+        reasonCode: null,
+        eventSource: row.event_source,
+        createdAt: row.created_at,
+        logScope: 'habino_technical'
+      }));
+      const totalCount = Number(count || 0);
+      res.json({
+        success: true,
+        logScope,
+        events,
+        totalCount,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(totalCount / pageSize))
+      });
+      return;
+    }
 
-    const totalCount = Number(count || events.length);
+    const actorIds = [...new Set((data || []).map((row: any) => row.actor_id).filter(Boolean))];
+    const { data: actorRows, error: actorError } = actorIds.length
+      ? await serviceClient
+        .from('tenant_users')
+        .select('id,tenant_id,email,full_name,role')
+        .eq('tenant_id', requestedTenantId)
+        .in('id', actorIds)
+      : { data: [], error: null };
+    if (actorError) {
+      res.status(500).json({ success: false, error: 'تطبیق مشخصات عاملان رویدادهای ممیزی ناموفق بود.' });
+      return;
+    }
+    const actorById = new Map((actorRows || []).map((row: any) => [String(row.id), row]));
+    const events = (data || []).map((row: any) => {
+      const actor = row.actor_id ? actorById.get(String(row.actor_id)) : null;
+      const useOwnerFallback = row.actor_role === 'tenant_owner';
+      return {
+        id: row.id,
+        tenantId: row.tenant_id,
+        actorId: row.actor_id,
+        actorName: actor?.full_name || (useOwnerFallback ? tenantResult.data.owner_name : null),
+        actorEmail: actor?.email || (useOwnerFallback ? tenantResult.data.owner_email : null),
+        actorRole: actor?.role || row.actor_role,
+        action: row.action,
+        resourceType: row.resource_type,
+        resourceId: row.resource_id,
+        correlationId: row.correlation_id,
+        outcome: row.outcome,
+        reasonCode: row.reason_code,
+        eventSource: row.event_source,
+        createdAt: row.created_at,
+        logScope: 'tenant_security'
+      };
+    });
+
+    const totalCount = Number(count || 0);
     res.json({
       success: true,
+      logScope,
       events,
       totalCount,
       page,

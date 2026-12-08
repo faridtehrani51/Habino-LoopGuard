@@ -65,14 +65,14 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     hasAuthenticatedSupabaseSession,
     activeTenant,
     activeTenantId,
-    currentUser,
-    auditLogs
+    currentUser
   } = useAccounting();
   const isCloudAuthenticated = isSupabaseLive && hasAuthenticatedSupabaseSession && isOnline;
   const needsCloudLogin = isSupabaseLive && !hasAuthenticatedSupabaseSession && isOnline;
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const [isUpdatingSupportAccess, setIsUpdatingSupportAccess] = useState(false);
   const [supportAccessFeedback, setSupportAccessFeedback] = useState<string | null>(null);
+  const [supportAccessClock, setSupportAccessClock] = useState(Date.now());
   const [diagnosticReportFeedback, setDiagnosticReportFeedback] = useState<string | null>(null);
   const [isPreparingDiagnosticReport, setIsPreparingDiagnosticReport] = useState(false);
 
@@ -151,6 +151,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   const [activeTab, setActiveTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
   const [tenantAuditEvents, setTenantAuditEvents] = useState<SystemAuditEvent[]>([]);
   const [tenantAuditLoading, setTenantAuditLoading] = useState(false);
+  const [tenantAuditError, setTenantAuditError] = useState('');
   const [tenantAuditPage, setTenantAuditPage] = useState(1);
   const [tenantAuditTotalPages, setTenantAuditTotalPages] = useState(1);
   const [tenantAuditTotalCount, setTenantAuditTotalCount] = useState(0);
@@ -166,14 +167,23 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   useEffect(() => {
     if (activeTab !== 'audit') return;
     const tId = activeTenantId && activeTenantId !== 'all' ? activeTenantId : currentUser?.tenantId;
-    if (!tId) return;
+    if (!tId) {
+      setTenantAuditEvents([]);
+      setTenantAuditTotalCount(0);
+      setTenantAuditTotalPages(1);
+      setTenantAuditError('فضای کاری برای بارگذاری لاگ امنیتی مشخص نیست.');
+      setTenantAuditLoading(false);
+      return;
+    }
     let cancelled = false;
     setTenantAuditLoading(true);
+    setTenantAuditError('');
     listPaginatedAuditEvents({
       tenantId: tId,
       page: tenantAuditPage,
       pageSize: 30,
       category: tenantAuditCategory,
+      logScope: 'tenant_security',
       days: tenantAuditDays,
       search: tenantAuditSearch
     })
@@ -185,40 +195,19 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
           setTenantAuditLoading(false);
         }
       })
-      .catch(() => {
+      .catch(cause => {
         if (!cancelled) {
-          const q = tenantAuditSearch.trim().toLowerCase();
-          const localRows: SystemAuditEvent[] = auditLogs
-            .filter(log => log.tenantId === tId)
-            .slice()
-            .reverse()
-            .filter(log => !q || [log.userFullName, log.action, log.resource, log.details].some(v => v?.toLowerCase().includes(q)))
-            .map(log => ({
-              id: log.id,
-              tenantId: log.tenantId,
-              actorId: log.userId,
-              actorName: log.userFullName,
-              actorEmail: null,
-              actorRole: 'tenant_owner',
-              action: log.action,
-              resourceType: log.resource,
-              resourceId: log.details,
-              correlationId: null,
-              outcome: 'succeeded' as const,
-              reasonCode: null,
-              eventSource: 'application' as const,
-              createdAt: log.timestamp
-            }));
-          setTenantAuditEvents(localRows);
-          setTenantAuditTotalCount(localRows.length);
+          setTenantAuditEvents([]);
+          setTenantAuditTotalCount(0);
           setTenantAuditTotalPages(1);
+          setTenantAuditError(cause instanceof Error ? cause.message : 'بارگذاری لاگ امنیتی مستأجر ناموفق بود.');
           setTenantAuditLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, activeTenantId, currentUser?.tenantId, tenantAuditPage, tenantAuditCategory, tenantAuditDays, tenantAuditSearch, tenantAuditRefreshKey, auditLogs]);
+  }, [activeTab, activeTenantId, currentUser?.tenantId, tenantAuditPage, tenantAuditCategory, tenantAuditDays, tenantAuditSearch, tenantAuditRefreshKey]);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingInvoices, setIsSavingInvoices] = useState(false);
@@ -299,25 +288,37 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
 
   const supportAccessActive = settings.allowSupportReadOnlyAccess === true &&
     !!settings.supportAccessGrantedUntil &&
-    new Date(settings.supportAccessGrantedUntil).getTime() > Date.now();
+    new Date(settings.supportAccessGrantedUntil).getTime() > supportAccessClock;
+  const supportAccessRemainingSeconds = supportAccessActive
+    ? Math.max(0, Math.ceil((new Date(settings.supportAccessGrantedUntil!).getTime() - supportAccessClock) / 1000))
+    : 0;
 
-  const handleSupportAccessChange = async (enable: boolean) => {
+  useEffect(() => {
+    if (!supportAccessActive) return;
+    const timer = window.setInterval(() => setSupportAccessClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [supportAccessActive]);
+
+  const handleSupportAccessChange = async (enable: boolean, durationMinutes: 30 | 1440 = 1440) => {
     if (currentUser?.role !== 'tenant_owner' || isUpdatingSupportAccess) return;
     setIsUpdatingSupportAccess(true);
     setSupportAccessFeedback(null);
     try {
+      const updatedAt = new Date();
       const result = await updateSettings({
         allowSupportReadOnlyAccess: enable,
         supportAccessGrantedUntil: enable
-          ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-          : undefined
+          ? new Date(updatedAt.getTime() + durationMinutes * 60_000).toISOString()
+          : null,
+        supportAccessUpdatedAt: updatedAt.toISOString()
       });
       if (!result.success) throw new Error(result.message);
       if (!result.savedInCloud) {
         throw new Error('مجوز فقط در این دستگاه ذخیره شد؛ برای ثبت امن رضایت پشتیبانی، اتصال ابری را بررسی و دوباره تلاش کنید.');
       }
+      setSupportAccessClock(Date.now());
       setSupportAccessFeedback(enable
-        ? 'دسترسی فقط‌خواندنی پشتیبانی برای ۲۴ ساعت فعال شد.'
+        ? `دسترسی فقط‌خواندنی پشتیبانی برای ${durationMinutes === 30 ? '۳۰ دقیقه' : '۲۴ ساعت'} فعال شد.`
         : 'دسترسی پشتیبانی لغو شد.');
     } catch (error) {
       setSupportAccessFeedback(error instanceof Error ? error.message : 'به‌روزرسانی دسترسی پشتیبانی ناموفق بود.');
@@ -635,21 +636,41 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
             <section className="rounded-2xl border border-sky-200 bg-sky-50 p-4" dir="rtl">
               <h3 className="font-bold text-sky-950">دسترسی موقت پشتیبانی هابینو</h3>
               <p className="mt-1 text-xs leading-6 text-sky-900">
-                با فعال‌سازی، کارشناس پشتیبانی تا ۲۴ ساعت امکان مشاهدهٔ فقط‌خواندنی فضای کاری را خواهد داشت. این مجوز هر زمان قابل لغو است.
+                با انتخاب مدت، کارشناس پشتیبانی فقط‌خواندنی به فضای کاری دسترسی می‌یابد. مجوز در پایان زمان منقضی می‌شود و هر لحظه قابل لغو است.
               </p>
               {supportAccessFeedback && <p role="status" className="mt-2 text-xs font-semibold text-sky-900">{supportAccessFeedback}</p>}
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${supportAccessActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
-                  {supportAccessActive ? `مجاز تا ${new Date(settings.supportAccessGrantedUntil!).toLocaleString('fa-IR')}` : 'غیرفعال'}
+                  {supportAccessActive
+                    ? `مجاز تا ${new Date(settings.supportAccessGrantedUntil!).toLocaleString('fa-IR')} · باقی‌مانده ${Math.floor(supportAccessRemainingSeconds / 60).toLocaleString('fa-IR')} دقیقه و ${(supportAccessRemainingSeconds % 60).toLocaleString('fa-IR', { minimumIntegerDigits: 2 })} ثانیه`
+                    : 'غیرفعال'}
                 </span>
                 <button
                   type="button"
                   disabled={isUpdatingSupportAccess}
-                  onClick={() => void handleSupportAccessChange(!supportAccessActive)}
-                  className={`rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${supportAccessActive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-sky-700 hover:bg-sky-800'}`}
+                  onClick={() => void handleSupportAccessChange(true, 30)}
+                  className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
                 >
-                  {isUpdatingSupportAccess ? 'در حال ذخیره...' : supportAccessActive ? 'لغو مجوز' : 'فعال‌سازی ۲۴ ساعته'}
+                  {isUpdatingSupportAccess ? 'در حال ذخیره...' : supportAccessActive ? 'تمدید دسترسی موقت ۳۰ دقیقه‌ای' : 'دسترسی موقت ۳۰ دقیقه‌ای پشتیبانی'}
                 </button>
+                <button
+                  type="button"
+                  disabled={isUpdatingSupportAccess}
+                  onClick={() => void handleSupportAccessChange(true, 1440)}
+                  className="rounded-xl border border-sky-300 bg-white px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 disabled:opacity-50"
+                >
+                  {supportAccessActive ? 'تمدید دسترسی ۲۴ ساعته' : 'فعال‌سازی ۲۴ ساعته'}
+                </button>
+                {supportAccessActive && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingSupportAccess}
+                    onClick={() => void handleSupportAccessChange(false)}
+                    className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {isUpdatingSupportAccess ? 'در حال ذخیره...' : 'لغو فوری مجوز'}
+                  </button>
+                )}
               </div>
             </section>
           )}
@@ -784,6 +805,11 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
             </select>
           </div>
 
+          {tenantAuditError && (
+            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              {tenantAuditError}
+            </p>
+          )}
           {tenantAuditLoading ? (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-10 text-center text-xs text-slate-500">
               در حال دریافت لاگ‌های امنیتی و فعالیت...

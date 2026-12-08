@@ -746,7 +746,8 @@ export interface CompanySettings {
   openingPeriodStatus?: 'in_progress' | 'completed';
   openingPeriodStandardVersion?: number;
   allowSupportReadOnlyAccess?: boolean;
-  supportAccessGrantedUntil?: string;
+  supportAccessGrantedUntil?: string | null;
+  supportAccessUpdatedAt?: string;
   ssoConfig?: SSODisketteConfig;
   guild?: string; // Tenant business guild e.g. services, consumables, installation, gold, it, general
   guildType?: string; // Guild type strategy alias

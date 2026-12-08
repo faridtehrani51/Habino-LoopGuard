@@ -1,39 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
-import { ROLE_DETAILS_FA } from '../lib/authEngine';
-import { ENABLE_OS_DESKTOP } from '../lib/moduleVisibility';
 import {
-  Sparkles,
-  ShoppingBag,
-  FileText,
-  CreditCard,
-  Layers,
-  ArrowRight,
-  Search,
-  CheckCircle2,
-  Shield,
-  Zap,
-  Users,
+  ArrowLeft,
+  BookOpen,
   Building2,
-  Wrench,
-  Bot,
-  ExternalLink,
-  ChevronRight,
+  Calculator,
+  Check,
+  CreditCard,
+  FileText,
   Lock,
-  Wallet,
-  Globe,
-  Grid,
-  Monitor,
-  LayoutDashboard,
-  ShieldCheck,
-  Award,
-  BarChart3,
-  PhoneCall,
-  Flame,
-  ArrowUpRight,
-  Sun,
+  LogIn,
+  Menu,
   Moon,
-  LogIn
+  Package,
+  RefreshCw,
+  ShieldCheck,
+  Sun,
+  Users,
+  Wallet,
+  X
 } from 'lucide-react';
 
 interface HabinoLandingPageProps {
@@ -41,37 +26,55 @@ interface HabinoLandingPageProps {
   onOpenLogin: () => void;
 }
 
+type GuildCategory = 'all' | 'retail' | 'service' | 'project';
+
 export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
   onEnterAccounting,
-  onOpenLogin,
+  onOpenLogin
 }) => {
-  const { currentUser, activeTenant, invoices, checks, bankAccounts } = useAccounting();
+  const { currentUser, activeTenant } = useAccounting();
 
   const [landingTheme, setLandingTheme] = useState<'light' | 'dark'>(() => {
-    return (localStorage.getItem('habino_landing_theme') as 'light' | 'dark') || 'light';
+    const preference = localStorage.getItem('habino_desktop_theme') || localStorage.getItem('habino_landing_theme');
+    if (preference === 'dark' || preference === 'light') return preference;
+    return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
   });
-  const [activeMarketTab, setActiveMarketTab] = useState<'products' | 'services'>('products');
-  const [activeFilterChip, setActiveFilterChip] = useState<string>('همه');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [navScrolled, setNavScrolled] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [navScrolled, setNavScrolled] = useState(false);
+  const [activeGuild, setActiveGuild] = useState<GuildCategory>('all');
 
-  // Toggle light/dark mode for landing page
+  const isDark = landingTheme === 'dark';
+
   const toggleTheme = () => {
-    const nextTheme = landingTheme === 'light' ? 'dark' : 'light';
+    const nextTheme = isDark ? 'light' : 'dark';
     setLandingTheme(nextTheme);
+    localStorage.setItem('habino_desktop_theme', nextTheme);
     localStorage.setItem('habino_landing_theme', nextTheme);
+    document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+    document.documentElement.dataset.theme = nextTheme;
+    document.documentElement.style.colorScheme = nextTheme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', nextTheme === 'dark' ? '#0B111E' : '#F8FAFC');
+    window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: nextTheme }));
   };
 
-  // Dynamic metrics from actual store
-  const totalBalance = bankAccounts.reduce((sum, b) => sum + (b.balance || 0), 0);
-  const pendingChecksCount = checks.filter(c => c.status === 'pending').length;
-  const invoiceCount = invoices.length;
+  useEffect(() => {
+    const syncTheme = () => {
+      const preference = localStorage.getItem('habino_desktop_theme') || localStorage.getItem('habino_landing_theme');
+      setLandingTheme(preference === 'dark' || preference === 'light'
+        ? preference
+        : document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+    };
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    window.addEventListener('habino-theme-change', syncTheme);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('habino-theme-change', syncTheme);
+    };
+  }, []);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setNavScrolled(window.scrollY > 30);
-    };
+    const handleScroll = () => setNavScrolled(window.scrollY > 24);
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
@@ -99,1823 +102,865 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
   }, [mobileMenuOpen]);
 
   const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
+    const target = document.getElementById(id);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth' });
     }
     setMobileMenuOpen(false);
   };
 
-  const industries = [
-    { icon: '🏠', title: 'لوازم خانگی', type: 'فروشگاهی', guild: 'retail' },
-    { icon: '💄', title: 'آرایشی بهداشتی', type: 'فروشگاهی', guild: 'retail' },
-    { icon: '💊', title: 'داروخانه و سلامت', type: 'فروشگاهی', guild: 'retail' },
-    { icon: '📱', title: 'اینفلوئنسرها و رسانه', type: 'خدماتی', guild: 'service' },
-    { icon: '🍽️', title: 'رستوران و کافه', type: 'خدماتی', guild: 'service' },
-    { icon: '💇', title: 'سالن زیبایی و سلامت', type: 'خدماتی', guild: 'service' },
-    { icon: '🏥', title: 'پزشکی و کلینیک', type: 'خدماتی', guild: 'medical' },
-    { icon: '🎓', title: 'آموزشگاه و مدرسان', type: 'خدماتی', guild: 'service' },
-    { icon: '🏗️', title: 'املاک و پیمانکاری', type: 'پروژه‌ای', guild: 'engineering' },
-    { icon: '📹', title: 'دوربین و امنیت', type: 'پروژه‌ای', guild: 'engineering' },
-    { icon: '🌐', title: 'زیرساخت و شبکه', type: 'پروژه‌ای', guild: 'engineering' },
-    { icon: '⚖️', title: 'وکالت و مشاوره', type: 'خدماتی', guild: 'service' },
+  const capabilities = [
+    {
+      index: '۰۱',
+      title: 'صدور فاکتور رسمی و فروش سریع',
+      description: 'صدور فاکتور فروش، برگشت از فروش و پیش‌فاکتور با محاسبه دقیق تخفیف، مالیات بر ارزش افزوده و چاپ استاندارد A4 و A5.',
+      detail: 'ثبت هم‌زمان سند دفتر کل، کاردکس طرف‌حساب و خروج انبار',
+      icon: FileText,
+      moduleId: 'invoices',
+      span: 'lg:col-span-2'
+    },
+    {
+      index: '۰۲',
+      title: 'انبارداری و میانگین موزون واقعی',
+      description: 'کنترل موجودی ریالی و تعدادی کالا با محاسبه خودکار بهای تمام‌شده کالای فروش‌رفته (COGS) و جلوگیری از فروش منفی.',
+      detail: 'کاردکس تعدادی · پشتیبانی از بارکد · افتتاحیه دوره',
+      icon: Package,
+      moduleId: 'inventory',
+      span: 'lg:col-span-1'
+    },
+    {
+      index: '۰۳',
+      title: 'مدیریت چک صیادی و خزانه‌داری',
+      description: 'ثبت کامل چرخه چک‌های دریافتی و پرداختی، سررسید، خرج‌کرد، وصول یا برگشت با اتصال مستقیم به حساب‌های بانکی و صندوق.',
+      detail: 'هشدار سررسید · تطبیق بانک · کنترل مانده نقد',
+      icon: CreditCard,
+      moduleId: 'checks',
+      span: 'lg:col-span-1'
+    },
+    {
+      index: '۰۴',
+      title: 'دفتر کل دوبل و صورت‌های مالی',
+      description: 'تولید خودکار اسناد حسابداری بر پایه کدینگ ۵رقمی استاندارد، تراز آزمایشی چندستونی، سود و زیان و ترازنامه لحظه‌ای.',
+      detail: 'تراز خودکار بدهکار و بستانکار · بستن حساب‌های موقت',
+      icon: BookOpen,
+      moduleId: 'reports',
+      span: 'lg:col-span-2'
+    },
+    {
+      index: '۰۵',
+      title: 'فروش اقساطی و کاردکس تفصیلی اشخاص',
+      description: 'زمان‌بندی خودکار اقساط، رصد مطالبات معوق و مشاهده ریزگردش بدهی و بستانکاری مشتریان و تأمین‌کنندگان.',
+      detail: 'صورتحساب چاپی طرف‌حساب · حساب تفصیلی شناور',
+      icon: Users,
+      moduleId: 'clients',
+      span: 'lg:col-span-1'
+    },
+    {
+      index: '۰۶',
+      title: 'کارکرد آفلاین و همگام‌سازی ابری',
+      description: 'ادامه ثبت فاکتور و تراکنش حتی هنگام قطعی اینترنت روی موبایل و دسکتاپ با صف همگام‌سازی امن بین دستگاه‌ها.',
+      detail: 'ذخیره محلی رمزنگاری‌شده · بازیابی ابری لحظه‌ای',
+      icon: RefreshCw,
+      moduleId: 'dashboard',
+      span: 'lg:col-span-2'
+    }
   ];
 
-  const isDark = landingTheme === 'dark';
+  const guildHighlights: Record<GuildCategory, {
+    label: string;
+    summary: string;
+    items: Array<{ title: string; subtitle: string; focus: string }>;
+  }> = {
+    all: {
+      label: 'همه کسب‌وکارها',
+      summary: 'ساختار حسابداری هابینو متناسب با نوع فعالیت کسب‌وکار شما چیده می‌شود تا فقط ابزارهای مورد نیازتان را ببینید.',
+      items: [
+        { title: 'فروشگاه‌ها و پخش کالا', subtitle: 'لوازم خانگی، آرایشی، موبایل، پوشاک و داروخانه', focus: 'تمرکز بر فاکتور سریع، بارکد و انبار دقیق' },
+        { title: 'کسب‌وکارهای خدماتی', subtitle: 'کلینیک‌ها، آموزشگاه‌ها، دفاتر مشاوره و تعمیرگاه‌ها', focus: 'تمرکز بر خدمات بدون انبار، اقساط و وصول مطالبات' },
+        { title: 'شرکت‌های فنی و پروژه‌ای', subtitle: 'پیمانکاری، تأسیسات، شبکه و دوربین مداربسته', focus: 'تمرکز بر برچسب پروژه، پیش‌دریافت و سود هر پروژه' }
+      ]
+    },
+    retail: {
+      label: 'فروشگاهی و بازرگانی',
+      summary: 'مناسب واحدهای خرده‌فروشی و عمده‌فروشی با گردش بالای کالا و نیاز به کنترل موجودی و سود ناخالص.',
+      items: [
+        { title: 'فروش سریع با بارکد', subtitle: 'درج فوری کالا در فاکتور بدون تایپ تکراری', focus: 'کاهش زمان صدور فاکتور' },
+        { title: 'کاردکس و قیمت تمام‌شده دقیق', subtitle: 'محاسبه میانگین موزون پس از هر خرید و فروش', focus: 'جلوگیری از کسری یا مغایرت انبار' },
+        { title: 'تسویه ترکیبی نقد، کارت و چک', subtitle: 'ثبت هم‌زمان دریافت نقدی، پوز بانکی و چک صیادی', focus: 'انطباق صندوق در پایان روز' }
+      ]
+    },
+    service: {
+      label: 'خدماتی و مطب‌ها',
+      summary: 'محیط ساده و بدون شلوغی انبار کالایی، ویژه ارائه‌دهندگان خدمات تخصصی و کلینیک‌ها.',
+      items: [
+        { title: 'تعریف تعرفه خدمات', subtitle: 'صدور صورتحساب خدمات بدون نیاز به موجودی انبار', focus: 'صورتحساب شفاف برای مراجعه‌کننده' },
+        { title: 'مدیریت اقساط و تعهدات', subtitle: 'تقسیط قراردادها با محاسبه مانده سررسیدشده', focus: 'پیگیری منظم مطالبات' },
+        { title: 'حساب جداگانه شرکا و تنخواه', subtitle: 'تفکیک هزینه‌های جاری از برداشت یا سرمایه شرکا', focus: 'شفافیت کامل در پایان ماه' }
+      ]
+    },
+    project: {
+      label: 'فنی و پروژه‌ای',
+      summary: 'طراحی‌شده برای دفاتر فنی، نصاب‌ها و پیمانکاران برای تفکیک درآمد و هزینه هر قرارداد.',
+      items: [
+        { title: 'گزارش سود و زیان هر پروژه', subtitle: 'اتصال فاکتورها و مخارج مستقیم به برچسب پروژه', focus: 'تشخیص پروژه‌های سودده' },
+        { title: 'پیش‌دریافت و صورت‌وضعیت', subtitle: 'مدیریت دریافت‌های مرحله‌ای و تسویه نهایی کارفرما', focus: 'کنترل جریان نقد پروژه' },
+        { title: 'تجهیزات مصرفی و ابزار', subtitle: 'ثبت خروج کالا به پروژه به قیمت خرید واقعی', focus: 'محاسبه بهای تمام‌شده دقیق قرارداد' }
+      ]
+    }
+  };
+
+  const roles = [
+    { title: 'مالک و مدیر کسب‌وکار', scope: 'دسترسی کامل به گزارش سود و زیان، مانده نقدینگی، تنظیمات و مجوزهای تیم' },
+    { title: 'حسابدار', scope: 'ثبت و بررسی اسناد دفتر کل، تراز آزمایشی، تطبیق بانک و گزارش‌های فصلی' },
+    { title: 'صندوقدار و فروش', scope: 'صدور فاکتور فروش، دریافت وجه و ثبت چک بدون دسترسی به تغییرات ساختاری' },
+    { title: 'مسئول انبار', scope: 'مدیریت ورود و خروج کالا، شمارش دوره‌ای و کنترل موجودی بدون تغییر ارقام مالی' },
+    { title: 'حسابرس و ناظر', scope: 'مشاهده فقط‌خواندنی اسناد، کاردکس‌ها و گزارش ممیزی بدون امکان ویرایش' }
+  ];
+
+  const plans = [
+    {
+      name: 'پایه (شروع رایگان)',
+      audience: 'مناسب کسب‌وکارهای تازه‌تأسیس برای راه‌اندازی سریع حسابداری',
+      price: '۳۰ روز رایگان',
+      cadence: 'با تمام امکانات هسته حسابداری',
+      features: [
+        'صدور فاکتور رسمی و کاردکس طرف‌حساب',
+        'تعریف کالا و خدمات با موجودی پایه',
+        'ثبت دریافت، پرداخت و حساب‌های بانکی',
+        'کارکرد آفلاین و خروجی نسخه پشتیبان'
+      ],
+      highlighted: false
+    },
+    {
+      name: 'حرفه‌ای',
+      audience: 'مناسب فروشگاه‌ها، کارگاه‌ها و دفاتر فنی و پیمانکاری',
+      price: 'اشتراک سالانه / ماهانه',
+      cadence: 'پرفروش‌ترین بسته کسب‌وکارهای فعال',
+      features: [
+        'تمام امکانات پایه به همراه همگام‌سازی ابری',
+        'مدیریت کامل چک‌های صیادی و هشدار سررسید',
+        'فروش اقساطی و پیگیری خودکار مطالبات',
+        'مدیریت مالی پروژه‌ها و گزارش‌های تحلیلی'
+      ],
+      highlighted: true
+    },
+    {
+      name: 'سازمانی',
+      audience: 'مناسب شرکت‌ها و مجموعه‌های چندکاربره با تیم حسابداری',
+      price: 'بسته کامل + افزونه دلخواه',
+      cadence: 'انعطاف کامل برای تیم‌های مالی',
+      features: [
+        'دفاتر کل، معین و تفصیلی شناور پیشرفته',
+        'تعریف نقش‌های سازمانی و گزارش ممیزی امنیتی',
+        'ماژول حقوق و دستمزد و مدیریت سرمایه شرکا',
+        'پشتیبانی اولویت‌دار و راهنمایی تخصصی استقرار'
+      ],
+      highlighted: false
+    }
+  ];
+
+  const heroMetrics = [
+    { value: '۹۰ ثانیه', label: 'زمان صدور فاکتور رسمی و ثبت سند' },
+    { value: '۱۰۰٪ تراز', label: 'کنترل خودکار تعادل دفاتر دوبل' },
+    { value: '۳۰ روز', label: 'دوره رایگان شروع بدون محدودیت هسته' },
+    { value: '۲۴/۷ آفلاین', label: 'ثبت سند بدون نیاز به اینترنت پایدار' }
+  ];
+
+  const selectedGuild = guildHighlights[activeGuild];
 
   return (
     <div
       className={`min-h-screen font-sans overflow-x-hidden transition-colors duration-200 ${
-        isDark
-          ? 'dark bg-[#0b0f19] text-slate-100 selection:bg-cyan-500 selection:text-black'
-          : 'bg-slate-50 text-slate-900 selection:bg-blue-600 selection:text-white'
+        isDark ? 'dark bg-[#0b111e] text-[#f8fafc]' : 'bg-[#f8fafc] text-[#0f172a]'
       }`}
+      data-habino-landing="true"
       dir="rtl"
     >
-      {/* Background Subtle Grid Pattern */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <div className="grid-pattern"></div>
-      </div>
-
-      {/* Main Navbar */}
-      <nav
-        className={`fixed w-full top-0 z-50 transition-all duration-200 ${
+      {/* Top Bar Contract: 3 clean single-row zones */}
+      <header
+        className={`fixed inset-x-0 top-0 z-50 transition-colors duration-200 ${
           navScrolled
             ? isDark
-              ? 'bg-slate-900/95 backdrop-blur-md shadow-lg border-b border-slate-800 py-3'
-              : 'bg-white/95 backdrop-blur-md shadow-md border-b border-slate-200 py-3'
+              ? 'bg-[#0b161a]/95 backdrop-blur-md border-b border-[#23454c]'
+              : 'bg-white/95 backdrop-blur-md border-b border-[#dce8e7]'
             : isDark
-            ? 'bg-[#0b0f19]/80 backdrop-blur-sm border-b border-slate-800/80 py-4'
-            : 'bg-slate-50/90 backdrop-blur-sm border-b border-slate-200/80 py-4'
+              ? 'bg-[#0b161a]/85 backdrop-blur-sm border-b border-[#23454c]/60'
+              : 'bg-[#f6f9f9]/90 backdrop-blur-sm border-b border-[#dce8e7]/70'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between">
-            {/* Logo and Brand */}
-            <div className="flex items-center gap-3 cursor-pointer" onClick={() => scrollToSection('hero')}>
-              <div className="w-10 h-10 ai-gradient rounded-xl flex items-center justify-center shadow-md shadow-blue-600/20">
-                <span className="text-white font-black text-xl">ه</span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className={`text-2xl font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>هابینو</span>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded font-bold ${
-                      isDark
-                        ? 'bg-blue-950/80 text-blue-300 border border-blue-700/60'
-                        : 'bg-blue-100 text-blue-900 border border-blue-300'
-                    }`}
-                  >
-                    اکوسیستم جامع
-                  </span>
-                </div>
-                <div className={`text-[10px] -mt-1 font-mono font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Habino Business Ecosystem
-                </div>
-              </div>
-            </div>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => scrollToSection('hero')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span className="w-9 h-9 rounded-xl bg-[#1e877d] text-white font-black text-lg flex items-center justify-center">
+              هـ
+            </span>
+            <span className={`text-lg font-black tracking-tight ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+              هابینو حسابداری
+            </span>
+          </button>
 
-            {/* Desktop Navigation Links */}
-            <div className="hidden lg:flex items-center gap-5 text-sm">
-              <button
-                onClick={() => scrollToSection('accounting-highlight')}
-                className={`transition flex items-center gap-1.5 font-bold px-3 py-1.5 rounded-lg border ${
-                  isDark
-                    ? 'text-cyan-300 bg-cyan-950/60 border-cyan-800/60 hover:bg-cyan-900/60'
-                    : 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
-                }`}
-              >
-                <FileText className="w-4 h-4" />
-                <span>حسابداری آماده بازار</span>
-                <span
-                  className={`text-[9px] px-1.5 py-0.2 rounded font-black ${
-                    isDark ? 'bg-cyan-400 text-slate-950' : 'bg-blue-600 text-white'
-                  }`}
-                >
-                  فعال
-                </span>
-              </button>
-
-              <button
-                onClick={() => scrollToSection('marketplace')}
-                className={`transition font-semibold ${
-                  isDark ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-blue-600'
-                }`}
-              >
-                🛍️ بازارچه و امانت‌فروشی
-              </button>
-
-              <button
-                onClick={() => scrollToSection('tenders')}
-                className={`transition font-semibold ${
-                  isDark ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-blue-600'
-                }`}
-              >
-                📋 مناقصات پروژه‌ها
-              </button>
-
-              <button
-                onClick={() => scrollToSection('cyraflow')}
-                className={`transition font-semibold ${
-                  isDark ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-blue-600'
-                }`}
-              >
-                ⚡ دستیار هوشمند (نسخه آینده)
-              </button>
-
-              <button
-                onClick={() => scrollToSection('roles-gateway')}
-                className={`transition font-semibold ${
-                  isDark ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-blue-600'
-                }`}
-              >
-                🎯 جایگاه‌های اکوسیستم
-              </button>
-            </div>
-
-            {/* Top Right Controls & CTAs */}
-            <div className="flex items-center gap-2.5">
-              {/* Theme Toggle (Light / Dark) */}
-              <button
-                onClick={toggleTheme}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition shadow-xs ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-slate-700'
-                    : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
-                }`}
-                title={isDark ? 'تغییر به حالت روشن' : 'تغییر به حالت تیره'}
-              >
-                {isDark ? (
-                  <>
-                    <Sun className="w-3.5 h-3.5 text-amber-300" />
-                    <span className="hidden sm:inline">حالت روشن</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-3.5 h-3.5 text-slate-700" />
-                    <span className="hidden sm:inline">حالت تیره</span>
-                  </>
-                )}
-              </button>
-
-              {/* Standard Login / Register or Profile Button */}
-              <button
-                onClick={onOpenLogin}
-                className={`border text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
-                    : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-                }`}
-                title={currentUser ? 'مشاهده حساب کاربری' : 'ورود یا ثبت‌نام در سامانه'}
-              >
-                {currentUser ? (
-                  <>
-                    <div className="w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-[10px]">
-                      {currentUser.fullName[0]}
-                    </div>
-                    <span>{currentUser.fullName}</span>
-                  </>
-                ) : (
-                  <>
-                    <LogIn className={`w-3.5 h-3.5 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
-                    <span>ورود / ثبت‌نام</span>
-                  </>
-                )}
-              </button>
-
-              {/* Launch Accounting Main Button */}
-              <button
-                onClick={() => onEnterAccounting()}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md flex items-center gap-1.5 transition"
-              >
-                <Monitor className="w-3.5 h-3.5" />
-                <span>ورود به حسابداری</span>
-              </button>
-
-              {/* Mobile menu trigger */}
-              <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className={`lg:hidden w-9 h-9 flex items-center justify-center rounded-xl border ${
-                  isDark ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
-                }`}
-                aria-label="منوی موبایل"
-              >
-                <Grid className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </nav>
-
-      {/* Mobile Drawer Menu */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom bg-slate-950/80 backdrop-blur-xl lg:hidden p-6 flex flex-col justify-between">
-          <div className="flex justify-between items-center pb-4 border-b border-slate-700">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 ai-gradient rounded-lg flex items-center justify-center font-bold text-white">هـ</div>
-              <span className="font-black text-white text-lg">هابینو</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={toggleTheme}
-                className="bg-slate-800 text-slate-200 border border-slate-700 px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
-              >
-                {isDark ? <Sun className="w-3 h-3 text-amber-300" /> : <Moon className="w-3 h-3 text-slate-300" />}
-                <span>{isDark ? 'روشن' : 'تیره'}</span>
-              </button>
-              <button
-                onClick={() => setMobileMenuOpen(false)}
-                className="bg-slate-800 text-white border border-slate-700 px-3 py-1.5 rounded-lg text-sm font-bold"
-              >
-                بستن
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-3.5 my-auto">
+          {/* Zone 2: 4 clean text navigation links */}
+          <nav className={`hidden lg:flex items-center gap-7 text-sm font-medium ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
             <button
-              onClick={() => {
-                onEnterAccounting();
-                setMobileMenuOpen(false);
-              }}
-              className="w-full py-3.5 text-center font-bold bg-blue-600 rounded-xl text-white shadow-lg"
+              type="button"
+              onClick={() => scrollToSection('capabilities')}
+              className="whitespace-nowrap shrink-0 hover:text-[#2aa99d] hover:underline underline-offset-8 transition-colors cursor-pointer"
             >
-              🚀 ورود مستقیم به حسابداری هابینو
+              امکانات حسابداری
             </button>
             <button
+              type="button"
+              onClick={() => scrollToSection('guilds')}
+              className="whitespace-nowrap shrink-0 hover:text-[#2aa99d] hover:underline underline-offset-8 transition-colors cursor-pointer"
+            >
+              اصناف و نقش‌ها
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('pricing')}
+              className="whitespace-nowrap shrink-0 hover:text-[#2aa99d] hover:underline underline-offset-8 transition-colors cursor-pointer"
+            >
+              تعرفه‌ها
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('security')}
+              className="whitespace-nowrap shrink-0 hover:text-[#2aa99d] hover:underline underline-offset-8 transition-colors cursor-pointer"
+            >
+              امنیت و آفلاین
+            </button>
+          </nav>
+
+          {/* Zone 3: Theme, Sign in & Single Primary Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک'}
+              className={`h-10 w-10 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                isDark
+                  ? 'border-[#23454c] bg-[#122329] text-[#d4bd70] hover:bg-[#193038]'
+                  : 'border-[#dce8e7] bg-white text-[#4c646c] hover:bg-slate-50'
+              }`}
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className={`hidden sm:inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                isDark
+                  ? 'border-[#23454c] bg-[#122329] text-[#e7f3f1] hover:bg-[#193038]'
+                  : 'border-[#dce8e7] bg-white text-[#172b33] hover:bg-slate-50'
+              }`}
+            >
+              <LogIn className="w-3.5 h-3.5 text-[#2aa99d]" />
+              <span className="max-w-36 truncate">
+                {currentUser ? currentUser.fullName : 'ورود / ثبت‌نام'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onEnterAccounting('dashboard', 'classic')}
+              className="h-10 px-4 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <span>{currentUser ? 'بازگشت به میزکار مالی' : 'ورود به حسابداری'}</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="منوی موبایل"
+              className={`lg:hidden h-10 w-10 rounded-xl border flex items-center justify-center ${
+                isDark ? 'border-[#23454c] bg-[#122329] text-[#e7f3f1]' : 'border-[#dce8e7] bg-white text-[#172b33]'
+              }`}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Drawer Navigation */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom bg-slate-950/85 backdrop-blur-md lg:hidden p-6 flex flex-col justify-between text-white">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+            <span className="font-black text-lg">هابینو حسابداری</span>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="بستن منو"
+              className="h-10 w-10 rounded-xl border border-slate-700 bg-slate-900 flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="space-y-3 my-auto">
+            <button
+              type="button"
+              onClick={() => {
+                onEnterAccounting('dashboard', 'classic');
+                setMobileMenuOpen(false);
+              }}
+              className="w-full py-3.5 px-4 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold text-center"
+            >
+              {currentUser ? 'بازگشت به میزکار مالی' : 'ورود به پنل حسابداری'}
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 onOpenLogin();
                 setMobileMenuOpen(false);
               }}
-              className="w-full py-3 text-center font-bold bg-slate-800 border border-slate-700 rounded-xl text-white"
+              className="w-full py-3 px-4 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 text-sm font-semibold text-center"
             >
-              🔐 ورود / ثبت‌نام در سامانه
+              {currentUser ? `حساب کاربری: ${currentUser.fullName}` : 'ورود یا ثبت‌نام حساب کاربری'}
             </button>
-            {ENABLE_OS_DESKTOP && (
-              <button
-                onClick={() => {
-                  onEnterAccounting(undefined, 'desktop');
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full py-3 text-center font-semibold bg-slate-900 border border-slate-700 rounded-xl text-cyan-300"
-              >
-                🖥️ ورود به میزکار دسکتاپ (OS)
+            <div className="pt-4 border-t border-slate-800 flex flex-col gap-2 text-sm text-slate-200">
+              <button type="button" onClick={() => scrollToSection('capabilities')} className="text-right py-2">
+                امکانات حسابداری
               </button>
-            )}
-            <div className="pt-4 border-t border-slate-800 flex flex-col gap-3 text-sm text-slate-200">
-              <button onClick={() => scrollToSection('accounting-highlight')} className="text-right py-1 hover:text-white">
-                📊 معرفی ماژول حسابداری بازار
+              <button type="button" onClick={() => scrollToSection('guilds')} className="text-right py-2">
+                اصناف و نقش‌ها
               </button>
-              <button onClick={() => scrollToSection('marketplace')} className="text-right py-1 hover:text-white">
-                🛍️ بازارچه محصولات و امانت‌فروشی
+              <button type="button" onClick={() => scrollToSection('pricing')} className="text-right py-2">
+                تعرفه‌ها
               </button>
-              <button onClick={() => scrollToSection('tenders')} className="text-right py-1 hover:text-white">
-                📋 مناقصات و پروژه‌ها
-              </button>
-              <button onClick={() => scrollToSection('cyraflow')} className="text-right py-1 hover:text-white">
-                ⚡ دستیار هوشمند سایرافلو (نسخه آینده)
+              <button type="button" onClick={() => scrollToSection('security')} className="text-right py-2">
+                امنیت و کارکرد آفلاین
               </button>
             </div>
           </div>
 
-          <div className="text-center text-xs text-slate-400 pt-4 border-t border-slate-800">
-            نسخه بازار و پروداکشن هابینو ۱۴۰۳
-          </div>
+          <p className="text-center text-xs text-slate-400 pt-4 border-t border-slate-800">
+            نرم‌افزار جامع حسابداری ابری هابینو
+          </p>
         </div>
       )}
 
-      {/* HERO SECTION */}
-      <section id="hero" className="relative min-h-[90vh] flex items-center pt-28 pb-16 z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-          <div className="text-center max-w-4xl mx-auto">
-            {/* Top Roadmap Badge */}
-            <div
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold mb-6 border shadow-xs ${
-                isDark
-                  ? 'bg-blue-950/80 text-blue-200 border-blue-800/80'
-                  : 'bg-blue-100/90 text-blue-950 border-blue-300'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full animate-pulse ${isDark ? 'bg-cyan-400' : 'bg-blue-600'}`}></span>
-              <span>🚀 اکوسیستم هوشمند کسب‌وکار ایران</span>
-              <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>|</span>
-              <span className={isDark ? 'text-amber-300 font-bold' : 'text-amber-900 font-black'}>
-                آماده انتشار در کافه‌بازار (P0)
-              </span>
-            </div>
+      {/* 1. HERO SECTION */}
+      <section id="hero" className="pt-28 pb-14 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+            <div className="lg:col-span-6 flex flex-col justify-center text-right space-y-6">
+              <p className={`text-xs font-semibold ${isDark ? 'text-[#67cfc4]' : 'text-[#1e877d]'}`}>
+                نرم‌افزار جامع حسابداری ابری · ویژه کسب‌وکارهای ایرانی
+              </p>
 
-            {/* Main Headline */}
-            <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black mb-6 leading-tight tracking-tight">
-              <span className="gradient-text">هابینو</span>
-              <br />
-              <span className={`text-2xl sm:text-4xl md:text-5xl ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                از فروشگاه تا مناقصه، همه در یک اکوسیستم
-              </span>
-            </h1>
-
-            {/* Sub-headline with clear, high-contrast typography */}
-            <p
-              className={`text-base sm:text-lg md:text-xl mb-8 leading-relaxed max-w-3xl mx-auto font-medium ${
-                isDark ? 'text-slate-200' : 'text-slate-800'
-              }`}
-            >
-              بازارچه‌ای برای{' '}
-              <span className={`font-black ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>محصولات فروشگاهی</span>، ویترینی برای{' '}
-              <span className={`font-black ${isDark ? 'text-cyan-300' : 'text-blue-800'}`}>تبلیغات مشاغل خدماتی</span>، و سیستم{' '}
-              <span className={`font-black ${isDark ? 'text-pink-300' : 'text-purple-800'}`}>پیش‌نمایش مناقصه هوشمند سایرافلو (نسخه آینده)</span> برای پروژه‌ها — همراه با{' '}
-              <span className={`font-black ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>سیستم‌عامل جامع حسابداری چندمستأجری</span> هابینو.
-            </p>
-
-            {/* Quick Search Bar */}
-            <div className="max-w-3xl mx-auto mb-8">
-              <div
-                className={`rounded-2xl p-2 flex items-center gap-2 border shadow-lg ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-700 focus-within:border-cyan-400'
-                    : 'bg-white border-slate-300 focus-within:border-blue-600'
+              <h1
+                className={`font-black leading-[1.2] tracking-tight text-balance ${
+                  isDark ? 'text-white' : 'text-[#172b33]'
                 }`}
+                style={{ fontSize: 'clamp(2.1rem, 3.8vw, 3.35rem)' }}
               >
-                <div className="flex-1 flex items-center gap-3 px-3">
-                  <Search className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-600'}`} />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="محصول، خدمات، صنف یا ماژول حسابداری مورد نظرتان را جستجو کنید..."
-                    className={`w-full bg-transparent py-2.5 focus:outline-none text-xs sm:text-sm font-medium ${
-                      isDark ? 'text-white placeholder-slate-500' : 'text-slate-900 placeholder-slate-500'
-                    }`}
-                  />
-                </div>
+                حسابداری دقیق، ساده و قابل‌اتکا برای مدیریت مالی کسب‌وکار شما
+              </h1>
+
+              <p className={`text-base sm:text-lg leading-8 max-w-2xl ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                صدور فاکتور رسمی، کنترل موجودی انبار با میانگین موزون، پیگیری چک‌های صیادی و اقساط، و صدور خودکار اسناد دفتر کل دوبل — حتی هنگام قطعی اینترنت.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
-                  onClick={() => onEnterAccounting()}
-                  className="bg-blue-600 hover:bg-blue-700 px-5 py-3 rounded-xl font-bold whitespace-nowrap text-xs sm:text-sm text-white transition shadow-sm"
+                  type="button"
+                  onClick={() => onEnterAccounting('dashboard', 'classic')}
+                  className="px-6 py-3.5 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
-                  جستجوی هوشمند ✨
+                  <span>{currentUser ? 'بازگشت به میزکار مالی' : 'شروع ۳۰ روزه رایگان'}</span>
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => currentUser
+                    ? onEnterAccounting('dashboard', 'classic')
+                    : onOpenLogin()}
+                  className={`px-5 py-3.5 rounded-xl border text-sm font-semibold transition-colors cursor-pointer ${
+                    isDark
+                      ? 'border-[#23454c] bg-[#122329] text-[#e7f3f1] hover:bg-[#193038]'
+                      : 'border-[#dce8e7] bg-white text-[#172b33] hover:bg-slate-50'
+                  }`}
+                >
+                  {currentUser && activeTenant
+                    ? `بازگشت به میزکار مالی · ${activeTenant.name}`
+                    : 'ورود به حساب سازمان'}
                 </button>
               </div>
 
-              {/* Popular keywords */}
-              <div
-                className={`flex flex-wrap gap-2 mt-3 justify-center text-xs ${
-                  isDark ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                <span className={`font-bold ${isDark ? 'text-slate-400' : 'text-slate-800'}`}>دسترسی مستقیم:</span>
-                <button
-                  onClick={() => onEnterAccounting('invoices')}
-                  className={`font-bold underline underline-offset-4 ${
-                    isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
-                  }`}
-                >
-                  صدور فاکتور رسمی
-                </button>
-                <span>•</span>
-                <button
-                  onClick={() => onEnterAccounting('checks')}
-                  className={`font-bold underline underline-offset-4 ${
-                    isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
-                  }`}
-                >
-                  چک‌های صیادی
-                </button>
-                <span>•</span>
-                <button
-                  onClick={() => onEnterAccounting('installments')}
-                  className={`font-bold underline underline-offset-4 ${
-                    isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
-                  }`}
-                >
-                  اقساط و وصول مطالبات
-                </button>
-                <span>•</span>
-                <button
-                  onClick={() => scrollToSection('cyraflow')}
-                  className={`font-bold underline underline-offset-4 ${
-                    isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
-                  }`}
-                >
-                  دستیار هوشمند (نسخه آینده)
-                </button>
-                <span>•</span>
-                <button
-                  onClick={() => onEnterAccounting('reports')}
-                  className={`font-bold underline underline-offset-4 ${
-                    isDark ? 'text-cyan-300 hover:text-white' : 'text-blue-800 hover:text-blue-950'
-                  }`}
-                >
-                  سود و زیان و ترازنامه
-                </button>
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pt-2 ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`}>
+                <span>ثبت خودکار اسناد دوبل</span>
+                <span aria-hidden="true">·</span>
+                <span>کارکرد آفلاین روی موبایل و رایانه</span>
+                <span aria-hidden="true">·</span>
+                <span>جداسازی کامل اطلاعات هر شرکت</span>
               </div>
             </div>
 
-            {/* CTA Gateways */}
-            <div className="flex flex-col sm:flex-row gap-3.5 justify-center mb-12">
-              {ENABLE_OS_DESKTOP && (
-                <button
-                  onClick={() => onEnterAccounting(undefined, 'desktop')}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-7 py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg text-sm transition"
-                >
-                  <Monitor className="w-4 h-4 text-blue-400" />
-                  <span>ورود به میزکار دسکتاپ هابینو</span>
-                  <ArrowRight className="w-4 h-4 rotate-180" />
-                </button>
-              )}
+            <div className="lg:col-span-6">
+              <div className={`h-full min-h-[280px] rounded-2xl border p-4 sm:p-6 ${
+                isDark ? 'border-[#1e293b] bg-[#111827]' : 'border-[#e2e8f0] bg-white'
+              }`}>
+                <div className="flex h-full flex-col gap-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                        isDark ? 'bg-[#f59e0b] text-[#0b111e]' : 'bg-[#ea580c] text-white'
+                      }`}>
+                        <Calculator className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <p className={`text-sm font-bold ${isDark ? 'text-[#f8fafc]' : 'text-[#0f172a]'}`}>
+                          میزکار مالی
+                        </p>
+                        <p className={`text-[10px] ${isDark ? 'text-[#94a3b8]' : 'text-[#64748b]'}`}>
+                          نمای کلی کسب‌وکار
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                      isDark
+                        ? 'border-[#1e293b] bg-[#162032] text-[#cbd5e1]'
+                        : 'border-[#e2e8f0] bg-[#f8fafc] text-[#475569]'
+                    }`}>
+                      به‌روز
+                    </span>
+                  </div>
 
-              <button
-                onClick={() => onEnterAccounting(undefined, 'classic')}
-                className={`px-6 py-3.5 rounded-xl font-bold border transition flex items-center justify-center gap-2 text-sm shadow-xs ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
-                    : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-                }`}
-              >
-                <LayoutDashboard className={`w-4 h-4 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
-                <span>ورود به پنل وب حسابداری</span>
-              </button>
+                  <div className="grid grid-cols-2 gap-3">
+                    {[
+                      { label: 'فروش این ماه', amount: '۲۴۸,۵۰۰,۰۰۰' },
+                      { label: 'مانده نقد', amount: '۸۶,۲۰۰,۰۰۰' }
+                    ].map(metric => (
+                      <div
+                        key={metric.label}
+                        className={`rounded-xl border p-3 ${
+                          isDark ? 'border-[#1e293b] bg-[#162032]' : 'border-[#e2e8f0] bg-[#f8fafc]'
+                        }`}
+                      >
+                        <p className={`text-[10px] ${isDark ? 'text-[#94a3b8]' : 'text-[#64748b]'}`}>
+                          {metric.label}
+                        </p>
+                        <p className={`mt-1 truncate text-sm font-black tabular-nums ${
+                          isDark ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                        }`}>
+                          {metric.amount}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
 
-              <button
-                onClick={onOpenLogin}
-                className={`px-6 py-3.5 rounded-xl font-bold border transition flex items-center justify-center gap-2 text-sm shadow-xs ${
-                  isDark
-                    ? 'bg-purple-950/50 hover:bg-purple-900/60 text-purple-200 border-purple-800/60'
-                    : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border-purple-200'
-                }`}
-              >
-                <ShieldCheck className={`w-4 h-4 ${isDark ? 'text-purple-300' : 'text-purple-700'}`} />
-                <span>ورود مستأجران / انتخاب نقش</span>
-              </button>
-            </div>
+                  <div className={`flex h-28 min-h-24 flex-1 items-end gap-3 rounded-xl border px-5 pb-3 pt-5 ${
+                    isDark ? 'border-[#1e293b] bg-[#0b111e]' : 'border-[#e2e8f0] bg-[#f8fafc]'
+                  }`}>
+                    {[38, 57, 44, 75, 61, 88, 70, 96, 78, 100].map((height, index) => (
+                      <span
+                        key={index}
+                        className={`flex-1 rounded-t-sm ${
+                          index % 3 === 1
+                            ? isDark ? 'bg-[#38bdf8]' : 'bg-[#0284c7]'
+                            : isDark ? 'bg-[#f59e0b]' : 'bg-[#ea580c]'
+                        }`}
+                        style={{ height: `${height}%` }}
+                        aria-hidden="true"
+                      />
+                    ))}
+                  </div>
 
-            {/* Three Pillars Summary Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-right">
-              <div
-                onClick={() => scrollToSection('marketplace')}
-                className={`rounded-2xl p-5 border-r-4 border-amber-500 border transition cursor-pointer group shadow-xs ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-amber-400'
-                    : 'bg-white border-slate-200 hover:border-amber-500 hover:shadow-md'
-                }`}
-              >
-                <div className="text-3xl mb-2">🛒</div>
-                <div
-                  className={`font-bold text-base mb-1 transition ${
-                    isDark ? 'text-white group-hover:text-amber-300' : 'text-slate-900 group-hover:text-amber-800'
-                  }`}
-                >
-                  محصولات فروشگاهی
-                </div>
-                <div className={`text-xs leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  امانت‌فروشی کالاهای خانگی، آرایشی، داروخانه با تضمین کیفیت و تسویه هابینو
-                </div>
-              </div>
-
-              <div
-                onClick={() => scrollToSection('marketplace')}
-                className={`rounded-2xl p-5 border-r-4 border-blue-500 border transition cursor-pointer group shadow-xs ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-cyan-400'
-                    : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md'
-                }`}
-              >
-                <div className="text-3xl mb-2">🎯</div>
-                <div
-                  className={`font-bold text-base mb-1 transition ${
-                    isDark ? 'text-white group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-blue-800'
-                  }`}
-                >
-                  تبلیغات خدماتی
-                </div>
-                <div className={`text-xs leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  ویترین مشاغل خدماتی، نصاب‌ها، مشاوران و اینفلوئنسرها با ثبت مستقیم سفارش
-                </div>
-              </div>
-
-              <div
-                onClick={() => scrollToSection('tenders')}
-                className={`rounded-2xl p-5 border-r-4 border-purple-500 border transition cursor-pointer group shadow-xs ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-purple-400'
-                    : 'bg-white border-slate-200 hover:border-purple-500 hover:shadow-md'
-                }`}
-              >
-                <div className="text-3xl mb-2">📋</div>
-                <div
-                  className={`font-bold text-base mb-1 transition ${
-                    isDark ? 'text-white group-hover:text-pink-300' : 'text-slate-900 group-hover:text-purple-800'
-                  }`}
-                >
-                  مناقصه پروژه‌ها
-                </div>
-                <div className={`text-xs leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  پیش‌نمایش قابلیت تبدیل پروژه به مناقصه با سایرافلو؛ این قابلیت در نسخه فعلی فعال نیست
+                  <div className={`flex items-center justify-between text-[10px] ${
+                    isDark ? 'text-[#94a3b8]' : 'text-[#64748b]'
+                  }`}>
+                    <span>جریان نقدی ماهانه</span>
+                    <span className="flex items-center gap-3">
+                      <span className="flex items-center gap-1">
+                        <i className={`h-2 w-2 rounded-full ${isDark ? 'bg-[#f59e0b]' : 'bg-[#ea580c]'}`} />
+                        ورودی
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <i className={`h-2 w-2 rounded-full ${isDark ? 'bg-[#38bdf8]' : 'bg-[#0284c7]'}`} />
+                        خروجی
+                      </span>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* SPECIAL ACTIVE ROADMAP SHOWCASE: HABINO ACCOUNTING */}
-      <section id="accounting-highlight" className="py-16 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          {/* 4-column quantitative & capability strip below Hero */}
           <div
-            className={`rounded-3xl p-6 sm:p-10 relative overflow-hidden shadow-xl border ${
+            className={`mt-10 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse rounded-2xl border ${
               isDark
-                ? 'bg-gradient-to-b from-slate-900 via-slate-900 to-[#0c0d24] border-cyan-500/30'
-                : 'bg-gradient-to-b from-blue-50/60 via-indigo-50/30 to-white border-blue-200/90'
+                ? 'border-[#23454c] bg-[#122329] divide-[#23454c]'
+                : 'border-[#dce8e7] bg-white divide-[#dce8e7]'
             }`}
           >
-            <div className="relative z-10">
-              <div
-                className={`flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-8 border-b ${
-                  isDark ? 'border-slate-800' : 'border-slate-200'
-                }`}
-              >
-                <div>
-                  <div
-                    className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold mb-3 border ${
-                      isDark
-                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
-                        : 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                    }`}
-                  >
-                    <CheckCircle2 className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
-                    <span>ماژول رسمی فعال: سیستم‌عامل جامع حسابداری هابینو (نسخه بازار)</span>
-                  </div>
-                  <h2 className={`text-2xl sm:text-4xl font-black leading-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                    هسته یکپارچه حسابداری خدماتی و پروژه‌ای هابینو
-                  </h2>
-                  <p className={`text-sm sm:text-base mt-2 max-w-2xl leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700 font-medium'}`}>
-                    مستأجر فعال کنونی:{' '}
-                    <span className={`font-black ${isDark ? 'text-cyan-300' : 'text-blue-900'}`}>
-                      {activeTenant?.name || 'شرکت فنی مهندسی هابینو'}
-                    </span>{' '}
-                    | نقش جاری:{' '}
-                    <span className={`font-black ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
-                      {currentUser ? ROLE_DETAILS_FA[currentUser.role]?.title : 'کاربر پیش‌فرض (مالک مستأجر)'}
-                    </span>
-                  </p>
+            {heroMetrics.map(metric => (
+              <div key={metric.label} className="p-5 text-right">
+                <div className={`text-xl sm:text-2xl font-black tabular-nums ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`}>
+                  {metric.value}
                 </div>
-
-                <div className="flex flex-wrap gap-3">
-                  <button
-                    onClick={() => onEnterAccounting()}
-                    className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition"
-                  >
-                    <span>اجرای نرم‌افزار حسابداری</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={onOpenLogin}
-                    className={`px-5 py-3 rounded-xl font-bold text-sm border transition shadow-xs ${
-                      isDark
-                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
-                        : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-                    }`}
-                  >
-                    تغییر نقش سازمانی (RBAC)
-                  </button>
+                <div className={`text-xs mt-1 leading-6 ${isDark ? 'text-[#b7d0ce]' : 'text-[#5a727a]'}`}>
+                  {metric.label}
                 </div>
-              </div>
-
-              {/* Real-time stats grid from actual system state */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 my-8">
-                <div
-                  className={`rounded-2xl p-4 border text-center shadow-xs ${
-                    isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <span className={`text-xs block mb-1 font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    فاکتورهای ثبت‌شده
-                  </span>
-                  <span className="text-2xl sm:text-3xl font-black gradient-text">{invoiceCount}</span>
-                  <span className={`text-[10px] block mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    با قالب‌های رسمی و مدرن
-                  </span>
-                </div>
-
-                <div
-                  className={`rounded-2xl p-4 border text-center shadow-xs ${
-                    isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <span className={`text-xs block mb-1 font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    چک‌های صیادی در گردش
-                  </span>
-                  <span className={`text-2xl sm:text-3xl font-black ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
-                    {pendingChecksCount}
-                  </span>
-                  <span className={`text-[10px] block mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    رهگیری سررسید و برگشتی
-                  </span>
-                </div>
-
-                <div
-                  className={`rounded-2xl p-4 border text-center shadow-xs ${
-                    isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <span className={`text-xs block mb-1 font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    موجودی نقد حساب‌ها
-                  </span>
-                  <span className={`text-xl sm:text-2xl font-black ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
-                    {totalBalance.toLocaleString('fa-IR')} <span className="text-[10px]">تومان</span>
-                  </span>
-                  <span className={`text-[10px] block mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    تراز دفتر کل همگام
-                  </span>
-                </div>
-
-                <div
-                  className={`rounded-2xl p-4 border text-center shadow-xs ${
-                    isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <span className={`text-xs block mb-1 font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    ایجنت‌های هوش مالی (نسخه آینده)
-                  </span>
-                  <span className={`text-2xl sm:text-3xl font-black ${isDark ? 'text-purple-300' : 'text-purple-900'}`}>
-                    ۵ ایجنت برنامه‌ریزی‌شده
-                  </span>
-                  <span className={`text-[10px] block mt-1 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    قابلیت‌های هوشمند نسخه‌های آینده
-                  </span>
-                </div>
-              </div>
-
-              {/* Interactive Quick Launch Cards to specific modules */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <button
-                  onClick={() => onEnterAccounting('invoices')}
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-blue-400'
-                  }`}
-                >
-                  <FileText className="w-5 h-5 text-blue-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>صدور فاکتور</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>چاپ رسمی ۴ قالبه</div>
-                </button>
-
-                <button
-                  onClick={() => onEnterAccounting('checks')}
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-purple-400'
-                  }`}
-                >
-                  <CreditCard className="w-5 h-5 text-purple-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>چک‌های صیادی</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>ثبت و هشدارهای تقویمی</div>
-                </button>
-
-                <button
-                  onClick={() => onEnterAccounting('installments')}
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-amber-400'
-                  }`}
-                >
-                  <Layers className="w-5 h-5 text-amber-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>مدیریت اقساط</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>جدول وصولی دوره‌ای</div>
-                </button>
-
-                <button
-                  disabled
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/50 border-slate-700 opacity-70 cursor-not-allowed'
-                      : 'bg-white border-slate-200 opacity-70 cursor-not-allowed'
-                  }`}
-                >
-                  <Bot className="w-5 h-5 text-cyan-600 mb-2" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>سایرافلو (نسخه آینده)</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>دستیار هوشمند در حال توسعه</div>
-                </button>
-
-                <button
-                  onClick={() => onEnterAccounting('user_management')}
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-emerald-400'
-                  }`}
-                >
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>مدیریت اعضا (RBAC)</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>تفکیک ۵ نقش سازمان</div>
-                </button>
-
-                <button
-                  onClick={() => onEnterAccounting('reports')}
-                  className={`p-3.5 rounded-xl border text-right transition group shadow-xs ${
-                    isDark
-                      ? 'bg-slate-800/80 hover:bg-slate-700 border-slate-700'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-rose-400'
-                  }`}
-                >
-                  <BarChart3 className="w-5 h-5 text-rose-600 mb-2 group-hover:scale-110 transition-transform" />
-                  <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>سود و زیان (P&L)</div>
-                  <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>ترازنامه استاندارد</div>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* INDUSTRIES SECTION - WHO CAN BE A TENANT */}
-      <section className="py-16 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <div
-              className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold mb-3 border ${
-                isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-50 text-blue-800 border-blue-200'
-              }`}
-            >
-              🏪 هر صنفی می‌تواند مستأجر هابینو باشد
-            </div>
-            <h2 className={`text-3xl sm:text-5xl font-black mb-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              از <span className="gradient-text">فروشگاه</span> تا <span className="gradient-text">خدمات و مهندسی</span>
-            </h2>
-            <p className={`text-sm sm:text-base max-w-2xl mx-auto font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-              هسته حسابداری و استراتژی صنفی هابینو، کدینگ حساب‌ها و دفاتر کل را متناسب با صنف شما تنظیم می‌کند
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-            {industries.map((ind, i) => (
-              <div
-                key={i}
-                onClick={() => onEnterAccounting()}
-                className={`rounded-2xl p-4 sm:p-5 text-center cursor-pointer transition border shadow-xs ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-cyan-500/50 hover:bg-slate-800/60'
-                    : 'bg-white border-slate-200 hover:border-blue-300 hover:shadow-sm'
-                }`}
-              >
-                <div className="text-3xl sm:text-4xl mb-2">{ind.icon}</div>
-                <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  {ind.title}
-                </div>
-                <div className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{ind.type}</div>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* MARKETPLACE SECTION - PRODUCTS & ADVERTISING */}
-      <section id="marketplace" className="py-20 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <div
-              className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold mb-3 border ${
-                isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-100 text-blue-900 border-blue-300'
-              }`}
-            >
-              🛍️ دروازه ورود و عرضه بازارچه هابینو
-            </div>
-            <h2 className={`text-3xl sm:text-5xl font-black mb-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              <span className="gradient-text">بازارچه هابینو</span>
+      {/* 2. CORE ACCOUNTING CAPABILITIES (Asymmetric Bento) */}
+      <section id="capabilities" className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-10">
+          <div className="max-w-2xl space-y-2 text-right">
+            <p className={`text-xs font-semibold ${isDark ? 'text-[#67cfc4]' : 'text-[#1e877d]'}`}>
+              امکانات هسته حسابداری
+            </p>
+            <h2 className={`text-2xl sm:text-4xl font-black tracking-tight text-balance ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+              هر آنچه برای نظم مالی و حسابرسی دقیق نیاز دارید
             </h2>
-            <p className={`text-sm sm:text-base max-w-2xl mx-auto font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-              هر کاربری از این نقطه با سطح دسترسی خود به داشبورد اختصاصی‌اش یا محصولات بازارچه وارد می‌شود
+            <p className={`text-sm sm:text-base leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+              تمام ماژول‌ها مستقیماً به دفتر کل متصل‌اند؛ با ثبت یک فاکتور یا چک، حساب مشتری، موجودی انبار و ترازنامه هم‌زمان به‌روز می‌شوند.
             </p>
           </div>
 
-          {/* Marketplace Navigation Tabs */}
-          <div className="flex flex-wrap justify-center gap-3 mb-10">
-            <button
-              onClick={() => setActiveMarketTab('products')}
-              className={`px-6 py-3 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition border ${
-                activeMarketTab === 'products'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-md'
-                  : isDark
-                  ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
-              }`}
-            >
-              🛒 محصولات فروشگاهی
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                  isDark ? 'bg-amber-950 text-amber-300 border border-amber-700/50' : 'bg-amber-100 text-amber-900 border border-amber-300'
-                }`}
-              >
-                امانت‌فروشی
-              </span>
-            </button>
-            <button
-              onClick={() => setActiveMarketTab('services')}
-              className={`px-6 py-3 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition border ${
-                activeMarketTab === 'services'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-md'
-                  : isDark
-                  ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
-              }`}
-            >
-              🎯 ویترین تبلیغات خدماتی
-            </button>
-          </div>
-
-          {/* PRODUCTS TAB (CONSIGNMENT SYSTEM) */}
-          {activeMarketTab === 'products' && (
-            <div className="space-y-8">
-              <div
-                className={`rounded-2xl p-6 border-r-4 border-amber-500 border flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 text-slate-100'
-                    : 'bg-amber-50/80 border-amber-200 text-amber-950'
-                }`}
-              >
-                <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 product-gradient rounded-xl flex items-center justify-center shrink-0">
-                    <span className="text-2xl text-white">🤝</span>
-                  </div>
-                  <div>
-                    <h3 className={`text-lg font-black mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      سیستم امانت‌فروشی هابینو
-                    </h3>
-                    <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                      محصولات مستأجران فروشگاهی به صورت امانت در بازارچه عرضه می‌شود. هابینو امنیت مالی و کیفیت کالا را تضمین می‌کند.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex gap-2 flex-wrap">
-                  <span
-                    className={`px-3 py-1 rounded-lg text-xs font-bold border ${
-                      isDark
-                        ? 'bg-amber-950/60 text-amber-300 border-amber-600/50'
-                        : 'bg-amber-100 text-amber-900 border-amber-300'
-                    }`}
-                  >
-                    🛡️ تضمین اصالت
-                  </span>
-                  <span
-                    className={`px-3 py-1 rounded-lg text-xs font-bold border ${
-                      isDark
-                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-600/50'
-                        : 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                    }`}
-                  >
-                    💰 پرداخت امن امانی
-                  </span>
-                </div>
-              </div>
-
-              {/* Product Category Filter Chips */}
-              <div className="flex flex-wrap gap-2 justify-center">
-                {['همه', 'لوازم خانگی', 'آرایشی بهداشتی', 'داروخانه', 'موبایل و دیجیتال', 'پوشاک'].map((chip) => (
-                  <button
-                    key={chip}
-                    onClick={() => setActiveFilterChip(chip)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition border ${
-                      activeFilterChip === chip
-                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-sm'
-                        : isDark
-                        ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {chip === 'همه' ? '🔥 همه' : chip}
-                  </button>
-                ))}
-              </div>
-
-              {/* Products Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                {/* Product 1 */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {capabilities.map(item => {
+              const Icon = item.icon;
+              return (
                 <div
-                  className={`rounded-2xl overflow-hidden border transition shadow-sm hover:shadow-md ${
-                    isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`relative h-44 flex items-center justify-center ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                    <span className="text-5xl">🏠</span>
-                    <div className="absolute top-3 right-3 bg-amber-500 text-slate-950 text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      🤝 امانت
-                    </div>
-                    <div className="absolute top-3 left-3 bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      ✓ تضمین هابینو
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    <div className={`flex items-center gap-2 mb-2 text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
-                        خ
-                      </span>
-                      <span>خانگی‌مارکت</span>
-                      <span className="text-amber-500 mr-auto font-bold">★ ۴.۹</span>
-                    </div>
-                    <h4 className={`font-bold text-sm mb-2 line-clamp-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      جاروبرقی صنعتی پارس‌خزر
-                    </h4>
-                    <div className="flex items-center justify-between mt-3">
-                      <div>
-                        <div className={`text-[11px] line-through font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>۸,۵۰۰,۰۰۰</div>
-                        <div className={`font-black text-sm ${isDark ? 'text-cyan-300' : 'text-blue-900'}`}>۷,۲۰۰,۰۰۰ تومان</div>
-                      </div>
-                      <button
-                        onClick={() => onEnterAccounting('invoices')}
-                        className="w-8 h-8 bg-blue-600 hover:bg-blue-700 rounded-lg flex items-center justify-center text-white shadow-xs transition"
-                        title="ثبت در فاکتور فروش هابینو"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Product 2 */}
-                <div
-                  className={`rounded-2xl overflow-hidden border transition shadow-sm hover:shadow-md ${
-                    isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`relative h-44 flex items-center justify-center ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                    <span className="text-5xl">💄</span>
-                    <div className="absolute top-3 right-3 bg-amber-500 text-slate-950 text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      🤝 امانت
-                    </div>
-                    <div className="absolute top-3 left-3 bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      ✓ تضمین هابینو
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    <div className={`flex items-center gap-2 mb-2 text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      <span className="w-5 h-5 bg-pink-600 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
-                        آ
-                      </span>
-                      <span>آرایشی رویال</span>
-                      <span className="text-amber-500 mr-auto font-bold">★ ۴.۸</span>
-                    </div>
-                    <h4 className={`font-bold text-sm mb-2 line-clamp-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      ست کامل مراقبت پوست اورآل
-                    </h4>
-                    <div className="flex items-center justify-between mt-3">
-                      <div>
-                        <div className={`font-black text-sm ${isDark ? 'text-cyan-300' : 'text-blue-900'}`}>۱,۸۵۰,۰۰۰ تومان</div>
-                      </div>
-                      <button
-                        onClick={() => onEnterAccounting('invoices')}
-                        className="w-8 h-8 bg-blue-600 hover:bg-blue-700 rounded-lg flex items-center justify-center text-white shadow-xs transition"
-                        title="ثبت در فاکتور فروش هابینو"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Product 3 */}
-                <div
-                  className={`rounded-2xl overflow-hidden border transition shadow-sm hover:shadow-md ${
-                    isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`relative h-44 flex items-center justify-center ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                    <span className="text-5xl">💊</span>
-                    <div className="absolute top-3 right-3 bg-amber-500 text-slate-950 text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      🤝 امانت
-                    </div>
-                    <div className="absolute top-3 left-3 bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      ✓ تضمین هابینو
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    <div className={`flex items-center gap-2 mb-2 text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      <span className="w-5 h-5 bg-emerald-600 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
-                        د
-                      </span>
-                      <span>داروخانه دکتر احمدی</span>
-                      <span className="text-amber-500 mr-auto font-bold">★ ۵.۰</span>
-                    </div>
-                    <h4 className={`font-bold text-sm mb-2 line-clamp-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      مکمل‌های تقویت پوست و مو
-                    </h4>
-                    <div className="flex items-center justify-between mt-3">
-                      <div>
-                        <div className={`font-black text-sm ${isDark ? 'text-cyan-300' : 'text-blue-900'}`}>۴۸۰,۰۰۰ تومان</div>
-                      </div>
-                      <button
-                        onClick={() => onEnterAccounting('invoices')}
-                        className="w-8 h-8 bg-blue-600 hover:bg-blue-700 rounded-lg flex items-center justify-center text-white shadow-xs transition"
-                        title="ثبت در فاکتور فروش هابینو"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Product 4 */}
-                <div
-                  className={`rounded-2xl overflow-hidden border transition shadow-sm hover:shadow-md ${
-                    isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`relative h-44 flex items-center justify-center ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                    <span className="text-5xl">📱</span>
-                    <div className="absolute top-3 right-3 bg-amber-500 text-slate-950 text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      🤝 امانت
-                    </div>
-                    <div className="absolute top-3 left-3 bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                      ✓ تضمین هابینو
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    <div className={`flex items-center gap-2 mb-2 text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      <span className="w-5 h-5 bg-cyan-600 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
-                        م
-                      </span>
-                      <span>موبایل‌سیتی</span>
-                      <span className="text-amber-500 mr-auto font-bold">★ ۴.۷</span>
-                    </div>
-                    <h4 className={`font-bold text-sm mb-2 line-clamp-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      گوشی سامسونگ گلکسی S24
-                    </h4>
-                    <div className="flex items-center justify-between mt-3">
-                      <div>
-                        <div className={`text-[11px] line-through font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>۴۵,۰۰۰,۰۰۰</div>
-                        <div className={`font-black text-sm ${isDark ? 'text-cyan-300' : 'text-blue-900'}`}>۴۲,۵۰۰,۰۰۰ تومان</div>
-                      </div>
-                      <button
-                        onClick={() => onEnterAccounting('invoices')}
-                        className="w-8 h-8 bg-blue-600 hover:bg-blue-700 rounded-lg flex items-center justify-center text-white shadow-xs transition"
-                        title="ثبت در فاکتور فروش هابینو"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SERVICES TAB (ADVERTISING) */}
-          {activeMarketTab === 'services' && (
-            <div className="space-y-8">
-              <div
-                className={`rounded-2xl p-6 border-r-4 border-blue-500 border flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 text-slate-100'
-                    : 'bg-blue-50/80 border-blue-200 text-blue-950'
-                }`}
-              >
-                <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 service-gradient rounded-xl flex items-center justify-center shrink-0">
-                    <span className="text-2xl text-white">📢</span>
-                  </div>
-                  <div>
-                    <h3 className={`text-lg font-black mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      ویترین تبلیغات مشاغل خدماتی هابینو
-                    </h3>
-                    <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                      نصاب‌ها، اینفلوئنسرها، مشاوران، کلینیک‌ها و ارائه‌دهندگان خدمات، خدمات خود را مستقیم معرفی می‌کنند.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => onEnterAccounting('projects')}
-                  className="bg-blue-600 hover:bg-blue-700 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white shadow-sm whitespace-nowrap transition"
-                >
-                  ثبت آگهی و مناقصه خدماتی
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div
-                  className={`rounded-2xl p-5 border-r-4 border-blue-500 border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 mb-3">
-                    <div className="w-12 h-12 service-gradient rounded-xl flex items-center justify-center shrink-0 text-xl text-white">
-                      🔧
-                    </div>
-                    <div>
-                      <h4 className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        استاد محمدی - نصاب کابینت
-                      </h4>
-                      <div className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                        ۱۵ سال سابقه • ۳۲۰ پروژه موفق
-                      </div>
-                    </div>
-                  </div>
-                  <p className={`text-xs mb-4 leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    نصب و اجرای کابینت، کمد دیواری و دکوراسیون داخلی با متریال باکیفیت و ثبت قرارداد رسمی در هابینو.
-                  </p>
-                  <button
-                    onClick={() => onEnterAccounting('projects')}
-                    className="w-full text-xs bg-blue-600 hover:bg-blue-700 py-2 rounded-lg font-bold text-white transition shadow-xs"
-                  >
-                    درخواست استعلام قیمت و قرارداد
-                  </button>
-                </div>
-
-                <div
-                  className={`rounded-2xl p-5 border-r-4 border-purple-500 border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 mb-3">
-                    <div className="w-12 h-12 project-gradient rounded-xl flex items-center justify-center shrink-0 text-xl text-white">
-                      📱
-                    </div>
-                    <div>
-                      <h4 className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        سارا کریمی - اینفلوئنسر تکنولوژی
-                      </h4>
-                      <div className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                        ۱۲۰K دنبال‌کننده • ۸۵ همکاری
-                      </div>
-                    </div>
-                  </div>
-                  <p className={`text-xs mb-4 leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    تبلیغات هدفمند و نقد و بررسی محصولات دیجیتال و گجت‌ها با تسویه حساب امن و رسمی در هابینو.
-                  </p>
-                  <button
-                    onClick={() => onEnterAccounting('projects')}
-                    className="w-full text-xs bg-purple-600 hover:bg-purple-700 py-2 rounded-lg font-bold text-white transition shadow-xs"
-                  >
-                    درخواست همکاری رسانه‌ای
-                  </button>
-                </div>
-
-                <div
-                  className={`rounded-2xl p-5 border-r-4 border-emerald-500 border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 mb-3">
-                    <div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center shrink-0 text-xl text-white">
-                      🏥
-                    </div>
-                    <div>
-                      <h4 className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        کلینیک دندانپزشکی نوین
-                      </h4>
-                      <div className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                        ۸ متخصص • ۱۲ سال سابقه
-                      </div>
-                    </div>
-                  </div>
-                  <p className={`text-xs mb-4 leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    خدمات تخصصی ایمپلنت و ارتودنسی با شرایط اقساطی متصل به ماژول اقساط هابینو حسابداری.
-                  </p>
-                  <button
-                    onClick={() => onEnterAccounting('installments')}
-                    className="w-full text-xs bg-emerald-600 hover:bg-emerald-700 py-2 rounded-lg font-bold text-white transition shadow-xs"
-                  >
-                    مشاهده پلن‌های اقساط و نوبت
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* TENDERS SECTION - SMART CYRAFLOW TENDER */}
-      <section id="tenders" className="py-20 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <div
-              className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold mb-3 border ${
-                isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-100 text-blue-900 border-blue-300'
-              }`}
-            >
-              📋 پیش‌نمایش مناقصه هوشمند سایرافلو — نسخه آینده
-            </div>
-            <h2 className={`text-3xl sm:text-5xl font-black mb-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              در نسخه آینده: <span className="gradient-text">سایرافلو</span> پروژه را به مناقصه تبدیل می‌کند
-            </h2>
-            <p className={`text-sm sm:text-base max-w-3xl mx-auto font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-              این قابلیت هوشمند هنوز عرضه نشده است. در نسخه‌های آینده برای مشاغل پروژه‌ای نظیر{' '}
-              <span className={`font-bold ${isDark ? 'text-purple-300' : 'text-purple-900'}`}>نصب دوربین مداربسته</span>،{' '}
-              <span className={`font-bold ${isDark ? 'text-blue-300' : 'text-blue-900'}`}>شبکه‌های کامپیوتری</span> و ساختمانی، سایرافلو در نسخه‌های آینده نیازمندی‌ها را به RFP و مناقصه استاندارد تبدیل خواهد کرد؛ این قابلیت اکنون غیرفعال است.
-            </p>
-          </div>
-
-          {/* Process 4 Steps */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-12">
-            <div
-              className={`rounded-2xl p-5 text-center border shadow-xs ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="w-10 h-10 mx-auto mb-2 bg-blue-600 rounded-xl flex items-center justify-center font-black text-white">
-                ۱
-              </div>
-              <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                ثبت پروژه
-              </div>
-              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>کارفرما نیاز را شرح می‌دهد</div>
-            </div>
-
-            <div
-              className={`rounded-2xl p-5 text-center border shadow-xs ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="w-10 h-10 mx-auto mb-2 bg-blue-600 rounded-xl flex items-center justify-center font-black text-white">
-                ۲
-              </div>
-              <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                تنظیم مناقصه (نسخه آینده)
-              </div>
-              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>پیش‌نمایش قابلیت آینده؛ اکنون غیرفعال</div>
-            </div>
-
-            <div
-              className={`rounded-2xl p-5 text-center border shadow-xs ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="w-10 h-10 mx-auto mb-2 bg-blue-600 rounded-xl flex items-center justify-center font-black text-white">
-                ۳
-              </div>
-              <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                ارسال به مجریان
-              </div>
-              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>پیشنهادات فنی و مالی جمع‌آوری می‌شود</div>
-            </div>
-
-            <div
-              className={`rounded-2xl p-5 text-center border shadow-xs ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="w-10 h-10 mx-auto mb-2 bg-blue-600 rounded-xl flex items-center justify-center font-black text-white">
-                ۴
-              </div>
-              <div className={`font-bold text-xs sm:text-sm mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                اتصال به حسابداری
-              </div>
-              <div className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>پیش‌پرداخت و فاکتور سند می‌خورد</div>
-            </div>
-          </div>
-
-          {/* Active Tenders Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
-            <div
-              className={`rounded-2xl p-6 border shadow-sm ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 project-gradient rounded-xl flex items-center justify-center text-xl text-white">
-                    📹
-                  </div>
-                  <div>
-                    <h4 className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      نصب دوربین مداربسته ساختمان اداری
-                    </h4>
-                    <div className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>۳۲ دوربین • کابل‌کشی و سوئیچ</div>
-                  </div>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-                    isDark ? 'bg-rose-950/80 text-rose-300 border-rose-700/60' : 'bg-rose-100 text-rose-900 border-rose-300'
-                  }`}
-                >
-                  ⚡ فوری
-                </span>
-              </div>
-
-              <div
-                className={`grid grid-cols-3 gap-2 text-center p-3 rounded-xl mb-4 text-xs border ${
-                  isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>بودجه</span>
-                  <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>۱۸۰ - ۲۵۰ م</span>
-                </div>
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>پیشنهادها</span>
-                  <span className="font-bold gradient-text">۱۲ شرکت</span>
-                </div>
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>مهلت</span>
-                  <span className={`font-bold ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>۳ روز</span>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center">
-                <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>تهران • مستأجر پروژه‌محور</span>
-                <button
-                  onClick={() => onEnterAccounting('projects')}
-                  className="text-xs bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-bold text-white transition shadow-xs"
-                >
-                  ارسال پیشنهاد قیمت
-                </button>
-              </div>
-            </div>
-
-            <div
-              className={`rounded-2xl p-6 border shadow-sm ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 service-gradient rounded-xl flex items-center justify-center text-xl text-white">
-                    🌐
-                  </div>
-                  <div>
-                    <h4 className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      راه‌اندازی زیرساخت شبکه شرکت ۵۰ نفره
-                    </h4>
-                    <div className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>سرور • فایروال • اکتیو دایرکتوری</div>
-                  </div>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                  key={item.index}
+                  className={`${item.span} rounded-2xl border p-6 flex flex-col justify-between gap-6 transition-colors ${
                     isDark
-                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60'
-                      : 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      ? 'border-[#23454c] bg-[#122329] hover:border-[#2aa99d]/60'
+                      : 'border-[#dce8e7] bg-white hover:border-[#2aa99d]/70'
                   }`}
                 >
-                  🟢 فعال
-                </span>
-              </div>
+                  <div className="space-y-3 text-right">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-mono tabular-nums ${isDark ? 'text-[#67cfc4]' : 'text-[#1e877d]'}`}>
+                        {item.index}.
+                      </span>
+                      <Icon className={`w-5 h-5 ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`} />
+                    </div>
+                    <h3 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                      {item.title}
+                    </h3>
+                    <p className={`text-sm leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                      {item.description}
+                    </p>
+                  </div>
 
-              <div
-                className={`grid grid-cols-3 gap-2 text-center p-3 rounded-xl mb-4 text-xs border ${
-                  isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>بودجه</span>
-                  <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>۳۵۰ - ۵۰۰ م</span>
+                  <div className={`pt-4 border-t flex items-center justify-between gap-4 text-xs ${
+                    isDark ? 'border-[#23454c] text-[#8fb0ae]' : 'border-[#edf2f1] text-[#5a727a]'
+                  }`}>
+                    <span>{item.detail}</span>
+                    <button
+                      type="button"
+                      onClick={() => onEnterAccounting(item.moduleId, 'classic')}
+                      className={`font-bold whitespace-nowrap shrink-0 hover:underline cursor-pointer ${
+                        isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'
+                      }`}
+                    >
+                      باز کردن بخش
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>پیشنهادها</span>
-                  <span className="font-bold gradient-text">۸ شرکت</span>
-                </div>
-                <div>
-                  <span className={`text-[10px] block font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>مهلت</span>
-                  <span className={`font-bold ${isDark ? 'text-cyan-300' : 'text-blue-800'}`}>۷ روز</span>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center">
-                <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>اصفهان • زیرساخت شبکه</span>
-                <button
-                  onClick={() => onEnterAccounting('projects')}
-                  className="text-xs bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-bold text-white transition shadow-xs"
-                >
-                  ارسال پیشنهاد قیمت
-                </button>
-              </div>
-            </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* CYRAFLOW AI SECTION */}
-      <section id="cyraflow" className="py-20 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid lg:grid-cols-2 gap-12 items-center">
-            <div>
-              <div
-                className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold mb-4 border ${
-                  isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-50 text-blue-800 border-blue-200'
-                }`}
-              >
-                ⚡ دستیار هوشمند هابینو — نسخه آینده
-              </div>
-              <h2 className={`text-3xl sm:text-5xl font-black mb-4 leading-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                <span className="gradient-text">سایرافلو (SiraFlow)</span>
-                <br />
-                <span className="text-2xl sm:text-3xl">پیش‌نمایش دستیار صوتی و هوشمند</span>
-              </h2>
-              <p className={`text-sm sm:text-base mb-6 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                دستیار صوتی و ایجنت‌های هوشمند هابینو در نسخه‌های آینده منتشر می‌شوند. این بخش پیش‌نمایش مفهومی است و در نسخه فعلی امکان مکالمه یا اجرای فرمان مالی ندارد.
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="section-divider" />
+      </div>
+
+      {/* 3. INDUSTRIES & TEAM ROLES */}
+      <section id="guilds" className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-12">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-2xl space-y-2 text-right">
+              <p className={`text-xs font-semibold ${isDark ? 'text-[#67cfc4]' : 'text-[#1e877d]'}`}>
+                متناسب با ساختار کسب‌وکار و تیم شما
               </p>
-
-              <div className="space-y-4 mb-8">
-                <div
-                  className={`flex items-start gap-3 p-3.5 rounded-xl border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center shrink-0 text-white font-bold text-sm">
-                    🎙️
-                  </div>
-                  <div>
-                    <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      دستیار گفتگوی صوتی (نسخه آینده)
-                    </div>
-                    <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                      فرمان صوتی برای عملیات مالی؛ در نسخه فعلی غیرفعال است
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className={`flex items-start gap-3 p-3.5 rounded-xl border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="w-9 h-9 bg-purple-600 rounded-lg flex items-center justify-center shrink-0 text-white font-bold text-sm">
-                    🌐
-                  </div>
-                  <div>
-                    <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      سایت‌ساز خودکار صنفی
-                    </div>
-                    <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                      تولید سریع پرتال اختصاصی متصل به انبار، حسابداری و درگاه پرداخت
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className={`flex items-start gap-3 p-3.5 rounded-xl border shadow-xs ${
-                    isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="w-9 h-9 bg-emerald-600 rounded-lg flex items-center justify-center shrink-0 text-white font-bold text-sm">
-                    🧠
-                  </div>
-                  <div>
-                    <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      برنامه‌ریزی برای هماهنگی با ۵ ایجنت هوشمند در نسخه‌های آینده
-                    </div>
-                    <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                      تیم ممیزی، پیش‌بینی نقدینگی، ثبت خودکار سند و تحلیل تراز
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled
-                className="bg-slate-400 text-white px-7 py-3.5 rounded-xl font-bold text-sm shadow-md flex items-center gap-2 cursor-not-allowed"
-              >
-                <Bot className="w-4 h-4" />
-                <span>عرضه در نسخه‌های آینده</span>
-              </button>
+              <h2 className={`text-2xl sm:text-4xl font-black tracking-tight text-balance ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                پیکربندی اختصاصی برای اصناف و تفکیک نقش‌های سازمانی
+              </h2>
             </div>
 
-            {/* AI Interactive Chat Mockup with crisp contrast */}
             <div
-              className={`rounded-3xl p-6 border shadow-xl ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border ${
+                isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'
               }`}
+              role="tablist"
+              aria-label="فیلتر اصناف"
             >
-              <div className={`flex items-center justify-between pb-4 border-b mb-4 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 bg-blue-600 rounded-xl flex items-center justify-center font-bold text-white text-sm shadow-xs">
-                    س
-                  </div>
-                  <div>
-                    <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      سایرافلو صوتی (SiraFlow AI)
-                    </div>
-                    <div className={`text-[10px] flex items-center gap-1 font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                      <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping" />
-                      پیش‌نمایش مفهومی — فعال نیست
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled
-                  className={`text-xs px-3 py-1.5 rounded-lg font-bold border transition ${
-                    isDark
-                      ? 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
-                      : 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
-                  }`}
-                >
-                  نسخه آینده
-                </button>
-              </div>
-
-              <div className="space-y-3.5 text-xs leading-relaxed">
-                <div
-                  className={`p-3.5 rounded-2xl rounded-tr-none border ${
-                    isDark ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-200'
-                  }`}
-                >
-                  نمونهٔ نمایشی و غیرفعال: «سلام! این فقط پیش‌نمایش رابط کاربری است و به اطلاعات حساب شما دسترسی ندارد.»
-                </div>
-
-                <div className="bg-blue-600 p-3.5 rounded-2xl rounded-tl-none text-white mr-8 shadow-xs font-medium">
-                  نمونه فرمان (قابل اجرا نیست): «وضعیت چک‌ها و مانده نقدینگی را خلاصه کن.»
-                </div>
-
-                <div
-                  className={`p-3.5 rounded-2xl rounded-tr-none border ${
-                    isDark
-                      ? 'bg-slate-800 text-slate-200 border-slate-700'
-                      : 'bg-blue-50/80 text-slate-800 border-blue-200'
-                  }`}
-                >
-                  <div className={`flex items-center gap-1.5 font-bold mb-1 ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>نمونه پاسخ غیرواقعی — سیناپس فعال نیست:</span>
-                  </div>
-                  این متن صرفاً نمونه‌ای از طراحی آینده است؛ هیچ گزارشی از دفتر یا اطلاعات واقعی خوانده نشده است.
-                </div>
-              </div>
+              {(Object.keys(guildHighlights) as GuildCategory[]).map(key => {
+                const isActive = activeGuild === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveGuild(key)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#1e877d] text-white'
+                        : isDark
+                          ? 'text-[#b7d0ce] hover:text-white'
+                          : 'text-[#4c646c] hover:text-[#172b33]'
+                    }`}
+                  >
+                    {guildHighlights[key].label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* THREE ROLES & ACCESS GATEWAY */}
-      <section id="roles-gateway" className="py-20 relative z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <div
-              className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold mb-3 border ${
-                isDark ? 'bg-blue-950/80 text-blue-200 border-blue-800/70' : 'bg-blue-50 text-blue-800 border-blue-200'
-              }`}
-            >
-              🎯 سه جایگاه در اکوسیستم هابینو
-            </div>
-            <h2 className={`text-3xl sm:text-5xl font-black mb-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              جایگاه خود را در <span className="gradient-text">هابینو</span> انتخاب کنید
-            </h2>
-          </div>
+          <p className={`text-sm sm:text-base max-w-3xl leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+            {selectedGuild.summary}
+          </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Buyer */}
-            <div
-              className={`rounded-2xl p-6 border flex flex-col justify-between shadow-sm hover:shadow-md transition ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div>
-                <div className="w-12 h-12 product-gradient rounded-xl flex items-center justify-center text-2xl mb-4 text-white">
-                  🛍️
-                </div>
-                <h3 className={`text-xl font-black mb-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  خریدار و کارفرما
-                </h3>
-                <p className={`text-xs mb-4 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                  خرید محصولات امانتی از بازارچه و ثبت رایگان پروژه جهت تبدیل خودکار به مناقصه.
-                </p>
-                <ul className={`space-y-2 text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  <li className="flex items-center gap-2">✓ ثبت‌نام رایگان در اکوسیستم</li>
-                  <li className="flex items-center gap-2">✓ تضمین بازگشت وجه ۷ روزه</li>
-                  <li className="flex items-center gap-2">✓ ثبت درخواست استعلام قیمت</li>
-                </ul>
-              </div>
-              <button
-                onClick={() => scrollToSection('marketplace')}
-                className={`mt-6 w-full py-2.5 rounded-xl font-bold transition text-xs border ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {selectedGuild.items.map(card => (
+              <div
+                key={card.title}
+                className={`rounded-2xl border p-6 space-y-3 text-right ${
+                  isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'
                 }`}
               >
-                ورود به بازارچه به عنوان خریدار
-              </button>
-            </div>
-
-            {/* Tenant */}
-            <div
-              className={`rounded-2xl p-6 flex flex-col justify-between relative overflow-hidden border-2 shadow-md ${
-                isDark
-                  ? 'bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-cyan-500/60'
-                  : 'bg-gradient-to-b from-blue-50/70 via-white to-white border-blue-500'
-              }`}
-            >
-              <div className="absolute top-3 left-3 bg-blue-600 text-white px-2.5 py-0.5 rounded-full text-[10px] font-bold shadow-xs">
-                نسخه فعال بازار
-              </div>
-              <div>
-                <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-2xl mb-4 text-white shadow-xs">
-                  🏪
+                <div className={`text-xs font-semibold ${isDark ? 'text-[#d4bd70]' : 'text-[#967b2f]'}`}>
+                  {card.focus}
                 </div>
-                <h3 className={`text-xl font-black mb-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  مستأجر و صاحب کسب‌وکار
+                <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                  {card.title}
                 </h3>
-                <p className={`text-xs mb-4 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  راه‌اندازی کامل حسابداری، صدور فاکتور، چک صیادی، اقساط و عرضه خدمات در بازارچه.
+                <p className={`text-sm leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#5a727a]'}`}>
+                  {card.subtitle}
                 </p>
-                <ul className={`space-y-2 text-xs ${isDark ? 'text-slate-200' : 'text-slate-800 font-medium'}`}>
-                  <li className="flex items-center gap-2">✓ سیستم‌عامل حسابداری متناسب با صنف</li>
-                  <li className="flex items-center gap-2">✓ ۵ سطح دسترسی مجزا برای پرسنل (RBAC)</li>
-                  <li className="flex items-center gap-2">✓ دریافت درآمد در کیف پول و کارتخوان</li>
-                </ul>
               </div>
-              <button
-                onClick={() => onEnterAccounting()}
-                className="mt-6 w-full bg-blue-600 hover:bg-blue-700 py-2.5 rounded-xl font-bold text-xs text-white shadow-md transition"
-              >
-                ورود مستقیم به حسابداری هابینو
-              </button>
-            </div>
-
-            {/* Developer */}
-            <div
-              className={`rounded-2xl p-6 border flex flex-col justify-between shadow-sm hover:shadow-md transition ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
-            >
-              <div>
-                <div className="w-12 h-12 project-gradient rounded-xl flex items-center justify-center text-2xl mb-4 text-white">
-                  👨‍💻
-                </div>
-                <h3 className={`text-xl font-black mb-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  توسعه‌دهنده و مهندس
-                </h3>
-                <p className={`text-xs mb-4 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                  ساخت افزونه، قالب و وب‌سرویس و فروش در استور افزونه‌های هابینو با تسویه خودکار.
-                </p>
-                <ul className={`space-y-2 text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  <li className="flex items-center gap-2">✓ وب‌سرویس Open Commerce و Webhooks</li>
-                  <li className="flex items-center gap-2">✓ ساخت اکستنشن برای صنف‌های خاص</li>
-                  <li className="flex items-center gap-2">✓ پروتکل غیرمتمرکز هویت W3C DID</li>
-                </ul>
-              </div>
-              <button
-                onClick={() => onEnterAccounting('open_commerce')}
-                className={`mt-6 w-full py-2.5 rounded-xl font-bold transition text-xs border ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
-                }`}
-              >
-                استودیو وب‌سرویس و توسعه‌دهندگان
-              </button>
-            </div>
+            ))}
           </div>
-        </div>
-      </section>
 
-      {/* FINAL CALL TO ACTION */}
-      <section className="py-20 relative z-10">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+          {/* Team Role Matrix */}
           <div
-            className={`rounded-3xl p-8 sm:p-14 border relative overflow-hidden shadow-2xl ${
-              isDark
-                ? 'bg-gradient-to-r from-slate-900 via-indigo-950/80 to-slate-900 border-cyan-500/30 text-white'
-                : 'bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 text-white border-blue-400'
+            className={`rounded-2xl border overflow-hidden ${
+              isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'
             }`}
           >
-            <div className="w-16 h-16 mx-auto bg-white/10 backdrop-blur-md rounded-2xl flex items-center justify-center shadow-lg mb-6 border border-white/20">
-              <span className="text-3xl">🚀</span>
+            <div className={`px-6 py-4 border-b flex items-center justify-between ${isDark ? 'border-[#23454c]' : 'border-[#dce8e7]'}`}>
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                سطوح دسترسی استاندارد اعضای سازمان
+              </h3>
+              <span className={`text-xs ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`}>
+                دعوت همکاران با ایمیل و تفکیک وظایف
+              </span>
             </div>
-            <h2 className="text-3xl sm:text-5xl font-black text-white mb-4">
-              از حسابداری هابینو شروع کنید
-            </h2>
-            <p className="text-sm sm:text-base text-white/90 max-w-xl mx-auto mb-8 leading-relaxed font-medium">
-              چه به عنوان خریدار، چه صاحب کسب‌وکار خدماتی یا فروشگاهی، هابینو ابزار همه‌کاره بهره‌وری شماست.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <button
-                onClick={() => onEnterAccounting(undefined, ENABLE_OS_DESKTOP ? 'desktop' : 'classic')}
-                className="bg-white hover:bg-slate-100 text-slate-900 px-8 py-3.5 rounded-xl font-black text-sm shadow-lg transition"
-              >
-                {ENABLE_OS_DESKTOP ? 'ورود به میزکار دسکتاپ هابینو' : 'ورود به پنل حسابداری هابینو'}
-              </button>
-              <button
-                onClick={onOpenLogin}
-                className="bg-white/10 hover:bg-white/20 text-white border border-white/30 px-7 py-3.5 rounded-xl font-bold text-sm transition"
-              >
-                ورود و تست نقش‌های سازمانی (RBAC)
-              </button>
+            <div className={`divide-y ${isDark ? 'divide-[#23454c]' : 'divide-[#edf2f1]'}`}>
+              {roles.map(role => (
+                <div key={role.title} className="px-6 py-4 grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-right">
+                  <div className={`md:col-span-4 text-sm font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                    {role.title}
+                  </div>
+                  <div className={`md:col-span-8 text-sm ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                    {role.scope}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       </section>
 
-      {/* FOOTER */}
-      <footer className="pt-16 pb-8 border-t relative z-10 bg-slate-950 text-slate-400 border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-8 mb-12">
-            <div className="col-span-2">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 ai-gradient rounded-xl flex items-center justify-center font-bold text-white text-lg">
-                  هـ
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="section-divider" />
+      </div>
+
+      {/* 4. PRICING TIERS */}
+      <section id="pricing" className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-10">
+          <div className="max-w-2xl space-y-2 text-right">
+            <p className={`text-xs font-semibold ${isDark ? 'text-[#67cfc4]' : 'text-[#1e877d]'}`}>
+              بسته‌های اشتراک
+            </p>
+            <h2 className={`text-2xl sm:text-4xl font-black tracking-tight text-balance ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+              شروع ۳۰ روزه رایگان، ارتقای ماژولار بر اساس نیاز
+            </h2>
+            <p className={`text-sm sm:text-base leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+              تمام شرکت‌های جدید با دسترسی کامل هسته حسابداری شروع می‌کنند و در صورت نیاز می‌توانند افزونه‌های تخصصی را جداگانه فعال نمایند.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {plans.map(plan => (
+              <div
+                key={plan.name}
+                className={`rounded-2xl border p-6 flex flex-col justify-between gap-6 text-right ${
+                  plan.highlighted
+                    ? isDark
+                      ? 'border-[#2aa99d] bg-[#142b31]'
+                      : 'border-[#1e877d] bg-white'
+                    : isDark
+                      ? 'border-[#23454c] bg-[#122329]'
+                      : 'border-[#dce8e7] bg-white'
+                }`}
+              >
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className={`text-lg font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                        {plan.name}
+                      </h3>
+                      {plan.highlighted && (
+                        <span className={`text-xs font-bold ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`}>
+                          پیشنهاد اصلی
+                        </span>
+                      )}
+                    </div>
+                    <p className={`text-xs leading-6 ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`}>
+                      {plan.audience}
+                    </p>
+                  </div>
+
+                  <div className={`py-4 border-y ${isDark ? 'border-[#23454c]' : 'border-[#edf2f1]'}`}>
+                    <div className={`text-xl font-black ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                      {plan.price}
+                    </div>
+                    <div className={`text-xs mt-1 ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`}>
+                      {plan.cadence}
+                    </div>
+                  </div>
+
+                  <ul className="space-y-2.5 text-sm">
+                    {plan.features.map(feature => (
+                      <li key={feature} className="flex items-start gap-2.5">
+                        <Check className={`w-4 h-4 shrink-0 mt-1 ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`} />
+                        <span className={isDark ? 'text-[#d0e4e2]' : 'text-[#314a52]'}>{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <span className="text-2xl font-black text-white">هابینو</span>
+
+                <button
+                  type="button"
+                  onClick={() => onEnterAccounting('dashboard', 'classic')}
+                  className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    plan.highlighted
+                      ? 'bg-[#1e877d] hover:bg-[#187067] text-white'
+                      : isDark
+                        ? 'border border-[#23454c] bg-[#162d34] hover:bg-[#1c3942] text-white'
+                        : 'border border-[#dce8e7] bg-[#f6f9f9] hover:bg-[#eaf2f1] text-[#172b33]'
+                  }`}
+                >
+                  {currentUser ? 'بازگشت به میزکار مالی' : 'شروع استفاده از هابینو'}
+                </button>
               </div>
-              <p className="text-xs text-slate-300 max-w-sm leading-relaxed mb-4">
-                اکوسیستم کسب‌وکار هابینو؛ سیستم حسابداری چندمستأجری و بازارچه، با پیش‌نمایش مناقصات هوشمند سایرافلو برای نسخه‌های آینده.
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. SECURITY & FINAL CONVERSION */}
+      <section id="security" className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-10">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className={`rounded-2xl border p-6 space-y-2 text-right ${isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'}`}>
+              <Lock className={`w-5 h-5 ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`} />
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                محرمانگی و ایزوله‌سازی اطلاعات
+              </h3>
+              <p className={`text-sm leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                داده‌های هر شرکت در فضای مستقل نگهداری می‌شود و دسترسی پشتیبانی فقط با مجوز زمان‌دار و ثبت‌شده توسط مالک امکان‌پذیر است.
               </p>
-              <div className="text-xs text-cyan-300 font-mono">
-                نسخه نقشه راه: m-baz-01 | چارک ۱۴۰۳-Q3
-              </div>
             </div>
 
-            <div>
-              <h4 className="font-bold text-xs text-white mb-3">حسابداری هابینو</h4>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li>
-                  <button onClick={() => onEnterAccounting('invoices')} className="hover:text-white transition">
-                    فاکتور رسمی
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('checks')} className="hover:text-white transition">
-                    چک‌های صیادی
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('installments')} className="hover:text-white transition">
-                    اقساط و وصولی
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('reports')} className="hover:text-white transition">
-                    سود و زیان و تراز
-                  </button>
-                </li>
-              </ul>
+            <div className={`rounded-2xl border p-6 space-y-2 text-right ${isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'}`}>
+              <ShieldCheck className={`w-5 h-5 ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`} />
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                کنترل تراز و صحت اسناد
+              </h3>
+              <p className={`text-sm leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                ثبت فاکتور، تغییر موجودی و صدور آرتیکل‌های دفتر کل به‌صورت یکپارچه انجام می‌شود تا هیچ سند نیمه‌کاره یا ناترازی ثبت نشود.
+              </p>
             </div>
 
-            <div>
-              <h4 className="font-bold text-xs text-white mb-3">هوش مصنوعی</h4>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li>
-                  <button onClick={() => scrollToSection('cyraflow')} className="hover:text-white transition">
-                    دستیار صوتی (نسخه آینده)
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => scrollToSection('cyraflow')} className="hover:text-white transition">
-                    ایجنت‌های هوشمند (نسخه آینده)
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('diagnostics')} className="hover:text-white transition">
-                    عیب‌یاب و تراز
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h4 className="font-bold text-xs text-white mb-3">بازارچه و پروژه‌ها</h4>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li>
-                  <button onClick={() => scrollToSection('marketplace')} className="hover:text-white transition">
-                    محصولات امانت‌فروشی
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => scrollToSection('tenders')} className="hover:text-white transition">
-                    مناقصات فعال
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('open_commerce')} className="hover:text-white transition">
-                    وب‌سرویس و API
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h4 className="font-bold text-xs text-white mb-3">ورود و امنیت</h4>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li>
-                  <button onClick={onOpenLogin} className="hover:text-white transition">
-                    ورود مستأجران
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('user_management')} className="hover:text-white transition">
-                    ماتریس RBAC
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => onEnterAccounting('backup')} className="hover:text-white transition">
-                    پشتیبان‌گیری آفلاین
-                  </button>
-                </li>
-              </ul>
+            <div className={`rounded-2xl border p-6 space-y-2 text-right ${isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'}`}>
+              <Wallet className={`w-5 h-5 ${isDark ? 'text-[#5fd3c6]' : 'text-[#1e877d]'}`} />
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                نسخه پشتیبان و مالکیت داده
+              </h3>
+              <p className={`text-sm leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                در هر زمان می‌توانید از تمام اسناد، فاکتورها، مخاطبان و صورت‌های مالی خود نسخه پشتیبان کامل و خروجی استاندارد تهیه کنید.
+              </p>
             </div>
           </div>
 
-          <div className="h-px bg-slate-800 mb-6" />
-
-          <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-400">
-            <div>© ۱۴۰۳ - ۲۰۲۶ هابینو. تمام حقوق برای اکوسیستم هوشمند کسب‌وکار هابینو محفوظ است.</div>
-            <div className="flex gap-4">
-              <span className="text-emerald-400 font-semibold">تضمین امنیت هابینو</span>
-              <span>•</span>
-              <span className="text-cyan-300 font-semibold">PWA & کافه‌بازار TWA آماده</span>
+          <div
+            className={`rounded-2xl border p-8 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6 ${
+              isDark ? 'border-[#23454c] bg-[#122329]' : 'border-[#dce8e7] bg-white'
+            }`}
+          >
+            <div className="space-y-2 text-right max-w-2xl">
+              <h2 className={`text-xl sm:text-3xl font-black ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
+                آماده شروع حسابداری منظم در شرکت خود هستید؟
+              </h2>
+              <p className={`text-sm sm:text-base leading-7 ${isDark ? 'text-[#b7d0ce]' : 'text-[#4c646c]'}`}>
+                هم‌اکنون وارد فضای کاری شوید، دوره ۳۰ روزه رایگان را فعال کنید و اولین فاکتور یا تراز افتتاحیه خود را ثبت نمایید.
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => onEnterAccounting('dashboard', 'classic')}
+              className="px-7 py-3.5 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>{currentUser ? 'بازگشت به میزکار مالی' : 'ورود به نرم‌افزار حسابداری'}</span>
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Quiet Footer */}
+      <footer className={`border-t py-8 px-4 sm:px-6 lg:px-8 ${isDark ? 'border-[#23454c] bg-[#0b161a]' : 'border-[#dce8e7] bg-white'}`}>
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#1e877d]" />
+            <span className={`font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>هابینو حسابداری</span>
+            <span aria-hidden="true" className="text-slate-400">·</span>
+            <span className={isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}>
+              نرم‌افزار جامع حسابداری ابری و آفلاین
+            </span>
+          </div>
+          <div className={`flex items-center gap-5 ${isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}`}>
+            <button type="button" onClick={() => scrollToSection('capabilities')} className="hover:underline cursor-pointer">
+              امکانات
+            </button>
+            <button type="button" onClick={() => scrollToSection('pricing')} className="hover:underline cursor-pointer">
+              تعرفه‌ها
+            </button>
+            <button
+              type="button"
+              onClick={() => currentUser
+                ? onEnterAccounting('dashboard', 'classic')
+                : onOpenLogin()}
+              className="hover:underline cursor-pointer"
+            >
+              {currentUser ? 'بازگشت به میزکار مالی' : 'ورود کاربران'}
+            </button>
           </div>
         </div>
       </footer>
     </div>
   );
 };
+
+export default HabinoLandingPage;

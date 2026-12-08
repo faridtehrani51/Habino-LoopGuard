@@ -46,11 +46,12 @@ export const PlatformImpersonationBanner: React.FC<PlatformImpersonationBannerPr
   };
 
   return (
-    <div className="sticky top-0 z-[60] flex flex-wrap items-center justify-between gap-3 border-b border-amber-300 bg-amber-100 px-4 py-2 text-amber-950 shadow-sm" dir="rtl">
+    <div className="habino-impersonation-banner sticky top-0 z-[60] flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2" dir="rtl">
       <div className="flex items-center gap-2 text-xs font-bold">
-        <ShieldAlert className="h-4 w-4 shrink-0" />
-        <span>مشاهدهٔ پشتیبانی فقط‌خواندنی: {activeTenant?.name || 'مستأجر'}</span>
-        <span className="rounded-full bg-amber-200 px-2 py-0.5">
+        <ShieldAlert className="h-4 w-4 shrink-0 text-orange-700 dark:text-amber-400" />
+        <span>مشاهده پشتیبانی فقط‌خواندنی: {activeTenant?.name || 'مستأجر'}</span>
+        <span aria-hidden="true" className="habino-impersonation-banner__separator">·</span>
+        <span className="tabular-nums">
           زمان باقی‌مانده: {String(remainingMinutes).padStart(2, '0')}:{String(remainingSeconds).padStart(2, '0')}
         </span>
       </div>
@@ -59,7 +60,7 @@ export const PlatformImpersonationBanner: React.FC<PlatformImpersonationBannerPr
           <button
             type="button"
             onClick={onShowTenantPreview}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-800 cursor-pointer"
+            className="habino-brand-button inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold cursor-pointer"
           >
             <Eye className="h-3.5 w-3.5" />
             نمایش صفحه مستأجر
@@ -69,7 +70,7 @@ export const PlatformImpersonationBanner: React.FC<PlatformImpersonationBannerPr
           <button
             type="button"
             onClick={navigateBackToAdmin}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-800 cursor-pointer"
+            className="habino-brand-button inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold cursor-pointer"
           >
             <ArrowRight className="h-3.5 w-3.5" />
             بازگشت به پنل پشتیبانی
@@ -78,7 +79,7 @@ export const PlatformImpersonationBanner: React.FC<PlatformImpersonationBannerPr
         <button
           type="button"
           onClick={() => void handleExitImpersonation()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-950 cursor-pointer"
+          className="habino-neutral-button inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold cursor-pointer"
         >
           <LogOut className="h-3.5 w-3.5" />
           خروج از حالت پشتیبانی

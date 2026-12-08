@@ -63,6 +63,13 @@ export interface SupportAgent {
   full_name: string;
 }
 
+export interface SupportCopilotSuggestion {
+  summaryFa: string;
+  suggestedCategory: SupportTicketCategory;
+  suggestedPriority: SupportTicketPriority;
+  suggestedReply: string;
+}
+
 export interface SupportInboxFilters {
   view?: SupportInboxView;
   search?: string;
@@ -76,7 +83,6 @@ export interface SupportInboxPage {
   totalCount: number;
 }
 
-const conversationsSelection = 'id,tenant_id,created_by,subject,status,created_at,updated_at,archived_at,last_message_at,last_message_sender_type,last_message_preview';
 const messagesSelection = 'id,conversation_id,tenant_id,sender_type,sender_id,content,created_at';
 const SUPPORT_SESSION_ERROR =
   'نشست معتبر پشتیبانی پیدا نشد یا منقضی شده است؛ لطفاً از دکمه «ورود / تغییر حساب» دوباره وارد شوید.';
@@ -95,22 +101,13 @@ async function ensureSupportSession() {
   return client;
 }
 
-export async function listSupportConversations(tenantId: string | undefined, asSupport = false): Promise<SupportConversation[]> {
+export async function listSupportConversations(asSupport = false): Promise<SupportConversation[]> {
   if (asSupport) {
     const page = await listSupportInbox();
     return page.conversations;
   }
-  if (!tenantId) throw new Error('فضای کاری برای بارگذاری درخواست‌های پشتیبانی مشخص نیست.');
-
-  let query = getSupabaseClient()
-    .from('support_conversations')
-    .select(conversationsSelection)
-    .order('updated_at', { ascending: false })
-    .limit(100);
-
-  query = query.eq('tenant_id', tenantId);
-
-  const { data, error } = await query;
+  const client = await ensureSupportSession();
+  const { data, error } = await client.rpc('rpc_list_my_support_conversations');
   throwIfError(error);
   return (data || []) as SupportConversation[];
 }
@@ -133,13 +130,16 @@ export async function listSupportInbox(filters: SupportInboxFilters = {}): Promi
 }
 
 export async function listSupportMessages(conversationId: string, asSupport = false): Promise<SupportMessage[]> {
-  const client = asSupport ? await ensureSupportSession() : getSupabaseClient();
-  const { data, error } = await client
-    .from('support_messages')
-    .select(messagesSelection)
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: true })
-    .limit(200);
+  const client = await ensureSupportSession();
+  const { data, error } = asSupport
+    ? await client
+      .from('support_messages')
+      .select(messagesSelection)
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true })
+    : await client.rpc('rpc_list_my_support_messages', {
+      p_conversation_id: conversationId
+    });
   throwIfError(error);
   return (data || []) as SupportMessage[];
 }
@@ -306,4 +306,29 @@ export async function requestSupportAssistantReply(
   if (!response.ok) {
     throw new Error(result?.error || 'دستیار پشتیبانی نتوانست پاسخ را آماده کند.');
   }
+}
+
+export async function requestSupportCopilot(conversationId: string): Promise<SupportCopilotSuggestion> {
+  const client = await ensureSupportSession();
+  const { data: sessionData, error: sessionError } = await client.auth.getSession();
+  throwIfError(sessionError);
+  const accessToken = sessionData.session?.access_token;
+  if (!accessToken) throw new Error('نشست معتبر برای دستیار کمکی پشتیبانی پیدا نشد.');
+
+  const response = await fetch('/api/support/ai-assist', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`
+    },
+    body: JSON.stringify({ conversationId })
+  });
+  const result = await response.json().catch(() => null) as {
+    error?: string;
+    suggestion?: SupportCopilotSuggestion;
+  } | null;
+  if (!response.ok || !result?.suggestion) {
+    throw new Error(result?.error || 'پیشنهاد دستیار پشتیبانی آماده نشد.');
+  }
+  return result.suggestion;
 }

@@ -1161,6 +1161,9 @@ export class SupabaseSyncEngine {
           supportAccessGrantedUntil: typeof meta.supportAccessGrantedUntil === 'string'
             ? meta.supportAccessGrantedUntil
             : undefined,
+          supportAccessUpdatedAt: typeof meta.supportAccessUpdatedAt === 'string'
+            ? meta.supportAccessUpdatedAt
+            : undefined,
           guild: row.guild || meta.guild || 'services',
           ssoConfig: meta.ssoConfig || undefined
         };
@@ -2102,11 +2105,14 @@ export class SupabaseSyncEngine {
   static async syncCompanySettings(
     settings: CompanySettings, 
     tenantId?: string,
-    options: { enqueueOnFailure?: boolean } = {}
+    options: { enqueueOnFailure?: boolean; syncSupportConsent?: boolean } = {}
   ): Promise<{ success: boolean; message: string; error?: string }> {
     const client = getSupabaseClient();
     const config = getSupabaseConfig();
     const tId = tenantId || localStorage.getItem('habino_active_tenant_id') || 'tenant-main';
+    const queuePayload = options.syncSupportConsent
+      ? { ...settings, __syncSupportConsent: true }
+      : settings;
 
     if (!client || !config.isConfigured) {
       if (options.enqueueOnFailure === false) {
@@ -2121,7 +2127,7 @@ export class SupabaseSyncEngine {
         tenantId: tId,
         entityType: 'settings',
         operation: 'upsert',
-        payload: settings
+        payload: queuePayload
       });
       return {
         success: true,
@@ -2169,9 +2175,41 @@ export class SupabaseSyncEngine {
         openingPeriodStatus: settings.openingPeriodStatus,
         allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess === true,
         supportAccessGrantedUntil: settings.supportAccessGrantedUntil || null,
+        supportAccessUpdatedAt: settings.supportAccessUpdatedAt || null,
         guild: settings.guild,
         ssoConfig: settings.ssoConfig || undefined
       };
+
+      if (options.syncSupportConsent) {
+        if (
+          typeof settings.allowSupportReadOnlyAccess !== 'boolean' ||
+          typeof settings.supportAccessUpdatedAt !== 'string' ||
+          (settings.supportAccessGrantedUntil !== null && typeof settings.supportAccessGrantedUntil !== 'string')
+        ) {
+          throw new Error('اطلاعات رضایت دسترسی پشتیبانی ناقص یا نامعتبر است.');
+        }
+        const { data: sessionData, error: sessionError } = await client.auth.getSession();
+        if (sessionError || !sessionData.session?.access_token) {
+          throw new Error('برای ثبت امن رضایت پشتیبانی، نشست مالک مستأجر لازم است.');
+        }
+        const consentResponse = await fetch('/api/support/access-consent', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionData.session.access_token}`
+          },
+          body: JSON.stringify({
+            tenantId: tId,
+            allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess,
+            supportAccessGrantedUntil: settings.supportAccessGrantedUntil,
+            supportAccessUpdatedAt: settings.supportAccessUpdatedAt
+          })
+        });
+        const consentPayload = await consentResponse.json().catch(() => null);
+        if (!consentResponse.ok || consentPayload?.success !== true) {
+          throw new Error(consentPayload?.error || 'همگام‌سازی رضایت در تنظیمات مستأجر و پنل پشتیبانی ناموفق بود.');
+        }
+      }
 
       // Tier 1: Try full standardized row (columns matching the latest SQL migration)
       const primaryRow: Record<string, any> = {
@@ -2286,7 +2324,7 @@ export class SupabaseSyncEngine {
           tenantId: tId,
           entityType: 'settings',
           operation: 'upsert',
-          payload: settings
+          payload: queuePayload
         });
       }
 
@@ -2301,7 +2339,7 @@ export class SupabaseSyncEngine {
           tenantId: tId,
           entityType: 'settings',
           operation: 'upsert',
-          payload: settings
+          payload: queuePayload
         });
       }
       return {
@@ -4008,8 +4046,12 @@ export class SupabaseSyncEngine {
             case 'entry':
               return await SupabaseSyncEngine.syncAccountingEntry(item.payload, item.tenantId);
             case 'settings':
-              const setRes = await SupabaseSyncEngine.syncCompanySettings(item.payload, item.tenantId, {
-                enqueueOnFailure: false
+              const { __syncSupportConsent, ...settingsPayload } = item.payload as CompanySettings & {
+                __syncSupportConsent?: boolean;
+              };
+              const setRes = await SupabaseSyncEngine.syncCompanySettings(settingsPayload, item.tenantId, {
+                enqueueOnFailure: false,
+                syncSupportConsent: __syncSupportConsent === true
               });
               return setRes.success;
             default:

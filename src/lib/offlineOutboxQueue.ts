@@ -9,6 +9,7 @@
 
 import { indexedDbEngine } from './indexedDbEngine';
 import { habinoFinancialAuditLogger } from './errorLogger';
+import { recordSystemAuditEvent } from './systemAuditService';
 import { getSupabaseClient, getSupabaseConfig } from './supabase';
 import { getFreshSupabaseAccessToken, isLocalSupabaseBridgeAllowed } from './supabaseAuth';
 import { orderOutboxItemsForSync } from './offlineOutboxOrdering';
@@ -789,6 +790,13 @@ class OfflineOutboxQueue {
               summaryFa: `توقف همگام‌سازی آیتم صف آفلاین (${item.type}) به دلیل رسیدن به سقف تلاش‌ها`,
               metadata: { itemId: item.id, itemType: item.type, attempts: item.attempts, error: item.errorMessage }
             });
+            void recordSystemAuditEvent({
+              action: 'OUTBOX_SYNC_FAILURE',
+              logScope: 'habino_technical',
+              resourceType: 'offline_outbox',
+              outcome: 'failed',
+              reasonCode: 'OUTBOX_RETRIES_EXHAUSTED'
+            });
           }
         }
       } catch (err: any) {
@@ -833,6 +841,19 @@ class OfflineOutboxQueue {
               permanentLogic,
               error: item.errorMessage
             }
+          });
+          void recordSystemAuditEvent({
+            action: 'OUTBOX_SYNC_FAILURE',
+            logScope: 'habino_technical',
+            resourceType: 'offline_outbox',
+            outcome: 'failed',
+            reasonCode: authDeferred
+              ? 'AUTH_REQUIRED'
+              : nonRetriableSchema
+                ? 'SCHEMA_MISMATCH'
+                : permanentLogic
+                  ? 'PERMANENT_LOGIC_FAILURE'
+                  : 'OUTBOX_RETRIES_EXHAUSTED'
           });
         }
       }

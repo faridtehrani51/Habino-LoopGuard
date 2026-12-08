@@ -7,7 +7,6 @@ import {
   addSupportNote,
   listPlatformOperators,
   listPlatformTenantsSummary,
-  listSupportNotes,
   PlatformOperator,
   PlatformOperatorRole,
   PlatformTenantSummary,
@@ -58,7 +57,6 @@ import {
   Zap,
   Database,
   CreditCard,
-  MessageSquare,
   Lock,
   Unlock,
   Radio,
@@ -169,13 +167,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
   // License Generator State
-  const [supportNotes, setSupportNotes] = useState<SupportNote[]>([]);
-  const [notesError, setNotesError] = useState<string | null>(null);
-  const [notesLoading, setNotesLoading] = useState(false);
-  const [resetRefreshKey, setResetRefreshKey] = useState(0);
-
-  const [newNoteContent, setNewNoteContent] = useState<string>('');
-  const [newNoteCategory, setNewNoteCategory] = useState<SupportNoteCategory>('onboarding');
   const [platformTenantSummaries, setPlatformTenantSummaries] = useState<PlatformTenantSummary[]>([]);
   const [tenantSummaryLoading, setTenantSummaryLoading] = useState(false);
   const [tenantSummaryLoaded, setTenantSummaryLoaded] = useState(false);
@@ -223,7 +214,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           setHasLiveCloudSession(nextActive);
           if (nextActive) {
             setTenantSummaryRefreshKey(k => k + 1);
-            setResetRefreshKey(k => k + 1);
           }
         });
         unsubscribe = () => subscription.unsubscribe();
@@ -335,45 +325,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     return () => { cancelled = true; };
   }, [canManageOperators, activeTab, hasLiveCloudSession]);
 
-  useEffect(() => {
-    const handleFactoryReset = (event: Event) => {
-      const detail = (event as CustomEvent<{ tenantId?: string }>).detail;
-      if (!detail?.tenantId || detail.tenantId === selectedTenantId) {
-        setResetRefreshKey(key => key + 1);
-      }
-    };
-    window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
-    return () => window.removeEventListener('habino_factory_reset_occurred', handleFactoryReset);
-  }, [selectedTenantId]);
-
-  useEffect(() => {
-    if (!canViewSupportDesk) return;
-    if (getSupabaseConfig().isConfigured && hasLiveCloudSession !== true) {
-      setNotesLoading(false);
-      setNotesError(null);
-      return;
-    }
-    let cancelled = false;
-    setNotesLoading(true);
-    setNotesError(null);
-    listSupportNotes(selectedTenantId)
-      .then(notes => {
-        if (!cancelled) setSupportNotes(notes);
-      })
-      .catch(error => {
-        if (!cancelled) {
-          setSupportNotes([]);
-          setNotesError(error instanceof Error ? error.message : 'بارگذاری پرونده پشتیبانی ناموفق بود.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setNotesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedTenantId, canViewSupportDesk, resetRefreshKey, hasLiveCloudSession]);
-
   // Filtered tenants list
   const filteredTenants = useMemo(() => {
     return tenantDirectory.filter(t => {
@@ -400,11 +351,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     setTenantPage(page => Math.min(page, totalTenantPages));
   }, [totalTenantPages]);
 
-  // Tenant specific notes
-  const currentTenantNotes = useMemo(() => {
-    return supportNotes.filter(n => n.tenantId === selectedTenantId);
-  }, [supportNotes, selectedTenantId]);
-
   const adminSections = [
     {
       id: 'support',
@@ -416,7 +362,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         { id: 'inbox' as const, label: 'میز کار پشتیبانی (تیکت و تماس)', icon: Headphones },
         ...(adminTier === 'support'
           ? [{ id: 'tenants' as const, label: `دایرکتوری مستأجران (${tenantDirectory.length})`, icon: Building2 }]
-          : [{ id: 'notes' as const, label: `یادداشت‌ها و سوابق تماس (${supportNotes.length})`, icon: MessageSquare }])
+          : [])
       ]
     },
     {
@@ -444,14 +390,16 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     },
     {
       id: 'audit',
-      title: 'زیرساخت، اصناف و ممیزی (SRE و بنیان‌گذار)',
-      description: 'لاگ‌های امنیتی مستأجر دارای مجوز ۳۰ دقیقه‌ای، اصناف و سلامت زیرساخت.',
+      title: 'ممیزی مستأجر و زیرساخت',
+      description: 'بازبینی لاگ‌های مستأجر مجوزدار و ابزارهای سلامت زیرساخت.',
       icon: ShieldCheck,
-      visible: canViewInfraAndAudit,
+      visible: canViewSupportDesk || canViewInfraAndAudit,
       tabs: [
-        { id: 'audit' as const, label: 'لاگ امنیتی مستأجر مجوزدار', icon: ShieldCheck },
-        { id: 'infra' as const, label: 'زیرساخت و سلامت سامانه', icon: Database },
-        { id: 'guilds' as const, label: 'استراتژی اصناف کسب‌وکار', icon: Layers }
+        { id: 'audit' as const, label: 'لاگ امنیتی و فنی مستأجر', icon: ShieldCheck },
+        ...(canViewInfraAndAudit ? [
+          { id: 'infra' as const, label: 'زیرساخت و سلامت سامانه', icon: Database },
+          { id: 'guilds' as const, label: 'استراتژی اصناف کسب‌وکار', icon: Layers }
+        ] : [])
       ]
     }
   ].filter(section => section.visible);
@@ -613,38 +561,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     }
   };
 
-  // Save Support Call Note
-  const handleAddSupportNote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newNoteContent.trim() || !canViewSupportDesk) return;
-    try {
-      const newNote = await addSupportNote(selectedTenantId, newNoteCategory, newNoteContent);
-      void recordSystemAuditEvent({
-        action: 'SUPPORT_NOTE_CREATED',
-        tenantId: selectedTenantId,
-        resourceType: 'platform_support_note',
-        resourceId: newNote.id,
-        reasonCode: newNoteCategory.toUpperCase(),
-        outcome: 'succeeded'
-      });
-      setSupportNotes(notes => [newNote, ...notes]);
-      setNewNoteContent('');
-      setNotesError(null);
-      setActionFeedback({ type: 'success', message: 'یادداشت تماس در پرونده ابری و مشترک ثبت شد.' });
-    } catch (error) {
-      void recordSystemAuditEvent({
-        action: 'SUPPORT_NOTE_CREATED',
-        tenantId: selectedTenantId,
-        resourceType: 'platform_support_note',
-        reasonCode: 'SUPPORT_NOTE_FAILED',
-        outcome: 'failed'
-      });
-      const message = error instanceof Error ? error.message : 'ثبت یادداشت تماس ناموفق بود.';
-      setNotesError(message);
-      setActionFeedback({ type: 'error', message });
-    }
-  };
-
   const handleQuickCreateSupportNote = async (
     tenantId: string,
     category: SupportNoteCategory,
@@ -661,7 +577,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         reasonCode: category.toUpperCase(),
         outcome: 'succeeded'
       });
-      setSupportNotes(notes => [note, ...notes]);
       setActionFeedback({ type: 'success', message: 'یادداشت تماس در پرونده مستأجر ثبت شد.' });
       return note;
     } catch (error) {
@@ -877,7 +792,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             </div>
           )}
 
-      {activeTab === 'audit' && canViewInfraAndAudit && (
+      {activeTab === 'audit' && (canViewSupportDesk || canViewInfraAndAudit) && (
         <SystemAuditLogPanel
           tenantId={selectedTenant.id}
           tenantName={selectedTenant.name}
@@ -1356,95 +1271,6 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               <button type="button" onClick={() => { setPendingRoleChange(null); setRevokeTargetTenantId(''); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
               <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingRoleChange.email, 'tenant_owner', null, revokeTargetTenantId || undefined)} className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">تأیید لغو نقش</button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: Support Notes & Call Logs */}
-      {canViewSupportDesk && activeTab === 'notes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* New Note Form */}
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-indigo-600" />
-              ثبت یادداشت تماس برای: {selectedTenant?.name}
-            </h3>
-
-            {notesError && (
-              <p role="alert" className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-3">{notesError}</p>
-            )}
-            <form onSubmit={handleAddSupportNote} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">دسته‌بندی تماس:</label>
-                <select
-                  value={newNoteCategory}
-                  onChange={e => setNewNoteCategory(e.target.value as SupportNoteCategory)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-                >
-                  <option value="onboarding">راهنمایی اولیه و آنبوردینگ</option>
-                  <option value="license">درخواست تمدید یا ارتقای لایسنس</option>
-                  <option value="accounting_fix">رفع ناترازی یا آموزش ثبت سند</option>
-                  <option value="bug_report">گزارش اشکال یا بازخورد اصناف</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">شرح مکالمه و اقدام انجام‌شده:</label>
-                <textarea
-                  rows={4}
-                  value={newNoteContent}
-                  onChange={e => setNewNoteContent(e.target.value)}
-                  placeholder="مثال: تماس کاربر جهت تنظیم مالیات بر ارزش افزوده در فاکتور. راهنمایی شد و دوره ۳۰ روزه تمدید گردید..."
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={notesLoading || !newNoteContent.trim()}
-                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>ثبت در پرونده مشتری</span>
-              </button>
-            </form>
-          </div>
-
-          {/* Notes History */}
-          <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">سوابق تماس‌ها و ممیزی‌های انجام‌شده</h3>
-              <span className="text-xs text-slate-400">تعداد کل: {toPersianDigits(currentTenantNotes.length)} یادداشت</span>
-            </div>
-
-            {notesLoading ? (
-              <div className="text-center py-12 text-slate-400 text-xs">در حال بارگذاری پرونده تماس‌ها از سرور...</div>
-            ) : currentTenantNotes.length === 0 ? (
-              <div className="text-center py-12 text-slate-400 text-xs">
-                {notesError ? 'پرونده تماس از سرور دریافت نشد.' : 'هنوز یادداشتی برای این مستأجر ثبت نشده است.'}
-              </div>
-            ) : (
-              <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
-                {currentTenantNotes.map(n => (
-                  <div key={n.id} className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900">
-                          {n.authorId === currentUser?.id ? currentUser.fullName : `کاربر ${n.authorId.slice(0, 8)}`}
-                        </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800">
-                          {n.category === 'onboarding' ? 'آنبوردینگ' : n.category === 'license' ? 'لایسنس' : n.category === 'accounting_fix' ? 'اصلاح حسابداری' : 'گزارش اشکال'}
-                        </span>
-                      </div>
-                      <span className="text-slate-400 font-mono text-[11px]">
-                        {new Date(n.timestamp).toLocaleString('fa-IR')}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-700 leading-relaxed">{n.content}</p>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}

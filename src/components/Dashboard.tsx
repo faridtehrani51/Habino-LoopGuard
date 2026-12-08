@@ -194,7 +194,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
     let completedResetMessage = '';
     try {
       setTimeout(() => {
-        setResetProgressStep('در حال اجرای پایپلاین انهدام ابری در سوپابیس (Supabase RPC)...');
+        setResetProgressStep('در حال پاکسازی و همگام‌سازی نهایی با سرور...');
       }, 700);
 
       const res = await executeFactoryReset(resetMode, trimmedPhrase);
@@ -347,96 +347,84 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
   }, [pnl.netProfit, cashFlow.predictive30DayCash]);
 
   return (
-    <div className="space-y-4 rounded-2xl bg-[#f3f8f8] p-3 pb-5 text-[#193b4a]" id="dashboard-container">
-      {/* Impersonation Mode Banner */}
-      {currentUser?.role === 'super_admin' && activeTenant && (
-        <div className="mb-4 p-4 bg-amber-50 border-2 border-amber-300 rounded-2xl flex items-center gap-4 animate-fadeIn" role="status">
-          <div className="p-3 bg-amber-100 rounded-xl text-amber-700">
-            <AlertTriangle className="w-6 h-6" />
-          </div>
-          <div className="flex-1">
-            <p className="font-bold text-amber-900 text-sm">حالت نظارت — نمایش داده‌های مستأجر</p>
-            <p className="text-amber-800 text-xs mt-0.5">
-              شما به عنوان سوپرادمین در حال مشاهده داده‌های مالی مستأجر <strong>{activeTenant.name}</strong> ({activeTenant.id}) هستید.
-              این حالت برای راهنمایی تلفنی و پشتیبانی فعال شده است. تمام عملیات در لاگ ممیزی ثبت می‌شوند.
-            </p>
-          </div>
-          <span className="px-3 py-1 bg-amber-200 text-amber-900 rounded-full text-xs font-bold border border-amber-300">
-            نظارت فعال
-          </span>
-        </div>
-      )}
-
-      {/* Header & Quick stats */}
-      <div className="relative overflow-hidden rounded-2xl border border-[#dcebea] bg-white p-4 shadow-sm">
-        <div className="absolute -left-12 -top-16 h-36 w-36 rounded-full bg-[#d8f1ed]/70 blur-3xl" aria-hidden="true" />
-        <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="space-y-5 rounded-2xl bg-[#f6f9f9] dark:bg-[#0b161a] p-3 pb-6 text-[#172b33] dark:text-[#e7f3f1]" id="dashboard-container">
+      {/* Header & Primary Daily Actions */}
+      <div className="rounded-2xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#122329] p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2aa99d] to-[#38b9a5] text-white shadow-sm">
+            <div className="hidden sm:flex h-11 w-11 items-center justify-center rounded-xl bg-[#1e877d] text-white shrink-0">
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-xl font-black tracking-tight text-[#193b4a]" id="dashboard-title">داشبورد یکپارچه هابینو</h1>
-              <p className="text-xs text-[#71858a] mt-1">نمای کلی عملکرد مالی، پروژه‌ها و جریان نقدی کسب‌وکار</p>
+              <h1 className="text-xl font-black tracking-tight text-[#172b33] dark:text-white" id="dashboard-title">
+                داشبورد مالی
+              </h1>
+              <p className="text-xs text-[#5a727a] dark:text-[#9bb8b6] mt-0.5">
+                خلاصه فروش، نقدینگی، چک‌های پیش‌رو و اسناد ثبت‌شده
+              </p>
             </div>
           </div>
-          <span className="self-start rounded-full border border-[#b8e3d8] bg-[#edf9f5] px-2.5 py-1 text-[10px] font-bold text-[#228f82]">
-            وضعیت مالی به‌روز است
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canShowModule('invoices') && (
+              <button
+                onClick={() => onNavigate('invoices')}
+                className="px-4 py-2.5 bg-[#1e877d] hover:bg-[#187067] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                id="quick-new-invoice-btn"
+              >
+                + صدور فاکتور جدید
+              </button>
+            )}
+            {canShowModule('checks') && (
+              <button
+                onClick={() => onNavigate('checks')}
+                className="px-4 py-2.5 bg-[#b79a4a] hover:bg-[#9f8439] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                id="quick-new-check-btn"
+              >
+                ثبت چک صیادی
+              </button>
+            )}
+          </div>
         </div>
-        <div className="relative mt-3 flex items-center gap-1.5 flex-wrap border-t border-[#edf2f1] pt-3">
-          {canShowModule('analytics') && <button
-            onClick={() => onNavigate('analytics')}
-            className="px-3.5 py-2 bg-[#e8f7f5] hover:bg-[#d8f1ed] text-[#238e83] border border-[#bde5de] rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
-            id="quick-analytics-btn"
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>داشبورد تحلیلی ماهانه</span>
-          </button>}
-          {canShowModule('reports') && <button
-            onClick={() => onNavigate('reports')}
-            className="px-3.5 py-2 bg-[#edf8f5] hover:bg-[#dff2ed] text-[#238e83] border border-[#c5e8df] rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
-            id="quick-reports-btn"
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>صورت مالی و سود و زیان</span>
-          </button>}
-          {canManageWorkspace && <button
-            onClick={() => {
-              setIsPostResetGuide(false);
-              setShowWelcomeGuide(true);
-            }}
-            className="px-3.5 py-2 bg-[#eef6fa] hover:bg-[#dceef6] text-[#277bb5] border border-[#c5e1ed] rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
-            id="workflow-guide-btn"
-            title="راهنمای گردش عملیات مالی و قوانین ۹‌گانه هابینو"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#277bb5]" />
-            <span>راهنمای گردش کار</span>
-          </button>}
-          {canManageWorkspace && <button
-            onClick={() => setShowResetModal(true)}
-            className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
-            id="factory-reset-btn"
-            title="بازگردانی فضای کاری همین سازمان به حالت اولیه"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
-            <span>ریست و تنظیم کارخانه</span>
-          </button>}
-          {canShowModule('invoices') && <button
-            onClick={() => onNavigate('invoices')}
-            className="px-4 py-2 bg-[#2aa99d] hover:bg-[#238e83] text-white rounded-xl text-sm font-medium transition-colors shadow-sm cursor-pointer"
-            id="quick-new-invoice-btn"
-          >
-            + صدور فاکتور جدید
-          </button>}
-          {canShowModule('checks') && <button
-            onClick={() => onNavigate('checks')}
-            className="px-4 py-2 bg-[#b79a4a] hover:bg-[#9f8439] text-white rounded-xl text-sm font-medium transition-colors cursor-pointer"
-            id="quick-new-check-btn"
-          >
-            ثبت چک صیادی
-          </button>}
-        </div>
+
+        {(canShowModule('analytics') || canShowModule('reports') || canManageWorkspace) && (
+          <div className="mt-4 pt-3 border-t border-[#edf2f1] dark:border-[#23454c] flex flex-wrap items-center gap-2 text-xs">
+            {canShowModule('reports') && (
+              <button
+                onClick={() => onNavigate('reports')}
+                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                id="quick-reports-btn"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#1e877d]" />
+                <span>صورت سود و زیان</span>
+              </button>
+            )}
+            {canShowModule('analytics') && (
+              <button
+                onClick={() => onNavigate('analytics')}
+                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                id="quick-analytics-btn"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-[#1e877d]" />
+                <span>تحلیل ماهانه</span>
+              </button>
+            )}
+            {canManageWorkspace && (
+              <button
+                onClick={() => {
+                  setIsPostResetGuide(false);
+                  setShowWelcomeGuide(true);
+                }}
+                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                id="workflow-guide-btn"
+                title="راهنمای شروع کار و ثبت اطلاعات اولیه"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#1e877d]" />
+                <span>راهنمای شروع کار</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* اعلان نتیجه بازنشانی کارخانه */}
@@ -486,7 +474,6 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
             {activeProjects.slice(0, 3).map((project, index) => {
               const progress = Math.max(0, Math.min(100, Math.round(((project.totalIncome || 0) / Math.max(project.budget || 1, 1)) * 100)));
-              const accents = ['from-[#2aa99d] to-[#58c6b6]', 'from-[#3aa98d] to-[#76c9a8]', 'from-[#b79a4a] to-[#d4bd70]'];
               return (
                 <button
                   type="button"
@@ -499,7 +486,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                     <span className="text-[10px] font-black text-[#718b91]">{progress}%</span>
                   </div>
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e1eceb]">
-                    <div className={`h-full rounded-full bg-gradient-to-l ${accents[index % accents.length]}`} style={{ width: `${progress}%` }} />
+                    <div className="h-full rounded-full" style={{ width: `${progress}%`, backgroundColor: 'var(--habino-brand)' }} />
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
                     <span>{project.clientName || 'بدون طرف حساب'}</span>
@@ -512,346 +499,332 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </section>
       )}
 
-      {/* Metric Cards Grid - بر اساس استانداردهای دوبل و GAAP */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4" id="dashboard-metrics-grid">
+      {/* Metric Cards Grid */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4" id="dashboard-metrics-grid">
         {/* ۱. فروش و درآمدهای عملیاتی */}
-        <div className="bg-white p-4 rounded-2xl border border-[#dcebea] shadow-sm space-y-2 relative overflow-hidden">
-          <div className="flex items-center justify-between text-[#71858a] text-sm">
-            <span className="font-medium text-[#315866]">فروش و درآمدهای عملیاتی</span>
-            <div className="p-2 bg-[#e6f7f3] text-[#229b8b] rounded-lg">
+        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#5a727a]">
+            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">فروش و درآمد دوره</span>
+            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-lg">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-bold text-[#193b4a]">
+          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
             {formatCurrency(pnl.netSales + pnl.otherIncomes, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#71858a] pt-1 border-t border-[#edf2f1]">
-            <span className="flex items-center gap-1 text-[#229b8b] font-medium">
+          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
+            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
               <ArrowUpRight className="w-3.5 h-3.5" />
               <span>فروش خالص</span>
             </span>
-            <span className="text-[11px] font-mono text-[#9aabad]">
-              {pnl.salesDiscounts > 0 ? `تخفیفات: ${formatCurrency(pnl.salesDiscounts, settings.currency)}` : 'بدون تخفیف ثبت‌شده'}
+            <span className="text-[11px] tabular-nums text-[#78909a]">
+              {pnl.salesDiscounts > 0 ? `تخفیفات: ${formatCurrency(pnl.salesDiscounts, settings.currency)}` : 'بدون تخفیف'}
             </span>
           </div>
         </div>
 
-        {/* ۲. بهای تمام‌شده کالا و خدمات (COGS) */}
-        <div className="bg-white p-4 rounded-2xl border border-[#dcebea] shadow-sm space-y-2 relative overflow-hidden">
-          <div className="flex items-center justify-between text-[#71858a] text-sm">
-            <span className="font-medium text-[#315866]">بهای تمام‌شده کالا و خدمات</span>
-            <div className="p-2 bg-[#fbf4df] text-[#b1913e] rounded-lg">
+        {/* ۲. بهای تمام‌شده کالا و خدمات */}
+        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#5a727a]">
+            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">بهای تمام‌شده فروش</span>
+            <div className="p-2 bg-[#fbf4df] dark:bg-[#332c19] text-[#967b2f] dark:text-[#d4bd70] rounded-lg">
               <TrendingDown className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-bold text-[#193b4a]">
+          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
             {formatCurrency(pnl.totalCogs, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#71858a] pt-1 border-t border-[#edf2f1]">
-            <span className="text-[#b1913e] font-medium">
-              {pnl.goodsCost > 0 ? 'بهای خرید اقلام انبار' : (pnl.servicesCost > 0 ? 'هزینه مستقیم خدمات' : 'فاقد اقلام کالایی')}
+          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
+            <span className="text-[#967b2f] dark:text-[#d4bd70] font-medium">
+              {pnl.goodsCost > 0 ? 'بهای خرید کالا' : (pnl.servicesCost > 0 ? 'هزینه مستقیم خدمات' : 'بدون گردش کالا')}
             </span>
-            <span className="text-[11px] font-mono text-slate-400">COGS کالا و پروژه</span>
+            <span className="text-[11px] text-[#78909a]">کالا و خدمات</span>
           </div>
         </div>
 
-        {/* ۳. سود خالص واقعی دوره */}
-        <div className="bg-white p-4 rounded-2xl border border-[#dcebea] shadow-sm space-y-2 relative overflow-hidden">
-          <div className="flex items-center justify-between text-[#71858a] text-sm">
-            <span className="font-medium text-[#315866]">سود خالص واقعی دوره</span>
-            <div className={`p-2 rounded-lg ${pnl.netProfit >= 0 ? 'bg-[#e8f7f5] text-[#2aa99d]' : 'bg-rose-50 text-rose-600'}`}>
+        {/* ۳. سود خالص دوره */}
+        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#5a727a]">
+            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">سود خالص دوره</span>
+            <div className={`p-2 rounded-lg ${pnl.netProfit >= 0 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400' : 'bg-rose-50 text-rose-600'}`}>
               <ShieldCheck className="w-4 h-4" />
             </div>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <p className={`text-2xl font-bold ${pnl.netProfit >= 0 ? 'text-[#193b4a]' : 'text-rose-600'}`}>
+            <p className={`text-xl sm:text-2xl font-black tabular-nums ${pnl.netProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
               {formatCurrency(pnl.netProfit, settings.currency)}
             </p>
-            <span className={`text-[11px] px-2 py-0.5 font-bold rounded-full border ${
+            <span className={`text-[11px] font-bold tabular-nums ${
               pnl.netMarginPercent >= 20
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                ? 'text-emerald-700 dark:text-emerald-400'
                 : pnl.netMarginPercent > 0
-                ? 'bg-[#e8f7f5] text-[#238e83] border-[#bde5de]'
-                : 'bg-rose-50 text-rose-700 border-rose-200'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600'
             }`}>
-              حاشیه: {pnl.netMarginPercent.toFixed(1)}%
+              حاشیه {pnl.netMarginPercent.toFixed(1)}%
             </span>
           </div>
-          <div className="flex items-center justify-between text-xs text-[#71858a] pt-1 border-t border-[#edf2f1]">
-            <span>سود ناخالص: {formatCurrency(pnl.grossProfit, settings.currency)}</span>
+          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
+            <span className="tabular-nums">سود ناخالص: {formatCurrency(pnl.grossProfit, settings.currency)}</span>
             {canShowModule('reports') && <button
               type="button"
               onClick={() => setShowPnlDetails(!showPnlDetails)}
-              className="text-[11px] text-[#2aa99d] hover:text-[#238e83] font-semibold cursor-pointer underline flex items-center gap-0.5"
+              className="text-[11px] text-[#1e877d] hover:underline font-semibold cursor-pointer"
             >
-              <span>{showPnlDetails ? 'بستن فرمول' : 'مشاهده فرمول'}</span>
+              {showPnlDetails ? 'بستن جزئیات' : 'مشاهده فرمول'}
             </button>}
           </div>
         </div>
 
         {/* ۴. موجودی نقد و بانک‌ها */}
-        <div className="bg-white p-4 rounded-2xl border border-[#dcebea] shadow-sm space-y-2 relative overflow-hidden">
-          <div className="flex items-center justify-between text-[#71858a] text-sm">
-            <span className="font-medium text-[#315866]">موجودی صندوق و بانک‌ها</span>
-            <div className="p-2 bg-[#e8f7f5] text-[#2aa99d] rounded-lg">
+        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#5a727a]">
+            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">موجودی صندوق و بانک‌ها</span>
+            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-lg">
               <CreditCard className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-bold text-[#193b4a]">
+          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
             {formatCurrency(cashFlow.actualAvailableCash, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#71858a] pt-1 border-t border-[#edf2f1]">
-            <span className="text-[#2aa99d] font-medium">
-              پیش‌بینی ۳۰ روزه:
-            </span>
-            <span className="font-bold text-[#315866]">
+          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
+            <span className="text-[#1e877d] font-medium">پیش‌بینی ۳۰ روزه:</span>
+            <span className="font-bold text-[#315866] dark:text-[#d0e4e2] tabular-nums">
               {formatCurrency(cashFlow.predictive30DayCash, settings.currency)}
             </span>
           </div>
         </div>
       </div>
 
-      {/* P&L Step-by-Step Chain Indicator (شفاف‌سازی زنجیره سود مطابق استاندارد) */}
+      {/* P&L Step-by-Step Chain Indicator */}
       {showPnlDetails && canShowModule('reports') && (
-        <div className="bg-[#b79a4a] text-white p-5 rounded-2xl border border-[#9f8439] shadow-md space-y-3 animate-in fade-in duration-200">
-          <div className="flex items-center justify-between border-b border-[#d4bd70] pb-3">
+        <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#edf2f1] dark:border-[#23454c] pb-3">
             <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-white/20 text-white rounded-lg">
-                <Info className="w-4 h-4" />
-              </div>
-              <h4 className="text-sm font-bold text-white">زنجیره استاندارد محاسبه سود (P&L Reconciliation)</h4>
+              <Info className="w-4 h-4 text-[#1e877d]" />
+              <h4 className="text-sm font-bold text-[#172b33] dark:text-white">فرمول محاسبه سود خالص دوره</h4>
             </div>
-            <span className="text-xs text-slate-400">انطباق ۱۰۰٪ با استاندارد سازمان حسابرسی ایران و GAAP</span>
+            <span className="text-xs text-[#5a727a]">بر اساس استاندارد حسابداری دوبل</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="bg-[#9f8439]/70 p-3 rounded-xl border border-[#d4bd70]/60 space-y-1">
-              <span className="text-slate-400">۱. فروش خالص</span>
-              <p className="text-base font-bold text-emerald-400">{formatCurrency(pnl.netSales, settings.currency)}</p>
-              <p className="text-[11px] text-slate-400">فروش کل منهای تخفیفات و برگشتی‌ها</p>
+            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
+              <span className="text-[#5a727a]">۱. فروش خالص</span>
+              <p className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">{formatCurrency(pnl.netSales, settings.currency)}</p>
+              <p className="text-[11px] text-[#78909a]">فروش کل پس از کسر تخفیف و برگشتی</p>
             </div>
 
-            <div className="bg-[#9f8439]/70 p-3 rounded-xl border border-[#d4bd70]/60 space-y-1">
-              <span className="text-slate-400">۲. کسر بهای تمام‌شده (COGS)</span>
-              <p className="text-base font-bold text-amber-400">- {formatCurrency(pnl.totalCogs, settings.currency)}</p>
-              <p className="text-[11px] text-slate-400">قیمت خرید کالاها از انبار + هزینه مستقیم خدمات</p>
+            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
+              <span className="text-[#5a727a]">۲. کسر بهای تمام‌شده</span>
+              <p className="text-base font-black text-[#967b2f] dark:text-[#d4bd70] tabular-nums">- {formatCurrency(pnl.totalCogs, settings.currency)}</p>
+              <p className="text-[11px] text-[#78909a]">بهای خرید کالا + هزینه مستقیم خدمات</p>
             </div>
 
-            <div className="bg-[#9f8439]/70 p-3 rounded-xl border border-[#d4bd70]/60 space-y-1">
-              <span className="text-slate-400">۳. سود ناخالص دوره</span>
-              <p className="text-base font-bold text-white">= {formatCurrency(pnl.grossProfit, settings.currency)}</p>
-              <p className="text-[11px] text-slate-400">حاشیه سود ناخالص: {pnl.grossMarginPercent.toFixed(1)}%</p>
+            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
+              <span className="text-[#5a727a]">۳. سود ناخالص</span>
+              <p className="text-base font-black text-[#172b33] dark:text-white tabular-nums">= {formatCurrency(pnl.grossProfit, settings.currency)}</p>
+              <p className="text-[11px] text-[#78909a]">حاشیه سود ناخالص: {pnl.grossMarginPercent.toFixed(1)}%</p>
             </div>
 
-            <div className="bg-[#9f8439]/70 p-3 rounded-xl border border-[#d4bd70]/60 space-y-1">
-              <span className="text-slate-400">۴. کسر هزینه‌های جاری (OPEX)</span>
-              <p className="text-base font-bold text-rose-400">- {formatCurrency(pnl.operatingExpenses, settings.currency)}</p>
-              <p className="text-[11px] text-slate-400">هزینه‌های اداری، کرایه، دستمزد و مخارج عمومی</p>
+            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
+              <span className="text-[#5a727a]">۴. کسر هزینه‌های جاری</span>
+              <p className="text-base font-black text-rose-600 tabular-nums">- {formatCurrency(pnl.operatingExpenses, settings.currency)}</p>
+              <p className="text-[11px] text-[#78909a]">اجاره، حقوق و مخارج عملیاتی</p>
             </div>
           </div>
 
-          <div className="bg-[#9f8439] border border-[#d4bd70] p-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <span className="text-white">
-              <strong>نتیجه حسابداری نهایی:</strong> سود خالص واقعی هابینو برابر است با{' '}
-              <span className="text-white font-bold">{formatCurrency(pnl.netProfit, settings.currency)}</span> با حاشیه سود خالص{' '}
-              <span className="text-white font-bold">{pnl.netMarginPercent.toFixed(1)}%</span>.
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border-t border-[#edf2f1] dark:border-[#23454c]">
+            <span className="text-[#315866] dark:text-[#d0e4e2]">
+              <strong>نتیجه نهایی:</strong> سود خالص برابر{' '}
+              <span className="font-bold tabular-nums">{formatCurrency(pnl.netProfit, settings.currency)}</span> (حاشیه {pnl.netMarginPercent.toFixed(1)}%).
             </span>
             <button
               onClick={() => onNavigate('reports')}
-              className="text-xs text-white hover:text-[#fff7d6] font-bold underline shrink-0 cursor-pointer"
+              className="text-xs text-[#1e877d] hover:underline font-bold shrink-0 cursor-pointer"
             >
-              مشاهده صورت سود و زیان رسمی ←
+              مشاهده صورت سود و زیان کامل ←
             </button>
           </div>
         </div>
       )}
 
-      {/* CFO Financial Health Ratios Toolbar (نوار پایش سلامت مالی و نقدینگی) */}
-      {canShowModule('reports') && <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#dcebea] shadow-sm space-y-3" id="cfo-financial-health-bar">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      {/* Financial Health Ratios Bar */}
+      {canShowModule('reports') && <div className="bg-white dark:bg-[#122329] p-4 sm:p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-3" id="cfo-financial-health-bar">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#edf2f1] dark:border-[#23454c] pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-cyan-50 text-cyan-600 rounded-xl">
+            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
               <Activity className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-[#193b4a] flex items-center gap-2">
-                نوار پایش سلامت مالی و نقدینگی (CFO Health Monitor)
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+              <h3 className="text-sm font-bold text-[#172b33] dark:text-white flex items-center gap-2">
+                <span>شاخص‌های سلامت نقدینگی</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className={`text-xs font-bold ${
                   ratios.liquidityStatus === 'stable'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    ? 'text-emerald-700 dark:text-emerald-400'
                     : ratios.liquidityStatus === 'watch'
-                    ? 'bg-[#e8f7f5] text-[#238e83] border-[#bde5de]'
-                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                    ? 'text-[#1e877d] dark:text-[#5fd3c6]'
+                    : 'text-amber-700 dark:text-amber-400'
                 }`}>
-                  {ratios.liquidityStatus === 'stable' ? 'وضعیت پایدار' : (ratios.liquidityStatus === 'watch' ? 'تحت رصد' : 'هشدار کنترل نقدینگی')}
+                  {ratios.liquidityStatus === 'stable' ? 'پایدار' : (ratios.liquidityStatus === 'watch' ? 'نیازمند رصد' : 'هشدار نقدینگی')}
                 </span>
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">{ratios.liquidityMessageFa}</p>
+              <p className="text-xs text-[#5a727a] mt-0.5">{ratios.liquidityMessageFa}</p>
             </div>
           </div>
-          <div className="text-xs text-slate-400 font-mono self-end sm:self-center">
-            سرمایه در گردش: {formatCurrency(balanceSheet.workingCapital, settings.currency)}
+          <div className="text-xs text-[#5a727a] tabular-nums self-end sm:self-center">
+            سرمایه در گردش: <strong className="text-[#172b33] dark:text-white">{formatCurrency(balanceSheet.workingCapital, settings.currency)}</strong>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          {/* نسبت جاری */}
-          <div className="bg-[#f7fbfa] border border-[#e1eceb] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#71858a]">
-              <span>نسبت جاری (Current)</span>
-              <span className="text-[10px] text-slate-400">حداقل ۱.۲</span>
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[#5a727a]">
+              <span>نسبت جاری</span>
+              <span className="text-[10px] text-[#78909a]">حداقل ۱.۲</span>
             </div>
-            <p className={`text-lg font-black ${ratios.currentRatio >= 1.2 ? 'text-emerald-600' : 'text-amber-600'}`}>
-              {!Number.isFinite(ratios.currentRatio) ? '∞ (بدون بدهی)' : ratios.currentRatio}
+            <p className={`text-lg font-black tabular-nums ${ratios.currentRatio >= 1.2 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+              {!Number.isFinite(ratios.currentRatio) ? 'بدون بدهی' : ratios.currentRatio}
             </p>
-            <p className="text-[10px] text-slate-400">دارایی جاری ÷ بدهی جاری</p>
+            <p className="text-[10px] text-[#78909a]">دارایی جاری ÷ بدهی جاری</p>
           </div>
 
-          {/* نسبت آنی / سریع */}
-          <div className="bg-[#f7fbfa] border border-[#e1eceb] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#71858a]">
-              <span>نسبت سریع (Quick)</span>
-              <span className="text-[10px] text-slate-400">حداقل ۱.۰</span>
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[#5a727a]">
+              <span>نسبت سریع</span>
+              <span className="text-[10px] text-[#78909a]">حداقل ۱.۰</span>
             </div>
-            <p className={`text-lg font-black ${ratios.quickRatio >= 1.0 ? 'text-[#2aa99d]' : 'text-amber-600'}`}>
-              {!Number.isFinite(ratios.quickRatio) ? '∞ (تعهدات صفر)' : ratios.quickRatio}
+            <p className={`text-lg font-black tabular-nums ${ratios.quickRatio >= 1.0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+              {!Number.isFinite(ratios.quickRatio) ? 'بدون تعهد' : ratios.quickRatio}
             </p>
-            <p className="text-[10px] text-slate-400">نقدشونده بدون انبار ÷ بدهی</p>
+            <p className="text-[10px] text-[#78909a]">نقدشونده ÷ بدهی جاری</p>
           </div>
 
-          {/* حاشیه سود ناخالص */}
-          <div className="bg-[#f7fbfa] border border-[#e1eceb] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#71858a]">
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[#5a727a]">
               <span>حاشیه سود ناخالص</span>
-              <Percent className="w-3 h-3 text-slate-400" />
+              <Percent className="w-3 h-3 text-[#78909a]" />
             </div>
-            <p className="text-lg font-black text-[#193b4a]">
+            <p className="text-lg font-black text-[#172b33] dark:text-white tabular-nums">
               {pnl.grossMarginPercent.toFixed(1)}%
             </p>
-            <p className="text-[10px] text-slate-400">سود ناخالص ÷ فروش خالص</p>
+            <p className="text-[10px] text-[#78909a]">سود ناخالص ÷ فروش خالص</p>
           </div>
 
-          {/* ارزش دفتری انبار */}
-          <div className="bg-[#f7fbfa] border border-[#e1eceb] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#71858a]">
-              <span>موجودی انبار (بهای خرید)</span>
-              <Layers className="w-3 h-3 text-slate-400" />
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[#5a727a]">
+              <span>موجودی ریالی انبار</span>
+              <Layers className="w-3 h-3 text-[#78909a]" />
             </div>
-            <p className="text-lg font-black text-[#193b4a]">
+            <p className="text-lg font-black text-[#172b33] dark:text-white tabular-nums">
               {formatCurrency(balanceSheet.inventoryValuation, settings.currency)}
             </p>
-            <p className="text-[10px] text-slate-400">سرمایه ذخیره‌شده در کالا</p>
+            <p className="text-[10px] text-[#78909a]">بر مبنای بهای خرید</p>
           </div>
         </div>
       </div>}
 
       {/* AI Synapse Advisor & Diagnostic Quick Widget */}
       {(canShowModule('synapse') || canShowModule('diagnostics')) && <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-gradient-to-r from-[#b79a4a] via-[#c6aa58] to-[#2aa99d] text-white p-6 rounded-2xl shadow-sm relative overflow-hidden`} id="synapse-ai-card">
-          <div className="flex items-start gap-4">
-            <div className="p-3 bg-cyan-500/20 text-cyan-300 rounded-xl border border-cyan-500/30 shrink-0">
-              <Sparkles className="w-6 h-6 animate-pulse" />
+        {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white dark:bg-[#122329] border border-[#dce8e7] dark:border-[#23454c] p-5 rounded-2xl`} id="synapse-ai-card">
+          <div className="flex items-start gap-3.5">
+            <div className="p-2.5 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl shrink-0">
+              <Sparkles className="w-5 h-5" />
             </div>
-            <div className="flex-1 space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  هسته تحلیلی سیناپس (AI CFO)
-                  <span className="text-xs font-normal px-2 py-0.5 bg-cyan-500/30 border border-cyan-400/30 rounded-full text-cyan-200">
-                    تحلیل آنلاین
-                  </span>
-                </h3>
+            <div className="flex-1 space-y-1.5">
+              <div className="flex items-center gap-2 text-xs">
+                <h3 className="font-bold text-sm text-[#172b33] dark:text-white">خلاصه هوشمند وضعیت مالی</h3>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-[#1e877d] font-medium">پایش خودکار</span>
               </div>
               {loadingInsights ? (
-                <p className="text-sm text-cyan-200/80 animate-pulse">در حال تحلیل دفاتر دوبل و اسناد مالی...</p>
+                <p className="text-xs text-[#5a727a]">در حال بررسی اسناد و جریان نقدی...</p>
               ) : (
-                <p className="text-sm text-slate-200 leading-relaxed">{insights || 'تراز دفاتر در سطح بهینه قرار دارد.'}</p>
+                <p className="text-xs sm:text-sm text-[#4c646c] dark:text-[#b7d0ce] leading-6">{insights || 'تراز دفاتر در سطح پایدار قرار دارد.'}</p>
               )}
             </div>
           </div>
         </div>}
 
         {/* Diagnostics Quick Status Card */}
-        {canShowModule('diagnostics') && <div className="bg-white p-5 rounded-2xl border border-[#dcebea] shadow-sm flex flex-col justify-between space-y-3">
+        {canShowModule('diagnostics') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+              <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-[#193b4a]">پایش و عیب‌یاب دفاتر</h4>
-                <span className="text-[10px] text-[#229b8b] font-bold">تراز ۱۰۰٪ و بدون مغایرت</span>
+                <h4 className="text-xs font-bold text-[#172b33] dark:text-white">سلامت دفاتر و تراز</h4>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">بدون مغایرت</span>
               </div>
             </div>
-            <span className="text-xs font-black text-[#193b4a] bg-[#edf6f5] px-2.5 py-1 rounded-lg">۱۰۰٪</span>
+            <span className="text-xs font-black text-[#172b33] dark:text-white tabular-nums">۱۰۰٪</span>
           </div>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            سیستم تراز آزمایشی، عدم وجود رکوردهای یتیم و سلامت دفاتر دوبل را تایید می‌کند.
+          <p className="text-xs text-[#5a727a] leading-relaxed">
+            تراز آزمایشی و انطباق اسناد فاکتور و دفتر کل تأیید شده است.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onNavigate('diagnostics')}
-              className="py-2 bg-[#b79a4a] hover:bg-[#9f8439] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer text-center"
+              className="py-2 bg-[#1e877d] hover:bg-[#187067] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer text-center"
             >
               پنل عیب‌یابی
             </button>
             {canShowModule('agents_studio') && <button
               type="button"
               onClick={() => onNavigate('agents_studio')}
-              className="py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer text-center flex items-center justify-center gap-1"
+              className="py-2 border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-white hover:bg-[#f6f9f9] dark:hover:bg-[#193038] rounded-xl text-xs font-bold transition-colors cursor-pointer text-center flex items-center justify-center gap-1"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 text-[#1e877d]" />
               <span>استودیو ۵ ایجنت</span>
             </button>}
           </div>
         </div>}
       </div>}
 
-      {/* Monthly Financial Performance Analytics Card (Recharts) */}
-      {canShowModule('analytics') && <div className="bg-white p-6 rounded-2xl border border-[#dcebea] shadow-sm space-y-4" id="monthly-analytics-preview-widget">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#edf2f1] pb-4">
+      {/* Monthly Financial Performance Analytics Card */}
+      {canShowModule('analytics') && <div className="bg-white dark:bg-[#122329] p-5 sm:p-6 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4" id="monthly-analytics-preview-widget">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#edf2f1] dark:border-[#23454c] pb-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-cyan-50 text-cyan-600 rounded-xl">
+            <div className="p-2.5 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-[#193b4a] flex items-center gap-2">
-                وضعیت مالی ماهانه (درآمد، هزینه و سود خالص)
-                <span className="text-[10px] font-normal px-2 py-0.5 bg-cyan-50 text-cyan-700 border border-cyan-200/60 rounded-md">
-                  مبتنی بر Recharts
-                </span>
+              <h3 className="font-bold text-base text-[#172b33] dark:text-white">
+                روند ماهانه درآمد، هزینه و سود
               </h3>
-              <p className="text-xs text-[#71858a] mt-0.5">
-                بررسی روند ماهانه درآمد و هزینه‌های عملیاتی به همراه خط روند سود خالص
+              <p className="text-xs text-[#5a727a] mt-0.5">
+                مقایسه عملکرد ماهانه کسب‌وکار در سال جاری
               </p>
             </div>
           </div>
           <button
             onClick={() => onNavigate('analytics')}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#2aa99d] hover:bg-[#238e83] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 border border-[#dce8e7] dark:border-[#23454c] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] text-[#172b33] dark:text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
-            <span>مشاهده داشبورد تحلیلی جامع</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
+            <span>تحلیل جامع ماهانه</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#1e877d]" />
           </button>
         </div>
 
-        {/* Quick Monthly KPI Badges */}
+        {/* Quick Monthly KPI Summary */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-[#e8f7f5] border border-[#c5e8df] p-3 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#237e75] font-medium">مجموع درآمد دوره</span>
-            <span className="text-sm font-bold text-[#228f82]">
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[#5a727a] font-medium">جمع درآمد دوره</span>
+            <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.income, 0), settings.currency)}
             </span>
           </div>
-          <div className="bg-[#fbf4df] border border-[#eee0ae] p-3 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#8b7332] font-medium">مجموع هزینه‌ها</span>
-            <span className="text-sm font-bold text-[#9b7c28]">
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[#5a727a] font-medium">جمع هزینه‌ها</span>
+            <span className="text-sm font-bold text-[#967b2f] dark:text-[#d4bd70] tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.expense, 0), settings.currency)}
             </span>
           </div>
-          <div className="bg-[#eaf2fa] border border-[#c7dfef] p-3 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#28698e] font-medium">سود خالص انباشته</span>
-            <span className="text-sm font-bold text-[#2aa99d]">
+          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[#5a727a] font-medium">سود خالص تجمعی</span>
+            <span className="text-sm font-bold text-[#172b33] dark:text-white tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.netProfit, 0), settings.currency)}
             </span>
           </div>
@@ -861,15 +834,15 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         <div className="h-72 w-full pt-2" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={monthlyStats} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--habino-border)" vertical={false} />
               <XAxis
                 dataKey="name"
-                tick={{ fill: '#64748b', fontSize: 11 }}
+                tick={{ fill: 'var(--habino-ink-muted)', fontSize: 11 }}
                 tickLine={false}
-                axisLine={{ stroke: '#e2e8f0' }}
+                axisLine={{ stroke: 'var(--habino-border)' }}
               />
               <YAxis
-                tick={{ fill: '#64748b', fontSize: 10 }}
+                tick={{ fill: 'var(--habino-ink-muted)', fontSize: 10 }}
                 tickLine={false}
                 axisLine={false}
                 tickFormatter={(val) => `${(val / 1000000).toLocaleString('fa-IR')}M`}
@@ -878,15 +851,15 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 content={({ active, payload, label }) => {
                   if (active && payload && payload.length) {
                     return (
-                      <div className="bg-[#b79a4a] text-white p-3 rounded-xl shadow-lg border border-[#9f8439] text-xs space-y-1 text-right font-sans" dir="rtl">
-                        <p className="font-bold border-b border-slate-700 pb-1 mb-1 text-slate-300">{label}</p>
+                      <div className="bg-white dark:bg-[#122329] text-[#172b33] dark:text-white p-3 rounded-xl shadow-md border border-[#dce8e7] dark:border-[#23454c] text-xs space-y-1 text-right font-sans" dir="rtl">
+                        <p className="font-bold border-b border-[#edf2f1] dark:border-[#23454c] pb-1 mb-1">{label}</p>
                         {payload.map((item, idx) => (
                           <div key={idx} className="flex items-center justify-between gap-4">
-                            <span className="flex items-center gap-1.5" style={{ color: item.color }}>
+                            <span className="flex items-center gap-1.5 text-[#5a727a] dark:text-[#b7d0ce]">
                               <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: item.color }} />
                               {item.name}:
                             </span>
-                            <span className="font-bold text-white">
+                            <span className="font-bold tabular-nums">
                               {formatCurrency(Number(item.value), settings.currency)}
                             </span>
                           </div>
@@ -901,17 +874,17 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 verticalAlign="top"
                 align="right"
                 wrapperStyle={{ paddingBottom: 12, fontSize: 12 }}
-                formatter={(val) => <span className="text-slate-600 font-sans text-xs">{val}</span>}
+                formatter={(val) => <span className="text-[#5a727a] font-sans text-xs">{val}</span>}
               />
-              <Bar dataKey="income" name="درآمد" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={28} />
-              <Bar dataKey="expense" name="هزینه" fill="#f43f5e" radius={[4, 4, 0, 0]} maxBarSize={28} />
+              <Bar dataKey="income" name="درآمد" fill="var(--habino-chart-amber)" radius={[4, 4, 0, 0]} maxBarSize={26} />
+              <Bar dataKey="expense" name="هزینه" fill="var(--habino-chart-sky)" radius={[4, 4, 0, 0]} maxBarSize={26} />
               <Line
                 type="monotone"
                 dataKey="netProfit"
                 name="سود خالص"
-                stroke="#6366f1"
-                strokeWidth={3}
-                dot={{ r: 4, fill: '#6366f1', strokeWidth: 2, stroke: '#ffffff' }}
+                stroke="var(--habino-positive)"
+                strokeWidth={2.5}
+                dot={{ r: 3.5, fill: 'var(--habino-positive)', strokeWidth: 2, stroke: '#ffffff' }}
               />
             </ComposedChart>
           </ResponsiveContainer>
@@ -921,27 +894,27 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       {/* Recent Invoices & Checks Split */}
       {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Invoices */}
-        {canShowModule('invoices') && <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
+        {canShowModule('invoices') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-slate-800 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#2aa99d]" />
+            <h3 className="font-bold text-[#172b33] dark:text-[#edf5f4] flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#1e877d] dark:text-[#2aa99d]" />
               آخرین فاکتورها
             </h3>
-            <button onClick={() => onNavigate('invoices')} className="text-xs text-[#2aa99d] hover:underline">
+            <button onClick={() => onNavigate('invoices')} className="text-xs font-semibold text-[#1e877d] dark:text-[#2aa99d] hover:underline cursor-pointer">
               مشاهده همه
             </button>
           </div>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-[#eef4f4] dark:divide-[#1f3b41]">
             {invoices.slice(0, 4).map(inv => (
               <div key={inv.id} className="py-3 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-medium text-slate-800">{inv.clientName || 'مشتری نامشخص'}</p>
-                  <p className="text-xs text-slate-400">فاکتور #{inv.invoiceNumber} | {inv.date}</p>
+                  <p className="font-medium text-[#172b33] dark:text-[#edf5f4]">{inv.clientName || 'مشتری نامشخص'}</p>
+                  <p className="text-xs text-[#698087] dark:text-[#86a8a6] tabular-nums">فاکتور #{inv.invoiceNumber} | {inv.date}</p>
                 </div>
                 <div className="text-left">
-                  <p className="font-bold text-slate-800">{formatCurrency(inv.grandTotal, settings.currency)}</p>
+                  <p className="font-bold text-[#172b33] dark:text-[#edf5f4] tabular-nums">{formatCurrency(inv.grandTotal, settings.currency)}</p>
                   <span className={`inline-block px-2 py-0.5 text-xs rounded-md ${
-                    inv.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                    inv.status === 'paid' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
                   }`}>
                     {inv.status === 'paid' ? 'تسویه شده' : 'در انتظار پرداخت'}
                   </span>
@@ -952,31 +925,31 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>}
 
         {/* Checks */}
-        {canShowModule('checks') && <div className="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-4">
+        {canShowModule('checks') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-slate-800 flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-cyan-600" />
+            <h3 className="font-bold text-[#172b33] dark:text-[#edf5f4] flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#1e877d] dark:text-[#2aa99d]" />
               چک‌های صیادی پیش‌رو
             </h3>
-            <button onClick={() => onNavigate('checks')} className="text-xs text-[#2aa99d] hover:underline">
+            <button onClick={() => onNavigate('checks')} className="text-xs font-semibold text-[#1e877d] dark:text-[#2aa99d] hover:underline cursor-pointer">
               مشاهده همه
             </button>
           </div>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-[#eef4f4] dark:divide-[#1f3b41]">
             {checks.slice(0, 4).map(chk => (
               <div key={chk.id} className="py-3 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-medium text-slate-800">{chk.bankName} - {chk.clientName}</p>
-                  <p className="text-xs text-slate-400">سررسید: {chk.dueDate} | #{chk.checkNumber}</p>
+                  <p className="font-medium text-[#172b33] dark:text-[#edf5f4]">{chk.bankName} - {chk.clientName}</p>
+                  <p className="text-xs text-[#698087] dark:text-[#86a8a6] tabular-nums">سررسید: {chk.dueDate} | #{chk.checkNumber}</p>
                 </div>
                 <div className="text-left">
-                  <p className="font-bold text-slate-800">{formatCurrency(chk.amount, settings.currency)}</p>
+                  <p className="font-bold text-[#172b33] dark:text-[#edf5f4] tabular-nums">{formatCurrency(chk.amount, settings.currency)}</p>
                   <span className={`inline-block px-2 py-0.5 text-xs rounded-md ${
-                    chk.status === 'cleared' ? 'bg-emerald-50 text-emerald-700' :
-                    chk.status === 'endorsed' ? 'bg-sky-50 text-sky-700' :
-                    chk.status === 'bounced' ? 'bg-rose-50 text-rose-700' :
-                    chk.status === 'cancelled' ? 'bg-slate-100 text-slate-600' :
-                    'bg-cyan-50 text-cyan-700'
+                    chk.status === 'cleared' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' :
+                    chk.status === 'endorsed' ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300' :
+                    chk.status === 'bounced' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' :
+                    chk.status === 'cancelled' ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' :
+                    'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                   }`}>
                     {chk.status === 'cleared' ? 'وصول شده' :
                      chk.status === 'endorsed' ? `خرج‌شده به ${chk.metadata?.endorsedToClientName || 'طرف‌حساب'}` :
@@ -991,21 +964,39 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>}
       </div>}
 
+      {/* Quiet Workspace Maintenance Strip */}
+      {canManageWorkspace && (
+        <div className="rounded-xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#122329] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-[#5a727a] dark:text-[#9bb8b6]">
+            برای شروع مجدد دوره مالی یا پاکسازی داده‌های مالی این فضای کاری، از بازنشانی کارخانه استفاده کنید.
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowResetModal(true)}
+            className="inline-flex items-center gap-1.5 text-rose-700 hover:text-rose-800 dark:text-rose-400 font-semibold hover:underline cursor-pointer shrink-0"
+            id="factory-reset-btn"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>بازنشانی داده‌های مالی (ریست کارخانه)</span>
+          </button>
+        </div>
+      )}
+
       {/* Factory Reset Double-Confirmation Modal Dialog */}
       {showResetModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" dir="rtl">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-fadeIn space-y-4 my-8">
+          <div className="bg-white dark:bg-[#122329] rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#dce8e7] dark:border-[#23454c] animate-fadeIn space-y-4 my-8">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-rose-100 text-rose-600 rounded-xl">
                   <RotateCcw className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    ریست فکتوری و تنظیم کارخانه (دوگانه: لوکال + ابری)
+                  <h3 className="text-base font-bold text-[#172b33] dark:text-white">
+                    ریست فکتوری و پاکسازی داده‌های مالی
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    نابودی کامل و بازگشت به نقطه صفر در هر دو لایه IndexedDB و دیتابیس ابری سوپابیس
+                  <p className="text-xs text-[#5a727a] mt-0.5">
+                    بازگردانی کامل اسناد مالی این دستگاه و فضای ابری به نقطه شروع
                   </p>
                 </div>
               </div>

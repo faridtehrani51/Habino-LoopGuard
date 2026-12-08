@@ -4477,19 +4477,37 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     let savedInCloud = false;
     let cloudSyncMessage = '';
     const cloudConfigured = getIsSupabaseConfigured();
+    const isConsentUpdate = newSettings.allowSupportReadOnlyAccess !== undefined;
     if (cloudConfigured) {
       try {
-        const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId);
+        const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId, {
+          syncSupportConsent: isConsentUpdate
+        });
         savedInCloud = cloudResult.success;
         if (!savedInCloud) cloudSyncMessage = cloudResult.message;
+        if (!savedInCloud) {
+          void recordSystemAuditEvent({
+            action: 'SUPABASE_PUSH_FAILED',
+            tenantId: targetTenantId,
+            resourceType: isConsentUpdate ? 'support_consent' : 'settings',
+            outcome: 'failed',
+            reasonCode: isConsentUpdate ? 'SUPPORT_CONSENT_SYNC_FAILED' : 'SETTINGS_SYNC_FAILED'
+          });
+        }
       } catch (e) {
         console.warn('Cloud sync error for company settings:', e);
         cloudSyncMessage = e instanceof Error ? e.message : String(e);
+        void recordSystemAuditEvent({
+          action: 'SUPABASE_PUSH_FAILED',
+          tenantId: targetTenantId,
+          resourceType: isConsentUpdate ? 'support_consent' : 'settings',
+          outcome: 'failed',
+          reasonCode: isConsentUpdate ? 'SUPPORT_CONSENT_SYNC_FAILED' : 'SETTINGS_SYNC_FAILED'
+        });
       }
     }
 
     if (currentUser) {
-      const isConsentUpdate = newSettings.allowSupportReadOnlyAccess !== undefined;
       const auditAction = isConsentUpdate
         ? (newSettings.allowSupportReadOnlyAccess ? 'SUPPORT_ACCESS_GRANTED' : 'SUPPORT_ACCESS_REVOKED')
         : 'SETTINGS_UPDATED';
@@ -4507,7 +4525,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         action: auditAction,
         resource: isConsentUpdate ? 'SupportConsent' : 'CompanySettings',
         details: isConsentUpdate
-          ? (newSettings.allowSupportReadOnlyAccess ? 'فعال‌سازی مجوز دسترسی موقت پشتیبانی (۲۴ ساعته)' : 'لغو مجوز دسترسی پشتیبانی')
+          ? (newSettings.allowSupportReadOnlyAccess
+            ? `فعال‌سازی مجوز دسترسی موقت پشتیبانی (${Math.round((new Date(mergedSettings.supportAccessGrantedUntil || '').getTime() - new Date(mergedSettings.supportAccessUpdatedAt || '').getTime()) / 60_000) === 30 ? '۳۰ دقیقه' : '۲۴ ساعته'})`
+            : 'لغو مجوز دسترسی پشتیبانی')
           : `به‌روزرسانی تنظیمات کسب‌وکار: ${mergedSettings.name}${mergedSettings.ownerName ? ` | مالک: ${mergedSettings.ownerName}` : ''}`
       });
       setAuditLogs(HabinoAuthEngine.loadAuditLogs());
@@ -5171,6 +5191,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         undefined,
         { reasonCode: 'SUPABASE_NOT_CONFIGURED' }
       );
+      void recordSystemAuditEvent({
+        action: 'SUPABASE_PULL_FAILED',
+        tenantId: targetTenantId || activeTenantId || currentUser?.tenantId || 'tenant-main',
+        resourceType: 'sync',
+        outcome: 'failed',
+        reasonCode: 'SUPABASE_NOT_CONFIGURED'
+      });
       return {
         success: false,
         message: 'سوپابیس پیکربندی نشده است.'
@@ -5186,6 +5213,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       result = await SupabaseSyncEngine.fetchAllDataFromSupabase(tenant, isSuper);
     } catch (error) {
       recordDocumentDiagnosticEvent('DOCUMENT_CLOUD_FETCH_FAILED', tenant, 'FAILED', undefined, {
+        reasonCode: 'FETCH_EXCEPTION'
+      });
+      void recordSystemAuditEvent({
+        action: 'SUPABASE_PULL_FAILED',
+        tenantId: tenant,
+        resourceType: 'sync',
+        outcome: 'failed',
         reasonCode: 'FETCH_EXCEPTION'
       });
       throw error;
@@ -5475,6 +5509,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     recordDocumentDiagnosticEvent('DOCUMENT_CLOUD_FETCH_FAILED', tenant, 'FAILED', undefined, {
       reasonCode: result.error || 'CLOUD_FETCH_FAILED'
+    });
+    void recordSystemAuditEvent({
+      action: 'SUPABASE_PULL_FAILED',
+      tenantId: tenant,
+      resourceType: 'sync',
+      outcome: 'failed',
+      reasonCode: 'CLOUD_FETCH_FAILED'
     });
     return {
       success: false,
@@ -6082,7 +6123,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       accountingEntries: filterRowsForTenant(snapshot.accountingEntries, tenant),
       settings
     });
-    if (!result.success) return result;
+    if (!result.success) {
+      void recordSystemAuditEvent({
+        action: 'SUPABASE_PUSH_FAILED',
+        tenantId: tenant,
+        resourceType: 'sync',
+        outcome: 'failed',
+        reasonCode: 'BULK_PUSH_FAILED'
+      });
+      return result;
+    }
 
     if (!(await checkFactoryResetBeforeSync(tenant))) {
       return {

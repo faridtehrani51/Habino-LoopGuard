@@ -806,6 +806,48 @@ assert(supportMessagingHasTenantIsolation, {
     : 'خطا: جداسازی RLS پیام‌رسان یا محدودیت نقش‌های فرستنده کامل نیست.'
 });
 
+const supportTenantReadMigrationPath = path.join(migrationsDir, '20261209_support_tenant_read_rpcs.sql');
+const supportTenantReadSql = fs.existsSync(supportTenantReadMigrationPath)
+  ? fs.readFileSync(supportTenantReadMigrationPath, 'utf8')
+  : '';
+const supportMessagingServiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supportMessagingService.ts'), 'utf8');
+const supportTenantUiSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SupportMessagingCenter.tsx'), 'utf8');
+const tenantConversationListSource = supportMessagingServiceSource.slice(
+  supportMessagingServiceSource.indexOf('export async function listSupportConversations'),
+  supportMessagingServiceSource.indexOf('export async function listSupportInbox')
+);
+const tenantMessageListSource = supportMessagingServiceSource.slice(
+  supportMessagingServiceSource.indexOf('export async function listSupportMessages'),
+  supportMessagingServiceSource.indexOf('export async function getSupportSenderProfiles')
+);
+const tenantSupportRoundTripIsSessionScoped =
+  supportTenantReadSql.includes('rpc_list_my_support_conversations()') &&
+  supportTenantReadSql.includes('rpc_list_my_support_messages(p_conversation_id UUID)') &&
+  supportTenantReadSql.includes('public.current_tenant_id()') &&
+  supportTenantReadSql.includes('conversation.tenant_id = v_tenant_id') &&
+  supportTenantReadSql.includes('message.tenant_id = v_tenant_id') &&
+  supportTenantReadSql.includes('GRANT SELECT ON public.support_conversations, public.support_messages TO authenticated') &&
+  supportTenantReadSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.support_messages') &&
+  tenantConversationListSource.includes("rpc('rpc_list_my_support_conversations')") &&
+  tenantConversationListSource.includes('ensureSupportSession()') &&
+  !tenantConversationListSource.includes(".from('support_conversations')") &&
+  tenantMessageListSource.includes("rpc('rpc_list_my_support_messages'") &&
+  tenantMessageListSource.includes('ensureSupportSession()') &&
+  supportTenantUiSource.includes('rows[0]?.id || null') &&
+  supportTenantUiSource.includes("message.sender_type === 'support'") &&
+  supportTenantUiSource.includes('filter: `conversation_id=eq.${selectedId}`') &&
+  supportTenantUiSource.includes('تازه‌سازی گفتگوها') &&
+  supportTenantUiSource.includes('}, 5_000);');
+
+assert(tenantSupportRoundTripIsSessionScoped, {
+  id: 'SEC-SUPPORT-ROUNDTRIP-01',
+  name: 'بازیابی تاریخچه و پاسخ پشتیبان در نشست همان مستأجر',
+  category: 'RLS_ISOLATION',
+  message: tenantSupportRoundTripIsSessionScoped
+    ? 'تایید شد: خواندن گفتگو و پیام از RPC مبتنی بر current_tenant_id انجام می‌شود و پاسخ پشتیبان از Realtime/بازخوانی قابل دریافت است.'
+    : 'خطا: خواندن امن گفتگوها یا بازیابی پاسخ پشتیبان در نشست مستأجر تضمین نشده است.'
+});
+
 const supportMessagingRepairsMissingConversationColumn =
   supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS id UUID DEFAULT gen_random_uuid()') &&
   supportMessagingSql.includes('ADD COLUMN IF NOT EXISTS conversation_id UUID') &&
@@ -838,7 +880,7 @@ assert(supportMessagingRepairsMissingConversationColumn, {
 });
 
 const supportAiStart = serverSource.indexOf("app.post('/api/support/ai-reply'");
-const supportAiEnd = serverSource.indexOf('\napp.post(', supportAiStart + 1);
+const supportAiEnd = serverSource.indexOf('\n  app.post(', supportAiStart + 1);
 const supportAiSource = supportAiStart >= 0
   ? serverSource.slice(supportAiStart, supportAiEnd >= 0 ? supportAiEnd : undefined)
   : '';
@@ -856,6 +898,51 @@ assert(supportAiRequiresVerifiedTenant, {
   message: supportAiRequiresVerifiedTenant
     ? 'تایید شد: endpoint دستیار کاربر را از توکن معتبر و شناسه مستأجر را از app_metadata استخراج می‌کند.'
     : 'خطا: endpoint دستیار فاقد احراز هویت یا محدودسازی مستأجر است.'
+});
+
+const supportAiIsGroundedAndEscalates =
+  supportAiSource.includes('کاردکس انبار') &&
+  supportAiSource.includes('میانگین موزون') &&
+  supportAiSource.includes('چک صیادی') &&
+  supportAiSource.includes('همگام‌سازی ابری') &&
+  supportAiSource.includes('p_needs_human: needsHuman') &&
+  supportAiSource.includes('needsHumanByMessage') &&
+  supportAiSource.includes('needsHumanByReply') &&
+  !supportAiSource.includes('HabinoSynapseReasoningEngine.generateVoiceResponse');
+
+assert(supportAiIsGroundedAndEscalates, {
+  id: 'SEC-SUPPORT-11',
+  name: 'پاسخ خط اول مستند و ارجاع هوشمند تیکت به کارشناس',
+  category: 'AI_SAFETY',
+  message: supportAiIsGroundedAndEscalates
+    ? 'تایید شد: پاسخ خط اول به قابلیت‌های مستند محدود است، مسیر صوتی ندارد و ارجاع انسانی را ثبت می‌کند.'
+    : 'خطا: پاسخ خط اول خارج از قابلیت‌های مستند است یا ارجاع انسانی/حذف فالبک صوتی ناقص است.'
+});
+
+const supportAiAssistStart = serverSource.indexOf("app.post('/api/support/ai-assist'");
+const supportAiAssistEnd = serverSource.indexOf('\n  app.post(', supportAiAssistStart + 1);
+const supportAiAssistSource = supportAiAssistStart >= 0
+  ? serverSource.slice(supportAiAssistStart, supportAiAssistEnd >= 0 ? supportAiAssistEnd : undefined)
+  : '';
+const supportAiAssistIsRestrictedAndGrounded =
+  supportAiAssistSource.includes("verifyPlatformOperator(req, res, ['founder', 'support'])") &&
+  supportAiAssistSource.includes(".from('support_conversations')") &&
+  supportAiAssistSource.includes(".from('support_messages')") &&
+  supportAiAssistSource.includes(".eq('tenant_id', conversation.tenant_id)") &&
+  supportAiAssistSource.includes('.limit(30)') &&
+  supportAiAssistSource.includes('summaryFa:') &&
+  supportAiAssistSource.includes('suggestedCategory:') &&
+  supportAiAssistSource.includes('suggestedPriority:') &&
+  supportAiAssistSource.includes('suggestedReply:') &&
+  !/\.from\('(invoices|ledger_entries|general_ledger|checks)'/.test(supportAiAssistSource);
+
+assert(supportAiAssistIsRestrictedAndGrounded, {
+  id: 'SEC-SUPPORT-12',
+  name: 'کنترل دسترسی و حداقل‌سازی داده در دستیار کمکی پشتیبانی',
+  category: 'RPC_SECURITY',
+  message: supportAiAssistIsRestrictedAndGrounded
+    ? 'تایید شد: دستیار کمکی فقط برای founder/support و فقط با پیام‌های محدود همان تیکت اجرا می‌شود.'
+    : 'خطا: دستیار کمکی فاقد گیت نقش، محدودسازی تیکت یا خروجی JSON معتبر است.'
 });
 
 const supportAiWriterIsServiceOnly =
@@ -1019,8 +1106,9 @@ const systemAuditPanelSource = fs.readFileSync(path.join(process.cwd(), 'src', '
 const auditPanelRequiresActiveConsent =
   systemAuditPanelSource.includes('consentActive') &&
   systemAuditPanelSource.includes("tenantId === 'all'") &&
-  systemAuditPanelSource.includes("if (!consentActive || !tenantId || tenantId === 'all')") &&
-  systemAuditPanelSource.includes('setEvents([])');
+  systemAuditPanelSource.includes("view === 'security' && !consentActive") &&
+  serverSource.includes("!isTechnicalScope && !effectiveConsent.allowSupportReadOnlyAccess") &&
+  serverSource.includes("isTechnicalScope && !isPlatformActor");
 
 assert(auditPanelRequiresActiveConsent, {
   id: 'SEC-AUDIT-CONSENT-01',
@@ -1029,6 +1117,104 @@ assert(auditPanelRequiresActiveConsent, {
   message: auditPanelRequiresActiveConsent
     ? 'تایید شد: لاگ‌های ورود و رخدادها منحصراً برای مستأجر انتخاب‌شده با مجوز پشتیبانی فعال نمایش داده می‌شوند.'
     : 'خطا: پنل لاگ‌های امنیتی بدون بررسی مجوز فعال مستأجر داده نمایش می‌دهد!'
+});
+
+const consentMigrationSource = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261208_support_access_consent_sync.sql'),
+  'utf8'
+);
+const consentSyncSource = serverSource.slice(
+  serverSource.indexOf("app.post('/api/support/access-consent'"),
+  serverSource.indexOf("app.get('/api/admin/tenants-summary'")
+);
+const consentSettingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Settings.tsx'), 'utf8');
+const consentMirrorIsAtomicAndOwnerBound =
+  consentSettingsSource.includes('دسترسی موقت ۳۰ دقیقه‌ای پشتیبانی') &&
+  consentSettingsSource.includes('فعال‌سازی ۲۴ ساعته') &&
+  consentSettingsSource.includes('لغو فوری مجوز') &&
+  consentSyncSource.includes("user.app_metadata?.role !== 'tenant_owner'") &&
+  consentSyncSource.includes("tenantClaim !== tenantId") &&
+  consentSyncSource.includes("rpc('rpc_sync_support_access_consent'") &&
+  consentSyncSource.includes('durationMinutes - 30') &&
+  consentSyncSource.includes('durationMinutes - 1440') &&
+  consentMigrationSource.includes("UPDATE public.tenants") &&
+  consentMigrationSource.includes("INSERT INTO public.company_settings") &&
+  consentMigrationSource.includes("'supportAccessUpdatedAt'") &&
+  serverSource.includes('resolveEffectiveSupportConsent(') &&
+  serverSource.includes('.from(\'company_settings\')\n        .select(\'tenant_id,metadata,updated_at\')');
+
+assert(consentMirrorIsAtomicAndOwnerBound, {
+  id: 'SEC-SUPPORT-CONSENT-MIRROR-01',
+  name: 'همگام‌سازی اتمیک مجوزهای ۳۰ دقیقه‌ای و ۲۴ ساعته مستأجر',
+  category: 'RLS_ISOLATION',
+  message: consentMirrorIsAtomicAndOwnerBound
+    ? 'تایید شد: مالک مستأجر از مسیر امن و RPC تراکنشی همان زمان و وضعیت مجوز را در tenants و company_settings ثبت می‌کند.'
+    : 'خطا: مجوز پشتیبانی بین تنظیمات و پرونده مستأجر به‌صورت امن و هم‌زمان همگام نمی‌شود!'
+});
+
+const auditGetRouteStart = serverSource.indexOf("app.get('/api/system-audit/events'");
+const auditGetRouteEnd = serverSource.indexOf('\n  // -------------------------------------------------------------------------', auditGetRouteStart);
+const auditGetRouteSource = serverSource.slice(
+  auditGetRouteStart,
+  auditGetRouteEnd >= 0 ? auditGetRouteEnd : undefined
+);
+const supportAuditAccessIsGatedAndEnriched =
+  auditGetRouteSource.includes("!isTechnicalScope && !effectiveConsent.allowSupportReadOnlyAccess") &&
+  auditGetRouteSource.includes("isTechnicalScope && !isPlatformActor") &&
+  auditGetRouteSource.includes("action: 'AUDIT_LOG_READ'") &&
+  auditGetRouteSource.includes(".from('tenant_users')") &&
+  auditGetRouteSource.includes('actorName: actor?.full_name ||') &&
+  auditGetRouteSource.includes('actorEmail: actor?.email ||') &&
+  serverSource.includes("'INVOICE_CREATED'") &&
+  serverSource.includes("'SETTINGS_UPDATED'") &&
+  auditGetRouteSource.includes("query.in(\n      'action',") &&
+  auditGetRouteSource.includes('query = query.or(searchFilters.join(\',\'))') &&
+  serverSource.includes("res.status(400).json({ success: false, error: 'نوع رویداد ممیزی ناشناخته است.' })");
+
+assert(supportAuditAccessIsGatedAndEnriched, {
+  id: 'SEC-SUPPORT-AUDIT-READ-01',
+  name: 'دسترسی لاگ پشتیبانی با رضایت، هویت عامل و فیلترهای سروری',
+  category: 'RLS_ISOLATION',
+  message: supportAuditAccessIsGatedAndEnriched
+    ? 'تایید شد: امنیتی بدون رضایت رد، فنی فقط برای پشتیبانی محدود، و هویت عامل/جستجو/دسته‌بندی در سرور اعمال می‌شود.'
+    : 'خطا: کنترل رضایت، تفکیک فنی یا غنی‌سازی «چه کسی چه کاری» در سرور ناقص است!'
+});
+
+const supportAuditExportsAreComplete =
+  systemAuditPanelSource.includes('دانلود بسته لاگ فنی (JSON)') &&
+  systemAuditPanelSource.includes('تهیه گزارش عیب‌یابی فنی') &&
+  systemAuditPanelSource.includes('collectSanitizedDiagnosticsBundle') &&
+  systemAuditPanelSource.includes("downloadReport('json')") &&
+  systemAuditPanelSource.includes("downloadReport('csv')") &&
+  systemAuditPanelSource.includes('loadAllFilteredEvents') &&
+  systemAuditPanelSource.includes('initialView');
+
+assert(supportAuditExportsAreComplete, {
+  id: 'SEC-SUPPORT-AUDIT-EXPORT-01',
+  name: 'دانلود کامل JSON و CSV لاگ امنیتی و بسته فنی',
+  category: 'RLS_ISOLATION',
+  message: supportAuditExportsAreComplete
+    ? 'تایید شد: خروجی‌ها همه صفحه‌های منطبق با فیلتر را دریافت می‌کنند و بسته فنی اطلاعات مالی/شناسه هدف را صادر نمی‌کند.'
+    : 'خطا: دانلود کامل لاگ‌های امنیتی و فنی پشتیبانی ناقص است!'
+});
+
+const automaticSanitizedSyncAudit =
+  storeSource.includes("action: 'SUPABASE_PULL_FAILED'") &&
+  storeSource.includes("action: 'SUPABASE_PUSH_FAILED'") &&
+  storeSource.includes("reasonCode: 'FETCH_EXCEPTION'") &&
+  storeSource.includes("reasonCode: 'BULK_PUSH_FAILED'") &&
+  outboxSource.includes("action: 'OUTBOX_SYNC_FAILURE'") &&
+  outboxSource.includes("logScope: 'habino_technical'") &&
+  fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'errorLogger.ts'), 'utf8')
+    .includes("action: 'CLIENT_RUNTIME_ERROR'");
+
+assert(automaticSanitizedSyncAudit, {
+  id: 'SEC-SUPPORT-TECHNICAL-AUDIT-01',
+  name: 'ثبت خودکار و بدون داده حساس خطاهای همگام‌سازی و اجرای کلاینت',
+  category: 'RLS_ISOLATION',
+  message: automaticSanitizedSyncAudit
+    ? 'تایید شد: خطاهای pull/push و runtime با کدهای علت ثابت و بدون متن پیام کاربر به ممیزی ارسال می‌شوند.'
+    : 'خطا: ثبت خودکار خطاهای فنی یا حذف داده‌های حساس از گزارش ناقص است!'
 });
 
 const adminPanelSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoAdminPanel.tsx'), 'utf8');
@@ -1081,9 +1267,55 @@ assert(hasReadableSessionGuidance, {
     : 'خطا: پیام‌های فنی نامفهوم نشست هنوز در سرویس‌ها یا رابط ادمین باقی مانده‌اند!'
 });
 
+const clientDiagnosticsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'clientDiagnosticsBundle.ts'), 'utf8');
+const technicalDownloadStart = systemAuditPanelSource.indexOf('const downloadTechnicalBundle');
+const technicalDownloadEnd = systemAuditPanelSource.indexOf('  return (', technicalDownloadStart);
+const technicalDownloadSource = technicalDownloadStart >= 0
+  ? systemAuditPanelSource.slice(technicalDownloadStart, technicalDownloadEnd)
+  : '';
+const hasStrictlySeparatedAuditScopes =
+  systemAuditServiceSource.includes("'tenant_security'") &&
+  systemAuditServiceSource.includes("'habino_technical'") &&
+  systemAuditServiceSource.includes("logScope: params.logScope") &&
+  settingsSource.includes("logScope: 'tenant_security'") &&
+  !settingsSource.includes('const localRows: SystemAuditEvent[] = auditLogs') &&
+  serverSource.includes('TENANT_SECURITY_AUDIT_ACTIONS') &&
+  serverSource.includes('HABINO_TECHNICAL_AUDIT_ACTIONS') &&
+  serverSource.includes("isPlatformActor && !isTechnicalScope && !effectiveConsent.allowSupportReadOnlyAccess") &&
+  serverSource.includes('actorId: null') &&
+  serverSource.includes('actorName: null') &&
+  serverSource.includes('actorEmail: null') &&
+  serverSource.includes('resourceId: null') &&
+  serverSource.includes('reasonCode: null') &&
+  systemAuditPanelSource.includes('لاگ فنی هابینو') &&
+  technicalDownloadSource.includes('events: allEvents.map') &&
+  !technicalDownloadSource.includes('actorName:') &&
+  !technicalDownloadSource.includes('actorEmail:') &&
+  !technicalDownloadSource.includes('tenantName:') &&
+  !clientDiagnosticsSource.includes('userAgent: navigator.userAgent') &&
+  clientDiagnosticsSource.includes("return 'SYNC_FAILURE'");
+
+assert(hasStrictlySeparatedAuditScopes, {
+  id: 'SEC-AUDIT-SCOPE-SEPARATION-01',
+  name: 'تفکیک امن لاگ امنیتی مستأجر از لاگ فنی هابینو',
+  category: 'RLS_ISOLATION',
+  message: hasStrictlySeparatedAuditScopes
+    ? 'تایید شد: درخواست‌ها با حوزه صریح جدا می‌شوند، لاگ امنیتی نیازمند رضایت است و بسته فنی فاقد مشخصات عامل و جزئیات حساس است.'
+    : 'خطا: جداسازی حوزه‌های امنیتی و فنی یا پالایش داده‌های بسته فنی ناقص است.'
+});
+
 const offlineIndicatorSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OfflineIndicator.tsx'), 'utf8');
 const appSource = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
 const desktopSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HabinoDesktop.tsx'), 'utf8');
+const supportMessagingCenterSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SupportMessagingCenter.tsx'), 'utf8');
+const supportWorkspaceBranchStart = supportMessagingCenterSource.indexOf(
+  '{isSupport ? (',
+  supportMessagingCenterSource.indexOf('return (')
+);
+const supportWorkspaceTenantBranch = supportMessagingCenterSource.indexOf(
+  '<div className="grid min-h-[440px] gap-4',
+  supportWorkspaceBranchStart
+);
 const hasReadOnlyOutboxGuard =
   outboxSource.includes('setReadOnlySupportMode') &&
   outboxSource.includes('if (this.isReadOnlySupportMode)') &&
@@ -1104,7 +1336,15 @@ const hasCleanTenantUi =
   !fs.existsSync(path.join(process.cwd(), 'src', 'components', 'BazaarOnboardingModal.tsx')) &&
   !fs.existsSync(path.join(process.cwd(), 'src', 'components', 'settings', 'TutorialsTab.tsx')) &&
   !settingsSource.includes('TutorialsTab') &&
-  !settingsSource.includes('showSqlModal');
+  !settingsSource.includes('showSqlModal') &&
+  supportWorkspaceBranchStart >= 0 &&
+  supportWorkspaceTenantBranch > supportWorkspaceBranchStart &&
+  supportMessagingCenterSource.indexOf('تماس‌ها و یادداشت‌های پشتیبانی', supportWorkspaceBranchStart) >= supportWorkspaceBranchStart &&
+  supportMessagingCenterSource.indexOf('تماس‌ها و یادداشت‌های پشتیبانی', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('پیشنهاد پاسخ و خلاصه هوشمند', supportWorkspaceBranchStart) >= supportWorkspaceBranchStart &&
+  supportMessagingCenterSource.indexOf('پیشنهاد پاسخ و خلاصه هوشمند', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.includes("{mode === 'support' && (") &&
+  supportMessagingCenterSource.includes("auditReviewView && mode === 'support'");
 
 assert(hasCleanTenantUi, {
   id: 'SEC-CLEAN-TENANT-UI-01',
@@ -1115,29 +1355,62 @@ assert(hasCleanTenantUi, {
     : 'خطا: راهنمای راه‌اندازی سریع یا مودال زیرساختی هنوز در محیط مستأجر وجود دارد!'
 });
 
-const supportMessagingCenterSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SupportMessagingCenter.tsx'), 'utf8');
-const supportWorkspaceBranchStart = supportMessagingCenterSource.indexOf(
-  '{isSupport ? (',
-  supportMessagingCenterSource.indexOf('return (')
-);
-const supportWorkspaceTenantBranch = supportMessagingCenterSource.indexOf(
-  '<div className="grid min-h-[440px] gap-4',
-  supportWorkspaceBranchStart
-);
 const supportToolsAreSeparatedFromTenantMode =
   supportWorkspaceBranchStart >= 0 &&
   supportWorkspaceTenantBranch > supportWorkspaceBranchStart &&
   supportMessagingCenterSource.indexOf('ارجاع به پشتیبان دیگر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
   supportMessagingCenterSource.indexOf('گزارش به مدیر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
-  supportMessagingCenterSource.indexOf('پرونده ۳۶۰ درجه مستأجر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch;
+  supportMessagingCenterSource.indexOf('پرونده ۳۶۰ درجه مستأجر', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('تماس‌ها و یادداشت‌های پشتیبانی', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('ثبت یادداشت تماس', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch &&
+  supportMessagingCenterSource.indexOf('پیشنهاد پاسخ و خلاصه هوشمند', supportWorkspaceBranchStart) < supportWorkspaceTenantBranch;
 
 assert(supportToolsAreSeparatedFromTenantMode, {
   id: 'SEC-SUPPORT-10',
   name: 'جداسازی ابزارهای میز کار پشتیبانی از نمای مستأجر',
   category: 'RLS_ISOLATION',
   message: supportToolsAreSeparatedFromTenantMode
-    ? 'تایید شد: ابزارهای ارجاع، گزارش مدیر و پرونده مستأجر فقط در شاخه میز کار پشتیبانی رندر می‌شوند.'
+    ? 'تایید شد: ابزارهای پرونده، یادداشت تماس و Copilot فقط در شاخه میز کار پشتیبانی رندر می‌شوند.'
     : 'خطا: ابزارهای داخلی پشتیبانی از شاخه UI مستأجر جدا نشده‌اند.'
+});
+
+const tenantDrawerIsResponsiveAndComplete =
+  supportMessagingCenterSource.includes('createPortal(') &&
+  supportMessagingCenterSource.includes('z-[70]') &&
+  supportMessagingCenterSource.includes('max-w-[94vw]') &&
+  supportMessagingCenterSource.includes('sm:w-[440px]') &&
+  supportMessagingCenterSource.includes('md:w-[480px]') &&
+  supportMessagingCenterSource.includes("event.key === 'Escape'") &&
+  supportMessagingCenterSource.includes('بستن پرونده') &&
+  supportMessagingCenterSource.includes('تاریخچه کامل تماس‌ها و یادداشت‌ها') &&
+  supportMessagingCenterSource.includes('listSupportNotes(selectedConversation.tenant_id)') &&
+  !supportMessagingCenterSource.includes('.slice(0, 3)');
+
+assert(tenantDrawerIsResponsiveAndComplete, {
+  id: 'SEC-SUPPORT-13',
+  name: 'کشوی پرونده مستأجر واکنش‌گرا و نمایش کامل تاریخچه',
+  category: 'RLS_ISOLATION',
+  message: tenantDrawerIsResponsiveAndComplete
+    ? 'تایید شد: کشو از layout مستقل است، عرض واکنش‌گرا و بستن با Escape دارد و تاریخچه را محدود نمی‌کند.'
+    : 'خطا: کشوی پرونده یا تاریخچه یادداشت‌ها در عرض/تعداد سوابق محدود شده است.'
+});
+
+const supportCallHistoryIsTenantSelectableAndComplete =
+  supportMessagingCenterSource.includes("useState<'inbox' | 'notes'>('inbox')") &&
+  supportMessagingCenterSource.includes('filteredSupportNoteTenants') &&
+  supportMessagingCenterSource.includes('supportNotesCategory') &&
+  supportMessagingCenterSource.includes('listSupportNotes(supportNotesTenantId)') &&
+  supportMessagingCenterSource.includes('onQuickCreateSupportNote && supportNotesTenantId') &&
+  supportMessagingCenterSource.includes('visibleSupportNotes.map(note =>') &&
+  supportMessagingCenterSource.includes('note.authorId');
+
+assert(supportCallHistoryIsTenantSelectableAndComplete, {
+  id: 'SEC-SUPPORT-14',
+  name: 'ثبت و مرور کامل تماس‌ها برای مستأجران بدون تیکت باز',
+  category: 'RLS_ISOLATION',
+  message: supportCallHistoryIsTenantSelectableAndComplete
+    ? 'تایید شد: پشتیبان می‌تواند هر مستأجر را جستجو کند، دسته تماس را فیلتر و تاریخچه کامل را ثبت/مرور کند.'
+    : 'خطا: میز تماس مستقل از تیکت‌ها نیست یا تاریخچه/ثبت یادداشت ناقص است.'
 });
 
 const loginModalSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'LoginModal.tsx'), 'utf8');

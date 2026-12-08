@@ -18,5 +18,4 @@ dev-dist/
 # IDE & OS files
 .vscode/
 .kilo/
-*.jpg
 *.code-workspace

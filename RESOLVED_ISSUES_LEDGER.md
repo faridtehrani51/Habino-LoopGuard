@@ -104,3 +104,34 @@
 - **ریشه دقیق:** شناسه‌های مستعار پس از حذف مستأجر دمو نام تأییدشده نداشتند؛ نشست `all` سوپرادمین شبیه مغایرت مستأجر دیده می‌شد و نام فایل خروجی ثابت بود.
 - **فایل‌ها و قید ممنوعه:** `reportGenerationService.ts`، `multiTenantIsolationTestEngine.ts`، `exportUtils.ts`، `Clients.tsx` — هشدار واقعی حفظ شود؛ رخداد تستی نتیجه امنیتی داشته باشد اما در کنسول واقعی لاگ نشود.
 - **تست رگرسیون:** سناریو ۹ در `scripts/test-cross-tenant-isolation.ts` (`npm run test:tenant-isolation`؛ تأیید موفق در `npm run verify:release`).
+
+### `BUG-AUTH-ACC-01` — ناهماهنگی دامنه بازیابی رمز، ذخیره متنی رمز در کلاینت و بازیابی ناقص claims
+- **ریشه دقیق:** پیوند بازیابی رمز/دعوت به دامنه `supabase.co` یا `localhost` روی میزبان عمومی هدایت می‌شد، تغییر رمز در `localStorage` می‌ماند و حساب‌های قدیمی یا مالک تاییدشده بدون `claims`/پروفایل متناظر بازیابی نمی‌شدند.
+- **فایل‌ها و قید ممنوعه:** `server.ts`، `LoginModal.tsx`، `SecuritySettingsTab.tsx`، `App.tsx`، `store.tsx` — هرگز رمز را در `localStorage` ذخیره نکنید (`signInWithPassword` + `updateUser` در Supabase)، تطابق نقش در `/api/auth/profile` و گیت دامنه بازگشت حفظ شود.
+- **تست رگرسیون:** `SEC-AUTH-RECOVERY-ORIGIN-01`، `SEC-AUTH-PASSWORD-SYNC-01`، `SEC-AUTH-OWNER-PROFILE-RECOVERY-01` و `SEC-AUTH-LEGACY-CLAIMS-01` در `scripts/run-security-and-rls-tests.ts`.
+
+### `BUG-LIC-PERSIST-01` — تداخل لایسنس فعال با دوره آزمایشی و پاک‌شدن اشتراک در ورود/خروج یا ریست فکتوری
+- **ریشه دقیق:** فیلدهای `trialEndsAt`/`trialDaysRemaining` متادیتای لایسنس را می‌پوشاندند، صدور لایسنس پلتفرم در هر دو مسیر فاقد `issued_by` و تطبیق سرور نبود و ریست فکتوری اشتراک محلی/ابری را پاک می‌کرد.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261128_fix_license_persistence_and_reset_guard.sql`، `server.ts`، `store.tsx`، `LicenseManager.tsx`، `licenseEngine.ts`، `UpgradeModal.tsx` — اشتراک همیشه با `platform_licenses` تطبیق داده شود و در ریست فکتوری با `licensePreserved: true` مصون بماند.
+- **تست رگرسیون:** `SEC-PLATFORM-LICENSE-ISSUANCE-01`، `SEC-LICENSE-PERSISTENCE-01` و `SEC-FACTORY-RESET-LICENSE-GUARD-01` در `scripts/run-security-and-rls-tests.ts`.
+
+### `BUG-SUP-NAV-01` — بن‌بست گیت امنیتی و فعال‌بودن صف نوشتن در مشاهده ۳۰ دقیقه‌ای فقط‌خواندنی
+- **ریشه دقیق:** اپراتور پشتیبانی در حالت مشاهده فقط‌خواندنی مسیر بازگشت مستقیم به `/admin` و دسترسی `admin_panel` نداشت و نشانگر/صف آفلاین در حالت فقط‌خواندنی فعال می‌ماند.
+- **فایل‌ها و قید ممنوعه:** `authEngine.ts`، `PlatformImpersonationBanner.tsx`، `SecurityGates.tsx`، `App.tsx`، `HabinoDesktop.tsx`، `offlineOutboxQueue.ts`، `OfflineIndicator.tsx` — در `readOnly` هرگز صف نوشتن/همگام‌سازی فعال نشود و دکمه بازگشت به میزکار پشتیبانی حذف نگردد.
+- **تست رگرسیون:** `SEC-READONLY-OUTBOX-01` و `SEC-SUPPORT-NAV-RETURN-01` در `scripts/run-security-and-rls-tests.ts`.
+
+### `BUG-SUP-WS-01` — خرابی بایگانی تیکت، اختلاط صف و گفتگو، کشوی باریک مستأجر و نبود Copilot پشتیبانی
+- **ریشه دقیق:** دکمه بایگانی با `UPDATE` مستقیم روی جدول دارای RLS شکست می‌خورد، لیست و گفتگو در یک صفحه شلوغ و کشوی پرونده مستأجر به‌صورت ستون باریک رندر می‌شد، یادداشت تماس جدا بود و پاسخ AI خط اول فالبک صوتی و نبود ارجاع انسانی داشت.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261207_support_ticket_workspace.sql`، `supportMessagingService.ts`، `SupportMessagingCenter.tsx`، `HabinoAdminPanel.tsx`، `server.ts` — تغییر وضعیت تیکت فقط از RPCهای نقش‌محدود (`REVOKE UPDATE ON support_conversations`)، کشو فقط با `createPortal`، ابزار پشتیبانی/Copilot فقط در شاخه `isSupport` و بدون ارسال اسناد مالی به LLM باشد.
+- **تست رگرسیون:** `scripts/test-support-ticket-workspace.ts` (`npm run test:support-workspace`) و `SEC-SUPPORT-07` تا `SEC-SUPPORT-14` در `scripts/run-security-and-rls-tests.ts`.
+
+### `BUG-SUP-CONSENT-01` — ناهماهنگی مجوز ۳۰ دقیقه‌ای پشتیبانی و اختلاط لاگ امنیتی مستأجر با لاگ فنی هابینو
+- **ریشه دقیق:** رضایت بین `tenants.metadata` و `company_settings.metadata` اتمیک همگام نمی‌شد و رویدادهای امنیتی مستأجر (چه کسی چه کاری) با خطاهای فنی/همگام‌سازی هابینو مخلوط بودند و هویت عامل در سرور غنی‌سازی نمی‌شد.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261208_support_access_consent_sync.sql`، `server.ts`، `systemAuditService.ts`، `clientDiagnosticsBundle.ts`، `SystemAuditLogPanel.tsx`، `Settings.tsx`، `HabinoAdminPanel.tsx` — `tenant_security` بدون رضایت فعال برای پشتیبانی قفل بماند و `habino_technical` بدون PII (`actorName`/`actorEmail`/`resourceId`/نام شرکت) فقط برای کارشناس مجاز و مستقل از رضایت ارائه شود.
+- **تست رگرسیون:** `SEC-AUDIT-CONSENT-01`، `SEC-SUPPORT-CONSENT-MIRROR-01`، `SEC-SUPPORT-AUDIT-READ-01`، `SEC-SUPPORT-AUDIT-EXPORT-01`، `SEC-SUPPORT-TECHNICAL-AUDIT-01` و `SEC-AUDIT-SCOPE-SEPARATION-01` در `scripts/run-security-and-rls-tests.ts`.
+
+### `BUG-SUP-CHAT-01` — یک‌طرفه‌ماندن گفتگو و ندیدن سابقه یا پاسخ پشتیبان در سمت مستأجر
+- **ریشه دقیق:** مستأجر می‌توانست تیکت بسازد اما خواندن مستقیم جدول با شناسه کلاینت، سیاست‌های `SELECT` و انتشار Realtime پیام‌ها باعث می‌شد تاریخچه یا پاسخ پشتیبان در پنل مستأجر دیده نشود.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261209_support_tenant_read_rpcs.sql`، `supportMessagingService.ts`، `SupportMessagingCenter.tsx` — خواندن گفتگوها و پیام‌های مستأجر فقط از RPCهای `rpc_list_my_support_conversations` و `rpc_list_my_support_messages` مبتنی بر `current_tenant_id()` انجام شود، جدول در `supabase_realtime` بماند و فالبک ۵ ثانیه‌ای/تازه‌سازی دستی حفظ گردد.
+- **تست رگرسیون:** `SEC-SUPPORT-ROUNDTRIP-01` و `SEC-SUPPORT-07` در `scripts/run-security-and-rls-tests.ts`.
+

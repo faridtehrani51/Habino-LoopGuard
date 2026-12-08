@@ -1,0 +1,68 @@
+- generic [ref=f4e325]:
+  - banner [ref=f4e326]:
+    - generic [ref=f4e327]:
+      - generic [ref=f4e329]:
+        - generic [ref=f4e330]: هـ
+        - generic [ref=f4e331]:
+          - heading "هابینو حسابداری" [level=1] [ref=f4e332]
+          - paragraph [ref=f4e333]: نرم‌افزار جامع حسابداری ابری
+      - generic [ref=f4e334]:
+        - button "بررسی همگام‌سازی؛ صف خالی است" [ref=f4e335] [cursor=pointer]:
+          - generic [ref=f4e339]: همگام
+        - button "صفحه معرفی و تعرفه‌ها" [ref=f4e340]
+        - button "فعال‌کردن حالت روز" [ref=f4e345] [cursor=pointer]
+        - button "ورود یا ثبت‌نام" [ref=f4e352] [cursor=pointer]:
+          - generic [ref=f4e356]: ورود / ثبت‌نام
+  - generic [ref=f4e357]:
+    - complementary [ref=f4e358]:
+      - navigation [ref=f4e359]:
+        - button "صفحه معرفی و تعرفه‌ها" [ref=f4e361]
+        - generic [ref=f4e366]:
+          - generic [ref=f4e367]: عملیات حسابداری
+          - button "داشبورد" [ref=f4e368] [cursor=pointer]
+          - button "فاکتورها و اسناد" [ref=f4e375] [cursor=pointer]
+          - button "چک‌های صیادی" [ref=f4e380] [cursor=pointer]
+          - button "اقساط" [ref=f4e384] [cursor=pointer]
+          - button "تراکنش‌ها" [ref=f4e390] [cursor=pointer]
+          - button "طرف‌های حساب" [ref=f4e395] [cursor=pointer]
+          - button "حقوق و دستمزد و بیمه" [ref=f4e402] [cursor=pointer]
+          - button "انبار" [ref=f4e406] [cursor=pointer]
+          - button "بانک‌ها و صندوق" [ref=f4e410] [cursor=pointer]
+          - button "پروژه‌ها و مناقصات" [ref=f4e414] [cursor=pointer]
+          - button "دفتر کل و روزنامه" [ref=f4e418] [cursor=pointer]
+          - button "سرمایه و شرکا" [ref=f4e422] [cursor=pointer]
+          - button "صورت‌های مالی و تراز" [ref=f4e428] [cursor=pointer]
+        - generic [ref=f4e432]:
+          - generic [ref=f4e433]: افزونه‌ها و اشتراک
+          - button "مرکز افزونه‌ها (Hub) فروشگاه ماژولار" [ref=f4e434] [cursor=pointer]:
+            - generic [ref=f4e435]: مرکز افزونه‌ها (Hub)
+            - generic [ref=f4e439]: فروشگاه ماژولار
+          - button "مدیریت لایسنس و اشتراک" [ref=f4e440] [cursor=pointer]
+        - generic [ref=f4e447]:
+          - generic [ref=f4e448]: تنظیمات و نگهداری
+          - button "تنظیمات سیستم" [ref=f4e449] [cursor=pointer]
+          - button "پشتیبان‌گیری محلی و ابری" [ref=f4e454] [cursor=pointer]
+          - button "مدیریت کاربران و نقش‌ها (RBAC)" [ref=f4e460] [cursor=pointer]
+        - button "استودیوها و افزونه‌ها (3)" [ref=f4e466] [cursor=pointer]
+    - main [ref=f4e474]:
+      - generic [ref=f4e476]:
+        - generic [ref=f4e481]:
+          - generic [ref=f4e482]:
+            - generic [ref=f4e483]: "سطح ۳: تفکیک وظایف و کنترل دسترسی (RBAC)"
+            - generic [ref=f4e484]: محدودیت امنیتی پرسنل
+          - heading "دسترسی به ماژول «dashboard» مسدود است" [level=2] [ref=f4e485]
+          - paragraph [ref=f4e486]: جهت دسترسی به این بخش ابتدا وارد حساب کاربری خود شوید.
+        - generic [ref=f4e488]:
+          - generic [ref=f4e489]: ؟
+          - generic [ref=f4e490]: کاربر مهمان
+        - generic [ref=f4e492]:
+          - paragraph [ref=f4e493]: "💡 راهنمای حل مشکل دسترسی:"
+          - paragraph [ref=f4e494]:
+            - text: طبق اصول حاکمیت داده در حسابداری هابینو، کارفرما و ادمین مستأجر تعیین‌کننده دسترسی هر یک از اعضا است. اگر برای انجام وظایف کاری به این بخش نیاز دارید، از مدیر ارشد کسب‌وکار بخواهید تا از بخش
+            - strong [ref=f4e495]: «مدیریت اعضا و نقش‌ها»
+            - text: این مجوز را به شما اختصاص دهد.
+        - generic [ref=f4e496]:
+          - generic [ref=f4e497]:
+            - button "تغییر حساب کاربری / سوییچ نقش" [ref=f4e498] [cursor=pointer]
+            - button "بازگشت به داشبورد" [ref=f4e504] [cursor=pointer]
+          - generic [ref=f4e508]: "Tenant: habino-tech"

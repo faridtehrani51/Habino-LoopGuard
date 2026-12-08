@@ -4,6 +4,7 @@ export type SystemAuditOutcome = 'succeeded' | 'failed' | 'started' | 'observed'
 
 export interface SystemAuditEventInput {
   action: string;
+  logScope?: AuditLogScope;
   tenantId?: string | null;
   resourceType?: string | null;
   resourceId?: string | null;
@@ -27,15 +28,32 @@ export interface SystemAuditEvent {
   reasonCode: string | null;
   eventSource: 'application' | 'database';
   createdAt: string;
+  logScope?: AuditLogScope;
 }
 
-export type AuditCategoryFilter = 'all' | 'security' | 'financial' | 'settings_users' | 'platform_sync';
+export type AuditCategoryFilter = 'all' | 'security' | 'financial' | 'settings_users' | 'platform_sync' | 'technical';
+export type AuditView = 'security' | 'technical';
+export type AuditLogScope = 'tenant_security' | 'habino_technical';
+
+const HABINO_TECHNICAL_ACTIONS = new Set([
+  'SUPABASE_PULL_REQUESTED',
+  'SUPABASE_PULL_COMPLETED',
+  'SUPABASE_PULL_FAILED',
+  'SUPABASE_PUSH_REQUESTED',
+  'SUPABASE_PUSH_COMPLETED',
+  'SUPABASE_PUSH_FAILED',
+  'OUTBOX_SYNC_FAILURE',
+  'CLIENT_RUNTIME_ERROR',
+  'CROSS_MODULE_DRIFT_DETECTED'
+]);
 
 export interface PaginatedAuditEventsParams {
   tenantId: string;
   page?: number;
   pageSize?: number;
   category?: AuditCategoryFilter;
+  logScope?: AuditLogScope;
+  view?: AuditView;
   outcome?: string;
   days?: string;
   search?: string;
@@ -85,6 +103,9 @@ const AUDIT_ACTION_LABELS_FA: Record<string, string> = {
   PLATFORM_IMPERSONATION_ENDED: 'پایان مشاهده فقط‌خواندنی پشتیبانی',
   TENANT_FACTORY_RESET_REQUESTED: 'درخواست بازنشانی کارخانه مستأجر',
   TENANT_FACTORY_RESET_COMPLETED: 'اجرای بازنشانی کارخانه مستأجر',
+  FACTORY_RESET_EXECUTED: 'اجرای بازنشانی کارخانه',
+  TRIAL_EXTENDED: 'تمدید دوره آزمایشی',
+  LICENSE_ACTIVATED: 'فعال‌سازی لایسنس',
   TENANT_BACKUP_EXPORTED: 'دریافت نسخه پشتیبان کامل',
   SUPABASE_PULL_REQUESTED: 'درخواست دریافت اطلاعات از ابر',
   SUPABASE_PULL_COMPLETED: 'دریافت موفق اطلاعات از ابر',
@@ -92,6 +113,7 @@ const AUDIT_ACTION_LABELS_FA: Record<string, string> = {
   SUPABASE_PUSH_REQUESTED: 'درخواست ارسال اطلاعات به ابر',
   SUPABASE_PUSH_COMPLETED: 'ارسال موفق اطلاعات به ابر',
   SUPABASE_PUSH_FAILED: 'خطا در ارسال اطلاعات به ابر',
+  OUTBOX_SYNC_FAILURE: 'خطای همگام‌سازی صف آفلاین',
   SUPER_ADMIN_ROLE_CHANGED: 'تغییر نقش اپراتور پلتفرم',
   CROSS_MODULE_DRIFT_DETECTED: 'کشف مغایرت تراز عرضی بین ماژول‌ها',
   CLIENT_RUNTIME_ERROR: 'خطای اجرایی کلاینت'
@@ -234,6 +256,7 @@ export async function recordSystemAuditEvent(event: SystemAuditEventInput): Prom
       },
       body: JSON.stringify({
         ...event,
+        logScope: HABINO_TECHNICAL_ACTIONS.has(event.action.toUpperCase()) ? 'habino_technical' : 'tenant_security',
         tenantId: event.tenantId ?? session.user.app_metadata?.tenant_id ?? null
       }),
       signal: controller.signal
@@ -267,6 +290,7 @@ export async function listPaginatedAuditEvents(
     page: String(params.page || 1),
     pageSize: String(params.pageSize || 50),
     category: params.category || 'all',
+    logScope: params.logScope || (params.view === 'technical' ? 'habino_technical' : 'tenant_security'),
     outcome: params.outcome || 'all',
     days: params.days || '30'
   });
@@ -291,7 +315,7 @@ export async function listPaginatedAuditEvents(
   };
 }
 
-export async function listSystemAuditEvents(tenantId: string): Promise<SystemAuditEvent[]> {
+export async function listSystemAuditEvents(tenantId: string, view: AuditView = 'security'): Promise<SystemAuditEvent[]> {
   const config = getSupabaseConfig();
   if (!config.isConfigured) {
     throw new Error('اتصال ابری برای گزارش ممیزی پیکربندی نشده است.');
@@ -314,46 +338,6 @@ export async function listSystemAuditEvents(tenantId: string): Promise<SystemAud
     throw new Error('برای مشاهده گزارش ممیزی، نشست معتبر لازم است.');
   }
 
-  try {
-    const result = await listPaginatedAuditEvents({ tenantId, page: 1, pageSize: 100 });
-    return result.events;
-  } catch (apiError) {
-    if (!['super_admin', 'hubino_support'].includes(role)) {
-      throw apiError;
-    }
-    await recordSystemAuditEvent({
-      action: 'AUDIT_LOG_READ',
-      tenantId,
-      resourceType: 'system_audit_events',
-      outcome: 'observed'
-    });
-
-    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    let query = client
-      .from('system_audit_events')
-      .select('id, tenant_id, actor_id, actor_role, action, resource_type, resource_id, correlation_id, outcome, reason_code, event_source, created_at')
-      .gte('created_at', cutoff)
-      .order('created_at', { ascending: false })
-      .limit(200);
-
-    if (tenantId) query = query.eq('tenant_id', tenantId);
-
-    const { data, error } = await query;
-    if (error) throw new Error(`بارگذاری گزارش ممیزی ناموفق بود: ${error.message}`);
-
-    return (data || []).map((row: any) => ({
-      id: row.id,
-      tenantId: row.tenant_id,
-      actorId: row.actor_id,
-      actorRole: row.actor_role,
-      action: row.action,
-      resourceType: row.resource_type,
-      resourceId: row.resource_id,
-      correlationId: row.correlation_id,
-      outcome: row.outcome,
-      reasonCode: row.reason_code,
-      eventSource: row.event_source,
-      createdAt: row.created_at
-    }));
-  }
+  const result = await listPaginatedAuditEvents({ tenantId, page: 1, pageSize: 100, view });
+  return result.events;
 }

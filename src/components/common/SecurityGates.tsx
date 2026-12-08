@@ -257,7 +257,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-100 text-rose-900 border border-rose-200">
-                سطح ۳: تفکیک وظایف و کنترل دسترسی (RBAC)
+                سطح ۳: کنترل دسترسی کاربران
               </span>
               <span className="text-xs font-medium text-slate-400">
                 محدودیت امنیتی پرسنل
@@ -297,7 +297,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
 
         {/* Instructions */}
         <div className="mt-6 text-xs text-slate-500 leading-relaxed bg-blue-50/50 p-4 rounded-xl border border-blue-100">
-          <p className="font-semibold text-blue-900 mb-1">💡 راهنمای حل مشکل دسترسی:</p>
+          <p className="font-semibold text-blue-900 mb-1">راهنمای حل مشکل دسترسی:</p>
           <p>
             طبق اصول حاکمیت داده در حسابداری هابینو، کارفرما و ادمین مستأجر تعیین‌کننده دسترسی هر یک از اعضا است. اگر برای انجام وظایف کاری به این بخش نیاز دارید، از مدیر ارشد کسب‌وکار بخواهید تا از بخش <strong>«مدیریت اعضا و نقش‌ها»</strong> این مجوز را به شما اختصاص دهد.
           </p>
@@ -312,7 +312,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
-                <span>تغییر حساب کاربری / سوییچ نقش</span>
+                <span>تغییر حساب کاربری یا نقش</span>
               </button>
             )}
             {onNavigate && (
