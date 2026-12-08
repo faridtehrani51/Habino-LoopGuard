@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAccounting } from '../lib/store';
 import { GUILD_STRATEGIES, ROLE_DETAILS_FA } from '../lib/authEngine';
 import { AdminTier, Tenant, GuildType } from '../types';
@@ -30,6 +30,9 @@ const EngineeringAgentsStudio = lazyWithRetry(() =>
 );
 const AdminLicenseManager = lazyWithRetry(() =>
   import('./LicenseManager').then(module => ({ default: module.LicenseManager }))
+);
+const LandingSiteBuilder = lazyWithRetry(() =>
+  import('./admin/LandingSiteBuilder')
 );
 import {
   ShieldAlert,
@@ -70,7 +73,8 @@ import {
   X,
   Sun,
   Moon,
-  LogOut
+  LogOut,
+  Globe
 } from 'lucide-react';
 
 const TENANTS_PAGE_SIZE = 25;
@@ -106,14 +110,26 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   const canManageOperators = adminTier === 'founder';
 
   // Active Admin Sub-tab
-  type AdminPanelTab = 'tenants' | 'license' | 'notes' | 'audit' | 'pos_survey' | 'inbox' | 'super_admin' | 'infra' | 'rnd_lab' | 'guilds';
+  type AdminPanelTab = 'tenants' | 'license' | 'notes' | 'audit' | 'pos_survey' | 'inbox' | 'super_admin' | 'landing_builder' | 'infra' | 'rnd_lab' | 'guilds';
   const [activeTab, setActiveTab] = useState<AdminPanelTab>(() =>
     adminTier === 'support' ? 'inbox' : adminTier === 'sre' ? 'infra' : 'tenants'
   );
+  const [rovingAdminTab, setRovingAdminTab] = useState<AdminPanelTab>(activeTab);
+  const [adminNavEngaged, setAdminNavEngaged] = useState(false);
+  const adminNavEngagedRef = useRef(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
   );
+
+  const setAdminNavEngagedSafe = useCallback((next: boolean) => {
+    adminNavEngagedRef.current = next;
+    setAdminNavEngaged(next);
+  }, []);
+
+  useEffect(() => {
+    setRovingAdminTab(activeTab);
+  }, [activeTab]);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -135,10 +151,23 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   const toggleTheme = () => {
     const preference = isDarkMode ? 'light' : 'dark';
     localStorage.setItem('habino_desktop_theme', preference);
+    document.documentElement.classList.toggle('dark', preference === 'dark');
     document.documentElement.dataset.theme = preference;
     document.documentElement.style.colorScheme = preference;
     window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
   };
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousOverscroll = document.documentElement.style.overscrollBehaviorY;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehaviorY = 'none';
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = previousOverscroll;
+    };
+  }, [mobileNavOpen]);
 
   // Search & Filters for Tenants
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -385,6 +414,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       visible: canManageOperators,
       tabs: [
         { id: 'super_admin' as const, label: 'مدیریت اپراتورها', icon: ShieldCheck },
+        { id: 'landing_builder' as const, label: 'سایت‌ساز و مدیریت لندینگ', icon: Globe },
         { id: 'rnd_lab' as const, label: 'آزمایشگاه مهندسی و رودمپ', icon: Zap }
       ]
     },
@@ -408,11 +438,175 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     section.tabs.some(tab => tab.id === activeTab)
   ) || adminSections[0];
 
+  const visibleAdminTabIds = useMemo(
+    () => adminSections.flatMap(section => section.tabs.map(tab => tab.id)),
+    [adminSections]
+  );
+  const effectiveRovingAdminTab = visibleAdminTabIds.includes(rovingAdminTab)
+    ? rovingAdminTab
+    : (visibleAdminTabIds[0] || activeTab);
+
   useEffect(() => {
     if (!adminSections.some(section => section.tabs.some(tab => tab.id === activeTab))) {
       setActiveTab(adminSections[0].tabs[0].id);
     }
   }, [activeTab, adminTier]);
+
+  const scrollAdminNavItemIntoContainer = (item: HTMLElement) => {
+    const navContainer = item.closest<HTMLElement>('#admin-sidebar-navigation');
+    if (!navContainer || navContainer.scrollHeight <= navContainer.clientHeight + 2) return;
+    const containerRect = navContainer.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    const padding = 8;
+    if (itemRect.top < containerRect.top + padding) {
+      navContainer.scrollTop -= containerRect.top + padding - itemRect.top;
+    } else if (itemRect.bottom > containerRect.bottom - padding) {
+      navContainer.scrollTop += itemRect.bottom - (containerRect.bottom - padding);
+    }
+  };
+
+  const getVisibleAdminNavItems = (): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>('#admin-sidebar-navigation [data-admin-nav]')).filter(
+      item => !item.hasAttribute('disabled') && item.getClientRects().length > 0
+    );
+
+  const focusAdminNavAtIndex = (items: HTMLElement[], nextIndex: number) => {
+    if (items.length === 0) return;
+    const wrapped = (nextIndex + items.length) % items.length;
+    const target = items[wrapped];
+    target.focus({ preventScroll: true });
+    scrollAdminNavItemIntoContainer(target);
+  };
+
+  useEffect(() => {
+    if (!isSuperAdmin && !isPlatformSupport) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('#admin-sidebar-navigation [data-admin-nav], #admin-sidebar-navigation')) {
+        setAdminNavEngagedSafe(true);
+      } else {
+        setAdminNavEngagedSafe(false);
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('#admin-sidebar-navigation [data-admin-nav]')) {
+        setAdminNavEngagedSafe(true);
+      } else if (adminNavEngagedRef.current) {
+        setAdminNavEngagedSafe(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('focusin', handleFocusIn, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('focusin', handleFocusIn, true);
+    };
+  }, [isSuperAdmin, isPlatformSupport, setAdminNavEngagedSafe]);
+
+  useEffect(() => {
+    if (!adminNavEngaged) return;
+    const handleWheel = (event: WheelEvent) => {
+      const target = event.target;
+      if (target instanceof Element) {
+        const navContainer = target.closest<HTMLElement>('#admin-sidebar-navigation');
+        if (navContainer && navContainer.scrollHeight > navContainer.clientHeight + 2) {
+          const atTop = navContainer.scrollTop <= 0 && event.deltaY < 0;
+          const atBottom =
+            navContainer.scrollTop + navContainer.clientHeight >= navContainer.scrollHeight - 1 &&
+            event.deltaY > 0;
+          if (!atTop && !atBottom) return;
+        }
+      }
+      if (event.cancelable) event.preventDefault();
+    };
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, [adminNavEngaged]);
+
+  useEffect(() => {
+    if (!isSuperAdmin && !isPlatformSupport) return;
+    const handleAdminDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAdminNavEngagedSafe(false);
+        if (mobileNavOpen) {
+          event.preventDefault();
+          setMobileNavOpen(false);
+        }
+        return;
+      }
+
+      if (
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable ||
+          Boolean(event.target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')))
+      ) {
+        setAdminNavEngagedSafe(false);
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
+      const activeBtn =
+        document.activeElement instanceof Element
+          ? document.activeElement.closest<HTMLElement>('#admin-sidebar-navigation [data-admin-nav]')
+          : null;
+      if (!adminNavEngagedRef.current && !activeBtn) return;
+
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' '].includes(event.key)) {
+        const items = getVisibleAdminNavItems();
+        if (items.length === 0) return;
+        let currentIndex = activeBtn ? items.indexOf(activeBtn) : -1;
+        if (currentIndex < 0) {
+          currentIndex = items.findIndex(item => item.getAttribute('aria-current') === 'page' || item.tabIndex === 0);
+        }
+        if (currentIndex < 0) currentIndex = 0;
+
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+          event.preventDefault();
+          setAdminNavEngagedSafe(true);
+          const nextIndex =
+            event.key === 'Home' || event.key === 'PageUp'
+              ? 0
+              : event.key === 'End' || event.key === 'PageDown'
+                ? items.length - 1
+                : currentIndex + (event.key === 'ArrowDown' ? 1 : -1);
+          focusAdminNavAtIndex(items, nextIndex);
+        } else if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          setAdminNavEngagedSafe(true);
+          items[currentIndex].click();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleAdminDocumentKeyDown, true);
+    return () => document.removeEventListener('keydown', handleAdminDocumentKeyDown, true);
+  }, [isSuperAdmin, isPlatformSupport, mobileNavOpen, setAdminNavEngagedSafe]);
+
+  const handleAdminNavKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const items = getVisibleAdminNavItems();
+    const currentIndex = items.indexOf(event.currentTarget);
+    if (currentIndex >= 0 && ['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      setAdminNavEngagedSafe(true);
+      const nextIndex =
+        event.key === 'Home' || event.key === 'PageUp'
+          ? 0
+          : event.key === 'End' || event.key === 'PageDown'
+            ? items.length - 1
+            : currentIndex + (event.key === 'ArrowDown' ? 1 : -1);
+      focusAdminNavAtIndex(items, nextIndex);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      setAdminNavEngagedSafe(true);
+      event.currentTarget.click();
+    }
+  };
 
   const handleImpersonateTenant = async (tenantId: string, reason?: string) => {
     if (!canViewSupportDesk) {
@@ -596,8 +790,17 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans lg:flex" dir="rtl">
-      <aside className={`sticky top-0 z-40 flex w-full flex-col border-l border-slate-800 bg-slate-900 text-white lg:sticky lg:h-screen lg:w-60 lg:shrink-0 ${mobileNavOpen ? 'min-h-screen' : 'h-14 lg:h-screen'}`}>
+    <div className="habino-admin-theme flex min-h-screen flex-col bg-[var(--habino-canvas)] font-sans text-[var(--habino-ink)] lg:h-screen lg:flex-row lg:overflow-hidden" dir="rtl">
+      <aside
+        data-menu-engaged={adminNavEngaged ? 'true' : 'false'}
+        className={`flex w-full flex-col border-l border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] lg:sticky lg:top-0 lg:h-full lg:w-60 lg:shrink-0 ${
+          impersonationSession?.isActive ? 'lg:h-full' : 'lg:h-full'
+        } ${
+          mobileNavOpen
+            ? 'fixed inset-0 z-50 h-dvh max-h-dvh overflow-hidden lg:inset-auto lg:z-40'
+            : 'sticky top-0 z-40 h-14'
+        }`}
+      >
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-4">
           <div className="min-w-0">
             <p className="truncate text-sm font-black">
@@ -613,7 +816,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             aria-expanded={mobileNavOpen}
             aria-controls="admin-sidebar-navigation"
             aria-label={mobileNavOpen ? 'بستن ناوبری' : 'بازکردن ناوبری'}
-            className="rounded-lg p-2 text-slate-200 hover:bg-slate-800 lg:hidden"
+            className="rounded-lg p-2 text-slate-200 hover:bg-slate-800 lg:hidden cursor-pointer"
           >
             {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -622,7 +825,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         <nav
           id="admin-sidebar-navigation"
           aria-label="ناوبری کنسول مدیریت"
-          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 space-y-4 overflow-y-auto p-3 lg:block`}
+          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-3 lg:block lg:scrollbar-none`}
         >
           {adminSections.map(section => (
             <section key={section.id} className="space-y-1">
@@ -634,12 +837,19 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => {
+                    data-admin-nav
+                    onClick={event => {
+                      setAdminNavEngagedSafe(true);
+                      event.currentTarget.focus({ preventScroll: true });
+                      scrollAdminNavItemIntoContainer(event.currentTarget);
                       setActiveTab(tab.id);
                       setMobileNavOpen(false);
                     }}
+                    onKeyDown={handleAdminNavKeyDown}
+                    onFocus={() => setRovingAdminTab(tab.id)}
+                    tabIndex={effectiveRovingAdminTab === tab.id ? 0 : -1}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors ${
+                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:outline-none ${
                       isActive ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
@@ -689,8 +899,8 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         </footer>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="relative z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-2">
           <h1 className="truncate text-sm font-black text-slate-800">{activeSection?.title || 'کنسول مدیریت'}</h1>
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[10px]">
             <button
@@ -747,7 +957,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 space-y-4 p-4 sm:p-5">
+        <main className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {getSupabaseConfig().isConfigured && hasLiveCloudSession === false && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950" role="status">
               <div className="flex items-start gap-2.5">
@@ -1191,6 +1401,19 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             </ul>
           </div>
 </div>
+      )}
+
+      {/* TAB: Landing Site Builder (Founder Only) */}
+      {canManageOperators && activeTab === 'landing_builder' && (
+        <React.Suspense
+          fallback={
+            <div role="status" className="p-6 text-center text-sm text-slate-500" dir="rtl">
+              در حال بارگذاری سایت‌ساز...
+            </div>
+          }
+        >
+          <LandingSiteBuilder />
+        </React.Suspense>
       )}
 
       {pendingImpersonationTenantId && (

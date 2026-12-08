@@ -28,12 +28,16 @@ import {
   Sparkles,
   CreditCard,
   MessageSquare,
-  User
+  User,
+  Upload,
+  Trash2,
+  Image as ImageIcon,
+  Type
 } from 'lucide-react';
 import { getRemainingDays, TIER_DETAILS } from '../lib/licenseEngine';
 import { downloadBackupJson } from '../lib/backupEngine';
 import { getStoredSSOConfig, saveStoredSSOConfig } from '../lib/payrollEngine';
-import { InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
+import { COLOR_PALETTES, FONT_OPTIONS, InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
 import { TenantPosDeviceSurvey } from './PosDeviceSurvey';
 import SupportMessagingCenter from './SupportMessagingCenter';
@@ -49,6 +53,8 @@ import {
   listPaginatedAuditEvents
 } from '../lib/systemAuditService';
 import { toPersianDigits } from '../lib/currencyUtils';
+import { HabinoAuthEngine } from '../lib/authEngine';
+import { applyThemePreset, getStoredThemePreset, isThemePresetId, THEME_PRESETS } from '../lib/themePresets';
 
 export interface SettingsProps {
   onClose?: () => void;
@@ -94,6 +100,27 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   const [defaultTaxRate, setDefaultTaxRate] = useState<number>(settings.defaultTaxRate || 10);
   const [invoiceNote, setInvoiceNote] = useState(settings.invoiceNote || '');
   const [invoiceTerms, setInvoiceTerms] = useState(settings.invoiceTerms || '');
+  const [logoUrl, setLogoUrl] = useState<string>(settings.logoUrl || '');
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [isProcessingLogo, setIsProcessingLogo] = useState<boolean>(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const buildDesignDraft = (source?: InvoiceDesignConfig): InvoiceDesignConfig => ({
+    primaryColor: source?.primaryColor || '#0F766E',
+    fontFamily: source?.fontFamily || 'vazir',
+    showLogo: source?.showLogo ?? true,
+    showStamp: source?.showStamp ?? true,
+    showSignature: source?.showSignature ?? true,
+    showWatermark: source?.showWatermark ?? true,
+    showTaxColumn: source?.showTaxColumn ?? (settings.defaultTaxRate > 0),
+    showDiscountColumn: source?.showDiscountColumn ?? true,
+    showPreviousBalance: source?.showPreviousBalance ?? true,
+    headerTitle: source?.headerTitle || '',
+    notesTitle: source?.notesTitle || 'توضیحات:',
+    signatureSignerTitle: source?.signatureSignerTitle || 'مهر و امضای مجاز صادرکننده'
+  });
+  const [invoiceDesignDraft, setInvoiceDesignDraft] = useState<InvoiceDesignConfig>(() =>
+    buildDesignDraft(settings.defaultInvoiceDesign)
+  );
   const isPlaceholderEmployerName = (value?: string) => {
     const trimmed = (value || '').trim();
     return !trimmed || trimmed === 'مهندس حسام طهرانی';
@@ -142,6 +169,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
       setDefaultTaxRate(settings.defaultTaxRate || 10);
       setInvoiceNote(settings.invoiceNote || '');
       setInvoiceTerms(settings.invoiceTerms || '');
+      setLogoUrl(settings.logoUrl || '');
+      setInvoiceDesignDraft(buildDesignDraft(settings.defaultInvoiceDesign));
       const baseSso = settings.ssoConfig || getStoredSSOConfig(activeTenantId);
       setSsoConfig(resolveSyncedSsoConfig(baseSso, nextOwnerName));
     }
@@ -219,6 +248,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     const stored = localStorage.getItem('habino_desktop_theme');
     return stored === 'dark' || stored === 'light' || stored === 'auto' ? stored : 'auto';
   });
+  const [themePreset, setThemePreset] = useState(() =>
+    currentUser?.themePreset || getStoredThemePreset()
+  );
 
   const handleThemePreferenceChange = (preference: 'auto' | 'light' | 'dark') => {
     setThemePreference(preference);
@@ -226,23 +258,109 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
   };
 
+  const handleThemePresetChange = (value: string) => {
+    if (!isThemePresetId(value)) return;
+    setThemePreset(value);
+    applyThemePreset(value);
+    if (currentUser) HabinoAuthEngine.saveCurrentUser({ ...currentUser, themePreset: value });
+  };
+
+  useEffect(() => {
+    const handlePresetChange = (event: Event) => {
+      const preset = (event as CustomEvent<string>).detail;
+      if (isThemePresetId(preset)) setThemePreset(preset);
+    };
+    window.addEventListener('habino-theme-preset-change', handlePresetChange);
+    return () => window.removeEventListener('habino-theme-preset-change', handlePresetChange);
+  }, []);
+
+  const compressLogoToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+      if (!allowedTypes.has(file.type)) {
+        reject(new Error('فرمت فایل مجاز نیست. فقط PNG، JPG، WebP یا SVG انتخاب کنید.'));
+        return;
+      }
+      if (file.size > 3 * 1024 * 1024) {
+        reject(new Error('حجم فایل لوگو نباید بیشتر از ۳ مگابایت باشد.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('خواندن فایل تصویر ناموفق بود.'));
+      reader.onload = () => {
+        const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+        const img = new window.Image();
+        img.onerror = () => reject(new Error('فایل انتخاب‌شده یک تصویر معتبر نیست.'));
+        img.onload = () => {
+          const maxDim = 320;
+          const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+          const targetWidth = Math.max(1, Math.round((img.width || maxDim) * scale));
+          const targetHeight = Math.max(1, Math.round((img.height || maxDim) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('مرورگر از پردازش تصویر پشتیبانی نمی‌کند.'));
+            return;
+          }
+          ctx.clearRect(0, 0, targetWidth, targetHeight);
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+          const pngUrl = canvas.toDataURL('image/png');
+          resolve(pngUrl);
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleLogoFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setLogoError(null);
+    setIsProcessingLogo(true);
+    try {
+      const dataUrl = await compressLogoToDataUrl(file);
+      isDirtyRef.current = true;
+      setLogoUrl(dataUrl);
+      await updateSettings({ logoUrl: dataUrl });
+      setInvoiceSaveSuccess(true);
+      setTimeout(() => setInvoiceSaveSuccess(false), 3500);
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'بارگذاری لوگو ناموفق بود.');
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoError(null);
+    isDirtyRef.current = true;
+    setLogoUrl('');
+    await updateSettings({ logoUrl: '' });
+    setInvoiceSaveSuccess(true);
+    setTimeout(() => setInvoiceSaveSuccess(false), 3000);
+  };
+
   const handleSaveInvoiceSettingsOnly = async () => {
     setIsSavingInvoices(true);
     try {
       const mergedDesign: InvoiceDesignConfig = {
-        ...(settings.defaultInvoiceDesign || currentDesign),
+        ...invoiceDesignDraft,
         showTaxColumn: enableVat
       };
 
       const payload = {
         invoiceNote: invoiceNote.trim(),
         invoiceTerms: invoiceTerms.trim(),
+        logoUrl: logoUrl || undefined,
         defaultInvoiceTemplate: currentTemplate,
         defaultTaxRate: enableVat ? (Number(defaultTaxRate) || 10) : 0,
         defaultInvoiceDesign: mergedDesign
       };
 
-      const res = await updateSettings(payload);
+      await updateSettings(payload);
       isDirtyRef.current = false;
 
       // Force guaranteed direct write to local storage caches as secondary resilience
@@ -339,7 +457,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
 
     try {
       const updatedDesign: InvoiceDesignConfig = {
-        ...(settings.defaultInvoiceDesign || currentDesign),
+        ...invoiceDesignDraft,
         showTaxColumn: enableVat
       };
 
@@ -358,6 +476,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         lng: longitude,
         latitude,
         longitude,
+        logoUrl: logoUrl || undefined,
         currency,
         defaultTaxRate: enableVat ? (Number(defaultTaxRate) || 10) : 0,
         defaultInvoiceDesign: updatedDesign,
@@ -510,14 +629,56 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         </div>
       </div>
 
-      <section className="rounded-3xl border border-[#bde5de] bg-white p-5 shadow-2xs">
+      <section className="rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 shadow-2xs">
         <div className="flex items-start gap-3">
-          <div className="rounded-2xl bg-[#f1eafa] p-2.5 text-[#76539b]">
+          <div className="rounded-2xl bg-[var(--habino-accent-soft)] p-2.5 text-[var(--habino-accent)]">
             <Palette className="h-5 w-5" />
           </div>
           <div className="flex-1">
-            <h3 className="text-sm font-bold text-slate-800">حالت نمایش نرم‌افزار</h3>
-            <p className="mt-1 text-xs text-slate-500">
+            <h3 className="text-sm font-bold text-[var(--habino-ink)]">پالت رنگ نرم‌افزار</h3>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
+              پالت‌های کالیبره‌شده کنتراست ارقام مالی را حفظ می‌کنند و در حالت روز و شب هماهنگ تغییر می‌کنند.
+            </p>
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {THEME_PRESETS.map(preset => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleThemePresetChange(preset.id)}
+                  aria-pressed={themePreset === preset.id}
+                  className={`rounded-2xl border p-3 text-right transition-colors focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] ${
+                    themePreset === preset.id
+                      ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] ring-2 ring-[var(--habino-accent)]'
+                      : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] hover:border-[var(--habino-accent)]'
+                  }`}
+                >
+                  <span className="block text-xs font-bold">{preset.label}</span>
+                  <span className="mt-2 flex items-center gap-2 text-[10px] text-[var(--habino-ink-muted)]">
+                    <span className="flex items-center gap-1">
+                      <i className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: preset.dayAccent }} />
+                      روز
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <i className="h-3 w-3 rounded-full border border-white/20" style={{ backgroundColor: preset.nightAccent }} />
+                      شب
+                    </span>
+                    <i className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: preset.chart }} title="رنگ ثانویه نمودار" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 shadow-2xs">
+        <div className="flex items-start gap-3">
+          <div className="rounded-2xl bg-[var(--habino-accent-soft)] p-2.5 text-[var(--habino-accent)]">
+            <Palette className="h-5 w-5" />
+          </div>
+          <div className="flex-1">
+            <h3 className="text-sm font-bold text-[var(--habino-ink)]">حالت نمایش نرم‌افزار</h3>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
               در حالت خودکار، ساعت سیستم و ترجیح روشن/تاریک سیستم‌عامل یا مرورگر برای انتخاب حالت استفاده می‌شود.
             </p>
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -532,8 +693,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
                   onClick={() => handleThemePreferenceChange(value)}
                   className={`rounded-2xl border p-3 text-right transition-colors ${
                     themePreference === value
-                      ? 'border-[#76539b] bg-[#f1eafa] text-[#60417f] ring-2 ring-[#d9c9e8]'
-                      : 'border-[#bde5de] bg-[#f8fcfb] text-slate-600 hover:border-[#2aa99d]'
+                      ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] ring-2 ring-[var(--habino-accent)]'
+                      : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] hover:border-[var(--habino-accent)]'
                   }`}
                   aria-pressed={themePreference === value}
                 >
@@ -547,9 +708,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
       </section>
 
       {/* Settings Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto no-scrollbar">
+      <div role="tablist" aria-label="بخش‌های تنظیمات" className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto no-scrollbar">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'business'}
+          tabIndex={activeTab === 'business' ? 0 : -1}
           onClick={() => setActiveTab('business')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'business'
@@ -563,6 +727,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'invoices'}
+          tabIndex={activeTab === 'invoices' ? 0 : -1}
           onClick={() => setActiveTab('invoices')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'invoices'
@@ -576,6 +743,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'security'}
+          tabIndex={activeTab === 'security' ? 0 : -1}
           onClick={() => setActiveTab('security')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'security'
@@ -590,6 +760,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'pos_survey'}
+            tabIndex={activeTab === 'pos_survey' ? 0 : -1}
             onClick={() => setActiveTab('pos_survey')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'pos_survey'
@@ -605,6 +778,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'support'}
+            tabIndex={activeTab === 'support' ? 0 : -1}
             onClick={() => setActiveTab('support')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'support'
@@ -618,6 +794,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         )}
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'audit'}
+          tabIndex={activeTab === 'audit' ? 0 : -1}
           onClick={() => setActiveTab('audit')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'audit'
@@ -978,6 +1157,179 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
             </div>
           </div>
 
+          {/* 1.5 Official Company Logo Upload & Inline Brand Color / Typography / Elements */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-blue-600" />
+                  <span>تصویر لوگوی رسمی شرکت در فاکتور</span>
+                </h4>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveLogo()}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    حذف لوگو
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-4">
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt="لوگوی شرکت"
+                    className="w-16 h-16 object-contain rounded-xl border border-slate-200 bg-white p-1.5 shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="w-16 h-16 rounded-2xl border flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `${invoiceDesignDraft.primaryColor || '#0F766E'}14`,
+                      borderColor: `${invoiceDesignDraft.primaryColor || '#0F766E'}33`,
+                      color: invoiceDesignDraft.primaryColor || '#0F766E'
+                    }}
+                  >
+                    <Building2 className="w-7 h-7" />
+                  </div>
+                )}
+
+                <div className="flex-1 space-y-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    onChange={event => void handleLogoFileSelected(event)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    disabled={isProcessingLogo}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 cursor-pointer disabled:opacity-50"
+                  >
+                    {isProcessingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-blue-600" />}
+                    <span>{logoUrl ? 'تغییر فایل لوگو' : 'آپلود تصویر لوگو (PNG / JPG / SVG)'}</span>
+                  </button>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    در صورت آپلود لوگو، در سربرگ تمام فاکتورهای چاپی و آنلاین نمایش داده می‌شود؛ در غیر این صورت از نشان هندسی تمیز استفاده می‌شود.
+                  </p>
+                  {logoError && (
+                    <p role="alert" className="text-[11px] font-semibold text-rose-600">{logoError}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Palette className="w-4 h-4 text-blue-600" />
+                  <span>رنگ سازمانی و قلم فاکتور</span>
+                </h4>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                  <span>رنگ دلخواه:</span>
+                  <input
+                    type="color"
+                    value={invoiceDesignDraft.primaryColor || '#0F766E'}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setInvoiceDesignDraft(prev => ({ ...prev, primaryColor: e.target.value }));
+                    }}
+                    className="h-6 w-8 rounded border border-slate-300 bg-white cursor-pointer"
+                    aria-label="انتخاب رنگ سازمانی دلخواه فاکتور"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {COLOR_PALETTES.map(col => {
+                  const isSelected = (invoiceDesignDraft.primaryColor || '').toLowerCase() === col.hex.toLowerCase();
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      onClick={() => {
+                        isDirtyRef.current = true;
+                        setInvoiceDesignDraft(prev => ({ ...prev, primaryColor: col.hex }));
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="w-3 h-3 rounded-full border border-black/15 shrink-0" style={{ backgroundColor: col.hex }} />
+                      <span>{col.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 border-t border-slate-200/80">
+                <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-1.5">
+                  <Type className="w-3.5 h-3.5 text-blue-600" />
+                  <span>قلم متن فاکتور:</span>
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FONT_OPTIONS.map(font => (
+                    <button
+                      key={font.id}
+                      type="button"
+                      onClick={() => {
+                        isDirtyRef.current = true;
+                        setInvoiceDesignDraft(prev => ({ ...prev, fontFamily: font.id }));
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold text-right cursor-pointer transition-colors ${
+                        invoiceDesignDraft.fontFamily === font.id
+                          ? 'border-blue-600 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {font.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <Sliders className="w-4 h-4 text-blue-600" />
+              <span>اجزای نمایشی فاکتور</span>
+            </h4>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+              {([
+                ['showLogo', 'نمایش لوگو'],
+                ['showStamp', 'نمایش کادر مهر'],
+                ['showSignature', 'نمایش امضا'],
+                ['showWatermark', 'واترمارک تسویه'],
+                ['showDiscountColumn', 'ستون تخفیف'],
+                ['showPreviousBalance', 'مانده از قبل']
+              ] as const).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-100/70"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(invoiceDesignDraft[key])}
+                    onChange={e => {
+                      isDirtyRef.current = true;
+                      setInvoiceDesignDraft(prev => ({ ...prev, [key]: e.target.checked }));
+                    }}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="font-semibold text-slate-700">{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
           {/* 2. Default Notes and Terms (The core fix) */}
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -998,7 +1350,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
                 className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
               >
                 {isSavingInvoices ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>ذخیره متون فاکتور</span>
+                <span>ذخیره طراحی و متون فاکتور</span>
               </button>
             </div>
 
@@ -1717,12 +2069,15 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
       {showDesignModal && (
         <InvoiceSettingsModal
           currentTemplate={currentTemplate}
-          currentDesign={currentDesign}
+          currentDesign={invoiceDesignDraft || currentDesign}
           onClose={() => setShowDesignModal(false)}
           onSave={async (tmpl, dsg, note, trms) => {
+            const normalizedDesign = buildDesignDraft(dsg);
+            setInvoiceDesignDraft(normalizedDesign);
+            setEnableVat(Boolean(normalizedDesign.showTaxColumn));
             const updatePayload: any = {
               defaultInvoiceTemplate: tmpl,
-              defaultInvoiceDesign: dsg
+              defaultInvoiceDesign: normalizedDesign
             };
             if (note !== undefined) {
               updatePayload.invoiceNote = note;
@@ -1733,6 +2088,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
               setInvoiceTerms(trms);
             }
             await updateSettings(updatePayload);
+            isDirtyRef.current = false;
             setInvoiceSaveSuccess(true);
             setTimeout(() => setInvoiceSaveSuccess(false), 3000);
           }}

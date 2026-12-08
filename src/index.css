@@ -3,35 +3,40 @@
 
 @layer base {
   :root {
-    --habino-turquoise: #ea580c;
-    --habino-turquoise-deep: #c2410c;
-    --habino-turquoise-soft: #fff7ed;
-    --habino-mustard: #ea580c;
-    --habino-mustard-soft: #fed7aa;
+    --habino-accent: #ea580c;
+    --habino-accent-hover: #c2410c;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #fff7ed;
+    --habino-chart-secondary: #0f172a;
     --habino-surface: #ffffff;
     --habino-surface-secondary: #ffffff;
-    --habino-canvas: #f8fafc;
+    --habino-canvas: #ffffff;
     --habino-border: #e2e8f0;
     --habino-ink: #0f172a;
     --habino-ink-body: #475569;
     --habino-ink-muted: #475569;
-    --habino-brand-ink: #ffffff;
-    --habino-brand: #ea580c;
-    --habino-brand-hover: #c2410c;
-    --habino-brand-soft: #fff7ed;
+    --habino-turquoise: var(--habino-accent);
+    --habino-turquoise-deep: var(--habino-accent-hover);
+    --habino-turquoise-soft: var(--habino-accent-soft);
+    --habino-mustard: var(--habino-accent);
+    --habino-mustard-soft: var(--habino-accent-soft);
+    --habino-brand-ink: var(--habino-accent-contrast);
+    --habino-brand: var(--habino-accent);
+    --habino-brand-hover: var(--habino-accent-hover);
+    --habino-brand-soft: var(--habino-accent-soft);
     --habino-brand-border: #fed7aa;
     --habino-positive: #059669;
-    --habino-chart-amber: #ea580c;
+    --habino-chart-amber: var(--habino-accent);
     --habino-chart-sky: #0284c7;
   }
 
   .dark,
   [data-theme='dark'] {
-    --habino-turquoise: #f59e0b;
-    --habino-turquoise-deep: #fbbf24;
-    --habino-turquoise-soft: #1a2438;
-    --habino-mustard: #f59e0b;
-    --habino-mustard-soft: #1a2438;
+    --habino-accent: #f59e0b;
+    --habino-accent-hover: #fbbf24;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1a2438;
+    --habino-chart-secondary: #38bdf8;
     --habino-surface: #111827;
     --habino-surface-secondary: #162032;
     --habino-canvas: #0b111e;
@@ -39,14 +44,87 @@
     --habino-ink: #f8fafc;
     --habino-ink-body: #cbd5e1;
     --habino-ink-muted: #94a3b8;
-    --habino-brand-ink: #0b111e;
-    --habino-brand: #f59e0b;
-    --habino-brand-hover: #fbbf24;
-    --habino-brand-soft: #1a2438;
+    --habino-turquoise: var(--habino-accent);
+    --habino-turquoise-deep: var(--habino-accent-hover);
+    --habino-turquoise-soft: var(--habino-accent-soft);
+    --habino-mustard: var(--habino-accent);
+    --habino-mustard-soft: var(--habino-accent-soft);
+    --habino-brand-ink: var(--habino-accent-contrast);
+    --habino-brand: var(--habino-accent);
+    --habino-brand-hover: var(--habino-accent-hover);
+    --habino-brand-soft: var(--habino-accent-soft);
     --habino-brand-border: #334155;
     --habino-positive: #34d399;
-    --habino-chart-amber: #f59e0b;
+    --habino-chart-amber: var(--habino-accent);
     --habino-chart-sky: #38bdf8;
+  }
+
+  :root[data-theme-preset='turquoise-gold'] {
+    --habino-accent: #0f766e;
+    --habino-accent-hover: #115e59;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #ccfbf1;
+    --habino-chart-secondary: #d4af37;
+    --habino-brand-border: #99f6e4;
+  }
+
+  :root[data-theme-preset='turquoise-gold'][data-theme='dark'] {
+    --habino-accent: #d4af37;
+    --habino-accent-hover: #f1d77a;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1b2c31;
+    --habino-canvas: #071a1d;
+    --habino-surface: #0f292c;
+    --habino-surface-secondary: #153438;
+    --habino-border: #245052;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+    --habino-chart-secondary: #2dd4bf;
+    --habino-brand-border: #42615b;
+  }
+
+  :root[data-theme-preset='royal-navy'] {
+    --habino-accent: #1d4ed8;
+    --habino-accent-hover: #1e40af;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #dbeafe;
+    --habino-chart-secondary: #d97706;
+    --habino-brand-border: #bfdbfe;
+  }
+
+  :root[data-theme-preset='royal-navy'][data-theme='dark'] {
+    --habino-accent: #60a5fa;
+    --habino-accent-hover: #93c5fd;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #172a46;
+    --habino-canvas: #071326;
+    --habino-surface: #0e1b31;
+    --habino-surface-secondary: #142541;
+    --habino-border: #1e3556;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+    --habino-chart-secondary: #f59e0b;
+    --habino-brand-border: #344b6a;
+  }
+
+  :root[data-theme-preset='monochrome-slate'] {
+    --habino-accent: #334155;
+    --habino-accent-hover: #1e293b;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #e2e8f0;
+    --habino-chart-secondary: #64748b;
+    --habino-brand-border: #cbd5e1;
+  }
+
+  :root[data-theme-preset='monochrome-slate'][data-theme='dark'] {
+    --habino-accent: #f8fafc;
+    --habino-accent-hover: #e2e8f0;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1e293b;
+    --habino-chart-secondary: #94a3b8;
+    --habino-brand-border: #475569;
   }
 
   html,
@@ -152,8 +230,8 @@
 
   .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus,
   [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
-    border-color: #f59e0b !important;
-    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2) !important;
+    border-color: var(--habino-brand) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--habino-brand) 22%, transparent) !important;
   }
 }
 
@@ -712,6 +790,186 @@
   background-color: var(--habino-brand-hover) !important;
   border-color: var(--habino-brand-hover) !important;
   color: var(--habino-brand-ink) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#238e83]'],
+  [class*='bg-[#2aa99d]']
+) {
+  background-color: var(--habino-accent) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='text-[#1e877d]'], [class*='text-[#238e83]'],
+  [class*='text-[#2aa99d]']
+) {
+  color: var(--habino-accent) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='border-[#1e877d]'], [class*='border-[#238e83]'],
+  [class*='border-[#2aa99d]']
+) {
+  border-color: var(--habino-accent) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
+  [class*='hover:bg-[#25776f]']
+):hover {
+  background-color: var(--habino-accent-hover) !important;
+}
+
+#banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #fffdfa 0%, #f8eee1 40%, #e8ac69 72%, #bd7042 100%);
+  --habino-cash-card-bg: linear-gradient(135deg, #fff8e8 0%, #f5dfb6 52%, #d7a36c 100%);
+  --habino-card-ink: #172033;
+  --habino-card-muted: #475569;
+  --habino-card-border: #f59e0b;
+  --habino-card-value: #7c2d12;
+}
+
+[data-theme='dark'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #0b111e 0%, #111827 56%, #34281d 100%);
+  --habino-cash-card-bg: linear-gradient(135deg, #111827 0%, #25251f 58%, #43301c 100%);
+  --habino-card-ink: #f8fafc;
+  --habino-card-muted: #cbd5e1;
+  --habino-card-border: #f59e0b;
+  --habino-card-value: #fbbf24;
+}
+
+:root[data-theme-preset='turquoise-gold'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #e6f6f3 46%, #b8e4dc 78%, #15847b 135%);
+  --habino-cash-card-bg: linear-gradient(135deg, #f3fbf9 0%, #d4f0ea 50%, #98d8cc 85%, #d4af37 140%);
+  --habino-card-ink: #0f292c;
+  --habino-card-muted: #3b5e61;
+  --habino-card-border: #0f766e;
+  --habino-card-value: #0f766e;
+}
+
+:root[data-theme-preset='turquoise-gold'][data-theme='dark'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #071a1d 0%, #0f292c 56%, #1b4346 100%);
+  --habino-cash-card-bg: linear-gradient(135deg, #0b2225 0%, #143639 58%, #3b351b 100%);
+  --habino-card-ink: #f8fafc;
+  --habino-card-muted: #cbd5e1;
+  --habino-card-border: #d4af37;
+  --habino-card-value: #f1d77a;
+}
+
+:root[data-theme-preset='royal-navy'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #eaf1fe 46%, #c6dbfd 80%, #1d4ed8 135%);
+  --habino-cash-card-bg: linear-gradient(135deg, #f8fbff 0%, #e1edfe 52%, #b6d1fc 88%, #d97706 145%);
+  --habino-card-ink: #0f172a;
+  --habino-card-muted: #475569;
+  --habino-card-border: #1d4ed8;
+  --habino-card-value: #1e40af;
+}
+
+:root[data-theme-preset='royal-navy'][data-theme='dark'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #071326 0%, #0e1b31 56%, #1b3158 100%);
+  --habino-cash-card-bg: linear-gradient(135deg, #0d1a30 0%, #142646 58%, #2e291d 100%);
+  --habino-card-ink: #f8fafc;
+  --habino-card-muted: #cbd5e1;
+  --habino-card-border: #60a5fa;
+  --habino-card-value: #93c5fd;
+}
+
+:root[data-theme-preset='monochrome-slate'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #f8fafc 48%, #e2e8f0 80%, #94a3b8 125%);
+  --habino-cash-card-bg: linear-gradient(135deg, #ffffff 0%, #f1f5f9 55%, #cbd5e1 100%);
+  --habino-card-ink: #0f172a;
+  --habino-card-muted: #475569;
+  --habino-card-border: #475569;
+  --habino-card-value: #0f172a;
+}
+
+:root[data-theme-preset='monochrome-slate'][data-theme='dark'] #banks-module {
+  --habino-bank-card-bg: linear-gradient(135deg, #090e1a 0%, #111827 56%, #273244 100%);
+  --habino-cash-card-bg: linear-gradient(135deg, #0f172a 0%, #1e293b 58%, #334155 100%);
+  --habino-card-ink: #f8fafc;
+  --habino-card-muted: #cbd5e1;
+  --habino-card-border: #94a3b8;
+  --habino-card-value: #f8fafc;
+}
+
+#banks-module .habino-bank-card {
+  background: var(--habino-bank-card-bg) !important;
+  border: 1px solid color-mix(in srgb, var(--habino-card-border) 52%, transparent);
+  color: var(--habino-card-ink) !important;
+  box-shadow: 0 16px 34px rgb(15 23 42 / 14%), inset 0 1px rgb(255 255 255 / 55%);
+}
+
+#banks-module .habino-cash-card {
+  background: var(--habino-cash-card-bg) !important;
+  border: 1px solid color-mix(in srgb, var(--habino-card-border) 42%, transparent);
+  border-top: 4px solid var(--habino-accent);
+  color: var(--habino-card-ink) !important;
+  box-shadow: 0 14px 30px rgb(15 23 42 / 12%);
+}
+
+#banks-module .bank-card-ink {
+  color: var(--habino-card-ink) !important;
+}
+
+#banks-module .bank-card-muted {
+  color: var(--habino-card-muted) !important;
+}
+
+#banks-module .bank-card-balance {
+  color: var(--habino-card-value) !important;
+}
+
+#banks-module .bank-card-action {
+  border-color: color-mix(in srgb, var(--habino-card-ink) 24%, transparent);
+  background-color: color-mix(in srgb, var(--habino-card-ink) 8%, transparent);
+  color: var(--habino-card-ink);
+}
+
+#banks-module .habino-cardex-modal {
+  border-color: var(--habino-border) !important;
+  background-color: var(--habino-surface) !important;
+  color: var(--habino-ink) !important;
+}
+
+#banks-module .habino-cardex-header,
+#banks-module .habino-cardex-kpis,
+#banks-module .habino-cardex-filters {
+  border-color: var(--habino-border) !important;
+  background-color: var(--habino-surface-secondary) !important;
+}
+
+#banks-module .habino-cardex-kpi {
+  border-color: var(--habino-border) !important;
+  background-color: var(--habino-surface) !important;
+}
+
+#banks-module .habino-cardex-filter[aria-pressed='true'] {
+  border-color: var(--habino-accent) !important;
+  background-color: var(--habino-accent) !important;
+  color: var(--habino-accent-contrast) !important;
+}
+
+#banks-module .bank-card-action:hover {
+  background-color: color-mix(in srgb, var(--habino-card-ink) 14%, transparent);
+}
+
+#equity-capital-management {
+  color: var(--habino-ink);
+}
+
+#equity-capital-management :where(section, form, article, .equity-table-wrap) {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+  color: var(--habino-ink);
+}
+
+#equity-capital-management :where(th, td) {
+  border-color: var(--habino-border);
+}
+
+:where(button, a, [role='tab'], [data-accounting-nav]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--habino-accent);
 }
 
 @media print {

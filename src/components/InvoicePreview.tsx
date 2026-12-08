@@ -27,7 +27,8 @@ import {
   ZoomOut,
   RotateCcw,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Building2
 } from 'lucide-react';
 import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
@@ -768,14 +769,42 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           </div>
           <div className="flex justify-between items-start gap-4 border-b pb-6" style={{ borderColor: primaryHex }}>
             <div className="flex flex-1 min-w-0 items-start gap-3">
-              {design.showLogo && (
-                <div
-                  className="w-14 h-14 rounded-2xl flex items-center justify-center text-white font-bold text-2xl shadow-xs shrink-0"
-                  style={{ backgroundColor: primaryHex }}
-                >
-                  {settings.name.charAt(0) || 'هـ'}
-                </div>
-              )}
+              {design.showLogo && (() => {
+                const rawLogo = (settings.logoUrl || '').trim();
+                const safeLogoUrl =
+                  /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo) ||
+                  /^(?:https?:\/\/|\/)[^\s"'<>]+$/i.test(rawLogo)
+                    ? rawLogo
+                    : '';
+                if (safeLogoUrl) {
+                  return (
+                    <img
+                      src={safeLogoUrl}
+                      alt={settings.name || 'لوگوی شرکت'}
+                      className="w-14 h-14 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-2xs shrink-0"
+                    />
+                  );
+                }
+                const trimmedName = (settings.name || '').trim();
+                const isLatinName = /^[A-Za-z]/.test(trimmedName);
+                return (
+                  <div
+                    className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-xs shrink-0 border"
+                    style={{
+                      backgroundColor: isLatinName ? primaryHex : `${primaryHex}14`,
+                      borderColor: `${primaryHex}33`,
+                      color: isLatinName ? '#ffffff' : primaryHex
+                    }}
+                    aria-hidden="true"
+                  >
+                    {isLatinName ? (
+                      <span className="font-black text-2xl">{trimmedName.charAt(0).toUpperCase()}</span>
+                    ) : (
+                      <Building2 className="w-7 h-7" />
+                    )}
+                  </div>
+                );
+              })()}
               <div className="min-w-0 flex-1">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"

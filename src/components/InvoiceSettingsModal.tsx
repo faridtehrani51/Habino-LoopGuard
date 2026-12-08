@@ -96,12 +96,16 @@ export const TEMPLATE_METADATA: Record<InvoiceTemplate, {
 };
 
 export const COLOR_PALETTES = [
+  { id: 'habino-teal', label: 'فیروزه‌ای اصیل هابینو', hex: '#0F766E' },
+  { id: 'burnt-orange', label: 'نارنجی پخته (مدرن)', hex: '#EA580C' },
+  { id: 'habino-amber', label: 'کهربایی طلایی', hex: '#F59E0B' },
+  { id: 'charcoal-slate', label: 'ذغالی گرافیت مینیمال', hex: '#334155' },
   { id: 'blue', label: 'آبی سرمه‌ای سازمانی', hex: '#1e40af' },
   { id: 'emerald', label: 'سبز زمردی مالی', hex: '#047857' },
   { id: 'indigo', label: 'نیلی مدرن فناوری', hex: '#4338ca' },
-  { id: 'slate', label: 'زغالی گرافیت مونوکروم', hex: '#0f172a' },
+  { id: 'slate', label: 'سیاه گرافیت', hex: '#0f172a' },
   { id: 'rose', label: 'یاقوتی تشریفاتی', hex: '#be123c' },
-  { id: 'amber', label: 'طلایی کهربایی کلاسیک', hex: '#b45309' },
+  { id: 'amber', label: 'طلایی کلاسیک', hex: '#b45309' },
   { id: 'violet', label: 'بنفش رویال سلطنتی', hex: '#6d28d9' }
 ];
 

@@ -14,6 +14,8 @@ import { FUTURE_RELEASE_MODULES, HabinoAuthEngine, PLATFORM_ONLY_MODULES, ROLE_D
 import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
+import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
+import { applyThemePreset, getStoredThemePreset, isThemePresetId } from './lib/themePresets';
 
 const ISOLATED_ENGINEERING_MODULES = new Set([
   'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'agents_studio'
@@ -23,6 +25,7 @@ const ThemeSynchronizer: React.FC = () => {
   useEffect(() => {
     const applyTheme = () => {
       const preference = localStorage.getItem('habino_desktop_theme') || localStorage.getItem('habino_landing_theme');
+      const themePreset = getStoredThemePreset();
       const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
       const hour = new Date().getHours();
       const isDark = preference === 'dark' || (
@@ -30,8 +33,9 @@ const ThemeSynchronizer: React.FC = () => {
       );
       document.documentElement.classList.toggle('dark', isDark);
       document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+      document.documentElement.dataset.themePreset = themePreset;
       document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0B111E' : '#F8FAFC');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0B111E' : '#FFFFFF');
     };
 
     applyTheme();
@@ -124,7 +128,10 @@ import {
   ChevronDown,
   ChevronUp,
   Sun,
-  Moon
+  Moon,
+  Keyboard,
+  Search,
+  Command
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -156,6 +163,8 @@ const MainLayout: React.FC = () => {
     return stored === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : stored;
   });
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [rovingNavId, setRovingNavId] = useState('dashboard');
+  const [pendingNewInvoiceRequest, setPendingNewInvoiceRequest] = useState<number | null>(null);
   const [hasDismissedAdminRoute, setHasDismissedAdminRoute] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
@@ -167,6 +176,15 @@ const MainLayout: React.FC = () => {
   const { currentUser, activeTenant, license, impersonationSession, logout } = useAccounting();
   const isPlatformAdmin = currentUser?.role === 'super_admin';
   const isPlatformOperator = currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
+  const isImpersonatingReadOnly = impersonationSession?.isActive === true && impersonationSession.readOnly;
+  const canShowNavModule = (moduleId: string): boolean => {
+    if (!currentUser) {
+      return !PLATFORM_ONLY_MODULES.has(moduleId) && !FUTURE_RELEASE_MODULES.has(moduleId);
+    }
+    return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant, {
+      isImpersonatingReadOnly
+    }).allowed;
+  };
   const checkIsAdminUrl = () =>
     typeof window !== 'undefined' && (
       window.location.pathname === '/admin' ||
@@ -249,9 +267,63 @@ const MainLayout: React.FC = () => {
     document.documentElement.classList.toggle('dark', preference === 'dark');
     document.documentElement.dataset.theme = preference;
     document.documentElement.style.colorScheme = preference;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', preference === 'dark' ? '#0B111E' : '#F8FAFC');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', preference === 'dark' ? '#0B111E' : '#FFFFFF');
     window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
   };
+
+  const openStudiosFromKeyboard = () => {
+    setShowAdvancedStudios(true);
+    localStorage.setItem('habino_show_advanced_studios', 'true');
+  };
+
+  const canUseWorkspaceShortcuts =
+    !isAdminRoute &&
+    !publicInvoiceToken &&
+    viewMode !== 'landing' &&
+    (!isPlatformOperator || isImpersonatingReadOnly);
+
+  const handleShortcutNavigation = (moduleId: string) => {
+    if (!canUseWorkspaceShortcuts || !canShowNavModule(moduleId)) return;
+    setActiveTab(moduleId);
+    setRovingNavId(moduleId);
+    setMobileMenuOpen(false);
+  };
+
+  useEffect(() => {
+    setRovingNavId(activeTab);
+  }, [activeTab]);
+
+  const shortcuts = useAccountingShortcuts({
+    enabled: canUseWorkspaceShortcuts,
+    onNavigate: handleShortcutNavigation,
+    onToggleTheme: toggleWebTheme,
+    onNewInvoice: () => {
+      if (!currentUser || isImpersonatingReadOnly) return;
+      setPendingNewInvoiceRequest(request => (request || 0) + 1);
+    },
+    onEscape: () => {
+      const visibleDialogs = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
+      ).filter(dialog => dialog.getClientRects().length > 0);
+      const topDialog = visibleDialogs[visibleDialogs.length - 1];
+      const closeButton = topDialog?.querySelector<HTMLButtonElement>(
+        '[data-modal-close], [aria-label*="بستن"], [aria-label*="Close"]'
+      );
+      if (closeButton) {
+        closeButton.click();
+        return;
+      }
+      if (loginModalOpen) setLoginModalOpen(false);
+      else if (upgradeModalOpen) setUpgradeModalOpen(false);
+      else if (mobileMenuOpen) setMobileMenuOpen(false);
+    },
+    onOpenStudios: openStudiosFromKeyboard
+  });
+
+  useEffect(() => {
+    const preference = currentUser?.themePreset;
+    applyThemePreset(isThemePresetId(preference) ? preference : getStoredThemePreset());
+  }, [currentUser?.id]);
 
   const hasActiveSubscription = activeTenant?.subscription?.status === 'active';
   const isTrial = !hasActiveSubscription && (activeTenant?.subscription?.status === 'trial' || license.tier === 'trial');
@@ -510,16 +582,6 @@ const MainLayout: React.FC = () => {
     { id: 'user_management', label: 'مدیریت کاربران و نقش‌ها', icon: ShieldCheck },
   ];
 
-  const isImpersonatingReadOnly = impersonationSession?.isActive === true && impersonationSession.readOnly;
-  const canShowNavModule = (moduleId: string): boolean => {
-    if (!currentUser) {
-      return !PLATFORM_ONLY_MODULES.has(moduleId) && !FUTURE_RELEASE_MODULES.has(moduleId);
-    }
-    return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant, {
-      isImpersonatingReadOnly
-    }).allowed;
-  };
-
   const visibleCoreNavItems = coreNavItems.filter(item => canShowNavModule(item.id));
   const visibleModularHubItems = modularHubItems.filter(item => canShowNavModule(item.id));
   const visibleSettingsNavItems = settingsNavItems.filter(item => canShowNavModule(item.id));
@@ -557,8 +619,27 @@ const MainLayout: React.FC = () => {
     return canShowNavModule(item.id);
   });
 
+  const studiosExpanded = showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab);
+  const visibleNavIds = [
+    ...(!isPlatformOperator ? ['landing_link'] : []),
+    ...visibleCoreNavItems.map(item => item.id),
+    ...visibleModularHubItems.map(item => item.id),
+    ...visibleSettingsNavItems.map(item => item.id),
+    'studios-toggle',
+    ...(studiosExpanded ? visibleAdvancedStudioItems.map(item => item.id) : [])
+  ];
+  const effectiveRovingNavId = visibleNavIds.includes(rovingNavId)
+    ? rovingNavId
+    : (visibleNavIds[0] || 'dashboard');
+  const activeModuleTitleFa =
+    coreNavItems.find(i => i.id === activeTab)?.label ||
+    modularHubItems.find(i => i.id === activeTab)?.label ||
+    settingsNavItems.find(i => i.id === activeTab)?.label ||
+    advancedStudioItems.find(i => i.id === activeTab)?.label ||
+    activeTab;
+
   return (
-    <div className={`habino-internal-theme min-h-screen flex flex-col font-sans transition-colors ${
+    <div className={`habino-internal-theme min-h-screen flex flex-col font-sans transition-colors lg:h-screen lg:overflow-hidden ${
       isDarkMode ? 'bg-[#0b161a] text-[#e7f3f1]' : 'bg-[#f6f9f9] text-[#172b33]'
     }`} dir="rtl">
       <PlatformImpersonationBanner onBackToAdmin={navigateToAdminRoute} />
@@ -629,6 +710,15 @@ const MainLayout: React.FC = () => {
               {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             <button
+              type="button"
+              onClick={() => shortcuts.setHelpOpen(true)}
+              className="hidden h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] transition-colors hover:text-[var(--habino-accent)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] sm:flex"
+              title="راهنمای میانبرهای کیبورد"
+              aria-label="نمایش راهنمای میانبرهای کیبورد"
+            >
+              <Keyboard className="h-4 w-4" />
+            </button>
+            <button
               onClick={() => setLoginModalOpen(true)}
               aria-label={currentUser ? `پروفایل ${currentUser.fullName}` : 'ورود یا ثبت‌نام'}
               className="flex max-w-48 items-center gap-2 rounded-xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#162d34] px-2.5 py-1.5 text-xs font-semibold text-[#172b33] dark:text-[#e7f3f1] transition-colors hover:bg-slate-50 dark:hover:bg-[#1c3942] cursor-pointer"
@@ -678,7 +768,7 @@ const MainLayout: React.FC = () => {
       )}
 
       {/* Main Container with Sidebar */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1 flex gap-6">
+      <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 gap-6 px-4 py-6 sm:px-6 lg:px-8">
         {/* Sidebar Navigation */}
         {mobileMenuOpen && (
           <button
@@ -689,13 +779,17 @@ const MainLayout: React.FC = () => {
           />
         )}
         <aside
-          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:block lg:h-auto lg:max-h-none lg:overflow-visible lg:w-56 lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none lg:z-auto ${
-            mobileMenuOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
+          aria-label="منوی ناوبری حسابداری"
+          data-menu-engaged={shortcuts.menuNavEngaged ? 'true' : 'false'}
+          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:sticky lg:top-0 lg:self-stretch lg:z-20 lg:flex lg:h-full lg:max-h-none lg:w-56 lg:shrink-0 lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
+            mobileMenuOpen
+              ? 'translate-x-0 pointer-events-auto'
+              : 'translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
           } no-print`}
         >
           <div className="flex lg:hidden justify-between items-center mb-4 pb-2 border-b border-[#dce8e7] dark:border-[#23454c]">
             <span className="font-bold text-sm text-[#172b33] dark:text-white">منوی حسابداری</span>
-            <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-[#5a727a]">
+            <button type="button" aria-label="بستن منو" onClick={() => setMobileMenuOpen(false)} className="p-1 text-[#5a727a]">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -703,6 +797,7 @@ const MainLayout: React.FC = () => {
           {ENABLE_OS_DESKTOP && (
             <div className="mb-3 px-1">
               <button
+                type="button"
                 onClick={() => handleToggleViewMode('desktop')}
                 className="w-full flex items-center justify-between p-2.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#122329] text-[#172b33] dark:text-white text-xs font-semibold hover:border-[#1e877d] transition-colors cursor-pointer"
               >
@@ -714,16 +809,21 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-0">
+          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:scrollbar-none lg:pb-2">
             {!isPlatformOperator && (
               <div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={event => {
+                    shortcuts.engageMenuNavigation(event.currentTarget);
                     setMobileMenuOpen(false);
                     handleToggleViewMode('landing');
                   }}
-                  className="w-full flex items-center gap-2 rounded-xl border border-[#dce8e7] bg-white px-3 py-2 text-xs font-semibold text-[#172b33] transition-colors hover:border-[#1e877d] hover:bg-[#e8f6f4] hover:text-[#1e877d] dark:border-[#23454c] dark:bg-[#122329] dark:text-[#d0e4e2] dark:hover:bg-[#163338] dark:hover:text-[#5fd3c6]"
+                  onKeyDown={shortcuts.handleNavigationKeyDown}
+                  data-accounting-nav
+                  onFocus={() => setRovingNavId('landing_link')}
+                  tabIndex={effectiveRovingNavId === 'landing_link' ? 0 : -1}
+                  className="w-full flex items-center gap-2 rounded-xl border border-[#dce8e7] bg-white px-3 py-2 text-xs font-semibold text-[#172b33] transition-colors hover:border-[#1e877d] hover:bg-[#e8f6f4] hover:text-[#1e877d] dark:border-[#23454c] dark:bg-[#122329] dark:text-[#d0e4e2] dark:hover:bg-[#163338] dark:hover:text-[#5fd3c6] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none cursor-pointer"
                 >
                   <Globe className="h-4 w-4 text-[#1e877d] dark:text-[#5fd3c6]" />
                   <span>صفحه معرفی و تعرفه‌ها</span>
@@ -741,15 +841,22 @@ const MainLayout: React.FC = () => {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => {
+                    type="button"
+                    onClick={event => {
+                      shortcuts.engageMenuNavigation(event.currentTarget);
                       setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
+                    onKeyDown={shortcuts.handleNavigationKeyDown}
+                    data-accounting-nav
+                    onFocus={() => setRovingNavId(item.id)}
+                    tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                    aria-current={isActive ? 'page' : undefined}
                     className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-[#1e877d] text-white'
                         : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                    }`}
+                    } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
                   >
                     <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
                     <span>{item.label}</span>
@@ -770,17 +877,24 @@ const MainLayout: React.FC = () => {
                   return (
                     <button
                       key={item.id}
-                      onClick={() => {
+                      type="button"
+                      onClick={event => {
+                        shortcuts.engageMenuNavigation(event.currentTarget);
                         setActiveTab(item.id);
                         setMobileMenuOpen(false);
                       }}
+                      onKeyDown={shortcuts.handleNavigationKeyDown}
+                      data-accounting-nav
+                      onFocus={() => setRovingNavId(item.id)}
+                      tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                      aria-current={isActive ? 'page' : undefined}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#1e877d] text-white'
                           : item.id === 'hub'
                           ? 'bg-white dark:bg-[#122329] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] border border-[#dce8e7] dark:border-[#23454c]'
                           : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                      }`}
+                      } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
                     >
                       <div className="flex items-center gap-3">
                         <Icon className={`w-4 h-4 ${isActive ? 'text-white' : item.id === 'hub' ? 'text-[#1e877d]' : 'text-[#78909a]'}`} />
@@ -809,15 +923,22 @@ const MainLayout: React.FC = () => {
                   return (
                     <button
                       key={item.id}
-                      onClick={() => {
+                      type="button"
+                      onClick={event => {
+                        shortcuts.engageMenuNavigation(event.currentTarget);
                         setActiveTab(item.id);
                         setMobileMenuOpen(false);
                       }}
+                      onKeyDown={shortcuts.handleNavigationKeyDown}
+                      data-accounting-nav
+                      onFocus={() => setRovingNavId(item.id)}
+                      tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                      aria-current={isActive ? 'page' : undefined}
                       className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#1e877d] text-white'
                           : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                      }`}
+                      } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
                     >
                       <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
                       <span>{item.label}</span>
@@ -830,21 +951,30 @@ const MainLayout: React.FC = () => {
             {/* ۴. افزونه‌ها و استودیوهای پیشرفته (Collapsible Accordion) */}
             <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
               <button
-                onClick={toggleAdvancedStudios}
+                onClick={event => {
+                  shortcuts.engageMenuNavigation(event.currentTarget);
+                  toggleAdvancedStudios();
+                }}
+                type="button"
+                data-accounting-nav
+                data-studios-toggle="true"
+                onFocus={() => setRovingNavId('studios-toggle')}
+                onKeyDown={shortcuts.handleNavigationKeyDown}
+                tabIndex={effectiveRovingNavId === 'studios-toggle' ? 0 : -1}
                 className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-[#71858a] hover:text-[#238e83] hover:bg-[#e8f7f5] rounded-lg transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[#b79a4a]" />
                   <span>استودیوها و افزونه‌ها ({visibleAdvancedStudioItems.length})</span>
                 </div>
-                {showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab) ? (
+                {studiosExpanded ? (
                   <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                 ) : (
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 )}
               </button>
 
-              {(showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab)) && (
+              {studiosExpanded && (
                 <div className="space-y-0.5 pr-1 animate-fadeIn">
                   {visibleAdvancedStudioItems.map(item => {
                     const Icon = item.icon;
@@ -852,7 +982,9 @@ const MainLayout: React.FC = () => {
                     return (
                       <button
                         key={item.id}
-                        onClick={() => {
+                        type="button"
+                        onClick={event => {
+                          shortcuts.engageMenuNavigation(event.currentTarget);
                           if (item.id === 'admin_panel') {
                             setMobileMenuOpen(false);
                             navigateToAdminRoute();
@@ -861,11 +993,16 @@ const MainLayout: React.FC = () => {
                           setActiveTab(item.id);
                           setMobileMenuOpen(false);
                         }}
+                        onKeyDown={shortcuts.handleNavigationKeyDown}
+                        data-accounting-nav
+                        onFocus={() => setRovingNavId(item.id)}
+                        tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                        aria-current={isActive ? 'page' : undefined}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                           isActive
                             ? 'bg-[#1e877d] text-white font-bold shadow-xs'
                             : 'text-[#71858a] hover:bg-[#e8f7f5] hover:text-[#238e83]'
-                        }`}
+                        } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
                       >
                         <div className="flex items-center gap-2 truncate">
                           <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-[#7e9a9d]'}`} />
@@ -888,9 +1025,10 @@ const MainLayout: React.FC = () => {
         </aside>
 
         {/* Content Area */}
-        <main className="flex-1 w-full min-w-0">
+        <main className="relative z-10 min-h-0 flex-1 w-full min-w-0 overflow-y-auto overscroll-contain">
           <SecurityGate
             moduleId={activeTab}
+            moduleTitleFa={activeModuleTitleFa}
             onNavigate={(tab) => setActiveTab(tab)}
             onBackToAdmin={navigateToAdminRoute}
             onOpenLoginModal={() => setLoginModalOpen(true)}
@@ -905,7 +1043,14 @@ const MainLayout: React.FC = () => {
               {activeTab === 'dashboard' && <Dashboard onNavigate={(tab) => setActiveTab(tab)} />}
               {activeTab === 'analytics' && <FinancialAnalyticsDashboard onNavigateToModule={(mod) => setActiveTab(mod)} />}
               {activeTab === 'hub' && <AppHub onSelectModule={(mod) => setActiveTab(mod)} />}
-              {activeTab === 'invoices' && <Invoices />}
+              {activeTab === 'invoices' && (
+                <Invoices
+                  newInvoiceRequest={pendingNewInvoiceRequest}
+                  onNewInvoiceRequestHandled={request => {
+                    setPendingNewInvoiceRequest(current => current === request ? null : current);
+                  }}
+                />
+              )}
               {activeTab === 'checks' && <Checks />}
               {activeTab === 'installments' && <Installments />}
               {activeTab === 'transactions' && <Transactions />}
@@ -948,6 +1093,106 @@ const MainLayout: React.FC = () => {
           </SecurityGate>
         </main>
       </div>
+
+      {shortcuts.paletteOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-slate-950/60 p-4 pt-[15vh] backdrop-blur-xs"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) shortcuts.setPaletteOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="accounting-command-title"
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl"
+          >
+            <label htmlFor="accounting-command-input" id="accounting-command-title" className="sr-only">
+              پرش سریع به ماژول
+            </label>
+            <div className="flex items-center gap-3 border-b border-[var(--habino-border)] px-4">
+              <Search className="h-4 w-4 shrink-0 text-[var(--habino-ink-muted)]" />
+              <input
+                ref={shortcuts.paletteInputRef}
+                id="accounting-command-input"
+                type="search"
+                value={shortcuts.query}
+                onChange={event => shortcuts.setQuery(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && shortcuts.filteredModules[0]) {
+                    event.preventDefault();
+                    shortcuts.selectModule(shortcuts.filteredModules[0].id);
+                  }
+                }}
+                placeholder="نام ماژول را جستجو کنید..."
+                className="h-14 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
+              />
+              <kbd className="rounded border border-[var(--habino-border)] px-1.5 py-0.5 text-[10px] text-[var(--habino-ink-muted)]">ESC</kbd>
+            </div>
+            <div className="max-h-[55vh] overflow-y-auto p-2">
+              {shortcuts.filteredModules.length === 0 ? (
+                <p className="px-3 py-6 text-center text-xs text-[var(--habino-ink-muted)]">ماژولی با این نام پیدا نشد.</p>
+              ) : shortcuts.filteredModules.map(module => (
+                <button
+                  type="button"
+                  key={module.id}
+                  onClick={() => shortcuts.selectModule(module.id)}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-right text-sm transition-colors hover:bg-[var(--habino-accent-soft)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
+                >
+                  <span>{module.label}</span>
+                  <Command className="h-3.5 w-3.5 text-[var(--habino-ink-muted)]" />
+                </button>
+              ))}
+            </div>
+            <div className="border-t border-[var(--habino-border)] px-4 py-2 text-[10px] text-[var(--habino-ink-muted)]">
+              با Enter ماژول نخست را باز کنید · Ctrl+K برای باز و بسته کردن
+            </div>
+          </section>
+        </div>
+      )}
+
+      {shortcuts.helpOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) shortcuts.setHelpOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="accounting-shortcuts-title"
+            className="w-full max-w-lg rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 text-[var(--habino-ink)] shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h2 id="accounting-shortcuts-title" className="text-sm font-bold">راهنمای میانبرهای حسابداری</h2>
+              <button
+                type="button"
+                onClick={() => shortcuts.setHelpOpen(false)}
+                aria-label="بستن راهنمای میانبرها"
+                className="rounded-lg p-1.5 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-accent-soft)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <dl className="space-y-2 text-xs">
+              {[
+                ['Ctrl+K / Alt+Space', 'پرش سریع به ماژول'],
+                ['Alt+1 تا Alt+9', 'داشبورد، فاکتورها، چک‌ها، تراکنش‌ها، طرف‌حساب‌ها، انبار، بانک‌ها، دفتر کل، گزارش‌ها'],
+                ['Alt+N', 'فاکتور جدید'],
+                ['Alt+T', 'تغییر حالت روز و شب'],
+                ['Shift+?', 'نمایش این راهنما'],
+                ['Escape', 'بستن پنجره یا منوی باز']
+              ].map(([keys, description]) => (
+                <div key={keys} className="flex flex-col gap-1 rounded-xl bg-[var(--habino-canvas)] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                  <dt className="font-mono font-bold tabular-nums">{keys}</dt>
+                  <dd className="text-[var(--habino-ink-muted)]">{description}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+      )}
 
       {/* Floating SiraFlow Voice Assistant Trigger (Visible only when explicitly allowed) */}
       {HabinoAuthEngine.canAccessModule(currentUser, 'synapse', activeTenant, { isImpersonatingReadOnly }).allowed && activeTab !== 'synapse' && (

@@ -240,8 +240,9 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     );
   }
 
-  // Locked by Tenant Staff Role (Level 3 or Level 1)
+  // Locked by Tenant Staff Role or Unauthenticated Session
   const userRoleDetails = currentUser ? ROLE_DETAILS_FA[currentUser.role] : null;
+  const isUnauthenticated = !currentUser;
 
   return (
     <div className="w-full max-w-3xl mx-auto py-12 px-4 animate-fadeIn font-sans" dir="rtl">
@@ -251,20 +252,22 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
 
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center gap-6">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-400/30 flex items-center justify-center text-rose-600 shrink-0 shadow-inner">
-            <ShieldAlert className="w-8 h-8" />
+            {isUnauthenticated ? <KeyRound className="w-8 h-8" /> : <ShieldAlert className="w-8 h-8" />}
           </div>
 
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-100 text-rose-900 border border-rose-200">
-                سطح ۳: کنترل دسترسی کاربران
+                {isUnauthenticated ? 'ورود به حساب کاربری لازم است' : 'سطح ۳: کنترل دسترسی کاربران'}
               </span>
               <span className="text-xs font-medium text-slate-400">
-                محدودیت امنیتی پرسنل
+                {isUnauthenticated ? 'پیش‌نمایش ساختار منو' : 'محدودیت امنیتی پرسنل'}
               </span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-              دسترسی به ماژول «{moduleTitleFa || moduleId}» مسدود است
+              {isUnauthenticated
+                ? `برای باز کردن بخش «${moduleTitleFa || moduleId}» وارد شوید`
+                : `دسترسی به ماژول «${moduleTitleFa || moduleId}» مسدود است`}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
               {access.reasonFa}
@@ -280,10 +283,10 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
             </div>
             <div>
               <span className="text-xs font-bold text-slate-800 block">
-                {currentUser?.fullName || 'کاربر مهمان'}
+                {currentUser?.fullName || 'کاربر وارد نشده است'}
               </span>
               <span className="text-[11px] text-slate-500">
-                {currentUser?.email}
+                {currentUser?.email || 'برای دسترسی به اسناد و حساب‌های مالی وارد حساب خود شوید'}
               </span>
             </div>
           </div>
@@ -297,9 +300,13 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
 
         {/* Instructions */}
         <div className="mt-6 text-xs text-slate-500 leading-relaxed bg-blue-50/50 p-4 rounded-xl border border-blue-100">
-          <p className="font-semibold text-blue-900 mb-1">راهنمای حل مشکل دسترسی:</p>
+          <p className="font-semibold text-blue-900 mb-1">
+            {isUnauthenticated ? 'شروع کار با حسابداری هابینو:' : 'راهنمای حل مشکل دسترسی:'}
+          </p>
           <p>
-            طبق اصول حاکمیت داده در حسابداری هابینو، کارفرما و ادمین مستأجر تعیین‌کننده دسترسی هر یک از اعضا است. اگر برای انجام وظایف کاری به این بخش نیاز دارید، از مدیر ارشد کسب‌وکار بخواهید تا از بخش <strong>«مدیریت اعضا و نقش‌ها»</strong> این مجوز را به شما اختصاص دهد.
+            {isUnauthenticated
+              ? 'با کلیک روی دکمه زیر می‌توانید با حساب سازمان خود وارد شوید یا یک کسب‌وکار جدید با ۳۰ روز استفاده رایگان بسازید تا تمامی ماژول‌ها فعال شوند.'
+              : <>طبق اصول حاکمیت داده در حسابداری هابینو، کارفرما و ادمین مستأجر تعیین‌کننده دسترسی هر یک از اعضا است. اگر برای انجام وظایف کاری به این بخش نیاز دارید، از مدیر ارشد کسب‌وکار بخواهید تا از بخش <strong>«مدیریت اعضا و نقش‌ها»</strong> این مجوز را به شما اختصاص دهد.</>}
           </p>
         </div>
 
@@ -308,15 +315,17 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
           <div className="flex items-center gap-3">
             {onOpenLoginModal && (
               <button
+                type="button"
                 onClick={onOpenLoginModal}
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
-                <span>تغییر حساب کاربری یا نقش</span>
+                <span>{isUnauthenticated ? 'ورود یا ثبت‌نام حساب کاربری' : 'تغییر حساب کاربری یا نقش'}</span>
               </button>
             )}
-            {onNavigate && (
+            {onNavigate && !isUnauthenticated && (
               <button
+                type="button"
                 onClick={() => onNavigate('dashboard')}
                 className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
               >

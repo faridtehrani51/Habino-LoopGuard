@@ -753,91 +753,91 @@ export const EquityCapitalManagement: React.FC = () => {
     : [];
 
   if (loading || !profile) {
-    return <div className="p-8 text-sm text-slate-500">در حال بارگذاری دفتر سرمایه...</div>;
+    return <div className="p-8 text-sm text-[var(--habino-ink-muted)]">در حال بارگذاری دفتر سرمایه...</div>;
   }
 
   return (
-    <div className="space-y-5" dir="rtl">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4">
+    <div id="equity-capital-management" className="space-y-5 bg-[var(--habino-canvas)] text-[var(--habino-ink)]" dir="rtl">
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--habino-border)] pb-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">سرمایه و حقوق صاحبان سهام</h1>
-          <p className="mt-1 text-xs text-slate-500">پروفایل حقوقی، دفتر مالکیت تاریخ‌دار و اسناد مصوب</p>
+          <h1 className="text-xl font-bold text-[var(--habino-ink)]">سرمایه و حقوق صاحبان سهام</h1>
+          <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">پروفایل حقوقی، دفتر مالکیت تاریخ‌دار و اسناد مصوب</p>
         </div>
-        <div className="text-xs text-slate-500">سرمایه ثبت‌شده: {formatCurrency(profile.registeredCapital, settings.currency)}</div>
+        <div className="text-xs text-[var(--habino-ink-muted)]">سرمایه ثبت‌شده: <span className="tabular-nums">{formatCurrency(profile.registeredCapital, settings.currency)}</span></div>
       </header>
 
-      <nav className="flex gap-2 border-b border-slate-200">
+      <nav role="tablist" aria-label="بخش‌های سرمایه و شرکا" className="flex gap-2 border-b border-[var(--habino-border)]">
         {([
           ['profile', 'مشخصات شرکت'], ['ownership', 'دفتر مالکیت'], ['assets', 'دارایی‌های ثابت'], ['events', 'رویدادها و اسناد']
         ] as const).map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setActiveTab(id)}
-            className={`px-3 py-2 text-sm border-b-2 ${activeTab === id ? 'border-teal-600 text-teal-800 font-bold' : 'border-transparent text-slate-500'}`}>
+          <button key={id} type="button" role="tab" aria-selected={activeTab === id} tabIndex={activeTab === id ? 0 : -1} onClick={() => setActiveTab(id)}
+            className={`px-3 py-2 text-sm border-b-2 focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none ${activeTab === id ? 'border-[var(--habino-accent)] text-[var(--habino-accent)] font-bold' : 'border-transparent text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)]'}`}>
             {label}
           </button>
         ))}
       </nav>
 
-      {error && <div role="alert" className="border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
-      {message && <div role="status" className="border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{message}</div>}
+      {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 p-3 text-sm text-rose-800 dark:text-rose-200">{error}</div>}
+      {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/40 p-3 text-sm text-emerald-800 dark:text-emerald-200">{message}</div>}
 
       {activeTab === 'profile' && (
         <section className="max-w-3xl space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs font-medium text-slate-700">قالب حقوقی
-              <select value={profile.legalForm} onChange={event => setProfile({ ...profile, legalForm: event.target.value as EquityCompanyProfile['legalForm'] })} className="w-full rounded-md border border-slate-300 bg-white p-2 text-sm">
+            <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">قالب حقوقی
+              <select value={profile.legalForm} onChange={event => setProfile({ ...profile, legalForm: event.target.value as EquityCompanyProfile['legalForm'] })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm">
                 <option value="joint_stock">سهامی</option>
                 <option value="limited_liability">با مسئولیت محدود</option>
                 <option value="general_partnership">تضامنی</option>
                 <option value="other">سایر</option>
               </select>
             </label>
-            <label className="space-y-1 text-xs font-medium text-slate-700">تاریخ اثر
-              <input value={profile.effectiveDate} onChange={event => setProfile({ ...profile, effectiveDate: event.target.value })} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+            <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">تاریخ اثر
+              <input value={profile.effectiveDate} onChange={event => setProfile({ ...profile, effectiveDate: event.target.value })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
             </label>
-            <label className="space-y-1 text-xs font-medium text-slate-700">سرمایه ثبت‌شده
-              <input type="number" min="0" value={profile.registeredCapital} onChange={event => setProfile({ ...profile, registeredCapital: Number(event.target.value) })} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+            <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">سرمایه ثبت‌شده
+              <input type="number" min="0" value={profile.registeredCapital} onChange={event => setProfile({ ...profile, registeredCapital: Number(event.target.value) })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
             </label>
             {profile.legalForm === 'joint_stock' && <>
-              <label className="space-y-1 text-xs font-medium text-slate-700">کل سهام مصوب
-                <input type="number" min="1" step="1" value={profile.authorizedShares || ''} onChange={event => setProfile({ ...profile, authorizedShares: Number(event.target.value) })} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+              <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">کل سهام مصوب
+                <input type="number" min="1" step="1" value={profile.authorizedShares || ''} onChange={event => setProfile({ ...profile, authorizedShares: Number(event.target.value) })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
               </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">سهام صادرشده
-                <input type="number" min="1" step="1" value={profile.issuedShares || ''} onChange={event => setProfile({ ...profile, issuedShares: Number(event.target.value) })} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+              <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">سهام صادرشده
+                <input type="number" min="1" step="1" value={profile.issuedShares || ''} onChange={event => setProfile({ ...profile, issuedShares: Number(event.target.value) })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
               </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">ارزش اسمی هر سهم
-                <input type="number" min="1" value={profile.nominalShareValue || ''} onChange={event => setProfile({ ...profile, nominalShareValue: Number(event.target.value) })} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+              <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">ارزش اسمی هر سهم
+                <input type="number" min="1" value={profile.nominalShareValue || ''} onChange={event => setProfile({ ...profile, nominalShareValue: Number(event.target.value) })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
               </label>
             </>}
           </div>
-          <button type="button" onClick={() => void saveCompanyProfile()} className="rounded-md bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800">ذخیره پروفایل شرکت</button>
-          <div className="max-w-xl space-y-3 border-t border-slate-200 pt-4">
-            <label className="block space-y-1 text-xs text-slate-700">مرجع مدرک ثبتی/مصوبه افتتاحیه
-              <input value={openingApprovalReference} onChange={event => setOpeningApprovalReference(event.target.value)} className="w-full rounded-md border border-slate-300 p-2 text-sm" />
+          <button type="button" onClick={() => void saveCompanyProfile()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ذخیره پروفایل شرکت</button>
+          <div className="max-w-xl space-y-3 border-t border-[var(--habino-border)] pt-4">
+            <label className="block space-y-1 text-xs text-[var(--habino-ink)]">مرجع مدرک ثبتی/مصوبه افتتاحیه
+              <input value={openingApprovalReference} onChange={event => setOpeningApprovalReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
             </label>
-            <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-slate-800 px-4 py-2 text-sm font-bold text-white hover:bg-slate-900">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
-            <p className="text-[11px] leading-5 text-slate-500">این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه‌ی مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد.</p>
-            <div className="space-y-2 border-t border-slate-200 pt-3">
+            <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
+            <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه‌ی مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد.</p>
+            <div className="space-y-2 border-t border-[var(--habino-border)] pt-3">
               {(() => {
                 const bal30103 = equityAccountBalance('30103');
                 const abs30103 = Math.abs(bal30103);
                 if (abs30103 <= 0.01) {
                   return (
-                    <p className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-medium text-emerald-800">
+                    <p className="rounded-md bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 px-3 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-200">
                       حساب واسط تراز افتتاحیه (۳۰۱۰۳) کاملاً صفر و طبقه‌بندی شده است.
                     </p>
                   );
                 }
                 return (
-                  <div className="rounded-md bg-amber-50 border border-amber-200 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-900">
+                  <div className="rounded-md bg-amber-50 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
                       <span>
                         {bal30103 > 0
                           ? 'مانده بستانکار ۳۰۱۰۳ (مازاد دارایی‌ها بر بدهی‌ها و سرمایه ثبت‌شده):'
                           : 'مانده بدهکار ۳۰۱۰۳ (کسری / زیان احتمالی انتقالی دوره قبل):'}
                       </span>
-                      <span className="font-mono">{formatCurrency(abs30103, settings.currency)}</span>
+                      <span className="font-mono tabular-nums">{formatCurrency(abs30103, settings.currency)}</span>
                     </div>
-                    <p className="text-[11px] leading-5 text-amber-800">
+                    <p className="text-[11px] leading-5 text-amber-800 dark:text-amber-300">
                       {bal30103 > 0
                         ? 'طبق استاندارد حسابداری، مابه‌التفاوت مانده‌های اول دوره (نقد، بانک، انبار و طلب مشتریان منهای بدهی تأمین‌کنندگان) پس از ثبت سرمایه شرکا، به‌عنوان سود انباشته دوره قبل (۳۰۲۰۱) یا اندوخته مصوب طبقه‌بندی می‌شود.'
                         : 'طبق استاندارد حسابداری، کسری مانده خالص اول دوره (فزونی بدهی‌ها و سرمایه ثبت‌شده بر دارایی‌ها) به حساب سود (زیان) انباشته دوره قبل (۳۰۲۰۱ بدهکار) منتقل می‌شود.'}
@@ -845,8 +845,8 @@ export const EquityCapitalManagement: React.FC = () => {
                   </div>
                 );
               })()}
-              <label className="block space-y-1 text-xs text-slate-700">حساب طبقه‌بندی باقیمانده
-                <select value={classificationAccountCode} onChange={event => setClassificationAccountCode(event.target.value as typeof classificationAccountCode)} className="w-full rounded-md border border-slate-300 bg-white p-2 text-sm">
+              <label className="block space-y-1 text-xs text-[var(--habino-ink)]">حساب طبقه‌بندی باقیمانده
+                <select value={classificationAccountCode} onChange={event => setClassificationAccountCode(event.target.value as typeof classificationAccountCode)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm">
                   <option value="30201">سود (زیان) انباشته دوره قبل (۳۰۲۰۱)</option>
                   <option value="30301">مازاد تجدید ارزیابی مستند (۳۰۳۰۱)</option>
                   <option value="30401">اندوخته قانونی مصوب (۳۰۴۰۱)</option>
@@ -854,12 +854,12 @@ export const EquityCapitalManagement: React.FC = () => {
                 </select>
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void classifyOpeningEquityBalance()} className="rounded-md border border-slate-700 px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50">طبقه‌بندی مانده باقیمانده</button>
+                <button type="button" onClick={() => void classifyOpeningEquityBalance()} className="rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-2 text-sm font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-accent-soft)] cursor-pointer">طبقه‌بندی مانده باقیمانده</button>
                 {Math.abs(equityAccountBalance('30103')) > 0.01 && (
                   <button
                     type="button"
                     onClick={() => void classifyOpeningEquityBalance('30201')}
-                    className="rounded-md bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800"
+                    className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer"
                   >
                     {equityAccountBalance('30103') > 0
                       ? 'بستن باقیمانده به سود انباشته (۳۰۲۰۱)'
@@ -867,7 +867,7 @@ export const EquityCapitalManagement: React.FC = () => {
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500">حساب مقصد فقط با مدرک/مصوبه پشتیبان انتخاب شود؛ مانده‌ی ۳۰۱۰۳ به‌خودی‌خود سرمایه‌ی شریک نیست.</p>
+              <p className="text-[11px] text-[var(--habino-ink-muted)]">حساب مقصد فقط با مدرک/مصوبه پشتیبان انتخاب شود؛ مانده‌ی ۳۰۱۰۳ به‌خودی‌خود سرمایه‌ی شریک نیست.</p>
             </div>
           </div>
         </section>
@@ -875,47 +875,47 @@ export const EquityCapitalManagement: React.FC = () => {
 
       {activeTab === 'assets' && (
         <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
-          <form onSubmit={event => void postFixedAssetOpening(event)} className="space-y-3 border border-slate-200 p-4">
-            <h2 className="text-sm font-bold text-slate-800">ثبت دارایی ثابت افتتاحیه</h2>
+          <form onSubmit={event => void postFixedAssetOpening(event)} className="space-y-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
+            <h2 className="text-sm font-bold text-[var(--habino-ink)]">ثبت دارایی ثابت افتتاحیه</h2>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs">شناسه دارایی<input required value={assetTag} onChange={event => setAssetTag(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">عنوان دارایی<input required value={assetTitle} onChange={event => setAssetTitle(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">طبقه‌بندی
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">شناسه دارایی<input required value={assetTag} onChange={event => setAssetTag(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">عنوان دارایی<input required value={assetTitle} onChange={event => setAssetTitle(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">طبقه‌بندی
                 <select value={assetClass} onChange={event => {
                   const nextClass = event.target.value as FixedAssetClass;
                   setAssetClass(nextClass);
                   if (nextClass === 'land') setAssetDepreciationMethod('none');
                   else if (assetDepreciationMethod === 'none') setAssetDepreciationMethod('straight_line');
-                }} className="w-full rounded-md border bg-white p-2 text-sm">
+                }} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm">
                   <option value="land">زمین</option><option value="building">ساختمان</option>
                   <option value="machinery">ماشین‌آلات</option><option value="equipment">تجهیزات</option>
                   <option value="furniture">اثاثه</option><option value="vehicle">وسایط نقلیه</option><option value="other">سایر</option>
                 </select>
               </label>
-              <label className="space-y-1 text-xs">تاریخ تحصیل<input required value={assetAcquisitionDate} onChange={event => setAssetAcquisitionDate(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">تاریخ آماده بهره‌برداری<input required value={assetInServiceDate} onChange={event => setAssetInServiceDate(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">بهای ناخالص<input type="number" min="1" value={assetGrossCost || ''} onChange={event => setAssetGrossCost(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">استهلاک انباشته تا تاریخ افتتاحیه<input type="number" min="0" value={assetAccumulatedDepreciation} onChange={event => setAssetAccumulatedDepreciation(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">ارزش اسقاط<input type="number" min="0" value={assetResidualValue} onChange={event => setAssetResidualValue(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>
-              <label className="space-y-1 text-xs">روش استهلاک
-                <select value={assetDepreciationMethod} onChange={event => setAssetDepreciationMethod(event.target.value as FixedAssetRecord['depreciationMethod'])} className="w-full rounded-md border bg-white p-2 text-sm">
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">تاریخ تحصیل<input required value={assetAcquisitionDate} onChange={event => setAssetAcquisitionDate(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">تاریخ آماده بهره‌برداری<input required value={assetInServiceDate} onChange={event => setAssetInServiceDate(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">بهای ناخالص<input type="number" min="1" value={assetGrossCost || ''} onChange={event => setAssetGrossCost(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">استهلاک انباشته تا تاریخ افتتاحیه<input type="number" min="0" value={assetAccumulatedDepreciation} onChange={event => setAssetAccumulatedDepreciation(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">ارزش اسقاط<input type="number" min="0" value={assetResidualValue} onChange={event => setAssetResidualValue(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">روش استهلاک
+                <select value={assetDepreciationMethod} onChange={event => setAssetDepreciationMethod(event.target.value as FixedAssetRecord['depreciationMethod'])} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm">
                   <option value="none">بدون استهلاک</option><option value="straight_line">خط مستقیم</option>
                   <option value="declining_balance">مانده نزولی</option><option value="units_of_production">کارکرد تولید</option>
                 </select>
               </label>
-              {assetDepreciationMethod !== 'none' && <label className="space-y-1 text-xs">عمر مفید (ماه)<input type="number" min="1" step="1" value={assetUsefulLifeMonths || ''} onChange={event => setAssetUsefulLifeMonths(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>}
-              <label className="space-y-1 text-xs">مرجع مالکیت/ارزش‌گذاری<input required value={assetValuationReference} onChange={event => setAssetValuationReference(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
+              {assetDepreciationMethod !== 'none' && <label className="space-y-1 text-xs text-[var(--habino-ink)]">عمر مفید (ماه)<input type="number" min="1" step="1" value={assetUsefulLifeMonths || ''} onChange={event => setAssetUsefulLifeMonths(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>}
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">مرجع مالکیت/ارزش‌گذاری<input required value={assetValuationReference} onChange={event => setAssetValuationReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
             </div>
-            <button type="submit" className="rounded-md bg-teal-700 px-4 py-2 text-sm font-bold text-white">ثبت دارایی و سند افتتاحیه</button>
-            <p className="text-[11px] leading-5 text-slate-500">زمین به‌صورت پیش‌فرض مستهلک نمی‌شود. بهای ناخالص و استهلاک انباشته جدا ثبت می‌شوند؛ ارزش دفتری خالص نباید از ارزش اسقاط کمتر شود.</p>
+            <button type="submit" className="rounded-md bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] cursor-pointer">ثبت دارایی و سند افتتاحیه</button>
+            <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">زمین به‌صورت پیش‌فرض مستهلک نمی‌شود. بهای ناخالص و استهلاک انباشته جدا ثبت می‌شوند؛ ارزش دفتری خالص نباید از ارزش اسقاط کمتر شود.</p>
           </form>
           <div className="space-y-2">
-            <h2 className="text-sm font-bold text-slate-800">رجیستر دارایی‌های افتتاحیه</h2>
-            {fixedAssets.length === 0 && <p className="text-xs text-slate-500">دارایی ثابتی ثبت نشده است.</p>}
-            {fixedAssets.map(asset => <article key={asset.id} className="border border-slate-200 p-3 text-xs">
-              <div className="flex justify-between gap-3"><strong>{asset.assetTag} • {asset.title}</strong><span>{asset.assetClass}</span></div>
-              <div className="mt-1 text-slate-600">بهای ناخالص {formatCurrency(asset.grossCost, settings.currency)} • استهلاک {formatCurrency(asset.accumulatedDepreciation, settings.currency)}</div>
-              <div className="mt-1 font-mono text-slate-500">{asset.journalDocumentNumber}</div>
+            <h2 className="text-sm font-bold text-[var(--habino-ink)]">رجیستر دارایی‌های افتتاحیه</h2>
+            {fixedAssets.length === 0 && <p className="text-xs text-[var(--habino-ink-muted)]">دارایی ثابتی ثبت نشده است.</p>}
+            {fixedAssets.map(asset => <article key={asset.id} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 text-xs">
+              <div className="flex justify-between gap-3"><strong className="text-[var(--habino-ink)]">{asset.assetTag} • {asset.title}</strong><span className="text-[var(--habino-ink-muted)]">{asset.assetClass}</span></div>
+              <div className="mt-1 text-[var(--habino-ink-muted)]">بهای ناخالص <span className="tabular-nums text-[var(--habino-ink)]">{formatCurrency(asset.grossCost, settings.currency)}</span> • استهلاک <span className="tabular-nums text-[var(--habino-ink)]">{formatCurrency(asset.accumulatedDepreciation, settings.currency)}</span></div>
+              <div className="mt-1 font-mono text-[var(--habino-ink-muted)]">{asset.journalDocumentNumber}</div>
             </article>)}
           </div>
         </section>
@@ -924,69 +924,69 @@ export const EquityCapitalManagement: React.FC = () => {
       {activeTab === 'ownership' && (
         <section className="space-y-4">
           <div className="flex flex-wrap gap-2">
-            <label className="flex items-center gap-2 text-xs text-slate-600">تاریخ اثر
-              <input value={ownershipEffectiveDate} onChange={event => setOwnershipEffectiveDate(event.target.value)} className="rounded-md border border-slate-300 p-2 text-sm" />
+            <label className="flex items-center gap-2 text-xs text-[var(--habino-ink-muted)]">تاریخ اثر
+              <input value={ownershipEffectiveDate} onChange={event => setOwnershipEffectiveDate(event.target.value)} className="rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
             </label>
-            <input value={newPartnerTitle} onChange={event => setNewPartnerTitle(event.target.value)} placeholder="نام شریک جدید" className="min-w-48 rounded-md border border-slate-300 p-2 text-sm" />
-            <button type="button" onClick={createTenantPartner} className="rounded-md border border-slate-400 px-3 py-2 text-sm text-slate-700">تعریف شریک این مستأجر</button>
-            <select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="min-w-56 rounded-md border border-slate-300 bg-white p-2 text-sm">
+            <input value={newPartnerTitle} onChange={event => setNewPartnerTitle(event.target.value)} placeholder="نام شریک جدید" className="min-w-48 rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
+            <button type="button" onClick={createTenantPartner} className="rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-2 text-sm text-[var(--habino-ink)] hover:border-[var(--habino-accent)] cursor-pointer">تعریف شریک این مستأجر</button>
+            <select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="min-w-56 rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm">
               <option value="">انتخاب شریک ثبت‌شده در تفصیلی‌ها</option>
               {partners.filter(partner => !positions.some(position => position.ownerTafsiliCode === partner.code)).map(partner => <option key={partner.id} value={partner.code}>{partner.code} - {partner.title}</option>)}
             </select>
-            <button type="button" onClick={addPartnerPosition} className="rounded-md border border-teal-700 px-3 py-2 text-sm text-teal-800">افزودن مالک</button>
+            <button type="button" onClick={addPartnerPosition} className="rounded-md border border-[var(--habino-accent)] px-3 py-2 text-sm font-semibold text-[var(--habino-accent)] hover:bg-[var(--habino-accent-soft)] cursor-pointer">افزودن مالک</button>
           </div>
-          <div className="overflow-x-auto border border-slate-200">
+          <div className="equity-table-wrap overflow-x-auto rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)]">
             <table className="w-full min-w-[760px] text-right text-xs">
-              <thead className="bg-slate-50 text-slate-600"><tr><th className="p-2">شریک</th>{profile.legalForm === 'joint_stock' && <th className="p-2">تعداد سهام</th>}<th className="p-2">درصد مالکیت</th><th className="p-2">تعهد سرمایه</th><th className="p-2">پرداخت‌شده</th></tr></thead>
-              <tbody>{positions.map(position => <tr key={position.id} className="border-t border-slate-100">
-                <td className="p-2">{position.ownerName} <span className="text-slate-400">({position.ownerTafsiliCode})</span></td>
-                {profile.legalForm === 'joint_stock' && <td className="p-2"><input type="number" min="0" step="1" value={position.shareCount || 0} onChange={event => updatePosition(position.id, 'shareCount', event.target.value)} className="w-28 rounded border p-1" /></td>}
-                <td className="p-2"><input type="number" min="0" max="100" step="0.000001" value={position.ownershipPercent} onChange={event => updatePosition(position.id, 'ownershipPercent', event.target.value)} className="w-28 rounded border p-1" /></td>
-                <td className="p-2"><input type="number" min="0" value={position.committedCapital} onChange={event => updatePosition(position.id, 'committedCapital', event.target.value)} className="w-32 rounded border p-1" /></td>
-                <td className="p-2"><input type="number" min="0" value={position.paidCapital} onChange={event => updatePosition(position.id, 'paidCapital', event.target.value)} className="w-32 rounded border p-1" /></td>
+              <thead className="bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)]"><tr><th className="p-2.5">شریک</th>{profile.legalForm === 'joint_stock' && <th className="p-2.5">تعداد سهام</th>}<th className="p-2.5">درصد مالکیت</th><th className="p-2.5">تعهد سرمایه</th><th className="p-2.5">پرداخت‌شده</th></tr></thead>
+              <tbody>{positions.map(position => <tr key={position.id} className="border-t border-[var(--habino-border)]">
+                <td className="p-2.5 text-[var(--habino-ink)]">{position.ownerName} <span className="text-[var(--habino-ink-muted)]">({position.ownerTafsiliCode})</span></td>
+                {profile.legalForm === 'joint_stock' && <td className="p-2"><input type="number" min="0" step="1" value={position.shareCount || 0} onChange={event => updatePosition(position.id, 'shareCount', event.target.value)} className="w-28 rounded border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-1 tabular-nums" /></td>}
+                <td className="p-2"><input type="number" min="0" max="100" step="0.000001" value={position.ownershipPercent} onChange={event => updatePosition(position.id, 'ownershipPercent', event.target.value)} className="w-28 rounded border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-1 tabular-nums" /></td>
+                <td className="p-2"><input type="number" min="0" value={position.committedCapital} onChange={event => updatePosition(position.id, 'committedCapital', event.target.value)} className="w-32 rounded border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-1 tabular-nums" /></td>
+                <td className="p-2"><input type="number" min="0" value={position.paidCapital} onChange={event => updatePosition(position.id, 'paidCapital', event.target.value)} className="w-32 rounded border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-1 tabular-nums" /></td>
               </tr>)}</tbody>
             </table>
           </div>
-          <button type="button" onClick={() => void saveOwnershipSnapshot()} className="rounded-md bg-teal-700 px-4 py-2 text-sm font-bold text-white">اعتبارسنجی و ذخیره snapshot</button>
-          {profile.legalForm === 'joint_stock' && rightsEntitlements.length > 0 && <p className="text-xs text-slate-600">حق تقدم بر پایه تعداد سهام فعلی برای {shareCount.toLocaleString('fa-IR')} سهم جدید: {rightsEntitlements.map(item => `${item.ownerTafsiliCode}: ${item.entitledShares.toLocaleString('fa-IR')}`).join('، ')}</p>}
-          <p className="text-xs text-slate-600">
+          <button type="button" onClick={() => void saveOwnershipSnapshot()} className="rounded-md bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] cursor-pointer">اعتبارسنجی و ذخیره snapshot</button>
+          {profile.legalForm === 'joint_stock' && rightsEntitlements.length > 0 && <p className="text-xs text-[var(--habino-ink-muted)]">حق تقدم بر پایه تعداد سهام فعلی برای {shareCount.toLocaleString('fa-IR')} سهم جدید: {rightsEntitlements.map(item => `${item.ownerTafsiliCode}: ${item.entitledShares.toLocaleString('fa-IR')}`).join('، ')}</p>}
+          <p className="text-xs text-[var(--habino-ink-muted)]">
             استاندارد تفکیک نقش: تفصیلی شرکا مخصوص روابط مالکانه‌ای و سرمایه (۳۰۱۰۱، ۳۰۱۰۲، ۳۰۱۰۴) است و با طرف‌حساب‌های تجاری فروش/خرید (مشتریان و تأمین‌کنندگان) تداخل ندارد.
           </p>
-          <p className="text-xs text-amber-800">ورود/خروج شریک یا تغییر درصد در شرکت‌های غیرسهامی باید با قرارداد و مصوبه معتبر ثبت شود؛ سرقفلی یا ارزش‌گذاری روز به‌صورت خودکار برآورد نمی‌شود.</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">ورود/خروج شریک یا تغییر درصد در شرکت‌های غیرسهامی باید با قرارداد و مصوبه معتبر ثبت شود؛ سرقفلی یا ارزش‌گذاری روز به‌صورت خودکار برآورد نمی‌شود.</p>
         </section>
       )}
 
       {activeTab === 'events' && (
         <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
-          <form onSubmit={event => void postSelectedEvent(event)} className="space-y-3 border border-slate-200 p-4">
-            <h2 className="text-sm font-bold text-slate-800">ثبت رویداد مصوب</h2>
-            <p className="rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] leading-5 text-teal-900">
+          <form onSubmit={event => void postSelectedEvent(event)} className="space-y-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
+            <h2 className="text-sm font-bold text-[var(--habino-ink)]">ثبت رویداد مصوب</h2>
+            <p className="rounded-md border border-[var(--habino-accent)]/30 bg-[var(--habino-accent-soft)] px-3 py-2 text-[11px] leading-5 text-[var(--habino-ink)]">
               با تکمیل همین یک فرم ساده، سند دوبل متوازن به‌طور خودکار در دفتر کل ثبت و موجودی صندوق یا حساب بانکی انتخاب‌شده هم‌زمان به‌روزرسانی می‌شود.
             </p>
-            <label className="block space-y-1 text-xs">نوع رویداد
-              <select value={eventType} onChange={event => setEventType(event.target.value as EquityOperationType)} className="w-full rounded-md border p-2 text-sm">
+            <label className="block space-y-1 text-xs text-[var(--habino-ink)]">نوع رویداد
+              <select value={eventType} onChange={event => setEventType(event.target.value as EquityOperationType)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm">
                 {Object.entries(EVENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 <option value="share_transfer">نقل‌وانتقال سهام میان مالکان</option>
               </select>
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs">تاریخ اثر<input value={eventDate} onChange={event => setEventDate(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">تاریخ اثر<input value={eventDate} onChange={event => setEventDate(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
               {eventType === 'profit_appropriation' && <>
-                <label className="space-y-1 text-xs">از تاریخ<input value={profitPeriodStart} onChange={event => setProfitPeriodStart(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-                <label className="space-y-1 text-xs">تا تاریخ<input value={profitPeriodEnd} onChange={event => setProfitPeriodEnd(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">از تاریخ<input value={profitPeriodStart} onChange={event => setProfitPeriodStart(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">تا تاریخ<input value={profitPeriodEnd} onChange={event => setProfitPeriodEnd(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
               </>}
-              <label className="space-y-1 text-xs">{eventType === 'profit_appropriation' ? 'سود خالص محاسبه‌شده' : 'مبلغ / بهای معامله'}
-                <input type="number" min="0" readOnly={eventType === 'profit_appropriation'} value={eventType === 'profit_appropriation' ? calculatedPeriodProfit : eventAmount} onChange={event => setEventAmount(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" />
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">{eventType === 'profit_appropriation' ? 'سود خالص محاسبه‌شده' : 'مبلغ / بهای معامله'}
+                <input type="number" min="0" readOnly={eventType === 'profit_appropriation'} value={eventType === 'profit_appropriation' ? calculatedPeriodProfit : eventAmount} onChange={event => setEventAmount(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
               </label>
-              <label className="space-y-1 text-xs">شماره مصوبه یا مدرک<input required value={approvalReference} onChange={event => setApprovalReference(event.target.value)} className="w-full rounded-md border p-2 text-sm" /></label>
-              {(isCapitalIncreaseEventType(eventType) || isCapitalDecreaseEventType(eventType) || eventType === 'dividend_payment') && <label className="space-y-1 text-xs">حساب منبع/تسویه<select value={sourceAccount} onChange={event => setSourceAccount(event.target.value)} className="w-full rounded-md border bg-white p-2 text-sm">{JOURNAL_ACCOUNTS.filter(account => !isCapitalIncreaseEventType(eventType) || account.code !== '30104').map(account => <option key={account.code} value={account.code}>{account.code} - {account.title}</option>)}</select></label>}
+              <label className="space-y-1 text-xs text-[var(--habino-ink)]">شماره مصوبه یا مدرک<input required value={approvalReference} onChange={event => setApprovalReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
+              {(isCapitalIncreaseEventType(eventType) || isCapitalDecreaseEventType(eventType) || eventType === 'dividend_payment') && <label className="space-y-1 text-xs text-[var(--habino-ink)]">حساب منبع/تسویه<select value={sourceAccount} onChange={event => setSourceAccount(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm">{JOURNAL_ACCOUNTS.filter(account => !isCapitalIncreaseEventType(eventType) || account.code !== '30104').map(account => <option key={account.code} value={account.code}>{account.code} - {account.title}</option>)}</select></label>}
               {(isCapitalIncreaseEventType(eventType) || isCapitalDecreaseEventType(eventType) || eventType === 'dividend_payment') && (sourceAccount === '10101' || sourceAccount === '10102') && (
-                <label className="space-y-1 text-xs">
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">
                   {sourceAccount === '10101' ? 'انتخاب صندوق مشخص *' : 'انتخاب حساب بانکی مشخص *'}
                   <select
                     value={selectedBankAccountId}
                     onChange={event => setSelectedBankAccountId(event.target.value)}
-                    className="w-full rounded-md border bg-white p-2 text-sm"
+                    className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm"
                   >
                     <option value="">
                       {matchingTreasuryAccounts.length === 0
@@ -1000,61 +1000,61 @@ export const EquityCapitalManagement: React.FC = () => {
                     ))}
                   </select>
                   {matchingTreasuryAccounts.length === 0 && (
-                    <span className="block text-[11px] text-rose-700">
+                    <span className="block text-[11px] text-rose-600 dark:text-rose-400">
                       ابتدا در بخش «بانک‌ها و صندوق» یک {sourceAccount === '10101' ? 'صندوق' : 'حساب بانکی'} ایجاد کنید.
                     </span>
                   )}
                 </label>
               )}
-              {(isCapitalIncreaseEventType(eventType) && profile.legalForm !== 'joint_stock' || isCapitalDecreaseEventType(eventType) || eventType === 'dividend_payment') && <label className="space-y-1 text-xs">شریک مرتبط<select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="w-full rounded-md border bg-white p-2 text-sm"><option value="">انتخاب شریک</option>{(isCapitalIncreaseEventType(eventType) ? partners : positions).map(position => <option key={position.id} value={'code' in position ? position.code : position.ownerTafsiliCode}>{'title' in position ? position.title : position.ownerName}</option>)}</select></label>}
-              {profile.legalForm === 'joint_stock' && (isCapitalIncreaseEventType(eventType) || isCapitalDecreaseEventType(eventType) || eventType === 'share_transfer' || eventType === 'partner_exit') && <label className="space-y-1 text-xs">تعداد سهام<input type="number" min="1" step="1" value={shareCount || ''} onChange={event => setShareCount(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>}
-              {profile.legalForm === 'joint_stock' && isCapitalIncreaseEventType(eventType) && <div className="sm:col-span-2 space-y-2 border-t border-slate-200 pt-3">
+              {(isCapitalIncreaseEventType(eventType) && profile.legalForm !== 'joint_stock' || isCapitalDecreaseEventType(eventType) || eventType === 'dividend_payment') && <label className="space-y-1 text-xs text-[var(--habino-ink)]">شریک مرتبط<select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm"><option value="">انتخاب شریک</option>{(isCapitalIncreaseEventType(eventType) ? partners : positions).map(position => <option key={position.id} value={'code' in position ? position.code : position.ownerTafsiliCode}>{'title' in position ? position.title : position.ownerName}</option>)}</select></label>}
+              {profile.legalForm === 'joint_stock' && (isCapitalIncreaseEventType(eventType) || isCapitalDecreaseEventType(eventType) || eventType === 'share_transfer' || eventType === 'partner_exit') && <label className="space-y-1 text-xs text-[var(--habino-ink)]">تعداد سهام<input type="number" min="1" step="1" value={shareCount || ''} onChange={event => setShareCount(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>}
+              {profile.legalForm === 'joint_stock' && isCapitalIncreaseEventType(eventType) && <div className="sm:col-span-2 space-y-2 border-t border-[var(--habino-border)] pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-xs text-slate-700">تخصیص سهام مصوب جدید به هر شریک</strong>
+                  <strong className="text-xs text-[var(--habino-ink)]">تخصیص سهام مصوب جدید به هر شریک</strong>
                   <button type="button" onClick={() => {
                     try {
                       setIssuedSharesByOwner(Object.fromEntries(allocateWholeShareRights(positions, shareCount).map(item => [item.ownerTafsiliCode, item.entitledShares])));
                     } catch (allocationError) {
                       setError(allocationError instanceof Error ? allocationError.message : String(allocationError));
                     }
-                  }} className="rounded border border-teal-700 px-2.5 py-1 text-[11px] text-teal-800">
+                  }} className="rounded border border-[var(--habino-accent)] px-2.5 py-1 text-[11px] text-[var(--habino-accent)] cursor-pointer">
                     پیشنهاد بر پایه حق تقدم
                   </button>
                 </div>
-                {positions.map(position => <label key={position.id} className="flex items-center justify-between gap-3 text-xs text-slate-600">
-                  <span>{position.ownerName} ({position.ownershipPercent.toLocaleString('fa-IR')}٪)</span>
+                {positions.map(position => <label key={position.id} className="flex items-center justify-between gap-3 text-xs text-[var(--habino-ink-muted)]">
+                  <span>{position.ownerName} (<span className="tabular-nums">{position.ownershipPercent.toLocaleString('fa-IR')}</span>٪)</span>
                   <input type="number" min="0" step="1" value={issuedSharesByOwner[position.ownerTafsiliCode] || 0}
                     onChange={event => setIssuedSharesByOwner(current => ({ ...current, [position.ownerTafsiliCode]: Number(event.target.value) }))}
-                    className="w-28 rounded border p-1.5 text-sm" />
+                    className="w-28 rounded border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-1.5 text-sm tabular-nums" />
                 </label>)}
-                <p className="text-[11px] text-slate-500">پیشنهاد حق تقدم صرفاً مبنای تناسبی است؛ تعداد نهایی باید با پذیره‌نویسی و مصوبه شرکت تطبیق داده شود.</p>
+                <p className="text-[11px] text-[var(--habino-ink-muted)]">پیشنهاد حق تقدم صرفاً مبنای تناسبی است؛ تعداد نهایی باید با پذیره‌نویسی و مصوبه شرکت تطبیق داده شود.</p>
               </div>}
-              {profile.legalForm !== 'joint_stock' && (eventType === 'share_transfer' || eventType === 'partner_exit') && <label className="space-y-1 text-xs">درصد سهم‌الشرکه‌ی انتقالی<input type="number" min="0.000001" max="100" step="0.000001" value={interestPercent || ''} onChange={event => setInterestPercent(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>}
+              {profile.legalForm !== 'joint_stock' && (eventType === 'share_transfer' || eventType === 'partner_exit') && <label className="space-y-1 text-xs text-[var(--habino-ink)]">درصد سهم‌الشرکه‌ی انتقالی<input type="number" min="0.000001" max="100" step="0.000001" value={interestPercent || ''} onChange={event => setInterestPercent(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>}
               {isCapitalIncreaseEventType(eventType) && <>
-                <label className="space-y-1 text-xs">تعهد پرداخت‌نشده<input type="number" min="0" value={unpaidCapital} onChange={event => setUnpaidCapital(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>
-                <label className="space-y-1 text-xs">صرف سهام<input type="number" min="0" value={sharePremium} onChange={event => setSharePremium(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">تعهد پرداخت‌نشده<input type="number" min="0" value={unpaidCapital} onChange={event => setUnpaidCapital(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">صرف سهام<input type="number" min="0" value={sharePremium} onChange={event => setSharePremium(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>
               </>}
-              {eventType === 'capital_decrease' && <label className="space-y-1 text-xs">روش کاهش سرمایه<select value={sourceAccount} onChange={event => setSourceAccount(event.target.value)} className="w-full rounded-md border bg-white p-2 text-sm"><option value="10102">بازپرداخت نقدی از بانک</option><option value="30102">انتقال به حساب جاری شریک</option><option value="30104">ابطال تعهد پرداخت‌نشده</option></select></label>}
-              {eventType === 'profit_appropriation' && <label className="space-y-1 text-xs">اندوخته اختیاری<input type="number" min="0" value={optionalReserve} onChange={event => setOptionalReserve(Number(event.target.value))} className="w-full rounded-md border p-2 text-sm" /></label>}
+              {eventType === 'capital_decrease' && <label className="space-y-1 text-xs text-[var(--habino-ink)]">روش کاهش سرمایه<select value={sourceAccount} onChange={event => setSourceAccount(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm"><option value="10102">بازپرداخت نقدی از بانک</option><option value="30102">انتقال به حساب جاری شریک</option><option value="30104">ابطال تعهد پرداخت‌نشده</option></select></label>}
+              {eventType === 'profit_appropriation' && <label className="space-y-1 text-xs text-[var(--habino-ink)]">اندوخته اختیاری<input type="number" min="0" value={optionalReserve} onChange={event => setOptionalReserve(Number(event.target.value))} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" /></label>}
               {(eventType === 'share_transfer' || eventType === 'partner_exit') && <>
-                <label className="space-y-1 text-xs">انتقال‌دهنده<select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="w-full rounded-md border bg-white p-2 text-sm"><option value="">انتخاب فروشنده</option>{positions.map(position => <option key={position.id} value={position.ownerTafsiliCode}>{position.ownerName}</option>)}</select></label>
-                <label className="space-y-1 text-xs">گیرنده<select value={transferToCode} onChange={event => setTransferToCode(event.target.value)} className="w-full rounded-md border bg-white p-2 text-sm"><option value="">انتخاب خریدار</option>{partners.filter(partner => partner.code !== ownerCode).map(partner => <option key={partner.id} value={partner.code}>{partner.title}</option>)}</select></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">انتقال‌دهنده<select value={ownerCode} onChange={event => setOwnerCode(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm"><option value="">انتخاب فروشنده</option>{positions.map(position => <option key={position.id} value={position.ownerTafsiliCode}>{position.ownerName}</option>)}</select></label>
+                <label className="space-y-1 text-xs text-[var(--habino-ink)]">گیرنده<select value={transferToCode} onChange={event => setTransferToCode(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm"><option value="">انتخاب خریدار</option>{partners.filter(partner => partner.code !== ownerCode).map(partner => <option key={partner.id} value={partner.code}>{partner.title}</option>)}</select></label>
               </>}
             </div>
-            <button type="submit" className="rounded-md bg-teal-700 px-4 py-2 text-sm font-bold text-white">ثبت رویداد و سند</button>
-            <p className="text-[11px] leading-5 text-slate-500">نقل‌وانتقال سهام بین مالکان فقط دفتر مالکیت را تغییر می‌دهد و سند شرکت ایجاد نمی‌کند. ارزش‌گذاری، ورود/خروج شریک و آثار سرقفلی نیازمند روش مصوب و ارزیابی مستند است.</p>
+            <button type="submit" className="rounded-md bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] cursor-pointer">ثبت رویداد و سند</button>
+            <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">نقل‌وانتقال سهام بین مالکان فقط دفتر مالکیت را تغییر می‌دهد و سند شرکت ایجاد نمی‌کند. ارزش‌گذاری، ورود/خروج شریک و آثار سرقفلی نیازمند روش مصوب و ارزیابی مستند است.</p>
           </form>
           <div className="space-y-2">
-            <h2 className="text-sm font-bold text-slate-800">آخرین رویدادها</h2>
-            {events.length === 0 && <p className="text-xs text-slate-500">رویدادی ثبت نشده است.</p>}
-            {events.map(item => <article key={item.id} className="border border-slate-200 p-3 text-xs">
-              <div className="flex justify-between gap-3"><strong>{EVENT_LABELS[item.eventType as keyof typeof EVENT_LABELS] || item.eventType}</strong><span className="text-slate-500">{item.effectiveDate}</span></div>
-              <div className="mt-1 text-slate-600">{item.approvalReference || 'بدون مرجع'}</div>
+            <h2 className="text-sm font-bold text-[var(--habino-ink)]">آخرین رویدادها</h2>
+            {events.length === 0 && <p className="text-xs text-[var(--habino-ink-muted)]">رویدادی ثبت نشده است.</p>}
+            {events.map(item => <article key={item.id} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 text-xs">
+              <div className="flex justify-between gap-3"><strong className="text-[var(--habino-ink)]">{EVENT_LABELS[item.eventType as keyof typeof EVENT_LABELS] || item.eventType}</strong><span className="text-[var(--habino-ink-muted)]">{item.effectiveDate}</span></div>
+              <div className="mt-1 text-[var(--habino-ink-muted)]">{item.approvalReference || 'بدون مرجع'}</div>
               {typeof item.payload?.sourceBankAccountName === 'string' && item.payload.sourceBankAccountName && (
-                <div className="mt-1 text-teal-800">حساب خزانه (بانک/صندوق): {item.payload.sourceBankAccountName}</div>
+                <div className="mt-1 text-[var(--habino-accent)]">حساب خزانه (بانک/صندوق): {item.payload.sourceBankAccountName}</div>
               )}
-              {item.journalDocumentNumber && <div className="mt-1 font-mono text-slate-500">{item.journalDocumentNumber}</div>}
-              <div className="mt-1 text-teal-700">{item.status === 'posted' ? 'ثبت‌شده' : item.status}</div>
+              {item.journalDocumentNumber && <div className="mt-1 font-mono text-[var(--habino-ink-muted)]">{item.journalDocumentNumber}</div>}
+              <div className="mt-1 text-[var(--habino-accent)] font-semibold">{item.status === 'posted' ? 'ثبت‌شده' : item.status}</div>
             </article>)}
           </div>
         </section>

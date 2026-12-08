@@ -96,7 +96,12 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
   };
 
   return (
-    <div className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200'>
+    <div
+      role='dialog'
+      aria-modal='true'
+      aria-label='راهنمای گردش عملیات مالی'
+      className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200'
+    >
       <div className='bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden text-right font-sans'>
         {/* هدر گرادیان اختصاصی هابینو */}
         <div className='relative bg-gradient-to-l from-indigo-900/60 via-slate-900 to-emerald-950/40 p-6 border-b border-slate-800'>

@@ -422,13 +422,28 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b-2 border-slate-900 pb-6">
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-3">
-              {settings.logoUrl ? (
-                <img src={settings.logoUrl} alt="Logo" className="w-12 h-12 object-contain rounded-xl border border-slate-200" />
-              ) : (
-                <div className="w-12 h-12 rounded-2xl bg-blue-900 text-white flex items-center justify-center font-black text-lg">
-                  هـ
-                </div>
-              )}
+              {(() => {
+                const rawLogo = (settings.logoUrl || '').trim();
+                const safeLogoUrl =
+                  /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo) ||
+                  /^(?:https?:\/\/|\/)[^\s"'<>]+$/i.test(rawLogo)
+                    ? rawLogo
+                    : '';
+                if (safeLogoUrl) {
+                  return <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-12 h-12 object-contain rounded-xl border border-slate-200 bg-white p-1 shrink-0" />;
+                }
+                const trimmedName = (settings.name || '').trim();
+                const isLatinName = /^[A-Za-z]/.test(trimmedName);
+                return (
+                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${isLatinName ? 'bg-blue-900 border-blue-900 text-white' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+                    {isLatinName ? (
+                      <span className="font-black text-lg">{trimmedName.charAt(0).toUpperCase()}</span>
+                    ) : (
+                      <Building2 className="w-6 h-6" />
+                    )}
+                  </div>
+                );
+              })()}
               <div className="min-w-0">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"

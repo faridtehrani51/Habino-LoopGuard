@@ -1205,6 +1205,7 @@ export interface AppUser {
   permissions: UserPermission[];
   status: 'active' | 'disabled';
   avatarUrl?: string;
+  themePreset?: 'midnight-amber' | 'turquoise-gold' | 'royal-navy' | 'monochrome-slate';
   lastLoginAt?: string;
   createdAt: string;
   notes?: string;

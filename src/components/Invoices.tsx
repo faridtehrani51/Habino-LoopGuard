@@ -318,7 +318,15 @@ const getNextInvoiceNumber = (invoices: Invoice[], tenantId: string): string => 
   return String(highestNumber + 1);
 };
 
-export const Invoices: React.FC = () => {
+interface InvoicesProps {
+  newInvoiceRequest?: number | null;
+  onNewInvoiceRequestHandled?: (requestId: number) => void;
+}
+
+export const Invoices: React.FC<InvoicesProps> = ({
+  newInvoiceRequest,
+  onNewInvoiceRequestHandled
+}) => {
   const {
     invoices,
     projects,
@@ -911,6 +919,15 @@ export const Invoices: React.FC = () => {
     setIsInvoiceModalMaximized(true);
     setShowModal(true);
   };
+
+  const handledNewInvoiceRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (newInvoiceRequest === undefined || newInvoiceRequest === null) return;
+    if (handledNewInvoiceRequest.current === newInvoiceRequest) return;
+    handledNewInvoiceRequest.current = newInvoiceRequest;
+    if (!showModal && !isSubmittingInvoice) openCreateModal();
+    onNewInvoiceRequestHandled?.(newInvoiceRequest);
+  }, [newInvoiceRequest, showModal, isSubmittingInvoice, onNewInvoiceRequestHandled, openCreateModal]);
 
   const closeInvoiceModal = async () => {
     if (editingInvoice && isLockAcquired) {

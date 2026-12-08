@@ -719,7 +719,7 @@ async function createApp() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role, x-tenant-id, x-correlation-id, x-habino-admin-secret');
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -3188,6 +3188,187 @@ async function createApp() {
         createdAt: updated.user.created_at
       }
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Public & Founder-Only Landing Page CMS Configuration
+  // -------------------------------------------------------------------------
+
+  const resolveLandingConfigFilePath = () => path.resolve(process.cwd(), '.data', 'landing-config.json');
+
+  const isSafeLandingMediaUrlServer = (rawUrl: unknown): boolean => {
+    const value = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!value) return true;
+    if (value.startsWith('/') && !value.startsWith('//')) return true;
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    }
+    return /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(value);
+  };
+
+  const sanitizeLandingHtmlServer = (rawHtml: unknown): string => {
+    const input = typeof rawHtml === 'string' ? rawHtml.slice(0, 40_000) : '';
+    if (!input.trim()) return '';
+    return input
+      .replace(/<\s*(script|style|iframe|object|embed|form|svg|math)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*\/?\s*(script|style|iframe|object|embed|form|input|textarea|select|button|svg|math|meta|link|base)[^>]*>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s(href|src)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)[^"']*\2/gi, '')
+      .replace(/javascript\s*:/gi, '');
+  };
+
+  const ALLOWED_LANDING_SECTIONS = ['hero', 'editorial', 'capabilities', 'guilds', 'pricing', 'security'] as const;
+
+  const sanitizeLandingConfigPayload = (raw: any): Record<string, any> | null => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const cleanStr = (val: unknown, maxLen: number): string | undefined =>
+      typeof val === 'string' && val.trim() ? val.trim().slice(0, maxLen) : undefined;
+
+    const sectionOrderRaw = Array.isArray(raw.sectionOrder) ? raw.sectionOrder : [...ALLOWED_LANDING_SECTIONS];
+    const seenSections = new Set<string>();
+    const sectionOrder: string[] = [];
+    for (const s of sectionOrderRaw) {
+      if (typeof s === 'string' && (ALLOWED_LANDING_SECTIONS as readonly string[]).includes(s) && !seenSections.has(s)) {
+        seenSections.add(s);
+        sectionOrder.push(s);
+      }
+    }
+    for (const fallback of ALLOWED_LANDING_SECTIONS) {
+      if (!seenSections.has(fallback)) sectionOrder.push(fallback);
+    }
+
+    const visibleRaw = raw.visibleSections && typeof raw.visibleSections === 'object' ? raw.visibleSections : {};
+    const visibleSections: Record<string, boolean> = {};
+    for (const key of ALLOWED_LANDING_SECTIONS) {
+      if (typeof visibleRaw[key] === 'boolean') {
+        visibleSections[key] = visibleRaw[key];
+      }
+    }
+
+    const heroImageCandidate = typeof raw.heroImageUrl === 'string' ? raw.heroImageUrl.trim() : '';
+    const heroImageUrl =
+      heroImageCandidate && heroImageCandidate.length <= 250_000 && isSafeLandingMediaUrlServer(heroImageCandidate)
+        ? heroImageCandidate
+        : '';
+
+    return {
+      seoTitle: cleanStr(raw.seoTitle, 160),
+      seoDescription: cleanStr(raw.seoDescription, 320),
+      brandName: cleanStr(raw.brandName, 80),
+      brandMark: cleanStr(raw.brandMark, 6),
+      heroBadge: cleanStr(raw.heroBadge, 160),
+      heroTitle: cleanStr(raw.heroTitle, 240),
+      heroSubtitle: cleanStr(raw.heroSubtitle, 600),
+      heroPrimaryCta: cleanStr(raw.heroPrimaryCta, 80),
+      heroSecondaryCta: cleanStr(raw.heroSecondaryCta, 80),
+      heroImageUrl,
+      heroHighlights: Array.isArray(raw.heroHighlights)
+        ? raw.heroHighlights
+            .slice(0, 5)
+            .map((h: unknown) => (typeof h === 'string' ? h.trim().slice(0, 120) : ''))
+            .filter(Boolean)
+        : undefined,
+      metrics: Array.isArray(raw.metrics)
+        ? raw.metrics.slice(0, 4).map((m: any) => ({
+            value: typeof m?.value === 'string' ? m.value.trim().slice(0, 40) : '',
+            label: typeof m?.label === 'string' ? m.label.trim().slice(0, 120) : ''
+          }))
+        : undefined,
+      editorialBadge: cleanStr(raw.editorialBadge, 120),
+      editorialTitle: cleanStr(raw.editorialTitle, 200),
+      editorialHtml: typeof raw.editorialHtml === 'string' ? sanitizeLandingHtmlServer(raw.editorialHtml) : undefined,
+      capabilitiesBadge: cleanStr(raw.capabilitiesBadge, 120),
+      capabilitiesTitle: cleanStr(raw.capabilitiesTitle, 220),
+      capabilitiesSubtitle: cleanStr(raw.capabilitiesSubtitle, 500),
+      capabilities: Array.isArray(raw.capabilities)
+        ? raw.capabilities.slice(0, 8).map((c: any) => ({
+            index: typeof c?.index === 'string' ? c.index.trim().slice(0, 10) : '',
+            title: typeof c?.title === 'string' ? c.title.trim().slice(0, 140) : '',
+            description: typeof c?.description === 'string' ? c.description.trim().slice(0, 500) : '',
+            detail: typeof c?.detail === 'string' ? c.detail.trim().slice(0, 220) : '',
+            moduleId: typeof c?.moduleId === 'string' ? c.moduleId.trim().slice(0, 40) : 'dashboard',
+            span: c?.span === 'lg:col-span-2' ? 'lg:col-span-2' : 'lg:col-span-1'
+          }))
+        : undefined,
+      pricingBadge: cleanStr(raw.pricingBadge, 120),
+      pricingTitle: cleanStr(raw.pricingTitle, 220),
+      pricingSubtitle: cleanStr(raw.pricingSubtitle, 500),
+      plans: Array.isArray(raw.plans)
+        ? raw.plans.slice(0, 4).map((p: any) => ({
+            name: typeof p?.name === 'string' ? p.name.trim().slice(0, 80) : '',
+            audience: typeof p?.audience === 'string' ? p.audience.trim().slice(0, 220) : '',
+            price: typeof p?.price === 'string' ? p.price.trim().slice(0, 80) : '',
+            cadence: typeof p?.cadence === 'string' ? p.cadence.trim().slice(0, 120) : '',
+            features: Array.isArray(p?.features)
+              ? p.features
+                  .slice(0, 8)
+                  .map((f: unknown) => (typeof f === 'string' ? f.trim().slice(0, 160) : ''))
+                  .filter(Boolean)
+              : [],
+            highlighted: Boolean(p?.highlighted)
+          }))
+        : undefined,
+      securityCtaTitle: cleanStr(raw.securityCtaTitle, 200),
+      securityCtaSubtitle: cleanStr(raw.securityCtaSubtitle, 400),
+      securityCtaButton: cleanStr(raw.securityCtaButton, 80),
+      footerTagline: cleanStr(raw.footerTagline, 180),
+      sectionOrder,
+      visibleSections,
+      updatedAt: new Date().toISOString()
+    };
+  };
+
+  app.get('/api/public/landing-config', (_req, res) => {
+    try {
+      const targetPath = resolveLandingConfigFilePath();
+      if (!fs.existsSync(targetPath)) {
+        res.json({ success: true, config: null });
+        return;
+      }
+      const rawText = fs.readFileSync(targetPath, 'utf8');
+      const parsed = JSON.parse(rawText);
+      const sanitized = sanitizeLandingConfigPayload(parsed);
+      res.json({ success: true, config: sanitized });
+    } catch (err) {
+      console.warn('[LandingConfig] Read warning:', err);
+      res.json({ success: true, config: null });
+    }
+  });
+
+  app.put('/api/admin/landing-config', async (req, res) => {
+    const context = await verifyPlatformOperator(req, res, ['founder']);
+    if (!context) return;
+
+    const rawConfig = req.body?.config;
+    const sanitized = sanitizeLandingConfigPayload(rawConfig);
+    if (!sanitized) {
+      res.status(400).json({ success: false, error: 'ساختار پیکربندی لندینگ نامعتبر است.' });
+      return;
+    }
+
+    const serialized = JSON.stringify(sanitized, null, 2);
+    if (Buffer.byteLength(serialized, 'utf8') > 300_000) {
+      res.status(413).json({ success: false, error: 'حجم پیکربندی لندینگ بیش از حد مجاز است (حداکثر ۳۰۰ کیلوبایت).' });
+      return;
+    }
+
+    try {
+      const targetPath = resolveLandingConfigFilePath();
+      const targetDir = path.dirname(targetPath);
+      fs.mkdirSync(targetDir, { recursive: true });
+      const tempPath = path.join(targetDir, `landing-config.${process.pid}.${Date.now()}.tmp`);
+      fs.writeFileSync(tempPath, serialized, 'utf8');
+      fs.renameSync(tempPath, targetPath);
+      res.json({ success: true, config: sanitized });
+    } catch (err) {
+      console.error('[LandingConfig] Failed to persist config:', err);
+      res.status(500).json({ success: false, error: 'ذخیره پیکربندی لندینگ روی سرور ناموفق بود.' });
+    }
   });
 
   const resolveEffectiveSupportConsent = (

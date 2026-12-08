@@ -517,14 +517,14 @@ export const Banks: React.FC = () => {
     <div className="space-y-6" id="banks-module">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-800">صندوق و حساب‌های بانکی</h2>
-          <p className="text-sm text-slate-500">مدیریت موجودی نقد صندوق‌ها و مانده حساب‌های بانکی به همراه کارتکس تفصیلی</p>
+          <h2 className="text-xl font-bold text-[var(--habino-ink)]">صندوق و حساب‌های بانکی</h2>
+          <p className="text-sm text-[var(--habino-ink-muted)]">مدیریت موجودی نقد صندوق‌ها و مانده حساب‌های بانکی به همراه کارتکس تفصیلی</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => openAccountModal('cash')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium shadow-xs cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2.5 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-sm font-medium shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             افزودن صندوق
@@ -532,7 +532,7 @@ export const Banks: React.FC = () => {
           <button
             type="button"
             onClick={() => openAccountModal('bank')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium shadow-xs cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2.5 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-sm font-medium shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             افزودن حساب بانکی
@@ -554,54 +554,54 @@ export const Banks: React.FC = () => {
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-bold text-slate-800 flex items-center gap-2"><Wallet className="w-4 h-4 text-emerald-600" />صندوق‌ها</h3>
-          <span className="text-xs font-bold text-emerald-700">جمع موجودی: {formatCurrency(totalCash, settings.currency)}</span>
+          <h3 className="font-bold text-[var(--habino-ink)] flex items-center gap-2"><Wallet className="w-4 h-4 text-[var(--habino-accent)]" />صندوق‌ها</h3>
+          <span className="text-xs font-bold text-[var(--habino-accent)] tabular-nums">جمع موجودی: {formatCurrency(totalCash, settings.currency)}</span>
         </div>
         {cashAccounts.length === 0 ? (
-          <div className="p-5 bg-emerald-50/70 border border-emerald-200 rounded-2xl text-sm text-emerald-800">
+          <div className="p-5 bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl text-sm text-[var(--habino-ink-muted)]">
             هنوز صندوقی ثبت نشده است. برای ثبت وجه نقد در دسترس، «افزودن صندوق» را انتخاب کنید.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {cashAccounts.map(account => (
-              <div key={account.id} className="bg-gradient-to-br from-emerald-900 to-emerald-800 text-white p-6 rounded-3xl shadow-lg relative space-y-4">
+              <div key={account.id} className="habino-cash-card relative space-y-4 overflow-hidden rounded-3xl p-6">
                 <div className="flex justify-between items-start">
                   <div className="flex items-center gap-2">
-                    <Wallet className="w-6 h-6 text-emerald-300" />
-                    <span className="font-bold text-base">{account.bankName}</span>
+                    <Wallet className="w-6 h-6 text-[var(--habino-accent)]" />
+                    <span className="bank-card-ink font-bold text-base">{account.bankName}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => openEditModal(account)} className="text-emerald-200 hover:text-white p-1 cursor-pointer" title="ویرایش صندوق">
+                    <button type="button" onClick={() => openEditModal(account)} className="bank-card-muted hover:opacity-70 p-1 cursor-pointer" title="ویرایش صندوق">
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="text-emerald-200 hover:text-rose-300 p-1 cursor-pointer" title="حذف صندوق">
+                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="bank-card-muted hover:text-rose-600 p-1 cursor-pointer" title="حذف صندوق">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
                 <div className="pt-2">
-                  <p className="text-xs text-emerald-200">نوع دارایی</p>
-                  <p className="font-bold text-lg">وجه نقد صندوق</p>
-                  <p className="text-[11px] text-emerald-200 mt-1">
+                  <p className="bank-card-muted text-xs">نوع دارایی</p>
+                  <p className="bank-card-ink font-bold text-lg">وجه نقد صندوق</p>
+                  <p className="bank-card-muted mt-1 text-[11px]">
                     حساب دفتر کل: {account.accountCode || '10101'} - {account.accountTitle || 'صندوق ریالی و وجوه نقد'}
                   </p>
                 </div>
-                <div className="flex justify-between items-end pt-2 border-t border-emerald-700 text-xs">
+                <div className="flex justify-between items-end pt-2 border-t border-black/10 text-xs">
                   <div>
-                    <span className="text-emerald-200 block">مسئول صندوق:</span>
-                    <span className="font-medium text-white">{account.holderName || '—'}</span>
+                    <span className="bank-card-muted block">مسئول صندوق:</span>
+                    <span className="bank-card-ink font-medium">{account.holderName || '—'}</span>
                   </div>
                   <div className="text-left">
-                    <span className="text-emerald-200 block">موجودی:</span>
-                    <span className="font-bold text-sm text-emerald-300 tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
+                    <span className="bank-card-muted block">موجودی:</span>
+                    <span className="bank-card-balance font-bold text-sm tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => openCardex(account)}
-                  className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/15"
+                  className="bank-card-action w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-emerald-200" />
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                   <span>مشاهده کارتکس و گردش حساب</span>
                 </button>
               </div>
@@ -612,54 +612,54 @@ export const Banks: React.FC = () => {
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-bold text-slate-800 flex items-center gap-2"><Landmark className="w-4 h-4 text-blue-600" />حساب‌های بانکی</h3>
-          <span className="text-xs font-bold text-blue-700">جمع مانده: {formatCurrency(totalBank, settings.currency)}</span>
+          <h3 className="font-bold text-[var(--habino-ink)] flex items-center gap-2"><Landmark className="w-4 h-4 text-[var(--habino-accent)]" />حساب‌های بانکی</h3>
+          <span className="text-xs font-bold text-[var(--habino-accent)] tabular-nums">جمع مانده: {formatCurrency(totalBank, settings.currency)}</span>
         </div>
         {bankAccountsList.length === 0 ? (
-          <div className="p-5 bg-blue-50/70 border border-blue-200 rounded-2xl text-sm text-blue-800">
+          <div className="p-5 bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl text-sm text-[var(--habino-ink-muted)]">
             هنوز حساب بانکی ثبت نشده است. حساب‌های بانکی و کارتخوان‌ها را از «افزودن حساب بانکی» اضافه کنید.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {bankAccountsList.map(account => (
-              <div key={account.id} className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-6 rounded-3xl shadow-lg relative space-y-4">
+              <div key={account.id} className="habino-bank-card relative space-y-4 overflow-hidden rounded-3xl p-6">
                 <div className="flex justify-between items-start">
                   <div className="flex items-center gap-2">
-                    <Landmark className="w-6 h-6 text-blue-400" />
-                    <span className="font-bold text-base">{account.bankName}</span>
+                    <Landmark className="w-6 h-6 text-[var(--habino-accent)]" />
+                    <span className="bank-card-ink font-bold text-base">{account.bankName}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => openEditModal(account)} className="text-slate-400 hover:text-white p-1 cursor-pointer" title="ویرایش حساب">
+                    <button type="button" onClick={() => openEditModal(account)} className="bank-card-muted hover:opacity-70 p-1 cursor-pointer" title="ویرایش حساب">
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="text-slate-400 hover:text-rose-400 p-1 cursor-pointer" title="حذف حساب">
+                    <button type="button" onClick={() => handleDeleteAccount(account.id)} className="bank-card-muted hover:text-rose-600 p-1 cursor-pointer" title="حذف حساب">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
                 <div className="pt-2">
-                  <p className="text-xs text-slate-400">شماره کارت / حساب</p>
-                  <p className="font-mono text-lg tracking-widest font-bold text-slate-100">{account.cardNumber || account.accountNumber || '—'}</p>
-                  <p className="text-[11px] text-slate-300 mt-1">
+                  <p className="bank-card-muted text-xs">شماره کارت / حساب</p>
+                  <p className="bank-card-ink font-mono text-lg tracking-widest font-bold tabular-nums">{account.cardNumber || account.accountNumber || '—'}</p>
+                  <p className="bank-card-muted mt-1 text-[11px]">
                     حساب دفتر کل: {account.accountCode || '10102'} - {account.accountTitle || 'بانک‌ها و حساب‌های جاری ریالی'}
                   </p>
                 </div>
-                <div className="flex justify-between items-end pt-2 border-t border-slate-700 text-xs">
+                <div className="flex justify-between items-end pt-2 border-t border-black/10 text-xs">
                   <div>
-                    <span className="text-slate-400 block">صاحب حساب:</span>
-                    <span className="font-medium text-slate-200">{account.holderName || '—'}</span>
+                    <span className="bank-card-muted block">صاحب حساب:</span>
+                    <span className="bank-card-ink font-medium">{account.holderName || '—'}</span>
                   </div>
                   <div className="text-left">
-                    <span className="text-slate-400 block">موجودی:</span>
-                    <span className="font-bold text-sm text-emerald-400 tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
+                    <span className="bank-card-muted block">موجودی:</span>
+                    <span className="bank-card-balance font-bold text-sm tabular-nums">{formatCurrency(account.balance, settings.currency)}</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => openCardex(account)}
-                  className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/10"
+                  className="bank-card-action w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-blue-300" />
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                   <span>مشاهده کارتکس و گردش حساب</span>
                 </button>
               </div>
@@ -671,18 +671,18 @@ export const Banks: React.FC = () => {
       {/* Bank & Cash Tafsili Cardex Modal */}
       {selectedCardexAccount && (
         <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+          <div role="dialog" aria-modal="true" aria-labelledby="banks-cardex-title" className="habino-cardex-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl">
+            <div className="habino-cardex-header p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className={`p-2.5 rounded-2xl ${selectedCardexAccount.accountType === 'cash' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
+                <div className="p-2.5 rounded-2xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]">
                   {selectedCardexAccount.accountType === 'cash' ? <Wallet className="w-5 h-5" /> : <Landmark className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-slate-900">
+                  <h3 id="banks-cardex-title" className="font-bold text-base text-[var(--habino-ink)]">
                     کارتکس حساب تفصیلی: {selectedCardexAccount.bankName}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    کد معین: <span className="font-mono font-bold text-slate-700">{selectedCardexAccount.accountCode || (selectedCardexAccount.accountType === 'cash' ? '10101' : '10102')}</span>
+                  <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
+                    کد معین:                     <span className="font-mono font-bold text-[var(--habino-ink)]">{selectedCardexAccount.accountCode || (selectedCardexAccount.accountType === 'cash' ? '10101' : '10102')}</span>
                     {selectedCardexAccount.accountNumber ? ` | شماره حساب: ${selectedCardexAccount.accountNumber}` : ''}
                     {selectedCardexAccount.holderName ? ` | دارنده: ${selectedCardexAccount.holderName}` : ''}
                   </p>
@@ -693,7 +693,7 @@ export const Banks: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] hover:bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>چاپ کارتکس</span>
@@ -701,7 +701,7 @@ export const Banks: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSelectedCardexAccount(null)}
-                  className="p-2 rounded-xl hover:bg-slate-200 text-slate-500 cursor-pointer"
+                  className="p-2 rounded-xl hover:bg-[var(--habino-accent-soft)] text-[var(--habino-ink-muted)] cursor-pointer"
                   aria-label="بستن کارتکس"
                 >
                   <X className="w-5 h-5" />
@@ -710,35 +710,35 @@ export const Banks: React.FC = () => {
             </div>
 
             {/* Summary KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 bg-white border-b border-slate-200">
-              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <span className="text-[11px] text-slate-500 block">جمع واریزی‌ها (بدهکار)</span>
-                <span className="text-sm font-bold text-emerald-700 tabular-nums mt-1 block">
+            <div className="habino-cardex-kpis grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b">
+              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+                <span className="text-[11px] text-[var(--habino-ink-muted)] block">جمع واریزی‌ها (بدهکار)</span>
+                <span className="text-sm font-bold text-[var(--habino-accent)] tabular-nums mt-1 block">
                   {formatCurrency(cardexData.totalDebit, settings.currency)}
                 </span>
               </div>
-              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <span className="text-[11px] text-slate-500 block">جمع برداشت‌ها (بستانکار)</span>
-                <span className="text-sm font-bold text-rose-700 tabular-nums mt-1 block">
+              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+                <span className="text-[11px] text-[var(--habino-ink-muted)] block">جمع برداشت‌ها (بستانکار)</span>
+                <span className="text-sm font-bold text-[var(--habino-chart-secondary)] tabular-nums mt-1 block">
                   {formatCurrency(cardexData.totalCredit, settings.currency)}
                 </span>
               </div>
-              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <span className="text-[11px] text-slate-500 block">مانده فعلی حساب</span>
-                <span className="text-sm font-bold text-slate-900 tabular-nums mt-1 block">
+              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+                <span className="text-[11px] text-[var(--habino-ink-muted)] block">مانده فعلی حساب</span>
+                <span className="text-sm font-bold text-[var(--habino-ink)] tabular-nums mt-1 block">
                   {formatCurrency(selectedCardexAccount.balance, settings.currency)}
                 </span>
               </div>
-              <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <span className="text-[11px] text-slate-500 block">تعداد ردیف‌های گردش</span>
-                <span className="text-sm font-bold text-blue-700 tabular-nums mt-1 block">
+              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+                <span className="text-[11px] text-[var(--habino-ink-muted)] block">تعداد ردیف‌های گردش</span>
+                <span className="text-sm font-bold text-[var(--habino-accent)] tabular-nums mt-1 block">
                   {cardexData.rows.length.toLocaleString('fa-IR')} گردش
                 </span>
               </div>
             </div>
 
             {/* Search & Direction Filter Bar */}
-            <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="habino-cardex-filters px-4 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
                 <input
@@ -754,10 +754,11 @@ export const Banks: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCardexDirection('all')}
-                  className={`px-3 py-1.5 rounded-xl font-semibold border cursor-pointer ${
+                  aria-pressed={cardexDirection === 'all'}
+                  className={`habino-cardex-filter px-3 py-1.5 rounded-xl font-semibold border cursor-pointer ${
                     cardexDirection === 'all'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      ? ''
+                      : 'bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] border-[var(--habino-border)] hover:bg-[var(--habino-accent-soft)]'
                   }`}
                 >
                   همه گردش‌ها
@@ -765,10 +766,11 @@ export const Banks: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCardexDirection('debit')}
-                  className={`px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
+                  aria-pressed={cardexDirection === 'debit'}
+                  className={`habino-cardex-filter px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
                     cardexDirection === 'debit'
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      ? ''
+                      : 'bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] border-[var(--habino-border)] hover:bg-[var(--habino-accent-soft)]'
                   }`}
                 >
                   <ArrowDownLeft className="w-3.5 h-3.5" />
@@ -777,10 +779,11 @@ export const Banks: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCardexDirection('credit')}
-                  className={`px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
+                  aria-pressed={cardexDirection === 'credit'}
+                  className={`habino-cardex-filter px-3 py-1.5 rounded-xl font-semibold border flex items-center gap-1 cursor-pointer ${
                     cardexDirection === 'credit'
-                      ? 'bg-rose-600 text-white border-rose-600'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      ? ''
+                      : 'bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] border-[var(--habino-border)] hover:bg-[var(--habino-accent-soft)]'
                   }`}
                 >
                   <ArrowUpRight className="w-3.5 h-3.5" />
@@ -862,8 +865,8 @@ export const Banks: React.FC = () => {
 
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-6 space-y-4 shadow-2xl my-auto">
-            <h3 className="text-lg font-bold text-slate-900 border-b pb-3">
+          <div role="dialog" aria-modal="true" aria-labelledby="bank-account-form-title" className="habino-cardex-modal rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-6 space-y-4 shadow-2xl my-auto">
+            <h3 id="bank-account-form-title" className="text-lg font-bold text-[var(--habino-ink)] border-b border-[var(--habino-border)] pb-3">
               {editingAccount
                 ? `ویرایش ${accountType === 'cash' ? 'صندوق' : 'حساب بانکی'}`
                 : `افزودن ${accountType === 'cash' ? 'صندوق جدید' : 'حساب بانکی جدید'}`}
@@ -871,8 +874,8 @@ export const Banks: React.FC = () => {
             <form onSubmit={handleSubmit} className="space-y-3 text-xs">
               {!editingAccount && (
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'cash' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-600'}`}>صندوق نقدی</button>
-                  <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} className={`p-2.5 rounded-xl border font-bold ${accountType === 'bank' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>حساب بانکی</button>
+                  <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} aria-pressed={accountType === 'cash'} className={`p-2.5 rounded-xl border font-bold ${accountType === 'cash' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>صندوق نقدی</button>
+                  <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} aria-pressed={accountType === 'bank'} className={`p-2.5 rounded-xl border font-bold ${accountType === 'bank' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>حساب بانکی</button>
                 </div>
               )}
               <div>
@@ -946,7 +949,7 @@ export const Banks: React.FC = () => {
                   </div>
 
                   {Number(balance) > 0 && (
-                    <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="p-3 rounded-2xl bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] space-y-2.5">
                       <label className="font-bold text-slate-800 block">منشأ موجودی اول دوره در دفتر کل:</label>
                       <div className="space-y-1.5">
                         <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'partner_capital' ? 'border-emerald-500 bg-emerald-50/70' : 'border-slate-200 bg-white'}`}>
@@ -1033,7 +1036,7 @@ export const Banks: React.FC = () => {
                             <button
                               type="button"
                               onClick={handleQuickAddPartner}
-                              className="min-h-[42px] px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+                              className="min-h-[42px] px-3 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer"
                             >
                               <UserPlus className="w-3.5 h-3.5" />
                               افزودن شریک
@@ -1070,6 +1073,7 @@ export const Banks: React.FC = () => {
               <div className="flex justify-end gap-2 pt-4 border-t">
                 <button
                   type="button"
+                  data-modal-close
                   onClick={() => setShowModal(false)}
                   className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl"
                 >
@@ -1077,7 +1081,7 @@ export const Banks: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-medium"
+                  className="px-5 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl font-medium"
                 >
                   {editingAccount ? 'ذخیره تغییرات' : 'افزودن حساب'}
                 </button>

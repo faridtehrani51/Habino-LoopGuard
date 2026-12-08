@@ -347,20 +347,20 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
   }, [pnl.netProfit, cashFlow.predictive30DayCash]);
 
   return (
-    <div className="space-y-5 rounded-2xl bg-[#f6f9f9] dark:bg-[#0b161a] p-3 pb-6 text-[#172b33] dark:text-[#e7f3f1]" id="dashboard-container">
+    <div className="space-y-4 rounded-2xl bg-[var(--habino-canvas)] p-2 sm:p-3 pb-6 text-[var(--habino-ink)]" id="dashboard-container">
       {/* Header & Primary Daily Actions */}
-      <div className="rounded-2xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#122329] p-4 sm:p-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex h-11 w-11 items-center justify-center rounded-xl bg-[#1e877d] text-white shrink-0">
+            <div className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shrink-0">
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-xl font-black tracking-tight text-[#172b33] dark:text-white" id="dashboard-title">
+              <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--habino-ink)]" id="dashboard-title">
                 داشبورد مالی
               </h1>
-              <p className="text-xs text-[#5a727a] dark:text-[#9bb8b6] mt-0.5">
-                خلاصه فروش، نقدینگی، چک‌های پیش‌رو و اسناد ثبت‌شده
+              <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
+                نمای یکپارچه فروش، نقدینگی و وضعیت اسناد
               </p>
             </div>
           </div>
@@ -369,7 +369,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             {canShowModule('invoices') && (
               <button
                 onClick={() => onNavigate('invoices')}
-                className="px-4 py-2.5 bg-[#1e877d] hover:bg-[#187067] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="px-4 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 id="quick-new-invoice-btn"
               >
                 + صدور فاکتور جدید
@@ -378,7 +378,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             {canShowModule('checks') && (
               <button
                 onClick={() => onNavigate('checks')}
-                className="px-4 py-2.5 bg-[#b79a4a] hover:bg-[#9f8439] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="px-4 py-2 border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] hover:border-[var(--habino-accent)] text-[var(--habino-ink)] rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 id="quick-new-check-btn"
               >
                 ثبت چک صیادی
@@ -388,24 +388,24 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>
 
         {(canShowModule('analytics') || canShowModule('reports') || canManageWorkspace) && (
-          <div className="mt-4 pt-3 border-t border-[#edf2f1] dark:border-[#23454c] flex flex-wrap items-center gap-2 text-xs">
+          <div className="mt-3 pt-2.5 border-t border-[var(--habino-border)] flex flex-wrap items-center gap-3 text-xs">
             {canShowModule('reports') && (
               <button
                 onClick={() => onNavigate('reports')}
-                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                className="inline-flex items-center gap-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)] font-medium transition-colors cursor-pointer"
                 id="quick-reports-btn"
               >
-                <FileText className="w-3.5 h-3.5 text-[#1e877d]" />
+                <FileText className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                 <span>صورت سود و زیان</span>
               </button>
             )}
             {canShowModule('analytics') && (
               <button
                 onClick={() => onNavigate('analytics')}
-                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                className="inline-flex items-center gap-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)] font-medium transition-colors cursor-pointer"
                 id="quick-analytics-btn"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-[#1e877d]" />
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                 <span>تحلیل ماهانه</span>
               </button>
             )}
@@ -415,11 +415,11 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                   setIsPostResetGuide(false);
                   setShowWelcomeGuide(true);
                 }}
-                className="px-3 py-1.5 rounded-lg border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                className="inline-flex items-center gap-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)] font-medium transition-colors cursor-pointer"
                 id="workflow-guide-btn"
                 title="راهنمای شروع کار و ثبت اطلاعات اولیه"
               >
-                <BookOpen className="w-3.5 h-3.5 text-[#1e877d]" />
+                <BookOpen className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                 <span>راهنمای شروع کار</span>
               </button>
             )}
@@ -433,10 +433,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           role={resetNoticeKind === 'error' ? 'alert' : 'status'}
           className={`px-4 py-3 rounded-xl text-xs flex items-center justify-between gap-2 animate-fadeIn shadow-xs ${
             resetNoticeKind === 'success'
-              ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+              ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
               : resetNoticeKind === 'warning'
-                ? 'bg-amber-50 border border-amber-200 text-amber-900'
-                : 'bg-rose-50 border border-rose-200 text-rose-900'
+                ? 'bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200'
+                : 'bg-rose-50 border border-rose-200 text-rose-900 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-200'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -450,10 +450,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           <button
             onClick={() => setResetNotice(null)}
             className={resetNoticeKind === 'success'
-              ? 'text-emerald-700 hover:text-emerald-900'
+              ? 'text-emerald-700 hover:text-emerald-900 dark:text-emerald-300'
               : resetNoticeKind === 'warning'
-                ? 'text-amber-700 hover:text-amber-900'
-                : 'text-rose-700 hover:text-rose-900'}
+                ? 'text-amber-700 hover:text-amber-900 dark:text-amber-300'
+                : 'text-rose-700 hover:text-rose-900 dark:text-rose-300'}
           >
             <X className="w-4 h-4" />
           </button>
@@ -461,36 +461,33 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       )}
 
       {canShowModule('projects') && activeProjects.length > 0 && (
-        <section className="rounded-2xl border border-[#dcebea] bg-white p-4 shadow-sm" aria-labelledby="dashboard-projects-title">
+        <section className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4" aria-labelledby="dashboard-projects-title">
           <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h2 id="dashboard-projects-title" className="text-sm font-bold text-[#193b4a]">پروژه‌های جاری</h2>
-              <p className="mt-0.5 text-[10px] text-[#82979a]">نمایش سریع پیشرفت پروژه‌های فعال</p>
-            </div>
-            <button type="button" onClick={() => onNavigate('projects')} className="text-[11px] font-bold text-[#2aa99d] hover:text-[#238e83]">
+            <h2 id="dashboard-projects-title" className="text-sm font-bold text-[var(--habino-ink)]">پروژه‌های جاری</h2>
+            <button type="button" onClick={() => onNavigate('projects')} className="text-xs font-bold text-[var(--habino-accent)] hover:underline cursor-pointer">
               مشاهده همه
             </button>
           </div>
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            {activeProjects.slice(0, 3).map((project, index) => {
+            {activeProjects.slice(0, 3).map(project => {
               const progress = Math.max(0, Math.min(100, Math.round(((project.totalIncome || 0) / Math.max(project.budget || 1, 1)) * 100)));
               return (
                 <button
                   type="button"
                   key={project.id}
                   onClick={() => onNavigate('projects')}
-                  className="group rounded-xl border border-[#e1eceb] bg-[#f7fbfa] p-3 text-right transition-colors hover:border-[#b8ddd8] hover:bg-[#eff9f7]"
+                  className="group rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 text-right transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-bold text-[#315866]">{project.title || 'پروژه بدون عنوان'}</span>
-                    <span className="text-[10px] font-black text-[#718b91]">{progress}%</span>
+                    <span className="truncate text-xs font-bold text-[var(--habino-ink)]">{project.title || 'پروژه بدون عنوان'}</span>
+                    <span className="text-[11px] font-black text-[var(--habino-ink-muted)] tabular-nums">{progress}%</span>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e1eceb]">
-                    <div className="h-full rounded-full" style={{ width: `${progress}%`, backgroundColor: 'var(--habino-brand)' }} />
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--habino-border)]">
+                    <div className="h-full rounded-full" style={{ width: `${progress}%`, backgroundColor: 'var(--habino-accent)' }} />
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                    <span>{project.clientName || 'بدون طرف حساب'}</span>
-                    <span className="text-[#2aa99d] group-hover:underline">جزئیات</span>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--habino-ink-muted)]">
+                    <span className="truncate">{project.clientName || 'بدون طرف حساب'}</span>
+                    <span className="text-[var(--habino-accent)] font-semibold group-hover:underline">جزئیات</span>
                   </div>
                 </button>
               );
@@ -500,96 +497,92 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       )}
 
       {/* Metric Cards Grid */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4" id="dashboard-metrics-grid">
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4" id="dashboard-metrics-grid">
         {/* ۱. فروش و درآمدهای عملیاتی */}
-        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[#5a727a]">
-            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">فروش و درآمد دوره</span>
-            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-lg">
+        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
+            <span className="font-semibold text-[var(--habino-ink)]">فروش و درآمد دوره</span>
+            <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-lg">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
+          <p className="text-xl sm:text-2xl font-black text-[var(--habino-ink)] tabular-nums">
             {formatCurrency(pnl.netSales + pnl.otherIncomes, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
-            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)] pt-2 border-t border-[var(--habino-border)]">
+            <span className="flex items-center gap-1 text-[var(--habino-positive)] font-medium">
               <ArrowUpRight className="w-3.5 h-3.5" />
               <span>فروش خالص</span>
             </span>
-            <span className="text-[11px] tabular-nums text-[#78909a]">
-              {pnl.salesDiscounts > 0 ? `تخفیفات: ${formatCurrency(pnl.salesDiscounts, settings.currency)}` : 'بدون تخفیف'}
+            <span className="text-[11px] tabular-nums">
+              {pnl.salesDiscounts > 0 ? `تخفیف: ${formatCurrency(pnl.salesDiscounts, settings.currency)}` : 'بدون تخفیف'}
             </span>
           </div>
         </div>
 
         {/* ۲. بهای تمام‌شده کالا و خدمات */}
-        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[#5a727a]">
-            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">بهای تمام‌شده فروش</span>
-            <div className="p-2 bg-[#fbf4df] dark:bg-[#332c19] text-[#967b2f] dark:text-[#d4bd70] rounded-lg">
+        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
+            <span className="font-semibold text-[var(--habino-ink)]">بهای تمام‌شده فروش</span>
+            <div className="p-2 bg-[var(--habino-surface-secondary)] text-[var(--habino-chart-amber)] rounded-lg">
               <TrendingDown className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
+          <p className="text-xl sm:text-2xl font-black text-[var(--habino-ink)] tabular-nums">
             {formatCurrency(pnl.totalCogs, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
-            <span className="text-[#967b2f] dark:text-[#d4bd70] font-medium">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)] pt-2 border-t border-[var(--habino-border)]">
+            <span className="font-medium">
               {pnl.goodsCost > 0 ? 'بهای خرید کالا' : (pnl.servicesCost > 0 ? 'هزینه مستقیم خدمات' : 'بدون گردش کالا')}
             </span>
-            <span className="text-[11px] text-[#78909a]">کالا و خدمات</span>
+            <span className="text-[11px]">کالا و خدمات</span>
           </div>
         </div>
 
         {/* ۳. سود خالص دوره */}
-        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[#5a727a]">
-            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">سود خالص دوره</span>
-            <div className={`p-2 rounded-lg ${pnl.netProfit >= 0 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400' : 'bg-rose-50 text-rose-600'}`}>
+        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
+            <span className="font-semibold text-[var(--habino-ink)]">سود خالص دوره</span>
+            <div className={`p-2 rounded-lg ${pnl.netProfit >= 0 ? 'bg-emerald-500/10 text-[var(--habino-positive)]' : 'bg-rose-500/10 text-rose-500'}`}>
               <ShieldCheck className="w-4 h-4" />
             </div>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <p className={`text-xl sm:text-2xl font-black tabular-nums ${pnl.netProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+            <p className={`text-xl sm:text-2xl font-black tabular-nums ${pnl.netProfit >= 0 ? 'text-[var(--habino-positive)]' : 'text-rose-500'}`}>
               {formatCurrency(pnl.netProfit, settings.currency)}
             </p>
             <span className={`text-[11px] font-bold tabular-nums ${
-              pnl.netMarginPercent >= 20
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : pnl.netMarginPercent > 0
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600'
+              pnl.netMarginPercent > 0 ? 'text-[var(--habino-positive)]' : 'text-rose-500'
             }`}>
               حاشیه {pnl.netMarginPercent.toFixed(1)}%
             </span>
           </div>
-          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
-            <span className="tabular-nums">سود ناخالص: {formatCurrency(pnl.grossProfit, settings.currency)}</span>
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)] pt-2 border-t border-[var(--habino-border)]">
+            <span className="tabular-nums">ناخالص: {formatCurrency(pnl.grossProfit, settings.currency)}</span>
             {canShowModule('reports') && <button
               type="button"
               onClick={() => setShowPnlDetails(!showPnlDetails)}
-              className="text-[11px] text-[#1e877d] hover:underline font-semibold cursor-pointer"
+              className="text-[11px] text-[var(--habino-accent)] hover:underline font-semibold cursor-pointer"
             >
-              {showPnlDetails ? 'بستن جزئیات' : 'مشاهده فرمول'}
+              {showPnlDetails ? 'بستن فرمول' : 'فرمول محاسبه'}
             </button>}
           </div>
         </div>
 
         {/* ۴. موجودی نقد و بانک‌ها */}
-        <div className="bg-white dark:bg-[#122329] p-4 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-2">
-          <div className="flex items-center justify-between text-xs text-[#5a727a]">
-            <span className="font-semibold text-[#315866] dark:text-[#d0e4e2]">موجودی صندوق و بانک‌ها</span>
-            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-lg">
+        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
+            <span className="font-semibold text-[var(--habino-ink)]">موجودی صندوق و بانک‌ها</span>
+            <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-lg">
               <CreditCard className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-[#172b33] dark:text-white tabular-nums">
+          <p className="text-xl sm:text-2xl font-black text-[var(--habino-ink)] tabular-nums">
             {formatCurrency(cashFlow.actualAvailableCash, settings.currency)}
           </p>
-          <div className="flex items-center justify-between text-xs text-[#5a727a] pt-2 border-t border-[#edf2f1] dark:border-[#23454c]">
-            <span className="text-[#1e877d] font-medium">پیش‌بینی ۳۰ روزه:</span>
-            <span className="font-bold text-[#315866] dark:text-[#d0e4e2] tabular-nums">
+          <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)] pt-2 border-t border-[var(--habino-border)]">
+            <span className="text-[var(--habino-accent)] font-medium">پیش‌بینی ۳۰ روزه:</span>
+            <span className="font-bold text-[var(--habino-ink)] tabular-nums">
               {formatCurrency(cashFlow.predictive30DayCash, settings.currency)}
             </span>
           </div>
@@ -598,185 +591,159 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
 
       {/* P&L Step-by-Step Chain Indicator */}
       {showPnlDetails && canShowModule('reports') && (
-        <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#edf2f1] dark:border-[#23454c] pb-3">
+        <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--habino-border)] pb-3">
             <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-[#1e877d]" />
-              <h4 className="text-sm font-bold text-[#172b33] dark:text-white">فرمول محاسبه سود خالص دوره</h4>
+              <Info className="w-4 h-4 text-[var(--habino-accent)]" />
+              <h4 className="text-sm font-bold text-[var(--habino-ink)]">فرمول محاسبه سود خالص دوره</h4>
             </div>
-            <span className="text-xs text-[#5a727a]">بر اساس استاندارد حسابداری دوبل</span>
+            <button
+              onClick={() => onNavigate('reports')}
+              className="text-xs text-[var(--habino-accent)] hover:underline font-bold shrink-0 cursor-pointer"
+            >
+              صورت سود و زیان کامل ←
+            </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
-              <span className="text-[#5a727a]">۱. فروش خالص</span>
-              <p className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">{formatCurrency(pnl.netSales, settings.currency)}</p>
-              <p className="text-[11px] text-[#78909a]">فروش کل پس از کسر تخفیف و برگشتی</p>
+            <div className="bg-[var(--habino-surface-secondary)] p-3 rounded-xl border border-[var(--habino-border)] space-y-1">
+              <span className="text-[var(--habino-ink-muted)]">۱. فروش خالص</span>
+              <p className="text-base font-black text-[var(--habino-positive)] tabular-nums">{formatCurrency(pnl.netSales, settings.currency)}</p>
             </div>
-
-            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
-              <span className="text-[#5a727a]">۲. کسر بهای تمام‌شده</span>
-              <p className="text-base font-black text-[#967b2f] dark:text-[#d4bd70] tabular-nums">- {formatCurrency(pnl.totalCogs, settings.currency)}</p>
-              <p className="text-[11px] text-[#78909a]">بهای خرید کالا + هزینه مستقیم خدمات</p>
+            <div className="bg-[var(--habino-surface-secondary)] p-3 rounded-xl border border-[var(--habino-border)] space-y-1">
+              <span className="text-[var(--habino-ink-muted)]">۲. کسر بهای تمام‌شده</span>
+              <p className="text-base font-black text-[var(--habino-chart-amber)] tabular-nums">- {formatCurrency(pnl.totalCogs, settings.currency)}</p>
             </div>
-
-            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
-              <span className="text-[#5a727a]">۳. سود ناخالص</span>
-              <p className="text-base font-black text-[#172b33] dark:text-white tabular-nums">= {formatCurrency(pnl.grossProfit, settings.currency)}</p>
-              <p className="text-[11px] text-[#78909a]">حاشیه سود ناخالص: {pnl.grossMarginPercent.toFixed(1)}%</p>
+            <div className="bg-[var(--habino-surface-secondary)] p-3 rounded-xl border border-[var(--habino-border)] space-y-1">
+              <span className="text-[var(--habino-ink-muted)]">۳. سود ناخالص</span>
+              <p className="text-base font-black text-[var(--habino-ink)] tabular-nums">= {formatCurrency(pnl.grossProfit, settings.currency)}</p>
             </div>
-
-            <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] p-3.5 rounded-xl border border-[#dce8e7] dark:border-[#23454c] space-y-1">
-              <span className="text-[#5a727a]">۴. کسر هزینه‌های جاری</span>
-              <p className="text-base font-black text-rose-600 tabular-nums">- {formatCurrency(pnl.operatingExpenses, settings.currency)}</p>
-              <p className="text-[11px] text-[#78909a]">اجاره، حقوق و مخارج عملیاتی</p>
+            <div className="bg-[var(--habino-surface-secondary)] p-3 rounded-xl border border-[var(--habino-border)] space-y-1">
+              <span className="text-[var(--habino-ink-muted)]">۴. کسر هزینه‌های جاری</span>
+              <p className="text-base font-black text-rose-500 tabular-nums">- {formatCurrency(pnl.operatingExpenses, settings.currency)}</p>
             </div>
-          </div>
-
-          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border-t border-[#edf2f1] dark:border-[#23454c]">
-            <span className="text-[#315866] dark:text-[#d0e4e2]">
-              <strong>نتیجه نهایی:</strong> سود خالص برابر{' '}
-              <span className="font-bold tabular-nums">{formatCurrency(pnl.netProfit, settings.currency)}</span> (حاشیه {pnl.netMarginPercent.toFixed(1)}%).
-            </span>
-            <button
-              onClick={() => onNavigate('reports')}
-              className="text-xs text-[#1e877d] hover:underline font-bold shrink-0 cursor-pointer"
-            >
-              مشاهده صورت سود و زیان کامل ←
-            </button>
           </div>
         </div>
       )}
 
       {/* Financial Health Ratios Bar */}
-      {canShowModule('reports') && <div className="bg-white dark:bg-[#122329] p-4 sm:p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-3" id="cfo-financial-health-bar">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#edf2f1] dark:border-[#23454c] pb-3">
+      {canShowModule('reports') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="cfo-financial-health-bar">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--habino-border)] pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
-              <Activity className="w-4 h-4" />
-            </div>
+            <Activity className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
             <div>
-              <h3 className="text-sm font-bold text-[#172b33] dark:text-white flex items-center gap-2">
+              <h3 className="text-sm font-bold text-[var(--habino-ink)] flex items-center gap-2">
                 <span>شاخص‌های سلامت نقدینگی</span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span aria-hidden="true" className="text-[var(--habino-border)]">·</span>
                 <span className={`text-xs font-bold ${
                   ratios.liquidityStatus === 'stable'
-                    ? 'text-emerald-700 dark:text-emerald-400'
+                    ? 'text-[var(--habino-positive)]'
                     : ratios.liquidityStatus === 'watch'
-                    ? 'text-[#1e877d] dark:text-[#5fd3c6]'
-                    : 'text-amber-700 dark:text-amber-400'
+                    ? 'text-[var(--habino-accent)]'
+                    : 'text-amber-500'
                 }`}>
                   {ratios.liquidityStatus === 'stable' ? 'پایدار' : (ratios.liquidityStatus === 'watch' ? 'نیازمند رصد' : 'هشدار نقدینگی')}
                 </span>
               </h3>
-              <p className="text-xs text-[#5a727a] mt-0.5">{ratios.liquidityMessageFa}</p>
+              <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">{ratios.liquidityMessageFa}</p>
             </div>
           </div>
-          <div className="text-xs text-[#5a727a] tabular-nums self-end sm:self-center">
-            سرمایه در گردش: <strong className="text-[#172b33] dark:text-white">{formatCurrency(balanceSheet.workingCapital, settings.currency)}</strong>
+          <div className="text-xs text-[var(--habino-ink-muted)] tabular-nums self-end sm:self-center">
+            سرمایه در گردش: <strong className="text-[var(--habino-ink)]">{formatCurrency(balanceSheet.workingCapital, settings.currency)}</strong>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#5a727a]">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
               <span>نسبت جاری</span>
-              <span className="text-[10px] text-[#78909a]">حداقل ۱.۲</span>
+              <span className="text-[10px]">حداقل ۱.۲</span>
             </div>
-            <p className={`text-lg font-black tabular-nums ${ratios.currentRatio >= 1.2 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+            <p className={`text-lg font-black tabular-nums ${ratios.currentRatio >= 1.2 ? 'text-[var(--habino-positive)]' : 'text-amber-500'}`}>
               {!Number.isFinite(ratios.currentRatio) ? 'بدون بدهی' : ratios.currentRatio}
             </p>
-            <p className="text-[10px] text-[#78909a]">دارایی جاری ÷ بدهی جاری</p>
           </div>
 
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#5a727a]">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
               <span>نسبت سریع</span>
-              <span className="text-[10px] text-[#78909a]">حداقل ۱.۰</span>
+              <span className="text-[10px]">حداقل ۱.۰</span>
             </div>
-            <p className={`text-lg font-black tabular-nums ${ratios.quickRatio >= 1.0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+            <p className={`text-lg font-black tabular-nums ${ratios.quickRatio >= 1.0 ? 'text-[var(--habino-positive)]' : 'text-amber-500'}`}>
               {!Number.isFinite(ratios.quickRatio) ? 'بدون تعهد' : ratios.quickRatio}
             </p>
-            <p className="text-[10px] text-[#78909a]">نقدشونده ÷ بدهی جاری</p>
           </div>
 
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#5a727a]">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
               <span>حاشیه سود ناخالص</span>
-              <Percent className="w-3 h-3 text-[#78909a]" />
+              <Percent className="w-3 h-3" />
             </div>
-            <p className="text-lg font-black text-[#172b33] dark:text-white tabular-nums">
+            <p className="text-lg font-black text-[var(--habino-ink)] tabular-nums">
               {pnl.grossMarginPercent.toFixed(1)}%
             </p>
-            <p className="text-[10px] text-[#78909a]">سود ناخالص ÷ فروش خالص</p>
           </div>
 
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[#5a727a]">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
+            <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
               <span>موجودی ریالی انبار</span>
-              <Layers className="w-3 h-3 text-[#78909a]" />
+              <Layers className="w-3 h-3" />
             </div>
-            <p className="text-lg font-black text-[#172b33] dark:text-white tabular-nums">
+            <p className="text-lg font-black text-[var(--habino-ink)] tabular-nums">
               {formatCurrency(balanceSheet.inventoryValuation, settings.currency)}
             </p>
-            <p className="text-[10px] text-[#78909a]">بر مبنای بهای خرید</p>
           </div>
         </div>
       </div>}
 
       {/* AI Synapse Advisor & Diagnostic Quick Widget */}
       {(canShowModule('synapse') || canShowModule('diagnostics')) && <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white dark:bg-[#122329] border border-[#dce8e7] dark:border-[#23454c] p-5 rounded-2xl`} id="synapse-ai-card">
-          <div className="flex items-start gap-3.5">
-            <div className="p-2.5 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl shrink-0">
-              <Sparkles className="w-5 h-5" />
+        {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-[var(--habino-surface)] border border-[var(--habino-border)] p-4 sm:p-5 rounded-2xl`} id="synapse-ai-card">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-xl shrink-0">
+              <Sparkles className="w-4 h-4" />
             </div>
-            <div className="flex-1 space-y-1.5">
+            <div className="flex-1 space-y-1">
               <div className="flex items-center gap-2 text-xs">
-                <h3 className="font-bold text-sm text-[#172b33] dark:text-white">خلاصه هوشمند وضعیت مالی</h3>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="text-[#1e877d] font-medium">پایش خودکار</span>
+                <h3 className="font-bold text-sm text-[var(--habino-ink)]">خلاصه هوشمند وضعیت مالی</h3>
+                <span aria-hidden="true" className="text-[var(--habino-border)]">·</span>
+                <span className="text-[var(--habino-accent)] font-medium">پایش خودکار</span>
               </div>
               {loadingInsights ? (
-                <p className="text-xs text-[#5a727a]">در حال بررسی اسناد و جریان نقدی...</p>
+                <p className="text-xs text-[var(--habino-ink-muted)]">در حال بررسی اسناد و جریان نقدی...</p>
               ) : (
-                <p className="text-xs sm:text-sm text-[#4c646c] dark:text-[#b7d0ce] leading-6">{insights || 'تراز دفاتر در سطح پایدار قرار دارد.'}</p>
+                <p className="text-xs sm:text-sm text-[var(--habino-ink-muted)] leading-6">{insights || 'تراز دفاتر در سطح پایدار قرار دارد.'}</p>
               )}
             </div>
           </div>
         </div>}
 
         {/* Diagnostics Quick Status Card */}
-        {canShowModule('diagnostics') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] flex flex-col justify-between space-y-3">
+        {canShowModule('diagnostics') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="p-2 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              <ShieldCheck className="w-4 h-4 text-[var(--habino-positive)] shrink-0" />
               <div>
-                <h4 className="text-xs font-bold text-[#172b33] dark:text-white">سلامت دفاتر و تراز</h4>
-                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">بدون مغایرت</span>
+                <h4 className="text-xs font-bold text-[var(--habino-ink)]">سلامت دفاتر و تراز</h4>
+                <span className="text-[11px] text-[var(--habino-positive)] font-semibold">بدون مغایرت</span>
               </div>
             </div>
-            <span className="text-xs font-black text-[#172b33] dark:text-white tabular-nums">۱۰۰٪</span>
+            <span className="text-xs font-black text-[var(--habino-ink)] tabular-nums">۱۰۰٪</span>
           </div>
-          <p className="text-xs text-[#5a727a] leading-relaxed">
-            تراز آزمایشی و انطباق اسناد فاکتور و دفتر کل تأیید شده است.
-          </p>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onNavigate('diagnostics')}
-              className="py-2 bg-[#1e877d] hover:bg-[#187067] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer text-center"
+              className="py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-xs font-bold transition-colors cursor-pointer text-center"
             >
               پنل عیب‌یابی
             </button>
             {canShowModule('agents_studio') && <button
               type="button"
               onClick={() => onNavigate('agents_studio')}
-              className="py-2 border border-[#dce8e7] dark:border-[#23454c] text-[#172b33] dark:text-white hover:bg-[#f6f9f9] dark:hover:bg-[#193038] rounded-xl text-xs font-bold transition-colors cursor-pointer text-center flex items-center justify-center gap-1"
+              className="py-2 border border-[var(--habino-border)] text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)] rounded-xl text-xs font-bold transition-colors cursor-pointer text-center flex items-center justify-center gap-1"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#1e877d]" />
+              <Sparkles className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
               <span>استودیو ۵ ایجنت</span>
             </button>}
           </div>
@@ -784,54 +751,49 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       </div>}
 
       {/* Monthly Financial Performance Analytics Card */}
-      {canShowModule('analytics') && <div className="bg-white dark:bg-[#122329] p-5 sm:p-6 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4" id="monthly-analytics-preview-widget">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#edf2f1] dark:border-[#23454c] pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] rounded-xl">
-              <BarChart3 className="w-5 h-5" />
-            </div>
+      {canShowModule('analytics') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
+          <div className="flex items-center gap-2.5">
+            <BarChart3 className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
             <div>
-              <h3 className="font-bold text-base text-[#172b33] dark:text-white">
+              <h3 className="font-bold text-sm sm:text-base text-[var(--habino-ink)]">
                 روند ماهانه درآمد، هزینه و سود
               </h3>
-              <p className="text-xs text-[#5a727a] mt-0.5">
-                مقایسه عملکرد ماهانه کسب‌وکار در سال جاری
-              </p>
             </div>
           </div>
           <button
             onClick={() => onNavigate('analytics')}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 border border-[#dce8e7] dark:border-[#23454c] hover:bg-[#f6f9f9] dark:hover:bg-[#193038] text-[#172b33] dark:text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 border border-[var(--habino-border)] hover:border-[var(--habino-accent)] text-[var(--habino-ink)] rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
             <span>تحلیل جامع ماهانه</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-[#1e877d]" />
+            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
           </button>
         </div>
 
         {/* Quick Monthly KPI Summary */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#5a727a] font-medium">جمع درآمد دوره</span>
-            <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[var(--habino-ink-muted)] font-medium">جمع درآمد دوره</span>
+            <span className="text-sm font-bold text-[var(--habino-positive)] tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.income, 0), settings.currency)}
             </span>
           </div>
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#5a727a] font-medium">جمع هزینه‌ها</span>
-            <span className="text-sm font-bold text-[#967b2f] dark:text-[#d4bd70] tabular-nums">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[var(--habino-ink-muted)] font-medium">جمع هزینه‌ها</span>
+            <span className="text-sm font-bold text-[var(--habino-chart-amber)] tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.expense, 0), settings.currency)}
             </span>
           </div>
-          <div className="bg-[#f6f9f9] dark:bg-[#0f1f24] border border-[#dce8e7] dark:border-[#23454c] p-3.5 rounded-xl flex items-center justify-between">
-            <span className="text-xs text-[#5a727a] font-medium">سود خالص تجمعی</span>
-            <span className="text-sm font-bold text-[#172b33] dark:text-white tabular-nums">
+          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl flex items-center justify-between">
+            <span className="text-xs text-[var(--habino-ink-muted)] font-medium">سود خالص تجمعی</span>
+            <span className="text-sm font-bold text-[var(--habino-ink)] tabular-nums">
               {formatCurrency(monthlyStats.reduce((s, m) => s + m.netProfit, 0), settings.currency)}
             </span>
           </div>
         </div>
 
         {/* Chart Container */}
-        <div className="h-72 w-full pt-2" dir="ltr">
+        <div className="h-72 w-full pt-1" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={monthlyStats} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--habino-border)" vertical={false} />
@@ -851,11 +813,11 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 content={({ active, payload, label }) => {
                   if (active && payload && payload.length) {
                     return (
-                      <div className="bg-white dark:bg-[#122329] text-[#172b33] dark:text-white p-3 rounded-xl shadow-md border border-[#dce8e7] dark:border-[#23454c] text-xs space-y-1 text-right font-sans" dir="rtl">
-                        <p className="font-bold border-b border-[#edf2f1] dark:border-[#23454c] pb-1 mb-1">{label}</p>
+                      <div className="bg-[var(--habino-surface)] text-[var(--habino-ink)] p-3 rounded-xl shadow-md border border-[var(--habino-border)] text-xs space-y-1 text-right font-sans" dir="rtl">
+                        <p className="font-bold border-b border-[var(--habino-border)] pb-1 mb-1">{label}</p>
                         {payload.map((item, idx) => (
                           <div key={idx} className="flex items-center justify-between gap-4">
-                            <span className="flex items-center gap-1.5 text-[#5a727a] dark:text-[#b7d0ce]">
+                            <span className="flex items-center gap-1.5 text-[var(--habino-ink-muted)]">
                               <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: item.color }} />
                               {item.name}:
                             </span>
@@ -874,7 +836,7 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
                 verticalAlign="top"
                 align="right"
                 wrapperStyle={{ paddingBottom: 12, fontSize: 12 }}
-                formatter={(val) => <span className="text-[#5a727a] font-sans text-xs">{val}</span>}
+                formatter={(val) => <span className="text-[var(--habino-ink-muted)] font-sans text-xs">{val}</span>}
               />
               <Bar dataKey="income" name="درآمد" fill="var(--habino-chart-amber)" radius={[4, 4, 0, 0]} maxBarSize={26} />
               <Bar dataKey="expense" name="هزینه" fill="var(--habino-chart-sky)" radius={[4, 4, 0, 0]} maxBarSize={26} />
@@ -892,29 +854,29 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
       </div>}
 
       {/* Recent Invoices & Checks Split */}
-      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Invoices */}
-        {canShowModule('invoices') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
+        {canShowModule('invoices') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-[#172b33] dark:text-[#edf5f4] flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#1e877d] dark:text-[#2aa99d]" />
+            <h3 className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[var(--habino-accent)]" />
               آخرین فاکتورها
             </h3>
-            <button onClick={() => onNavigate('invoices')} className="text-xs font-semibold text-[#1e877d] dark:text-[#2aa99d] hover:underline cursor-pointer">
+            <button onClick={() => onNavigate('invoices')} className="text-xs font-semibold text-[var(--habino-accent)] hover:underline cursor-pointer">
               مشاهده همه
             </button>
           </div>
-          <div className="divide-y divide-[#eef4f4] dark:divide-[#1f3b41]">
+          <div className="divide-y divide-[var(--habino-border)]">
             {invoices.slice(0, 4).map(inv => (
-              <div key={inv.id} className="py-3 flex items-center justify-between text-sm">
+              <div key={inv.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-medium text-[#172b33] dark:text-[#edf5f4]">{inv.clientName || 'مشتری نامشخص'}</p>
-                  <p className="text-xs text-[#698087] dark:text-[#86a8a6] tabular-nums">فاکتور #{inv.invoiceNumber} | {inv.date}</p>
+                  <p className="font-medium text-[var(--habino-ink)]">{inv.clientName || 'مشتری نامشخص'}</p>
+                  <p className="text-xs text-[var(--habino-ink-muted)] tabular-nums">فاکتور #{inv.invoiceNumber} | {inv.date}</p>
                 </div>
                 <div className="text-left">
-                  <p className="font-bold text-[#172b33] dark:text-[#edf5f4] tabular-nums">{formatCurrency(inv.grandTotal, settings.currency)}</p>
-                  <span className={`inline-block px-2 py-0.5 text-xs rounded-md ${
-                    inv.status === 'paid' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                  <p className="font-bold text-[var(--habino-ink)] tabular-nums">{formatCurrency(inv.grandTotal, settings.currency)}</p>
+                  <span className={`inline-block text-[11px] font-semibold ${
+                    inv.status === 'paid' ? 'text-[var(--habino-positive)]' : 'text-amber-500'
                   }`}>
                     {inv.status === 'paid' ? 'تسویه شده' : 'در انتظار پرداخت'}
                   </span>
@@ -925,31 +887,31 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>}
 
         {/* Checks */}
-        {canShowModule('checks') && <div className="bg-white dark:bg-[#122329] p-5 rounded-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4">
+        {canShowModule('checks') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-[#172b33] dark:text-[#edf5f4] flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-[#1e877d] dark:text-[#2aa99d]" />
+            <h3 className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[var(--habino-accent)]" />
               چک‌های صیادی پیش‌رو
             </h3>
-            <button onClick={() => onNavigate('checks')} className="text-xs font-semibold text-[#1e877d] dark:text-[#2aa99d] hover:underline cursor-pointer">
+            <button onClick={() => onNavigate('checks')} className="text-xs font-semibold text-[var(--habino-accent)] hover:underline cursor-pointer">
               مشاهده همه
             </button>
           </div>
-          <div className="divide-y divide-[#eef4f4] dark:divide-[#1f3b41]">
+          <div className="divide-y divide-[var(--habino-border)]">
             {checks.slice(0, 4).map(chk => (
-              <div key={chk.id} className="py-3 flex items-center justify-between text-sm">
+              <div key={chk.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-medium text-[#172b33] dark:text-[#edf5f4]">{chk.bankName} - {chk.clientName}</p>
-                  <p className="text-xs text-[#698087] dark:text-[#86a8a6] tabular-nums">سررسید: {chk.dueDate} | #{chk.checkNumber}</p>
+                  <p className="font-medium text-[var(--habino-ink)]">{chk.bankName} - {chk.clientName}</p>
+                  <p className="text-xs text-[var(--habino-ink-muted)] tabular-nums">سررسید: {chk.dueDate} | #{chk.checkNumber}</p>
                 </div>
                 <div className="text-left">
-                  <p className="font-bold text-[#172b33] dark:text-[#edf5f4] tabular-nums">{formatCurrency(chk.amount, settings.currency)}</p>
-                  <span className={`inline-block px-2 py-0.5 text-xs rounded-md ${
-                    chk.status === 'cleared' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' :
-                    chk.status === 'endorsed' ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300' :
-                    chk.status === 'bounced' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' :
-                    chk.status === 'cancelled' ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' :
-                    'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  <p className="font-bold text-[var(--habino-ink)] tabular-nums">{formatCurrency(chk.amount, settings.currency)}</p>
+                  <span className={`inline-block text-[11px] font-semibold ${
+                    chk.status === 'cleared' ? 'text-[var(--habino-positive)]' :
+                    chk.status === 'endorsed' ? 'text-sky-500' :
+                    chk.status === 'bounced' ? 'text-rose-500' :
+                    chk.status === 'cancelled' ? 'text-[var(--habino-ink-muted)]' :
+                    'text-[var(--habino-accent)]'
                   }`}>
                     {chk.status === 'cleared' ? 'وصول شده' :
                      chk.status === 'endorsed' ? `خرج‌شده به ${chk.metadata?.endorsedToClientName || 'طرف‌حساب'}` :
@@ -966,14 +928,14 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
 
       {/* Quiet Workspace Maintenance Strip */}
       {canManageWorkspace && (
-        <div className="rounded-xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#122329] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="text-[#5a727a] dark:text-[#9bb8b6]">
+        <div className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-[var(--habino-ink-muted)]">
             برای شروع مجدد دوره مالی یا پاکسازی داده‌های مالی این فضای کاری، از بازنشانی کارخانه استفاده کنید.
           </span>
           <button
             type="button"
             onClick={() => setShowResetModal(true)}
-            className="inline-flex items-center gap-1.5 text-rose-700 hover:text-rose-800 dark:text-rose-400 font-semibold hover:underline cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 text-rose-600 hover:text-rose-700 dark:text-rose-400 font-semibold hover:underline cursor-pointer shrink-0"
             id="factory-reset-btn"
           >
             <RotateCcw className="w-3.5 h-3.5" />
