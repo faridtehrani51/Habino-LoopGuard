@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { AccountingEntry, Client, TafsiliType } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { printElementInPortal } from '../lib/printPortal';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { validateDocumentEntries } from '../lib/accountingEngine';
@@ -144,11 +145,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     }
   }, [activeTab, isPlatformAdmin]);
   const handlePrintReport = () => {
-    const cleanup = () => document.body.classList.remove('habino-ledger-print');
-    window.addEventListener('afterprint', cleanup, { once: true });
-    document.body.classList.add('habino-ledger-print');
-    window.print();
-    window.setTimeout(cleanup, 60_000);
+    printElementInPortal('ledger-print-content', ['habino-ledger-print']);
   };
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');

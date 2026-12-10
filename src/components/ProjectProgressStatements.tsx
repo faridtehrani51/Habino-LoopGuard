@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { ModalPortal } from './common/ModalPortal';
+import { printElementInPortal } from '../lib/printPortal';
 import { FileText, Plus, Printer, Send, Trash2, X } from 'lucide-react';
 import {
   Project,
@@ -218,18 +220,10 @@ export const ProjectProgressStatements: React.FC<Props> = ({ project, currency, 
   const totalsFor = (statement: ProjectProgressStatement) =>
     calculateProjectProgressStatementTotals(statement.lines, statement.vatRate, statement.deductions);
 
-  const printStatement = () => window.print();
+  const printStatement = () => printElementInPortal('project-progress-print');
 
   return (
     <section className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
-      <style>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          #project-progress-print, #project-progress-print * { visibility: visible !important; }
-          #project-progress-print { position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important; padding: 24px !important; background: white !important; color: black !important; }
-          #project-progress-print .no-print { display: none !important; }
-        }
-      `}</style>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="text-xs font-bold text-blue-950">صورت‌وضعیت‌های پروژه</h4>
@@ -382,7 +376,7 @@ const StatementEditor: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3">
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 sm:p-6">
       <div className="my-auto max-h-[95vh] w-full max-w-5xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
         <div className="flex items-center justify-between border-b pb-3">
           <div>
@@ -467,7 +461,7 @@ const StatementEditor: React.FC<{
           <button type="button" disabled={isSaving} onClick={onSubmit} className="flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-2 text-[10px] font-bold text-white hover:bg-blue-800 disabled:opacity-50"><Send className="h-3 w-3" /> ثبت ارسال برای کارفرما</button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 
@@ -482,7 +476,7 @@ const StatementPreview: React.FC<{
   const clientName = project.clientName || 'کارفرما';
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3">
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 sm:p-6">
       <div className="my-auto max-h-[95vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="no-print flex items-center justify-between border-b p-3">
           <p className="text-xs font-bold text-slate-800">پیش‌نمایش صورت‌وضعیت</p>
@@ -551,6 +545,6 @@ const StatementPreview: React.FC<{
           <p className="text-center text-[10px] text-slate-500">وضعیت ارسال و تأیید در این سامانه به‌صورت داخلی ثبت شده و جایگزین امضای دیجیتال یا تأیید بیرونی نیست. این گزارش به‌تنهایی فاکتور یا سند حسابداری محسوب نمی‌شود.</p>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

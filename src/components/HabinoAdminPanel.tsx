@@ -790,23 +790,21 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   }
 
   return (
-    <div className="habino-admin-theme flex min-h-screen flex-col bg-[var(--habino-canvas)] font-sans text-[var(--habino-ink)] lg:h-screen lg:flex-row lg:overflow-hidden" dir="rtl">
+    <div className="habino-admin-theme flex min-h-screen flex-col bg-[var(--habino-canvas)] font-sans text-[var(--habino-ink)] lg:flex-row" dir="rtl">
       <aside
         data-menu-engaged={adminNavEngaged ? 'true' : 'false'}
-        className={`flex w-full flex-col border-l border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] lg:sticky lg:top-0 lg:h-full lg:w-60 lg:shrink-0 ${
-          impersonationSession?.isActive ? 'lg:h-full' : 'lg:h-full'
-        } ${
+        className={`flex w-full flex-col border-l border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] lg:static lg:inset-y-auto lg:top-auto lg:h-auto lg:max-h-none lg:w-60 lg:shrink-0 ${
           mobileNavOpen
             ? 'fixed inset-0 z-50 h-dvh max-h-dvh overflow-hidden lg:inset-auto lg:z-40'
             : 'sticky top-0 z-40 h-14'
         }`}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-4">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--habino-border)] px-4">
           <div className="min-w-0">
             <p className="truncate text-sm font-black">
               {adminTier === 'support' ? 'میز کار پشتیبانی' : 'کنسول مدیریت هابینو'}
             </p>
-            <span className={`text-[10px] ${adminTier === 'founder' ? 'text-amber-300' : 'text-teal-200'}`}>
+            <span className="text-[10px] font-semibold text-[var(--habino-accent)]">
               {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[adminTier]}
             </span>
           </div>
@@ -816,7 +814,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             aria-expanded={mobileNavOpen}
             aria-controls="admin-sidebar-navigation"
             aria-label={mobileNavOpen ? 'بستن ناوبری' : 'بازکردن ناوبری'}
-            className="rounded-lg p-2 text-slate-200 hover:bg-slate-800 lg:hidden cursor-pointer"
+            className="rounded-lg p-2 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)] lg:hidden cursor-pointer"
           >
             {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -825,11 +823,11 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         <nav
           id="admin-sidebar-navigation"
           aria-label="ناوبری کنسول مدیریت"
-          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-3 lg:block lg:scrollbar-none`}
+          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-3 lg:block lg:overflow-visible`}
         >
           {adminSections.map(section => (
             <section key={section.id} className="space-y-1">
-              <h2 className="px-2 text-[10px] font-bold text-slate-400">{section.title}</h2>
+              <h2 className="px-2 text-[10px] font-bold text-[var(--habino-ink-muted)]">{section.title}</h2>
               {section.tabs.map(tab => {
                 const TabIcon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -849,8 +847,10 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                     onFocus={() => setRovingAdminTab(tab.id)}
                     tabIndex={effectiveRovingAdminTab === tab.id ? 0 : -1}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:outline-none ${
-                      isActive ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none ${
+                      isActive
+                        ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                        : 'text-[var(--habino-ink-muted)] hover:bg-[var(--habino-accent-soft)] hover:text-[var(--habino-ink)]'
                     }`}
                   >
                     <TabIcon className="h-4 w-4 shrink-0" />
@@ -862,16 +862,16 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           ))}
         </nav>
 
-        <footer className={`${mobileNavOpen ? 'block' : 'hidden'} space-y-2 border-t border-slate-800 p-3 lg:block`}>
-          <div className="rounded-lg bg-slate-800/70 px-2.5 py-2">
-            <p className="truncate text-xs font-bold text-slate-100">{currentUser?.fullName}</p>
-            <p className="truncate text-[10px] text-slate-400 dir-ltr text-right">{currentUser?.email}</p>
+        <footer className={`${mobileNavOpen ? 'block' : 'hidden'} space-y-2 border-t border-[var(--habino-border)] p-3 lg:block`}>
+          <div className="rounded-lg bg-[var(--habino-surface-secondary)] px-2.5 py-2">
+            <p className="truncate text-xs font-bold text-[var(--habino-ink)]">{currentUser?.fullName}</p>
+            <p className="truncate text-[10px] text-[var(--habino-ink-muted)] dir-ltr text-right">{currentUser?.email}</p>
           </div>
           {onOpenLogin && (
             <button
               type="button"
               onClick={onOpenLogin}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600/90 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--habino-accent)] px-3 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)]"
             >
               <ArrowRightLeft className="h-3.5 w-3.5" />
               <span>تغییر حساب / ورود با اکانت دیگر</span>
@@ -881,7 +881,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             <button
               type="button"
               onClick={onExitAdmin}
-              className="w-full rounded-lg bg-white/10 px-3 py-2 text-center text-xs font-bold text-white hover:bg-white/20"
+              className="w-full rounded-lg bg-[var(--habino-surface-secondary)] px-3 py-2 text-center text-xs font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-accent-soft)]"
             >
               بازگشت به داشبورد مشاهده
             </button>
@@ -901,15 +901,15 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="relative z-30 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-2">
-          <h1 className="truncate text-sm font-black text-slate-800">{activeSection?.title || 'کنسول مدیریت'}</h1>
+          <h1 className="truncate text-sm font-black text-[var(--habino-ink)]">{activeSection?.title || 'کنسول مدیریت'}</h1>
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[10px]">
             <button
               type="button"
               onClick={toggleTheme}
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                 isDarkMode
-                  ? 'border-slate-700 bg-slate-800 text-amber-300 hover:bg-slate-700'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  ? 'border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)]'
+                  : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]'
               }`}
               title={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
               aria-label={isDarkMode ? 'فعال‌کردن حالت روز' : 'فعال‌کردن حالت شب'}
@@ -917,15 +917,18 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             >
               {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-            <span className="max-w-[40vw] truncate rounded-lg bg-slate-100 px-2.5 py-1.5 font-bold text-slate-700">
+            <span className="max-w-[40vw] truncate rounded-lg bg-[var(--habino-accent-soft)] px-2.5 py-1.5 font-bold text-[var(--habino-accent)]">
               مستأجر انتخاب‌شده: {selectedTenant?.name || 'نامشخص'}
+            </span>
+            <span className="shrink-0 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-2.5 py-1.5 font-bold text-[var(--habino-ink)]">
+              {{ founder: 'بنیان‌گذار', support: 'پشتیبان فقط‌خواندنی', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[adminTier]}
             </span>
             {canViewSupportDesk && selectedTenant?.id && selectedTenant.id !== 'all' && (
               impersonationSession?.isActive ? (
                 <button
                   type="button"
                   onClick={onEnterTenantPreview}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-700"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--habino-accent)] px-2.5 py-1.5 font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)]"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   <span>ورود به داشبورد مشاهده</span>
@@ -934,7 +937,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => requestTenantObservation(selectedTenant.id)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 font-bold text-white hover:bg-blue-700"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--habino-accent)] px-2.5 py-1.5 font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)]"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   <span>مشاهده فضای کار</span>
@@ -945,26 +948,28 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-2.5 py-1.5 font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" />
                 <span>تغییر حساب</span>
               </button>
             )}
-            <span className="shrink-0 rounded-lg bg-amber-50 px-2.5 py-1.5 font-bold text-amber-800">
-              فقط‌خواندنی / غیرمالی
-            </span>
+            {isPlatformSupport && (
+              <span className="shrink-0 rounded-lg bg-[var(--habino-canvas)] px-2.5 py-1.5 font-bold text-[var(--habino-ink)]">
+                فقط‌خواندنی / غیرمالی
+              </span>
+            )}
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        <main className="min-h-0 flex-1 space-y-4 p-4 sm:p-5">
           {getSupabaseConfig().isConfigured && hasLiveCloudSession === false && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950" role="status">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-4 text-xs text-[var(--habino-ink)]" role="status">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--habino-ink)] mt-0.5" />
                 <div>
                   <p className="font-bold">نشست امنیتی مدیریت هنوز فعال نشده است</p>
-                  <p className="mt-0.5 leading-relaxed text-amber-900">
+                  <p className="mt-0.5 leading-relaxed text-[var(--habino-ink)]">
                     اطلاعات فعلی فقط از حافظه مرورگر بازیابی شده‌اند و نشست ابری شما فعال یا معتبر نیست. برای مدیریت اپراتورها، مشاهده مستأجران و ثبت تغییرات، دوباره با ایمیل و رمز عبور خود وارد شوید.
                   </p>
                 </div>
@@ -973,7 +978,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 <button
                   type="button"
                   onClick={onOpenLogin}
-                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-3.5 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] cursor-pointer"
                 >
                   <ArrowRightLeft className="h-3.5 w-3.5" />
                   <span>ورود و فعال‌سازی نشست مدیریت</span>
@@ -985,18 +990,18 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           {actionFeedback && (
             <div className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-xs animate-fadeIn ${
               actionFeedback.type === 'success'
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                ? 'border-[var(--habino-border)] bg-[var(--habino-canvas)] text-[var(--habino-ink)]'
                 : actionFeedback.type === 'error'
                   ? 'border-rose-300 bg-rose-50 text-rose-900'
-                  : 'border-blue-300 bg-blue-50 text-blue-900'
+                  : 'border-[var(--habino-border)] bg-[var(--habino-canvas)] text-[var(--habino-ink)]'
             }`}>
               <div className="flex items-center gap-2">
-                {actionFeedback.type === 'success' && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+                {actionFeedback.type === 'success' && <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--habino-ink)]" />}
                 {actionFeedback.type === 'error' && <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />}
-                {actionFeedback.type === 'info' && <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-blue-600" />}
+                {actionFeedback.type === 'info' && <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[var(--habino-ink)]" />}
                 <span>{actionFeedback.message}</span>
               </div>
-              <button type="button" onClick={() => setActionFeedback(null)} className="shrink-0 text-slate-500 underline">
+              <button type="button" onClick={() => setActionFeedback(null)} className="shrink-0 text-[var(--habino-ink-muted)] underline">
                 بستن
               </button>
             </div>
@@ -1015,19 +1020,19 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       )}
 
       {activeTab === 'guilds' && canViewInfraAndAudit && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5" dir="rtl">
+        <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5" dir="rtl">
           <div>
-            <h2 className="font-black text-slate-900 text-sm">استراتژی اصناف کسب‌وکار</h2>
-            <p className="mt-1 text-xs text-slate-500">تنظیمات سرفصل‌های دفتر کل و نرخ‌های مالیاتی پیش‌فرض به تفکیک اصناف.</p>
+            <h2 className="font-black text-[var(--habino-ink)] text-sm">استراتژی اصناف کسب‌وکار</h2>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">تنظیمات سرفصل‌های دفتر کل و نرخ‌های مالیاتی پیش‌فرض به تفکیک اصناف.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(Object.keys(GUILD_STRATEGIES) as GuildType[]).map(key => {
               const strategy = GUILD_STRATEGIES[key];
               return (
-                <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
-                  <h3 className="font-bold text-slate-900">{strategy.nameFa}</h3>
-                  <p className="text-slate-600 leading-relaxed">{strategy.description}</p>
-                  <p className="text-slate-700">نرخ پیش‌فرض ارزش افزوده: <strong>٪{toPersianDigits(strategy.defaultTaxRate)}</strong></p>
+                <div key={key} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-4 space-y-2 text-xs">
+                  <h3 className="font-bold text-[var(--habino-ink)]">{strategy.nameFa}</h3>
+                  <p className="text-[var(--habino-ink)] leading-relaxed">{strategy.description}</p>
+                  <p className="text-[var(--habino-ink)]">نرخ پیش‌فرض ارزش افزوده: <strong>٪{toPersianDigits(strategy.defaultTaxRate)}</strong></p>
                 </div>
               );
             })}
@@ -1036,18 +1041,18 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       )}
 
       {activeTab === 'rnd_lab' && canManageOperators && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5" dir="rtl">
+        <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5" dir="rtl">
           <div>
-            <h2 className="font-black text-slate-900">آزمایشگاه مهندسی و رودمپ</h2>
-            <p className="mt-1 text-xs text-slate-500">ابزارهای مهندسی و نقشهٔ راه فقط در این فضای بنیان‌گذار در دسترس هستند.</p>
+            <h2 className="font-black text-[var(--habino-ink)]">آزمایشگاه مهندسی و رودمپ</h2>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">ابزارهای مهندسی و نقشهٔ راه فقط در این فضای بنیان‌گذار در دسترس هستند.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setRndLabView('roadmap')} className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800">رودمپ</button>
-            <button type="button" onClick={() => setRndLabView('agents')} className="rounded-lg bg-violet-50 px-3 py-2 text-xs font-bold text-violet-800">استودیو ایجنت‌ها</button>
-            <button type="button" onClick={() => setActiveTab('infra')} className="rounded-lg bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800">پایش سلامت سامانه</button>
-            <button type="button" onClick={() => setActiveTab('audit')} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">گزارش‌های مهندسی</button>
+            <button type="button" onClick={() => setRndLabView('roadmap')} aria-pressed={rndLabView === 'roadmap'} className={`rounded-lg px-3 py-2 text-xs font-bold ${rndLabView === 'roadmap' ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]' : 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'}`}>رودمپ</button>
+            <button type="button" onClick={() => setRndLabView('agents')} aria-pressed={rndLabView === 'agents'} className={`rounded-lg px-3 py-2 text-xs font-bold ${rndLabView === 'agents' ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]' : 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'}`}>استودیو ایجنت‌ها</button>
+            <button type="button" onClick={() => setActiveTab('infra')} className="rounded-lg bg-[var(--habino-accent-soft)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">پایش سلامت سامانه</button>
+            <button type="button" onClick={() => setActiveTab('audit')} className="rounded-lg bg-[var(--habino-accent-soft)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">گزارش‌های مهندسی</button>
           </div>
-          <React.Suspense fallback={<p role="status" className="text-xs text-slate-500">در حال بارگذاری رودمپ مهندسی...</p>}>
+          <React.Suspense fallback={<p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری رودمپ مهندسی...</p>}>
             {rndLabView === 'roadmap' ? <EngineeringRoadmap /> : <EngineeringAgentsStudio />}
           </React.Suspense>
         </section>
@@ -1069,23 +1074,23 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       {/* TAB 1: Tenants Workdesk & Directory */}
       {activeTab === 'tenants' && (canViewSupportDesk || canViewBilling) && (
         <div className="space-y-3">
-          <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 lg:flex-row lg:items-center">
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 lg:flex-row lg:items-center">
             <div className="relative min-w-0 flex-1">
-              <Search className="absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute right-3 top-2.5 h-4 w-4 text-[var(--habino-ink-muted)]" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={event => setSearchTerm(event.target.value)}
                 placeholder="جستجو بر اساس نام، شناسه، مالک یا موبایل..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-[var(--habino-border)] bg-[var(--habino-canvas)] py-2 pr-9 pl-3 text-xs focus:outline-hidden focus:ring-2 focus:ring-[var(--habino-accent)]"
               />
             </div>
             <div className="flex items-center gap-2">
-              <Filter className="h-4 w-4 shrink-0 text-slate-400" />
+              <Filter className="h-4 w-4 shrink-0 text-[var(--habino-ink-muted)]" />
               <select
                 value={planFilter}
                 onChange={event => setPlanFilter(event.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                className="rounded-lg border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-3 py-2 text-xs"
               >
                 <option value="all">همه پلن‌ها</option>
                 <option value="starter">پایه (Starter)</option>
@@ -1097,24 +1102,24 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               type="button"
               onClick={() => setTenantSummaryRefreshKey(key => key + 1)}
               disabled={tenantSummaryLoading}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--habino-border)] px-3 py-2 text-xs font-bold text-[var(--habino-ink)] disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${tenantSummaryLoading ? 'animate-spin' : ''}`} />
               تازه‌سازی
             </button>
-            <span className="shrink-0 text-[11px] font-bold text-slate-500">
+            <span className="shrink-0 text-[11px] font-bold text-[var(--habino-ink-muted)]">
               {toPersianDigits(filteredTenants.length)} مستأجر
             </span>
           </div>
           {tenantSummaryError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{tenantSummaryError}</p>}
-          {tenantSummaryLoading && <p role="status" className="text-xs text-slate-500">در حال دریافت خلاصهٔ غیرمالی مستأجران...</p>}
+          {tenantSummaryLoading && <p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال دریافت خلاصهٔ غیرمالی مستأجران...</p>}
           {!tenantSummaryLoading && tenantDirectory.length === 0 && !tenantSummaryError && (
-            <p className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500">مستأجری برای نمایش در دسترس نیست.</p>
+            <p className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-xs text-[var(--habino-ink-muted)]">مستأجری برای نمایش در دسترس نیست.</p>
           )}
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)]">
             <table className="w-full min-w-[950px] border-collapse text-right text-xs">
-              <thead className="bg-slate-50 text-[10px] font-bold text-slate-500">
+              <thead className="bg-[var(--habino-canvas)] text-[10px] font-bold text-[var(--habino-ink-muted)]">
                 <tr>
                   <th className="px-3 py-2.5">کسب‌وکار / شناسه</th>
                   <th className="px-3 py-2.5">مالک و تماس</th>
@@ -1139,29 +1144,29 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   key={t.id}
                   onClick={() => setSelectedTenantId(t.id)}
                   aria-selected={isSelected}
-                  className={`cursor-pointer transition-colors hover:bg-blue-50/50 ${isSelected ? 'bg-blue-50/70' : 'bg-white'}`}
+                  className={`cursor-pointer transition-colors hover:bg-[var(--habino-canvas)] ${isSelected ? 'bg-[var(--habino-canvas)]' : 'bg-[var(--habino-surface)]'}`}
                 >
                   <td className="px-3 py-2.5">
-                    <p className="font-bold text-slate-900">{t.name}</p>
-                    <p className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-slate-500">
+                    <p className="font-bold text-[var(--habino-ink)]">{t.name}</p>
+                    <p className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-[var(--habino-ink-muted)]">
                       <span>{t.id}</span>
-                      {isCurrentActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-sans font-bold text-emerald-800">فعال مرورگر</span>}
+                      {isCurrentActive && <span className="rounded-full bg-[var(--habino-surface-secondary)] px-2 py-0.5 font-sans font-bold text-[var(--habino-ink)]">فعال مرورگر</span>}
                     </p>
                   </td>
                   <td className="px-3 py-2.5">
-                    <p className="font-semibold text-slate-800">{t.ownerName || 'ثبت‌نشده'}</p>
+                    <p className="font-semibold text-[var(--habino-ink)]">{t.ownerName || 'ثبت‌نشده'}</p>
                     {(canViewSupportDesk || canViewBilling || canManageOperators) && (
-                      <p className="mt-0.5 font-mono text-[10px] text-slate-500">{t.ownerPhone || '—'}</p>
+                      <p className="mt-0.5 font-mono text-[10px] text-[var(--habino-ink-muted)]">{t.ownerPhone || '—'}</p>
                     )}
                   </td>
                   <td className="px-3 py-2.5">
-                    <p className="font-bold text-indigo-700">{sub?.planNameFa || 'پایه'}</p>
+                    <p className="font-bold text-[var(--habino-ink)]">{sub?.planNameFa || 'پایه'}</p>
                     <span className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
                       t.status === 'suspended' || sub?.isSuspended
                         ? 'bg-rose-100 text-rose-800'
                         : isTrial
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-emerald-800'
+                          ? 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
+                          : 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
                     }`}>
                       {t.status === 'suspended' || sub?.isSuspended
                         ? 'معلق / قفل'
@@ -1170,8 +1175,8 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   </td>
                   <td className="px-3 py-2.5">
                     {consentActive
-                      ? <span className="font-bold text-emerald-700">با رضایت</span>
-                      : <span className="font-bold text-amber-700">نیازمند دلیل</span>}
+                      ? <span className="font-bold text-[var(--habino-ink)]">با رضایت</span>
+                      : <span className="font-bold text-[var(--habino-ink)]">نیازمند دلیل</span>}
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-1.5">
@@ -1183,7 +1188,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                             setSelectedTenantId(t.id);
                             setTenantEditOpen(true);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-bold text-amber-800 hover:bg-amber-100"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-2 py-1.5 text-[10px] font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]"
                         >
                           <Pencil className="h-3 w-3" />
                           ویرایش
@@ -1196,7 +1201,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                             event.stopPropagation();
                             requestTenantObservation(t.id);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-bold text-white hover:bg-blue-700"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--habino-accent)] px-2 py-1.5 text-[10px] font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)]"
                         >
                           <Eye className="h-3 w-3" />
                           مشاهده
@@ -1210,7 +1215,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                             setSelectedTenantId(t.id);
                             setActiveTab('license');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--habino-canvas)] px-2 py-1.5 text-[10px] font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]"
                         >
                           <Key className="h-3 w-3" />
                           لایسنس
@@ -1223,14 +1228,14 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             })}
                 {filteredTenants.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-3 py-8 text-center text-xs text-slate-500">مستأجری با این جستجو پیدا نشد.</td>
+                    <td colSpan={5} className="px-3 py-8 text-center text-xs text-[var(--habino-ink-muted)]">مستأجری با این جستجو پیدا نشد.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
-            <span className="text-[11px] font-semibold text-slate-600">
+          <div className="flex items-center justify-between rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-2">
+            <span className="text-[11px] font-semibold text-[var(--habino-ink)]">
               صفحه {toPersianDigits(tenantPage)} از {toPersianDigits(totalTenantPages)}
             </span>
             <div className="flex gap-2">
@@ -1238,7 +1243,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 type="button"
                 onClick={() => setTenantPage(page => Math.max(1, page - 1))}
                 disabled={tenantPage <= 1}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 disabled:opacity-40"
+                className="rounded-lg border border-[var(--habino-border)] px-3 py-1.5 text-[11px] font-bold text-[var(--habino-ink)] disabled:opacity-40"
               >
                 قبلی
               </button>
@@ -1246,7 +1251,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 type="button"
                 onClick={() => setTenantPage(page => Math.min(totalTenantPages, page + 1))}
                 disabled={tenantPage >= totalTenantPages}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 disabled:opacity-40"
+                className="rounded-lg border border-[var(--habino-border)] px-3 py-1.5 text-[11px] font-bold text-[var(--habino-ink)] disabled:opacity-40"
               >
                 بعدی
               </button>
@@ -1258,7 +1263,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
 {/* TAB 3: Centralized License Management */}
       {canViewBilling && activeTab === 'license' && (
         <div className="space-y-4">
-          <React.Suspense fallback={<div role="status" className="p-6 text-center text-sm text-slate-500" dir="rtl">در حال بارگذاری مدیریت لایسنس...</div>}>
+          <React.Suspense fallback={<div role="status" className="p-6 text-center text-sm text-[var(--habino-ink-muted)]" dir="rtl">در حال بارگذاری مدیریت لایسنس...</div>}>
             <AdminLicenseManager defaultTab="master" tenantsOverride={tenantDirectory} initialTenantId={selectedTenantId} />
           </React.Suspense>
         </div>
@@ -1266,25 +1271,25 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
 
       {/* TAB: Super Admin Management */}
       {canManageOperators && activeTab === 'super_admin' && (
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+        <div className="bg-[var(--habino-surface)] p-6 rounded-3xl border border-[var(--habino-border)] shadow-xs space-y-6">
           <div>
-            <h3 className="font-bold text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-amber-600" />
+            <h3 className="font-bold text-[var(--habino-ink)] flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[var(--habino-ink)]" />
               مدیریت سوپر ادمینان پلتفرم
             </h3>
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-[var(--habino-ink-muted)] mt-1">
               تعریف، تغییر و لغو نقش سوپرادمین برای کاربران پلتفرم هابینو. فقط بنیان‌گذار مجاز به این عملیات است.
             </p>
           </div>
 
           {operatorsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{operatorsError}</p>}
           {operatorsLoading ? (
-            <p role="status" className="text-xs text-slate-500">در حال بارگذاری اپراتورهای واقعی پلتفرم...</p>
+            <p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری اپراتورهای واقعی پلتفرم...</p>
           ) : (
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 p-4">
+            <div className="overflow-x-auto rounded-2xl border border-[var(--habino-border)] p-4">
               <table className="w-full min-w-[700px] text-right text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
+                  <tr className="border-b border-[var(--habino-border)] text-[var(--habino-ink-muted)]">
                     <th className="pb-2 font-medium">نام</th>
                     <th className="pb-2 font-medium">ایمیل</th>
                     <th className="pb-2 font-medium">سطح و نقش پایه</th>
@@ -1294,23 +1299,23 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 </thead>
                 <tbody>
                   {platformOperators.map(operator => (
-                    <tr key={operator.id} className="border-b border-slate-100">
-                      <td className="py-3 font-semibold text-slate-800">{operator.fullName || 'نام ثبت‌نشده'}</td>
-                      <td className="py-3 text-slate-600">{operator.email}</td>
+                    <tr key={operator.id} className="border-b border-[var(--habino-border)]">
+                      <td className="py-3 font-semibold text-[var(--habino-ink)]">{operator.fullName || 'نام ثبت‌نشده'}</td>
+                      <td className="py-3 text-[var(--habino-ink)]">{operator.email}</td>
                       <td className="py-3">
                         <span className={`rounded-md px-2 py-1 text-xs font-bold ${
-                          operator.adminTier === 'founder' ? 'bg-amber-100 text-amber-800'
-                            : operator.adminTier === 'billing' ? 'bg-indigo-100 text-indigo-800'
-                              : operator.adminTier === 'sre' ? 'bg-sky-100 text-sky-800'
-                                : 'bg-teal-100 text-teal-800'
+                          operator.adminTier === 'founder' ? 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
+                            : operator.adminTier === 'billing' ? 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
+                              : operator.adminTier === 'sre' ? 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
+                                : 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
                         }`}>
                           {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[operator.adminTier]}
                         </span>
-                        <p className="mt-1 text-[10px] text-slate-500">
+                        <p className="mt-1 text-[10px] text-[var(--habino-ink-muted)]">
                           نقش پایه: {operator.role === 'super_admin' ? 'سوپرادمین' : 'اپراتور پلتفرم'}
                         </p>
                       </td>
-                      <td className="py-3 text-xs text-slate-500">{operator.lastSignInAt ? new Date(operator.lastSignInAt).toLocaleString('fa-IR') : 'ثبت نشده'}</td>
+                      <td className="py-3 text-xs text-[var(--habino-ink-muted)]">{operator.lastSignInAt ? new Date(operator.lastSignInAt).toLocaleString('fa-IR') : 'ثبت نشده'}</td>
                       <td className="py-3">
                         {operator.email.toLowerCase() !== 'tehrani.smart51@gmail.com' && (
                           <button
@@ -1324,16 +1329,16 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                       </td>
                     </tr>
                   ))}
-                  {!platformOperators.length && <tr><td colSpan={5} className="py-5 text-center text-xs text-slate-400">اپراتور پلتفرمی ثبت نشده است.</td></tr>}
+                  {!platformOperators.length && <tr><td colSpan={5} className="py-5 text-center text-xs text-[var(--habino-ink-muted)]">اپراتور پلتفرمی ثبت نشده است.</td></tr>}
                 </tbody>
               </table>
             </div>
           )}
 
-          <form onSubmit={handleNewOperatorSubmit} className="rounded-2xl border border-slate-200 p-5">
-            <h4 className="mb-4 font-bold text-slate-900">تعیین نقش اپراتور پلتفرم یا اتصال مدیر مستأجر</h4>
+          <form onSubmit={handleNewOperatorSubmit} className="rounded-2xl border border-[var(--habino-border)] p-5">
+            <h4 className="mb-4 font-bold text-[var(--habino-ink)]">تعیین نقش اپراتور پلتفرم یا اتصال مدیر مستأجر</h4>
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="text-xs font-bold text-slate-700">
+              <label className="text-xs font-bold text-[var(--habino-ink)]">
                 ایمیل کاربر
                 <input
                   type="email"
@@ -1341,17 +1346,17 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   onChange={event => setNewOperatorEmail(event.target.value)}
                   required
                   placeholder="example@habino.ir"
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                  className="mt-1 w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-2.5 text-sm font-normal"
                 />
               </label>
-              <label className="text-xs font-bold text-slate-700">
+              <label className="text-xs font-bold text-[var(--habino-ink)]">
                 سطح دسترسی
                 <select
                   value={newOperatorRoleSelection}
                   onChange={event => {
                     setNewOperatorRoleSelection(event.target.value as AdminTier | 'tenant_owner');
                   }}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                  className="mt-1 w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-2.5 text-sm font-normal"
                 >
                   <option value="founder">بنیان‌گذار (سوپرادمین)</option>
                   <option value="support">پشتیبان مستأجران</option>
@@ -1361,13 +1366,13 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 </select>
               </label>
               {newOperatorRoleSelection === 'tenant_owner' && (
-                <label className="text-xs font-bold text-slate-700 md:col-span-2">
+                <label className="text-xs font-bold text-[var(--habino-ink)] md:col-span-2">
                   مستأجر مقصد (برای تخصیص tenant_id و دسترسی مالک)
                   <select
                     value={newOperatorTenantId}
                     onChange={event => setNewOperatorTenantId(event.target.value)}
                     required
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm font-normal"
+                    className="mt-1 w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-2.5 text-sm font-normal"
                   >
                     <option value="">انتخاب مستأجر...</option>
                     {tenantDirectory.map(t => (
@@ -1382,7 +1387,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             <button
               type="submit"
               disabled={operatorActionLoading}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[var(--habino-accent)] px-5 py-2.5 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50"
             >
               <ShieldCheck className="h-4 w-4" />
               اعمال تغییر نقش
@@ -1390,14 +1395,14 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           </form>
 
           {/* Important Notes */}
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5">
-            <h4 className="font-bold text-amber-900 mb-2">⚠️ نکات امنیتی مهم</h4>
-            <ul className="text-sm text-amber-800 space-y-1 list-disc pl-4">
+          <div className="bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-2xl p-5">
+            <h4 className="font-bold text-[var(--habino-ink)] mb-2">⚠️ نکات امنیتی مهم</h4>
+            <ul className="text-sm text-[var(--habino-ink)] space-y-1 list-disc pl-4">
               <li>سوپرادمین دسترسی فراگیر به کل پلتفرم و تمام مستأجران دارد.</li>
               <li>نمی‌توان آخرین سوپرادمین را بدون معرفی جایگزين تغییر نقش داد.</li>
               <li>تقریرات هوش صوتی سیناپس: تغییر نقش نیازمند تأیید صوتی صریح بنیان‌گذار است.</li>
               <li>تمام تغییرات در لاگ ممیزی سیستمی ثبت می‌شود.</li>
-              <li>ایمیل بنیان‌گذار <code className="font-mono text-xs bg-amber-200 px-1 py-0.5 rounded">tehrani.smart51@gmail.com</code> همواره به عنوان سوپرادمین حفظ می‌شود.</li>
+              <li>ایمیل بنیان‌گذار <code className="font-mono text-xs bg-[var(--habino-surface-secondary)] px-1 py-0.5 rounded">tehrani.smart51@gmail.com</code> همواره به عنوان سوپرادمین حفظ می‌شود.</li>
             </ul>
           </div>
 </div>
@@ -1407,7 +1412,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       {canManageOperators && activeTab === 'landing_builder' && (
         <React.Suspense
           fallback={
-            <div role="status" className="p-6 text-center text-sm text-slate-500" dir="rtl">
+            <div role="status" className="p-6 text-center text-sm text-[var(--habino-ink-muted)]" dir="rtl">
               در حال بارگذاری سایت‌ساز...
             </div>
           }
@@ -1417,21 +1422,21 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       )}
 
       {pendingImpersonationTenantId && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--habino-surface)] p-4" role="presentation">
           <form
             onSubmit={event => {
               event.preventDefault();
               if (!impersonationReason.trim()) return;
               void handleImpersonateTenant(pendingImpersonationTenantId, impersonationReason.trim());
             }}
-            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+            className="w-full max-w-lg space-y-4 rounded-2xl bg-[var(--habino-surface)] p-6 shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="impersonation-reason-title"
             dir="rtl"
           >
-            <h2 id="impersonation-reason-title" className="font-black text-slate-900">ثبت دلیل اضطراری مشاهده</h2>
-            <p className="text-xs leading-6 text-slate-600">
+            <h2 id="impersonation-reason-title" className="font-black text-[var(--habino-ink)]">ثبت دلیل اضطراری مشاهده</h2>
+            <p className="text-xs leading-6 text-[var(--habino-ink)]">
               برای مستأجر «{tenantDirectory.find(tenant => tenant.id === pendingImpersonationTenantId)?.name || pendingImpersonationTenantId}» رضایت معتبر ثبت نشده است. دلیل مشاهده باید ثبت شود؛ دسترسی همچنان فقط‌خواندنی و حداکثر ۳۰ دقیقه است.
             </p>
             <textarea
@@ -1443,44 +1448,44 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               rows={4}
               autoFocus
               placeholder="دلیل مشخص و مرتبط با درخواست پشتیبانی را بنویسید..."
-              className="w-full rounded-xl border border-slate-200 p-3 text-sm"
+              className="w-full rounded-xl border border-[var(--habino-border)] p-3 text-sm"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => { setPendingImpersonationTenantId(null); setImpersonationReason(''); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
-              <button type="submit" disabled={isProcessing || impersonationReason.trim().length < 8} className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">ثبت دلیل و شروع مشاهده</button>
+              <button type="button" onClick={() => { setPendingImpersonationTenantId(null); setImpersonationReason(''); }} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold text-[var(--habino-ink)]">انصراف</button>
+              <button type="submit" disabled={isProcessing || impersonationReason.trim().length < 8} className="rounded-xl bg-[var(--habino-accent)] px-4 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50">ثبت دلیل و شروع مشاهده</button>
             </div>
           </form>
         </div>
       )}
 
       {pendingOperatorChange && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
-          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-change-title" dir="rtl">
-            <h2 id="operator-change-title" className="font-black text-slate-900">تأیید تغییر نقش کاربر</h2>
-            <p className="text-xs leading-6 text-slate-600">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--habino-surface)] p-4" role="presentation">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-[var(--habino-surface)] p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-change-title" dir="rtl">
+            <h2 id="operator-change-title" className="font-black text-[var(--habino-ink)]">تأیید تغییر نقش کاربر</h2>
+            <p className="text-xs leading-6 text-[var(--habino-ink)]">
               {pendingOperatorChange.role === 'tenant_owner'
                 ? `نقش ${pendingOperatorChange.email} به «مدیر مستأجر» برای سازمان انتخاب‌شده تنظیم شود؟`
                 : `نقش ${pendingOperatorChange.email} به «${pendingOperatorChange.adminTier ? ({ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[pendingOperatorChange.adminTier]) : ''}» تغییر کند؟`}
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setPendingOperatorChange(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
-              <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingOperatorChange.email, pendingOperatorChange.role, pendingOperatorChange.adminTier, pendingOperatorChange.tenantId)} className="rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">تأیید تغییر</button>
+              <button type="button" onClick={() => setPendingOperatorChange(null)} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold text-[var(--habino-ink)]">انصراف</button>
+              <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingOperatorChange.email, pendingOperatorChange.role, pendingOperatorChange.adminTier, pendingOperatorChange.tenantId)} className="rounded-xl bg-[var(--habino-accent)] px-4 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50">تأیید تغییر</button>
             </div>
           </div>
         </div>
       )}
 
       {pendingRoleChange && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
-          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-revoke-title" dir="rtl">
-            <h2 id="operator-revoke-title" className="font-black text-slate-900">لغو نقش اپراتور</h2>
-            <p className="text-xs leading-6 text-slate-600">نقش پلتفرمی {pendingRoleChange.email} به مدیر مستأجر تغییر می‌کند. در صورت نداشتن مستأجر قبلی، سازمان مقصد را انتخاب کنید.</p>
-            <label className="block text-xs font-bold text-slate-700">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--habino-surface)] p-4" role="presentation">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-[var(--habino-surface)] p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="operator-revoke-title" dir="rtl">
+            <h2 id="operator-revoke-title" className="font-black text-[var(--habino-ink)]">لغو نقش اپراتور</h2>
+            <p className="text-xs leading-6 text-[var(--habino-ink)]">نقش پلتفرمی {pendingRoleChange.email} به مدیر مستأجر تغییر می‌کند. در صورت نداشتن مستأجر قبلی، سازمان مقصد را انتخاب کنید.</p>
+            <label className="block text-xs font-bold text-[var(--habino-ink)]">
               مستأجر مقصد (اختیاری در صورت داشتن سازمان قبلی)
               <select
                 value={revokeTargetTenantId}
                 onChange={event => setRevokeTargetTenantId(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs font-normal"
+                className="mt-1 w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-2 text-xs font-normal"
               >
                 <option value="">بازیابی خودکار سازمان قبلی کاربر</option>
                 {tenantDirectory.map(t => (
@@ -1491,7 +1496,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               </select>
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => { setPendingRoleChange(null); setRevokeTargetTenantId(''); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">انصراف</button>
+              <button type="button" onClick={() => { setPendingRoleChange(null); setRevokeTargetTenantId(''); }} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold text-[var(--habino-ink)]">انصراف</button>
               <button type="button" disabled={operatorActionLoading} onClick={() => void handleUpdatePlatformRole(pendingRoleChange.email, 'tenant_owner', null, revokeTargetTenantId || undefined)} className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">تأیید لغو نقش</button>
             </div>
           </div>
@@ -1499,79 +1504,79 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       )}
 
       {tenantEditOpen && canManageOperators && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
+        <div className="fixed inset-0 z-[60] bg-[var(--habino-surface)] backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
           <form
             role="dialog"
             aria-modal="true"
             aria-labelledby="tenant-edit-title"
             onSubmit={handleSaveTenantAccount}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl p-6 space-y-4"
+            className="bg-[var(--habino-surface)] rounded-2xl shadow-2xl border border-[var(--habino-border)] w-full max-w-xl p-6 space-y-4"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 id="tenant-edit-title" className="text-base font-black text-slate-900">
+                <h2 id="tenant-edit-title" className="text-base font-black text-[var(--habino-ink)]">
                   ویرایش فضای کاری مستأجر
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">{selectedTenant.name} · {selectedTenant.id}</p>
+                <p className="text-xs text-[var(--habino-ink-muted)] mt-1">{selectedTenant.name} · {selectedTenant.id}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setTenantEditOpen(false)}
                 disabled={isProcessing}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)] hover:text-[var(--habino-ink)]"
                 aria-label="بستن"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+            <p className="text-xs text-[var(--habino-ink)] bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl p-3">
               تعلیق، قابل‌بازگشت است و هیچ داده‌ای را حذف نمی‌کند. ایمیل این فرم، ایمیل تماس مالک است و اطلاعات ورود را تغییر نمی‌دهد.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>نام کسب‌وکار</span>
                 <input
                   required
                   value={tenantEditForm.name}
                   onChange={event => setTenantEditForm(form => ({ ...form, name: event.target.value }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg"
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>نام مالک</span>
                 <input
                   required
                   value={tenantEditForm.ownerName}
                   onChange={event => setTenantEditForm(form => ({ ...form, ownerName: event.target.value }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg"
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>ایمیل تماس مالک</span>
                 <input
                   required
                   type="email"
                   value={tenantEditForm.ownerEmail}
                   onChange={event => setTenantEditForm(form => ({ ...form, ownerEmail: event.target.value }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg"
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>شماره تماس</span>
                 <input
                   value={tenantEditForm.ownerPhone}
                   onChange={event => setTenantEditForm(form => ({ ...form, ownerPhone: event.target.value }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg"
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>صنف</span>
                 <select
                   value={tenantEditForm.guildType}
                   onChange={event => setTenantEditForm(form => ({ ...form, guildType: event.target.value as GuildType }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg bg-[var(--habino-surface)]"
                 >
                   <option value="services">خدماتی</option>
                   <option value="technology">فناوری</option>
@@ -1579,7 +1584,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   <option value="commercial">بازرگانی</option>
                 </select>
               </label>
-              <label className="text-xs font-semibold text-slate-700 space-y-1">
+              <label className="text-xs font-semibold text-[var(--habino-ink)] space-y-1">
                 <span>وضعیت فضای کاری</span>
                 <select
                   value={tenantEditForm.status}
@@ -1587,7 +1592,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                     ...form,
                     status: event.target.value as 'active' | 'suspended' | 'trial'
                   }))}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full p-2.5 border border-[var(--habino-border)] rounded-lg bg-[var(--habino-surface)]"
                 >
                   <option value="active">فعال</option>
                   <option value="suspended">معلق (قابل‌بازگشت)</option>
@@ -1601,14 +1606,14 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                 type="button"
                 onClick={() => setTenantEditOpen(false)}
                 disabled={isProcessing}
-                className="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 rounded-lg text-xs font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]"
               >
                 انصراف
               </button>
               <button
                 type="submit"
                 disabled={isProcessing}
-                className="px-4 py-2 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 disabled:opacity-60"
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] flex items-center gap-2 disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 {isProcessing ? 'در حال ذخیره...' : 'ذخیره تغییرات'}

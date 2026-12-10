@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
+import { ModalPortal } from './common/ModalPortal';
 import { InventoryItem } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
@@ -356,7 +357,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <ModalPortal onClose={onClose}>
       <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-hidden shadow-2xl border border-slate-100 flex flex-col">
         {/* Modal Header */}
         <div className="p-5 bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 text-white flex items-center justify-between border-b border-slate-700">
@@ -675,7 +676,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
 
       {/* Sub-modal: Create unknown item with scanned barcode */}
       {showCreateUnknownModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-60 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setShowCreateUnknownModal(false)}>
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
               <div className="flex items-center gap-2">
@@ -786,8 +787,8 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
-    </div>
+    </ModalPortal>
   );
 };

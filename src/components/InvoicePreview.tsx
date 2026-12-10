@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
@@ -31,6 +31,7 @@ import {
   Building2
 } from 'lucide-react';
 import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
+import { ModalPortal } from './common/ModalPortal';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { uploadAndRecordSignature } from '../lib/signatureService';
@@ -54,6 +55,8 @@ interface InvoicePreviewProps {
   invoice: Invoice;
   onClose: () => void;
   onOpenCustomizer?: () => void;
+  onPrintReady?: (print: () => void) => void;
+  brandAssets?: { logoUrl?: string; stampUrl?: string; signatureUrl?: string };
   onDelete?: () => void;
   isInline?: boolean;
 }
@@ -62,10 +65,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   invoice: initialInvoice, 
   onClose, 
   onOpenCustomizer,
+  onPrintReady,
+  brandAssets,
   onDelete,
   isInline = false
 }) => {
-  const { settings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser } = useAccounting();
+  const { settings: savedSettings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser } = useAccounting();
+  const settings = brandAssets ? { ...savedSettings, ...brandAssets } : savedSettings;
   const printRef = useRef<HTMLDivElement>(null);
   const previewViewportRef = useRef<HTMLDivElement>(null);
   const previewDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
@@ -312,7 +318,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   };
   const presentation = templatePresentation[activeTemplate];
 
-  const handlePrint = () => {
+  const handlePrint = useCallback(() => {
     document.body.classList.add('habino-print-active');
     document.body.classList.add('is-printing-invoice');
     setIsPrintPortalReady(true);
@@ -324,7 +330,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         document.body.classList.remove('habino-print-active');
       }, 1200);
     }, 150);
-  };
+  }, []);
+
+  useEffect(() => {
+    onPrintReady?.(handlePrint);
+  }, [handlePrint, onPrintReady]);
 
   const captureFullInvoiceCanvas = async (element: HTMLElement): Promise<HTMLCanvasElement> => {
     if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
@@ -640,7 +650,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     design.fontFamily === 'serif' ? 'font-serif' :
     design.fontFamily === 'mono' ? 'font-mono' : 'font-sans';
 
-  const primaryHex = design.primaryColor || '#1e40af';
+  const primaryHex = design.primaryColor || design.accentColor || '#1e40af';
   const isA5Portrait = paperSize === 'a5_portrait';
   const isA5Landscape = paperSize === 'a5_landscape';
   const isCompact = isA5Portrait || isA5Landscape;
@@ -746,6 +756,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     <div
       ref={printRef}
       id="printable-invoice"
+      data-invoice-isolated="true"
       className={`paper-${paperSize} ${isCompact ? 'p-4 sm:p-6 text-xs' : 'p-6 sm:p-10 md:p-12 text-slate-900'} bg-white ${fontClass} relative select-text`}
       style={{ width: baseSheetWidth, minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
     >
@@ -971,17 +982,19 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               {design.showSignature && (
                 <div className="text-center">
                   <p className="text-xs font-bold text-slate-700 mb-2">{design.signatureSignerTitle}</p>
-                  {invoice.signatureUrl ? (
+                  {(invoice.signatureUrl || settings.signatureUrl) ? (
                     <div className="relative inline-block">
                       <img
-                        src={invoice.signatureUrl}
-                        alt="Signature"
+                        src={invoice.signatureUrl || settings.signatureUrl}
+                        alt="امضای سازمانی"
                         className="max-h-20 object-contain mx-auto"
                       />
-                      <div className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center justify-center gap-1">
+                      {invoice.isSigned && (
+                        <div className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center justify-center gap-1">
                         <Check className="w-3 h-3" />
                         <span>تایید شده و امضا گردید</span>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
@@ -1012,11 +1025,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const effectivePreviewZoom = isInline ? 1 : previewZoom;
   const measuredSheetHeight = previewSheetHeight || (isA5Portrait ? 480 : isA5Landscape ? 380 : 650);
 
-  return (
+  const previewContent = (
     <>
-    <div className={isInline ? "w-full" : `fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center overflow-hidden ${isPreviewMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
+    <div data-invoice-isolated="true" className={isInline ? "w-full h-full" : `fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center overflow-hidden ${isPreviewMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
       <div className={`bg-white shadow-2xl border border-slate-200 w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
-        isInline ? 'h-auto max-h-none' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[96dvh] max-h-[96dvh]'
+        isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[96dvh] max-h-[96dvh]'
       }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
@@ -1212,8 +1225,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       </div>
 
     </div>
-    {!isInline && isPrintPortalReady && createPortal(
-      <div id="habino-invoice-print-portal" dir="rtl">
+    {isPrintPortalReady && createPortal(
+      <div id="habino-invoice-print-portal" dir="rtl" data-invoice-isolated="true">
         <div className="printable-invoice-container">
           {paperContent}
         </div>
@@ -1242,4 +1255,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       )}
     </>
   );
+  return isInline
+    ? previewContent
+    : (
+      <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] p-4 sm:p-6">
+        {previewContent}
+      </ModalPortal>
+    );
 };

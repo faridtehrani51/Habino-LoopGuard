@@ -10,12 +10,18 @@ import { LoginModal } from './components/LoginModal';
 import { UpgradeModal } from './components/UpgradeModal';
 import { HabinoLandingPage } from './components/HabinoLandingPage';
 import { SecurityGate } from './components/common/SecurityGates';
+import { ModalPortal } from './components/common/ModalPortal';
 import { FUTURE_RELEASE_MODULES, HabinoAuthEngine, PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from './lib/authEngine';
 import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
 import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
-import { applyThemePreset, getStoredThemePreset, isThemePresetId } from './lib/themePresets';
+import {
+  applyThemePreset,
+  getStoredThemePreset,
+  isThemePresetId,
+  persistThemePreferencesToCloud
+} from './lib/themePresets';
 
 const ISOLATED_ENGINEERING_MODULES = new Set([
   'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'agents_studio'
@@ -138,6 +144,7 @@ const MainLayout: React.FC = () => {
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
   );
+  const [themeSaveFeedback, setThemeSaveFeedback] = useState('');
   const [publicInvoiceToken, setPublicInvoiceToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -173,7 +180,7 @@ const MainLayout: React.FC = () => {
   const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
     return localStorage.getItem('habino_show_advanced_studios') === 'true';
   });
-  const { currentUser, activeTenant, license, impersonationSession, logout } = useAccounting();
+  const { currentUser, activeTenant, license, impersonationSession, logout, updateSettings } = useAccounting();
   const isPlatformAdmin = currentUser?.role === 'super_admin';
   const isPlatformOperator = currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
   const isImpersonatingReadOnly = impersonationSession?.isActive === true && impersonationSession.readOnly;
@@ -261,6 +268,21 @@ const MainLayout: React.FC = () => {
     };
   }, [mobileMenuOpen]);
 
+  const persistAppearance = async (mode: 'auto' | 'light' | 'dark') => {
+    if (!currentUser || isPlatformOperator || isImpersonatingReadOnly) return;
+    try {
+      const preset = getStoredThemePreset();
+      const result = await updateSettings({ themePreset: preset, themeMode: mode });
+      await persistThemePreferencesToCloud(preset, mode);
+      HabinoAuthEngine.saveCurrentUser({ ...currentUser, themePreset: preset, themeMode: mode });
+      setThemeSaveFeedback(result.savedInCloud
+        ? 'ترجیح نمایش در ابر و حافظه محلی ذخیره شد.'
+        : result.message);
+    } catch (error) {
+      setThemeSaveFeedback(error instanceof Error ? error.message : 'ذخیره ترجیح نمایش ناموفق بود.');
+    }
+  };
+
   const toggleWebTheme = () => {
     const preference = isDarkMode ? 'light' : 'dark';
     localStorage.setItem('habino_desktop_theme', preference);
@@ -269,6 +291,7 @@ const MainLayout: React.FC = () => {
     document.documentElement.style.colorScheme = preference;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', preference === 'dark' ? '#0B111E' : '#FFFFFF');
     window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
+    void persistAppearance(preference);
   };
 
   const openStudiosFromKeyboard = () => {
@@ -323,6 +346,17 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     const preference = currentUser?.themePreset;
     applyThemePreset(isThemePresetId(preference) ? preference : getStoredThemePreset());
+    const mode = currentUser?.themeMode;
+    if (mode === 'light' || mode === 'dark' || mode === 'auto') {
+      localStorage.setItem('habino_desktop_theme', mode);
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const hour = new Date().getHours();
+      const isDark = mode === 'dark' || (mode === 'auto' && (systemDark || hour >= 19 || hour < 7));
+      document.documentElement.classList.toggle('dark', isDark);
+      document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+      document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+      window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: mode }));
+    }
   }, [currentUser?.id]);
 
   const hasActiveSubscription = activeTenant?.subscription?.status === 'active';
@@ -639,7 +673,7 @@ const MainLayout: React.FC = () => {
     activeTab;
 
   return (
-    <div className={`habino-internal-theme min-h-screen flex flex-col font-sans transition-colors lg:h-screen lg:overflow-hidden ${
+    <div className={`habino-internal-theme min-h-screen flex flex-col font-sans transition-colors ${
       isDarkMode ? 'bg-[#0b161a] text-[#e7f3f1]' : 'bg-[#f6f9f9] text-[#172b33]'
     }`} dir="rtl">
       <PlatformImpersonationBanner onBackToAdmin={navigateToAdminRoute} />
@@ -709,6 +743,9 @@ const MainLayout: React.FC = () => {
             >
               {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+            {themeSaveFeedback && (
+              <span role="status" aria-live="polite" className="sr-only">{themeSaveFeedback}</span>
+            )}
             <button
               type="button"
               onClick={() => shortcuts.setHelpOpen(true)}
@@ -781,7 +818,7 @@ const MainLayout: React.FC = () => {
         <aside
           aria-label="منوی ناوبری حسابداری"
           data-menu-engaged={shortcuts.menuNavEngaged ? 'true' : 'false'}
-          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:sticky lg:top-0 lg:self-stretch lg:z-20 lg:flex lg:h-full lg:max-h-none lg:w-56 lg:shrink-0 lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
+          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:inset-y-auto lg:top-auto lg:self-auto lg:z-20 lg:flex lg:h-auto lg:max-h-none lg:w-56 lg:shrink-0 lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
             mobileMenuOpen
               ? 'translate-x-0 pointer-events-auto'
               : 'translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
@@ -809,7 +846,7 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:scrollbar-none lg:pb-2">
+          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-2">
             {!isPlatformOperator && (
               <div>
                 <button
@@ -1025,7 +1062,7 @@ const MainLayout: React.FC = () => {
         </aside>
 
         {/* Content Area */}
-        <main className="relative z-10 min-h-0 flex-1 w-full min-w-0 overflow-y-auto overscroll-contain">
+        <main className="relative min-h-0 flex-1 w-full min-w-0">
           <SecurityGate
             moduleId={activeTab}
             moduleTitleFa={activeModuleTitleFa}
@@ -1095,11 +1132,10 @@ const MainLayout: React.FC = () => {
       </div>
 
       {shortcuts.paletteOpen && (
-        <div
-          className="fixed inset-0 z-[100] flex items-start justify-center bg-slate-950/60 p-4 pt-[15vh] backdrop-blur-xs"
-          onMouseDown={event => {
-            if (event.target === event.currentTarget) shortcuts.setPaletteOpen(false);
-          }}
+        <ModalPortal
+          onClose={() => shortcuts.setPaletteOpen(false)}
+          closeOnBackdrop
+          className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 pt-[15vh] backdrop-blur-xs sm:px-6 sm:pt-[15vh]"
         >
           <section
             role="dialog"
@@ -1148,16 +1184,11 @@ const MainLayout: React.FC = () => {
               با Enter ماژول نخست را باز کنید · Ctrl+K برای باز و بسته کردن
             </div>
           </section>
-        </div>
+        </ModalPortal>
       )}
 
       {shortcuts.helpOpen && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          onMouseDown={event => {
-            if (event.target === event.currentTarget) shortcuts.setHelpOpen(false);
-          }}
-        >
+        <ModalPortal onClose={() => shortcuts.setHelpOpen(false)} closeOnBackdrop>
           <section
             role="dialog"
             aria-modal="true"
@@ -1191,7 +1222,7 @@ const MainLayout: React.FC = () => {
               ))}
             </dl>
           </section>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Floating SiraFlow Voice Assistant Trigger (Visible only when explicitly allowed) */}

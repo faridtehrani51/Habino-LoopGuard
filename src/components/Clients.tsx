@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { ClientStatementModal } from './ClientStatementModal';
 import { ClientProfilePrintModal } from './ClientProfilePrintModal';
+import { ModalPortal } from './common/ModalPortal';
 import { getClientAccountBalance } from '../lib/clientLedger';
 import {
   evaluateClientDeletionEligibility,
@@ -1416,7 +1417,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
 
       {/* Modal: Add or Edit Client */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+        <ModalPortal onClose={() => setShowModal(false)}>
           <div className="bg-white rounded-3xl max-w-3xl w-full h-[min(90dvh,680px)] max-h-[90dvh] p-4 sm:p-6 shadow-2xl border border-slate-100 flex flex-col overflow-hidden">
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 shrink-0">
               <div>
@@ -1893,12 +1894,15 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
               </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Confirmation Modal for Client Deletion / Archiving */}
       {clientToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal onClose={() => {
+          setDeleteModalError(null);
+          setClientToDelete(null);
+        }}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4" dir="rtl">
             <div className="flex items-start gap-4">
               <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
@@ -1975,7 +1979,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
               )}
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Detailed Client Statement Modal */}
@@ -2022,7 +2026,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
 
       {/* Reconcile Results Modal */}
       {reconcileReport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" dir="rtl">
+        <ModalPortal onClose={() => setReconcileReport(null)}>
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
@@ -2081,7 +2085,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

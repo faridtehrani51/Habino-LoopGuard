@@ -15,6 +15,7 @@ import {
   Fingerprint
 } from 'lucide-react';
 import { toPersianDigits } from '../lib/currencyUtils';
+import { ModalPortal } from './common/ModalPortal';
 
 export interface SignatureDataPayload {
   dataUrl: string;
@@ -369,7 +370,7 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+    <ModalPortal onClose={onCancel} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/70 p-4 backdrop-blur-xs animate-in fade-in duration-200 sm:p-6">
       <div 
         className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden flex flex-col max-h-[95vh]"
         dir="rtl"
@@ -615,6 +616,6 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

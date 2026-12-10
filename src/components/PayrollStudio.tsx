@@ -70,6 +70,7 @@ import {
 import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
 import { PayrollSummaryCards } from './PayrollSummaryCards';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
+import { ModalPortal } from './common/ModalPortal';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 
 export const PayrollStudio: React.FC = () => {
@@ -2146,7 +2147,7 @@ export const PayrollStudio: React.FC = () => {
           MODAL: ADD / EDIT EMPLOYEE
          ==================================================================== */}
       {showEmployeeModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <ModalPortal onClose={() => setShowEmployeeModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm sm:p-6">
           <div className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-6 shadow-2xl border border-slate-200 my-8">
             <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
@@ -2439,7 +2440,7 @@ export const PayrollStudio: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

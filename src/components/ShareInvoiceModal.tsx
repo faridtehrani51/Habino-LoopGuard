@@ -15,6 +15,7 @@ import {
 import { Invoice } from '../types';
 import { buildSharingLinks, generateSecureShareToken } from '../lib/signatureService';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { ModalPortal } from './common/ModalPortal';
 
 interface ShareInvoiceModalProps {
   invoice: Invoice;
@@ -91,7 +92,7 @@ export const ShareInvoiceModal: React.FC<ShareInvoiceModalProps> = ({
 
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs animate-in fade-in duration-200 sm:p-6">
       <div 
         className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden flex flex-col"
         dir="rtl"
@@ -260,6 +261,6 @@ export const ShareInvoiceModal: React.FC<ShareInvoiceModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

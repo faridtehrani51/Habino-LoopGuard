@@ -22,6 +22,7 @@ import { SayadCheckScannerModal } from './SayadCheckScannerModal';
 import { SayadCheckQrData } from '../lib/sayadBarcodeParser';
 import { validateInvoiceClientId } from './Invoices';
 import { formatDocumentTime } from '../lib/documentTime';
+import { ModalPortal } from './common/ModalPortal';
 
 interface ChecksProps {
   initialSayadData?: SayadCheckQrData | null;
@@ -591,8 +592,8 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
 
       {/* New Check Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+        <ModalPortal onClose={() => setShowModal(false)}>
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-purple-600" />
@@ -771,10 +772,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               )}
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
       {checkToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setCheckToDelete(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900">حذف چک</h3>
             <p className="mt-2 text-sm text-slate-600">
@@ -805,10 +806,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
       {checkToClear && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setCheckToClear(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900">وصول چک دریافتی</h3>
             <p className="mt-2 text-sm text-slate-600">
@@ -863,10 +864,10 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
       {checkToEndorse && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setCheckToEndorse(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900">خرج‌کردن چک دریافتی</h3>
             <p className="mt-2 text-sm text-slate-600">
@@ -906,7 +907,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Sayad Check QR Camera Scanner Modal */}

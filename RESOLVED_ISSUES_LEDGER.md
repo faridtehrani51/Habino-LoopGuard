@@ -135,3 +135,13 @@
 - **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261209_support_tenant_read_rpcs.sql`، `supportMessagingService.ts`، `SupportMessagingCenter.tsx` — خواندن گفتگوها و پیام‌های مستأجر فقط از RPCهای `rpc_list_my_support_conversations` و `rpc_list_my_support_messages` مبتنی بر `current_tenant_id()` انجام شود، جدول در `supabase_realtime` بماند و فالبک ۵ ثانیه‌ای/تازه‌سازی دستی حفظ گردد.
 - **تست رگرسیون:** `SEC-SUPPORT-ROUNDTRIP-01` و `SEC-SUPPORT-07` در `scripts/run-security-and-rls-tests.ts`.
 
+### `BUG-ADMIN-APPEARANCE-SYNC-01` — اسکرول تودرتو، تم ناهماهنگ ادمین و از‌دست‌رفتن تنظیمات ابری
+- **ریشه دقیق:** پوسته‌های مالی/ادمین، مودال راهنما و تنظیمات ابری لندینگ/فاکتور مسیرهای ذخیره و تم یکپارچه نداشتند؛ پیام ذخیره نیز می‌توانست فالبک محلی را به‌اشتباه ابری نشان دهد.
+- **فایل‌ها و قید ممنوعه:** `App.tsx`، `HabinoAdminPanel.tsx`، `TenantWorkflowWelcomeModal.tsx`، `server.ts`، `supabaseSyncEngine.ts`، `store.tsx` و مایگریشن appearance — RLS مستأجر، مشاهدهٔ فقط‌خواندنی پشتیبانی و منع صف‌کردن رضایت پشتیبانی حفظ شود.
+- **تست رگرسیون:** `scripts/test-appearance-cloud-regressions.ts` (`npm run test:appearance-cloud` و `npm run verify:release`).
+
+### `BUG-UI-FINANCIAL-FORMS-01` — بازگشت لایه‌بندی مودال، چاپ، اقساط، تراکنش و هاور
+- **ریشه دقیق:** `z-10` پوسته stacking context می‌ساخت، پنجره‌ها و چاپ‌ها در درخت/ظرف اسکرول می‌ماندند، ورودی‌های عددی و کارمزد اقساط با UX موبایل و فرمول ماهانه سازگار نبودند، و کلاس‌های hover خنثی رنگ ثابت داشتند.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/common/ModalPortal.tsx`، اجزای مالی/چاپ، `src/lib/installmentCalculations.ts`، `src/lib/printPortal.ts`، `src/index.css` — منطق اتمیک و دوبل دفتر کل و مرزبندی نقش‌های سوپرادمین، پشتیبان فقط‌خواندنی و مستأجر تغییر نکند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts`، `scripts/test-core-accounting-regressions.ts` و اجرای موفق `npm run verify:release`.
+

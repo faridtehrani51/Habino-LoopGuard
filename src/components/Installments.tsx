@@ -5,6 +5,9 @@ import { formatCurrency } from '../lib/currencyUtils';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { Invoice, Installment } from '../types';
+import { ModalPortal } from './common/ModalPortal';
+import { normalizeLocalizedNumericInput } from '../lib/currencyUtils';
+import { calculateInstallmentPlanAmounts } from '../lib/installmentCalculations';
 
 export const Installments: React.FC = () => {
   const {
@@ -22,15 +25,16 @@ export const Installments: React.FC = () => {
   const [showPlanModal, setShowPlanModal] = useState(false);
   const [pendingPlanConfirm, setPendingPlanConfirm] = useState(false);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
-  const [totalInstallments, setTotalInstallments] = useState(3);
-  const [totalInterest, setTotalInterest] = useState(0);
-  const [totalServiceFee, setTotalServiceFee] = useState(0);
+  const [totalInstallments, setTotalInstallments] = useState('3');
+  const [monthlyCommissionRate, setMonthlyCommissionRate] = useState('0');
+  const [headInterest, setHeadInterest] = useState(false);
+  const [operationCost, setOperationCost] = useState('0');
   const [firstDueDate, setFirstDueDate] = useState(getCurrentJalaliDate());
   const [isSavingPlan, setIsSavingPlan] = useState(false);
   const [planError, setPlanError] = useState('');
   const [notice, setNotice] = useState('');
   const [paymentInstallment, setPaymentInstallment] = useState<Installment | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState(0);
+  const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(getCurrentJalaliDate());
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank'>('cash');
   const [bankAccountId, setBankAccountId] = useState('');
@@ -47,6 +51,19 @@ export const Installments: React.FC = () => {
     !installments.some(installment => installment.invoiceId === invoice.id)
   ), [invoices, installments]);
   const selectedInvoice = eligibleInvoices.find(invoice => invoice.id === selectedInvoiceId);
+  const parsedInstallmentCount = Number(normalizeLocalizedNumericInput(totalInstallments));
+  const parsedMonthlyCommissionRate = Number(normalizeLocalizedNumericInput(monthlyCommissionRate));
+  const parsedOperationCost = Number(normalizeLocalizedNumericInput(operationCost));
+  const planAmounts = selectedInvoice && Number.isInteger(parsedInstallmentCount) &&
+    parsedInstallmentCount > 0 && Number.isFinite(parsedMonthlyCommissionRate) &&
+    Number.isFinite(parsedOperationCost)
+    ? calculateInstallmentPlanAmounts(Number(selectedInvoice.remainingAmount), {
+        monthlyCommissionRate: parsedMonthlyCommissionRate,
+        installmentCount: parsedInstallmentCount,
+        headInterest,
+        operationCost: parsedOperationCost
+      })
+    : null;
   const filteredInstallments = installments.filter(installment => {
     const invoice = invoiceById.get(installment.invoiceId);
     const query = searchQuery.trim().toLowerCase();
@@ -62,9 +79,10 @@ export const Installments: React.FC = () => {
 
   const openPlanModal = () => {
     setSelectedInvoiceId('');
-    setTotalInstallments(3);
-    setTotalInterest(0);
-    setTotalServiceFee(0);
+    setTotalInstallments('3');
+    setMonthlyCommissionRate('0');
+    setHeadInterest(false);
+    setOperationCost('0');
     setFirstDueDate(getCurrentJalaliDate());
     setPlanError('');
     setPendingPlanConfirm(false);
@@ -77,6 +95,21 @@ export const Installments: React.FC = () => {
       setPlanError('یک فاکتور قطعی فروش یا خدمات دارای مانده را انتخاب کنید.');
       return;
     }
+    const installmentCount = Number(normalizeLocalizedNumericInput(totalInstallments));
+    const commissionRate = Number(normalizeLocalizedNumericInput(monthlyCommissionRate));
+    const operationFee = Number(normalizeLocalizedNumericInput(operationCost));
+    if (!Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 60 ||
+      !Number.isFinite(commissionRate) || commissionRate < 0 ||
+      !Number.isFinite(operationFee) || operationFee < 0) {
+      setPlanError('تعداد اقساط، درصد کارمزد و هزینه عملیات را به‌صورت عدد معتبر وارد کنید.');
+      return;
+    }
+    const amounts = calculateInstallmentPlanAmounts(Number(selectedInvoice.remainingAmount), {
+      monthlyCommissionRate: commissionRate,
+      installmentCount,
+      headInterest,
+      operationCost: operationFee
+    });
 
     if (!pendingPlanConfirm) {
       setPlanError('');
@@ -89,15 +122,15 @@ export const Installments: React.FC = () => {
     try {
       await createInstallmentPlan({
         invoiceId: selectedInvoice.id,
-        totalInstallments: Number(totalInstallments),
+        totalInstallments: installmentCount,
         firstDueDate,
-        totalInterest: Number(totalInterest),
-        totalServiceFee: Number(totalServiceFee),
+        totalInterest: amounts.commission,
+        totalServiceFee: amounts.operationCost,
         approvedBy: currentUser?.id || currentUser?.email || ''
       });
       setPendingPlanConfirm(false);
       setShowPlanModal(false);
-      setNotice(`برنامه ${totalInstallments} قسطی برای فاکتور ${selectedInvoice.invoiceNumber} ثبت و تأیید شد.`);
+      setNotice(`برنامه ${installmentCount} قسطی برای فاکتور ${selectedInvoice.invoiceNumber} ثبت و تأیید شد.`);
     } catch (error) {
       setPlanError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -107,7 +140,7 @@ export const Installments: React.FC = () => {
 
   const openPaymentModal = (installment: Installment) => {
     setPaymentInstallment(installment);
-    setPaymentAmount(Math.max(0, installment.amount - installment.paidAmount));
+    setPaymentAmount(String(Math.max(0, installment.amount - installment.paidAmount)));
     setPaymentDate(getCurrentJalaliDate());
     setPaymentMethod('cash');
     setBankAccountId('');
@@ -117,12 +150,18 @@ export const Installments: React.FC = () => {
   const handleRecordPayment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!paymentInstallment) return;
+    const amount = Number(normalizeLocalizedNumericInput(paymentAmount));
+    if (!Number.isFinite(amount) || amount <= 0 ||
+      amount > paymentInstallment.amount - paymentInstallment.paidAmount) {
+      setPaymentError('مبلغ دریافتی را به‌صورت عدد معتبر و حداکثر تا مانده قسط وارد کنید.');
+      return;
+    }
     setIsSavingPayment(true);
     setPaymentError('');
     try {
       await recordInstallmentPayment({
         installmentId: paymentInstallment.id,
-        amount: Number(paymentAmount),
+        amount,
         paymentMethod,
         bankAccountId: paymentMethod === 'bank' ? bankAccountId : undefined,
         date: paymentDate,
@@ -242,7 +281,10 @@ export const Installments: React.FC = () => {
           <form onSubmit={handleCreatePlan} className="space-y-4 text-sm">
             <label className="block">
               <span className="block mb-1 font-semibold text-slate-700">فاکتور قطعی فروش یا خدمات *</span>
-              <select required value={selectedInvoiceId} onChange={event => setSelectedInvoiceId(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5">
+              <select required value={selectedInvoiceId} onChange={event => {
+                setSelectedInvoiceId(event.target.value);
+                setPendingPlanConfirm(false);
+              }} className="w-full rounded-xl border border-slate-200 bg-white p-2.5">
                 <option value="">انتخاب فاکتور دارای مانده</option>
                 {eligibleInvoices.map(invoice => (
                   <option key={invoice.id} value={invoice.id}>
@@ -253,32 +295,52 @@ export const Installments: React.FC = () => {
             </label>
             {selectedInvoice && <InvoicePlanSummary invoice={selectedInvoice} settings={settings} />}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label>
                 <span className="block mb-1 font-semibold text-slate-700">تعداد اقساط (۱ تا ۶۰) *</span>
-                <input type="number" min={1} max={60} required value={totalInstallments} onChange={event => setTotalInstallments(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 p-2.5" />
+                <input type="text" inputMode="numeric" required value={totalInstallments} onChange={event => {
+                  setTotalInstallments(event.target.value);
+                  setPendingPlanConfirm(false);
+                }} className="w-full rounded-xl border border-slate-200 p-2.5" />
               </label>
               <label>
                 <span className="block mb-1 font-semibold text-slate-700">اولین سررسید *</span>
-                <CalendarJalaliDateInput required value={firstDueDate} onChange={setFirstDueDate} />
+                <CalendarJalaliDateInput required value={firstDueDate} onChange={value => {
+                  setFirstDueDate(value);
+                  setPendingPlanConfirm(false);
+                }} />
               </label>
               <label>
-                <span className="block mb-1 font-semibold text-slate-700">مجموع بهره (اختیاری)</span>
-                <input type="number" min={0} step="0.01" value={totalInterest} onChange={event => setTotalInterest(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 p-2.5" />
+                <span className="block mb-1 font-semibold text-slate-700">درصد کارمزد ماهیانه</span>
+                <input type="text" inputMode="decimal" value={monthlyCommissionRate} onChange={event => {
+                  setMonthlyCommissionRate(event.target.value);
+                  setPendingPlanConfirm(false);
+                }} className="w-full rounded-xl border border-slate-200 p-2.5" />
               </label>
               <label>
-                <span className="block mb-1 font-semibold text-slate-700">مجموع کارمزد خدمات (اختیاری)</span>
-                <input type="number" min={0} step="0.01" value={totalServiceFee} onChange={event => setTotalServiceFee(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 p-2.5" />
+                <span className="block mb-1 font-semibold text-slate-700">هزینه عملیات (اختیاری)</span>
+                <input type="text" inputMode="numeric" value={operationCost} onChange={event => {
+                  setOperationCost(event.target.value);
+                  setPendingPlanConfirm(false);
+                }} className="w-full rounded-xl border border-slate-200 p-2.5" />
               </label>
             </div>
+            <label className="flex items-start gap-2 rounded-xl border border-slate-200 p-3 text-xs leading-6 text-slate-700">
+              <input type="checkbox" checked={headInterest} onChange={event => {
+                setHeadInterest(event.target.checked);
+                setPendingPlanConfirm(false);
+              }} className="mt-1" />
+              <span>محاسبه بر اساس بهره رأس (نصف تعداد ماه + ۱)</span>
+            </label>
             <p className="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-800">
-              ثبت این فرم به‌منزله تأیید مدیر مجاز است. بهره و کارمزد به‌صورت دستی و شفاف تعیین می‌شوند؛ مالیات به‌طور خودکار افزوده نمی‌شود.
+              ثبت این فرم به‌منزله تأیید مدیر مجاز است.
             </p>
-            {pendingPlanConfirm && selectedInvoice && (
+            {planAmounts && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1">
-                <p className="font-bold">خلاصه تأیید نهایی تقسیط فاکتور {selectedInvoice.invoiceNumber}:</p>
-                <p>اصل بدهی: {formatCurrency(selectedInvoice.remainingAmount, settings.currency)} | بهره: {formatCurrency(totalInterest, settings.currency)} | کارمزد: {formatCurrency(totalServiceFee, settings.currency)}</p>
-                <p className="font-bold">جمع قابل وصول: {formatCurrency(Number(selectedInvoice.remainingAmount) + Number(totalInterest) + Number(totalServiceFee), settings.currency)}</p>
+                <p className="font-bold">{pendingPlanConfirm ? 'خلاصه تأیید نهایی' : 'برآورد برنامه'} تقسیط فاکتور {selectedInvoice?.invoiceNumber}:</p>
+                <p>اصل بدهی: {formatCurrency(selectedInvoice?.remainingAmount, settings.currency)} | کارمزد: {formatCurrency(planAmounts.commission, settings.currency)} | هزینه عملیات: {formatCurrency(planAmounts.operationCost, settings.currency)}</p>
+                <p>مبلغ هر قسط: {formatCurrency(planAmounts.totalPayable / parsedInstallmentCount, settings.currency)}؛ خرده‌مبلغ احتمالی در قسط آخر سرشکن می‌شود.</p>
+                <p className="font-bold">جمع کل قابل تقسیط: {formatCurrency(planAmounts.totalPayable, settings.currency)}</p>
               </div>
             )}
             {planError && <p role="alert" className="text-sm text-rose-700">{planError}</p>}
@@ -302,7 +364,7 @@ export const Installments: React.FC = () => {
             </div>
             <label className="block">
               <span className="block mb-1 font-semibold text-slate-700">مبلغ دریافتی *</span>
-              <input type="number" min={0.01} max={paymentInstallment.amount - paymentInstallment.paidAmount} step="0.01" required value={paymentAmount} onChange={event => setPaymentAmount(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 p-2.5" />
+              <input type="text" inputMode="decimal" required value={paymentAmount} onChange={event => setPaymentAmount(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label>
@@ -346,8 +408,8 @@ const InvoicePlanSummary: React.FC<{ invoice: Invoice; settings: ReturnType<type
 );
 
 const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode }> = ({ title, onClose, children }) => (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-    <div className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+  <ModalPortal onClose={onClose}>
+    <div className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl sm:p-6">
       <div className="flex items-center justify-between border-b pb-3">
         <h3 className="text-lg font-bold text-slate-900">{title}</h3>
         <CalendarDays className="h-5 w-5 text-[#76539b]" />
@@ -355,7 +417,7 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
       </div>
       {children}
     </div>
-  </div>
+  </ModalPortal>
 );
 
 const ModalActions: React.FC<{ onCancel: () => void; submitting: boolean; submitText: string }> = ({ onCancel, submitting, submitText }) => (

@@ -532,10 +532,13 @@ export async function saveLandingSiteConfig(
     }
 
     const serverSaved = persistLandingSiteConfigLocal(data.config || localSaved);
+    const savedToCloud = data.source !== 'local-fallback';
     return {
       success: true,
-      savedToServer: true,
-      message: 'تغییرات سایت‌ساز با موفقیت روی سرور ذخیره و در لندینگ پیج منتشر شد.',
+      savedToServer: savedToCloud,
+      message: savedToCloud
+        ? 'تغییرات سایت‌ساز در پایگاه داده ابری ذخیره و در لندینگ منتشر شد.'
+        : `تغییرات فقط در کش محلی سرور ذخیره شد؛ پایگاه داده ابری در دسترس نبود.${data.warning ? ` علت: ${data.warning}` : ''}`,
       config: serverSaved
     };
   } catch (err) {

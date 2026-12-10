@@ -8,14 +8,13 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Search,
-  Sparkles,
   TrendingUp,
   TrendingDown,
   Wallet,
   X
 } from 'lucide-react';
-import { categorizeTransaction } from '../services/geminiService';
 import { SearchableClientSelect } from './SearchableClientSelect';
+import { ModalPortal } from './common/ModalPortal';
 import { formatDocumentTime } from '../lib/documentTime';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
@@ -46,7 +45,6 @@ export const Transactions: React.FC = () => {
   const [amount, setAmount] = useState<number>(0);
   const [type, setType] = useState<TransactionType>('income');
   const [purpose, setPurpose] = useState<TransactionPurpose>('revenue');
-  const [category, setCategory] = useState('درآمد خدمات');
   const [date, setDate] = useState(getCurrentJalaliDate);
   const [clientId, setClientId] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -55,7 +53,6 @@ export const Transactions: React.FC = () => {
   const [counterAccountCode, setCounterAccountCode] = useState('40102');
   const [partnerTafsiliCode, setPartnerTafsiliCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [isCategorizing, setIsCategorizing] = useState(false);
   const [transactionToDelete, setTransactionToDelete] = useState<Transaction | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingTransaction, setIsDeletingTransaction] = useState(false);
@@ -131,20 +128,6 @@ export const Transactions: React.FC = () => {
     return { totalIncome, totalExpense, netBalance };
   }, [transactions]);
 
-  const handleSmartCategorize = async () => {
-    if (!description.trim()) return;
-    setIsCategorizing(true);
-    setFormError(null);
-    try {
-      const suggested = await categorizeTransaction(description, amount, type);
-      setCategory(suggested);
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setIsCategorizing(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -165,8 +148,13 @@ export const Transactions: React.FC = () => {
       setFormError('برای انتقال، حساب مقصد متفاوت از حساب مبدأ انتخاب کنید.');
       return;
     }
-    if (type !== 'transfer' && !counterAccountCode) {
+    if ((purpose === 'revenue' || purpose === 'expense') && !counterAccountCode) {
       setFormError('انتخاب حساب مقابل از کدینگ حساب‌ها الزامی است.');
+      return;
+    }
+    const category = transactionPurposeOptions.find(option => option.value === purpose)?.label;
+    if (!category) {
+      setFormError('ماهیت حسابداری معتبر برای ثبت تراکنش انتخاب کنید.');
       return;
     }
     if ((purpose === 'owner_contribution' || purpose === 'owner_withdrawal') &&
@@ -252,7 +240,7 @@ export const Transactions: React.FC = () => {
             تراکنش‌های مالی و جریان وجوه نقد
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            ثبت دریافت‌ها و پرداخت‌های روزانه، دسته‌بندی هوشمند با سیناپس و گزارش تراز نقدی
+            ثبت دریافت‌ها و پرداخت‌های روزانه و گزارش تراز نقدی
           </p>
         </div>
         <button
@@ -458,8 +446,8 @@ export const Transactions: React.FC = () => {
 
       {/* Modal for New Transaction */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+        <ModalPortal onClose={() => setShowModal(false)}>
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-blue-600" />
@@ -480,7 +468,7 @@ export const Transactions: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => { chooseTransactionType('income'); setCategory('دریافت وجه'); }}
+                  onClick={() => chooseTransactionType('income')}
                   className={`p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'income' ? 'bg-emerald-50 border-emerald-600 text-emerald-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
@@ -489,7 +477,7 @@ export const Transactions: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { chooseTransactionType('expense'); setCategory('پرداخت وجه'); }}
+                  onClick={() => chooseTransactionType('expense')}
                   className={`p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'expense' ? 'bg-rose-50 border-rose-600 text-rose-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
@@ -498,7 +486,7 @@ export const Transactions: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { chooseTransactionType('transfer'); setCategory('انتقال بین حساب‌ها'); }}
+                  onClick={() => chooseTransactionType('transfer')}
                   className={`col-span-2 p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'transfer' ? 'bg-blue-50 border-blue-600 text-blue-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
@@ -529,13 +517,12 @@ export const Transactions: React.FC = () => {
                 </p>
               </div>
 
-              {type !== 'transfer' && (
+              {(purpose === 'revenue' || purpose === 'expense') && (
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">حساب مقابل در دفتر کل *</label>
+                  <label className="font-semibold text-slate-600 block mb-1">نوع هزینه / سرفصل درآمد *</label>
                   <select
                     required
                     value={counterAccountCode}
-                    disabled={purpose === 'receivable_collection' || purpose === 'payable_settlement'}
                     onChange={event => setCounterAccountCode(event.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                   >
@@ -568,29 +555,17 @@ export const Transactions: React.FC = () => {
 
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">شرح تراکنش *</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={description}
-                    onChange={e => setDescription(e.target.value)}
-                    placeholder="مثال: واریز پیش‌پرداخت قرارداد / خرید تجهیزات کارگاه"
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSmartCategorize}
-                    disabled={isCategorizing || !description}
-                    className="px-3 py-2 bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-xl flex items-center gap-1 font-bold disabled:opacity-50 cursor-pointer"
-                    title="تشخیص هوشمند دسته‌بندی با هوش مصنوعی سیناپس"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {isCategorizing ? '...' : 'سیناپس'}
-                  </button>
-                </div>
+                <input
+                  type="text"
+                  required
+                  value={description}
+                  onChange={e => setDescription(e.target.value)}
+                  placeholder="مثال: واریز پیش‌پرداخت قرارداد / خرید تجهیزات کارگاه"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">مبلغ ({settings.currency}) *</label>
                   <input
@@ -603,13 +578,8 @@ export const Transactions: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">دسته‌بندی حساب</label>
-                  <input
-                    type="text"
-                    value={category}
-                    onChange={e => setCategory(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  />
+                  <label className="font-semibold text-slate-600 block mb-1">تاریخ تراکنش</label>
+                  <CalendarJalaliDateInput value={date} onChange={setDate} />
                 </div>
               </div>
 
@@ -670,11 +640,6 @@ export const Transactions: React.FC = () => {
               )}
 
               <div>
-                <label className="font-semibold text-slate-600 block mb-1">تاریخ تراکنش</label>
-                <CalendarJalaliDateInput value={date} onChange={setDate} />
-              </div>
-
-              <div>
                 <label className="font-semibold text-slate-600 block mb-1">برچسب پروژه (اختیاری)</label>
                 <select
                   value={projectId}
@@ -712,10 +677,10 @@ export const Transactions: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
       {transactionToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setTransactionToDelete(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900">حذف تراکنش</h3>
             <p className="mt-2 text-sm text-slate-600">
@@ -746,7 +711,7 @@ export const Transactions: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

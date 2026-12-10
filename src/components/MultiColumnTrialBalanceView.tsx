@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { computeMultiColumnTrialBalance } from '../lib/trialBalanceEngine';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { printElementInPortal } from '../lib/printPortal';
 import {
   Scale,
   Calendar,
@@ -107,11 +108,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
   };
 
   const handlePrintReport = () => {
-    const cleanup = () => document.body.classList.remove('habino-trial-balance-print');
-    window.addEventListener('afterprint', cleanup, { once: true });
-    document.body.classList.add('habino-trial-balance-print');
-    window.print();
-    window.setTimeout(cleanup, 60_000);
+    printElementInPortal('trial-balance-print-content', ['habino-trial-balance-print']);
   };
 
   return (

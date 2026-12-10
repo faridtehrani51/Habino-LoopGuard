@@ -4,6 +4,7 @@ import { playScanBeep, playErrorBeep } from '../lib/barcodeEngine';
 import { CompositeBarcodeScanner, BarcodeScanResult } from '../lib/scannerStrategy';
 import { parseSayadQrCode, SayadCheckQrData, formatSayadId, validateSayadIdStructure } from '../lib/sayadBarcodeParser';
 import { toPersianDigits, formatCurrency } from '../lib/currencyUtils';
+import { ModalPortal } from './common/ModalPortal';
 
 interface SayadCheckScannerModalProps {
   isOpen: boolean;
@@ -332,7 +333,7 @@ export const SayadCheckScannerModal: React.FC<SayadCheckScannerModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn" dir="rtl">
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-md animate-fadeIn sm:p-6">
       <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/90 shrink-0">
@@ -557,6 +558,6 @@ export const SayadCheckScannerModal: React.FC<SayadCheckScannerModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

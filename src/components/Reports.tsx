@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
+import { printElementInPortal } from '../lib/printPortal';
 import {
   calculateAccountingCycle,
   calculateNetVatPayable,
@@ -51,11 +52,7 @@ export const Reports: React.FC = () => {
 
   const handlePrintReport = () => {
     const printTabClass = `habino-financial-report-print-${activeTab}`;
-    const cleanup = () => document.body.classList.remove('habino-financial-report-print', printTabClass);
-    window.addEventListener('afterprint', cleanup, { once: true });
-    document.body.classList.add('habino-financial-report-print', printTabClass);
-    window.print();
-    window.setTimeout(cleanup, 60_000);
+    printElementInPortal('reports-module', ['habino-financial-report-print', printTabClass]);
   };
 
   // ----------------------------------------------------

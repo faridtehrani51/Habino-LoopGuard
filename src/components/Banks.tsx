@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { ModalPortal } from './common/ModalPortal';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
@@ -670,7 +671,7 @@ export const Banks: React.FC = () => {
 
       {/* Bank & Cash Tafsili Cardex Modal */}
       {selectedCardexAccount && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setSelectedCardexAccount(null)}>
           <div role="dialog" aria-modal="true" aria-labelledby="banks-cardex-title" className="habino-cardex-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl">
             <div className="habino-cardex-header p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -860,11 +861,11 @@ export const Banks: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <ModalPortal onClose={() => setShowModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-xs sm:p-6">
           <div role="dialog" aria-modal="true" aria-labelledby="bank-account-form-title" className="habino-cardex-modal rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-6 space-y-4 shadow-2xl my-auto">
             <h3 id="bank-account-form-title" className="text-lg font-bold text-[var(--habino-ink)] border-b border-[var(--habino-border)] pb-3">
               {editingAccount
@@ -1088,7 +1089,7 @@ export const Banks: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

@@ -1952,8 +1952,13 @@ async function createApp() {
             defaultTaxRate: Number(settings.defaultTaxRate ?? 10),
             invoiceNote: settings.invoiceNote,
             invoiceTerms: settings.invoiceTerms,
+            logoUrl: settings.logoUrl,
+            stampUrl: settings.stampUrl,
+            signatureUrl: settings.signatureUrl,
             defaultInvoiceTemplate: settings.defaultInvoiceTemplate,
             defaultInvoiceDesign: settings.defaultInvoiceDesign,
+            themePreset: settings.themePreset,
+            themeMode: settings.themeMode,
             openingPeriodStatus: settings.openingPeriodStatus,
             allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess === true,
             supportAccessGrantedUntil: settings.supportAccessGrantedUntil || null,
@@ -1986,6 +1991,8 @@ async function createApp() {
             signature_url: settings.signatureUrl || null,
             design_config: settings.defaultInvoiceDesign || null,
             default_invoice_design: settings.defaultInvoiceDesign || null,
+            theme_preset: settings.themePreset || null,
+            theme_mode: settings.themeMode || null,
             metadata,
             updated_at: nowIso
           };
@@ -2808,6 +2815,8 @@ async function createApp() {
         permissions: profile.permissions || [],
         status: profile.status || 'active',
         avatarUrl: profile.avatar_url || undefined,
+        themePreset: profile.theme_preset || undefined,
+        themeMode: profile.theme_mode || undefined,
         createdAt: profile.created_at
       },
       tenant: {
@@ -2824,6 +2833,76 @@ async function createApp() {
         createdAt: tenantRow.created_at
       }
     });
+  });
+
+  app.put('/api/auth/theme-preferences', async (req, res) => {
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست ورود ارسال نشده است.' });
+      return;
+    }
+
+    const themePresets = new Set(['midnight-amber', 'turquoise-gold', 'royal-navy', 'monochrome-slate']);
+    const themeModes = new Set(['auto', 'light', 'dark']);
+    const themePreset = req.body?.themePreset;
+    const themeMode = req.body?.themeMode;
+    if (!themePresets.has(themePreset) || !themeModes.has(themeMode)) {
+      res.status(400).json({ success: false, error: 'ترجیح پالت یا حالت نمایش معتبر نیست.' });
+      return;
+    }
+
+    const authClient = createAuthVerificationClient();
+    const serviceClient = createServiceSupabaseClient();
+    if (!authClient || !serviceClient) {
+      res.status(503).json({ success: false, error: 'پیکربندی Supabase در سرور کامل نیست.' });
+      return;
+    }
+
+    const accessToken = authorization.slice(7).trim();
+    const { data: authData, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !authData?.user) {
+      res.status(401).json({ success: false, error: 'نشست ورود نامعتبر است؛ لطفاً دوباره وارد شوید.' });
+      return;
+    }
+
+    const authUser = authData.user;
+    const role = String(authUser.app_metadata?.role || '');
+    const tenantId = String(authUser.app_metadata?.tenant_id || '');
+    if (!tenantId || role === 'super_admin' || role === 'hubino_support') {
+      res.status(403).json({ success: false, error: 'این عملیات فقط برای کاربران فعال یک مستأجر مجاز است.' });
+      return;
+    }
+
+    const { data: profile, error: profileError } = await serviceClient
+      .from('tenant_users')
+      .select('id, tenant_id, role, status')
+      .eq('id', authUser.id)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (profileError) {
+      res.status(500).json({ success: false, error: `خواندن پروفایل مستأجر ناموفق بود: ${profileError.message}` });
+      return;
+    }
+    if (!profile || profile.status !== 'active' || profile.role !== role) {
+      res.status(403).json({ success: false, error: 'پروفایل فعال مستأجر با نشست احراز هویت مطابقت ندارد.' });
+      return;
+    }
+
+    const { error: updateError } = await serviceClient
+      .from('tenant_users')
+      .update({
+        theme_preset: themePreset,
+        theme_mode: themeMode,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', authUser.id)
+      .eq('tenant_id', tenantId);
+    if (updateError) {
+      res.status(500).json({ success: false, error: `ذخیره ترجیح ظاهری در پروفایل ابری ناموفق بود: ${updateError.message}` });
+      return;
+    }
+
+    res.json({ success: true, themePreset, themeMode });
   });
 
   app.post('/api/auth/resolve-legacy-claims', async (req, res) => {
@@ -3323,21 +3402,56 @@ async function createApp() {
     };
   };
 
-  app.get('/api/public/landing-config', (_req, res) => {
+  const readLandingConfigCache = (): Record<string, any> | null => {
     try {
       const targetPath = resolveLandingConfigFilePath();
-      if (!fs.existsSync(targetPath)) {
-        res.json({ success: true, config: null });
-        return;
-      }
+      if (!fs.existsSync(targetPath)) return null;
       const rawText = fs.readFileSync(targetPath, 'utf8');
       const parsed = JSON.parse(rawText);
-      const sanitized = sanitizeLandingConfigPayload(parsed);
-      res.json({ success: true, config: sanitized });
+      return sanitizeLandingConfigPayload(parsed);
     } catch (err) {
-      console.warn('[LandingConfig] Read warning:', err);
-      res.json({ success: true, config: null });
+      console.warn('[LandingConfig] Local cache read warning:', err);
+      return null;
     }
+  };
+
+  const writeLandingConfigCache = (config: Record<string, any>) => {
+    const targetPath = resolveLandingConfigFilePath();
+    const targetDir = path.dirname(targetPath);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const tempPath = path.join(targetDir, `landing-config.${process.pid}.${Date.now()}.tmp`);
+    fs.writeFileSync(tempPath, JSON.stringify(config, null, 2), 'utf8');
+    fs.renameSync(tempPath, targetPath);
+  };
+
+  app.get('/api/public/landing-config', async (_req, res) => {
+    const serviceClient = createServiceSupabaseClient();
+    let remoteWarning = '';
+    if (serviceClient) {
+      const { data, error } = await serviceClient
+        .from('platform_landing_config')
+        .select('config')
+        .eq('id', 'main')
+        .maybeSingle();
+      if (!error && data?.config) {
+        res.json({ success: true, config: sanitizeLandingConfigPayload(data.config), source: 'cloud' });
+        return;
+      }
+      if (error) {
+        remoteWarning = error.message;
+        console.warn('[LandingConfig] Cloud read failed; using local cache:', error.message);
+      }
+    } else {
+      remoteWarning = 'پیکربندی سرویس ابری لندینگ در سرور در دسترس نیست.';
+    }
+
+    const config = readLandingConfigCache();
+    res.json({
+      success: true,
+      config,
+      source: config ? 'local-fallback' : 'empty',
+      ...(remoteWarning ? { warning: remoteWarning } : {})
+    });
   });
 
   app.put('/api/admin/landing-config', async (req, res) => {
@@ -3357,18 +3471,42 @@ async function createApp() {
       return;
     }
 
-    try {
-      const targetPath = resolveLandingConfigFilePath();
-      const targetDir = path.dirname(targetPath);
-      fs.mkdirSync(targetDir, { recursive: true });
-      const tempPath = path.join(targetDir, `landing-config.${process.pid}.${Date.now()}.tmp`);
-      fs.writeFileSync(tempPath, serialized, 'utf8');
-      fs.renameSync(tempPath, targetPath);
-      res.json({ success: true, config: sanitized });
-    } catch (err) {
-      console.error('[LandingConfig] Failed to persist config:', err);
-      res.status(500).json({ success: false, error: 'ذخیره پیکربندی لندینگ روی سرور ناموفق بود.' });
+    let cloudWarning = '';
+    const { error: cloudError } = await context.serviceClient
+      .from('platform_landing_config')
+      .upsert({
+        id: 'main',
+        config: sanitized,
+        updated_by: context.authUser.id,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'id' });
+    if (cloudError) {
+      cloudWarning = cloudError.message;
+      console.warn('[LandingConfig] Cloud write failed; retaining secure local cache:', cloudError.message);
     }
+
+    try {
+      writeLandingConfigCache(sanitized);
+    } catch (err) {
+      if (cloudError) {
+        console.error('[LandingConfig] Cloud and local persistence both failed:', err);
+        res.status(500).json({
+          success: false,
+          error: `ذخیره پیکربندی لندینگ در ابر و حافظه محلی ناموفق بود: ${cloudWarning}; ${err instanceof Error ? err.message : String(err)}`
+        });
+        return;
+      }
+      console.warn('[LandingConfig] Cloud saved but local cache refresh failed:', err);
+      res.json({ success: true, config: sanitized, source: 'cloud', warning: 'کش محلی به‌روزرسانی نشد.' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      config: sanitized,
+      source: cloudError ? 'local-fallback' : 'cloud',
+      ...(cloudWarning ? { warning: cloudWarning } : {})
+    });
   });
 
   const resolveEffectiveSupportConsent = (

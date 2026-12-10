@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { InvoiceTemplate, InvoiceDesignConfig, Invoice } from '../types';
@@ -11,15 +11,15 @@ import {
   Sliders,
   Save,
   RotateCcw,
-  Eye,
-  Settings,
-  Sparkles,
-  Layers,
-  ChevronRight,
-  Maximize2,
   Loader2,
-  X
+  X,
+  Printer,
+  Upload,
+  Trash2
 } from 'lucide-react';
+import { compressImageToPngDataUrl } from '../lib/imageAssets';
+
+type InvoiceBrandAssets = Pick<import('../types').CompanySettings, 'logoUrl' | 'stampUrl' | 'signatureUrl'>;
 
 export const TEMPLATE_METADATA: Record<InvoiceTemplate, {
   name: string;
@@ -121,7 +121,8 @@ interface InvoiceSettingsModalProps {
   currentTemplate?: InvoiceTemplate;
   currentDesign?: InvoiceDesignConfig;
   sourceInvoice?: Invoice | null;
-  onSave?: (template: InvoiceTemplate, design: InvoiceDesignConfig, invoiceNote?: string, invoiceTerms?: string) => Promise<void> | void;
+  onSave?: (template: InvoiceTemplate, design: InvoiceDesignConfig, invoiceNote?: string, invoiceTerms?: string, brandAssets?: InvoiceBrandAssets) => Promise<void> | void;
+  onPrintReady?: (print: () => void) => void;
   title?: string;
 }
 
@@ -131,17 +132,24 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
   currentDesign,
   sourceInvoice,
   onSave,
+  onPrintReady,
   title = 'شخصی‌سازی و تنظیمات قالب فاکتور'
 }) => {
   const { settings, updateSettings, clients } = useAccounting();
-  const mountTimeRef = useRef<number>(Date.now());
-
-  useEffect(() => {
-    mountTimeRef.current = Date.now();
+  const samplePrintRef = useRef<(() => void) | null>(null);
+  const registerSamplePrinter = useCallback((print: () => void) => {
+    samplePrintRef.current = print;
   }, []);
-
-  // Active view tab in modal: 'settings' or 'preview'
-  const [activeTab, setActiveTab] = useState<'settings' | 'preview'>('settings');
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const stampInputRef = useRef<HTMLInputElement>(null);
+  const signatureInputRef = useRef<HTMLInputElement>(null);
+  const [brandAssets, setBrandAssets] = useState<InvoiceBrandAssets>({
+    logoUrl: settings.logoUrl || '',
+    stampUrl: settings.stampUrl || '',
+    signatureUrl: settings.signatureUrl || ''
+  });
+  const [assetError, setAssetError] = useState<string | null>(null);
+  const [isProcessingAsset, setIsProcessingAsset] = useState(false);
 
   const [selectedTemplate, setSelectedTemplate] = useState<InvoiceTemplate>(
     currentTemplate || settings.defaultInvoiceTemplate || 'professional'
@@ -151,7 +159,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
   const [invoiceTerms, setInvoiceTerms] = useState<string>(settings.invoiceTerms || '');
 
   const [design, setDesign] = useState<InvoiceDesignConfig>({
-    primaryColor: currentDesign?.primaryColor || settings.defaultInvoiceDesign?.primaryColor || '#1e40af',
+    primaryColor: currentDesign?.primaryColor || currentDesign?.accentColor || settings.defaultInvoiceDesign?.primaryColor || settings.defaultInvoiceDesign?.accentColor || '#1e40af',
     fontFamily: currentDesign?.fontFamily || settings.defaultInvoiceDesign?.fontFamily || 'vazir',
     showLogo: currentDesign?.showLogo ?? settings.defaultInvoiceDesign?.showLogo ?? true,
     showStamp: currentDesign?.showStamp ?? settings.defaultInvoiceDesign?.showStamp ?? true,
@@ -165,9 +173,27 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
     signatureSignerTitle: currentDesign?.signatureSignerTitle || settings.defaultInvoiceDesign?.signatureSignerTitle || 'مهر و امضای مجاز صادرکننده'
   });
 
-  const [savedSuccess, setSavedSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const handleAssetFileChange = async (
+    field: keyof InvoiceBrandAssets,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setAssetError(null);
+    setIsProcessingAsset(true);
+    try {
+      const dataUrl = await compressImageToPngDataUrl(file);
+      setBrandAssets(current => ({ ...current, [field]: dataUrl }));
+    } catch (error) {
+      setAssetError(error instanceof Error ? error.message : 'بارگذاری تصویر ناموفق بود.');
+    } finally {
+      setIsProcessingAsset(false);
+    }
+  };
 
   // Generate a live mock invoice reflecting the selected template and design
   const sampleInvoiceForPreview: Invoice = useMemo(() => {
@@ -253,21 +279,21 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
     setSaveError(null);
     try {
       if (onSave) {
-        await onSave(selectedTemplate, design, invoiceNote.trim(), invoiceTerms.trim());
+        await onSave(selectedTemplate, design, invoiceNote.trim(), invoiceTerms.trim(), brandAssets);
       } else {
         await updateSettings({
           defaultInvoiceTemplate: selectedTemplate,
           defaultInvoiceDesign: design,
           invoiceNote: invoiceNote.trim(),
-          invoiceTerms: invoiceTerms.trim()
+          invoiceTerms: invoiceTerms.trim(),
+          ...brandAssets
         });
       }
 
-      setSavedSuccess(true);
       onClose();
-    } catch (err: any) {
+    } catch (err) {
       console.error('[InvoiceSettingsModal] Save error:', err);
-      setSaveError(err?.message || 'خطا در اعمال و ذخیره تنظیمات قالب فاکتور. لطفاً مجدداً امتحان کنید.');
+      setSaveError(err instanceof Error ? err.message : 'خطا در اعمال و ذخیره تنظیمات قالب فاکتور. لطفاً مجدداً امتحان کنید.');
     } finally {
       setIsSaving(false);
     }
@@ -291,103 +317,59 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
   };
 
   const modalContent = (
-    <div 
-      className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-[200] flex items-center justify-center p-3 sm:p-4"
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="استودیوی طراحی فاکتور"
+      className="fixed inset-0 bg-slate-100 z-[200] flex flex-col"
       id="habino-invoice-settings-modal"
+      data-invoice-isolated="true"
       style={{ zIndex: 99999 }}
-      onClick={(e) => {
-        if (Date.now() - mountTimeRef.current < 300) return;
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
     >
-      <div 
-        onClick={(e) => e.stopPropagation()}
-        className={`bg-white rounded-3xl w-full max-h-[94vh] overflow-hidden shadow-2xl border border-slate-100 flex flex-col transition-all duration-200 relative z-10 ${
-          activeTab === 'preview' ? 'max-w-5xl' : 'max-w-4xl'
-        }`}
-      >
-        {/* Header */}
-        <div className="p-4 sm:p-5 border-b flex items-center justify-between bg-slate-50/50">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Palette className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">{title}</h3>
-              <p className="text-xs text-slate-500">
-                انتخاب قالب، رنگ سازمانی، قلم و مشاهده پیش‌نمایش فوری سند
-              </p>
-            </div>
+      <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+            <Palette className="w-5 h-5" />
           </div>
-
-          {/* Tab Switcher: Settings vs Live Preview */}
-          <div className="flex items-center gap-2">
-            <div className="bg-slate-200/80 p-1 rounded-xl flex items-center gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-                  activeTab === 'settings'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>تنظیمات قالب</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('preview')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-                  activeTab === 'preview'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span>پیش‌نمایش زنده فاکتور</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-slate-400 hover:text-slate-700 p-2 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
-              title="بستن و بازگشت به فاکتور"
-            >
-              <X className="w-5 h-5" />
-            </button>
+          <div>
+            <h1 className="text-sm font-bold text-slate-900">{title}</h1>
+            <p className="text-[11px] text-slate-500">تنظیمات و پیش‌نمایش زنده فاکتور</p>
           </div>
         </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleResetDefaults} disabled={isSaving || isProcessingAsset}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-50">
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">بازگردانی پیش‌فرض</span>
+          </button>
+          <button type="button" onClick={() => samplePrintRef.current?.()} disabled={isSaving || isProcessingAsset}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-50">
+            <Printer className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">چاپ نمونه</span>
+          </button>
+          {saveError && <span role="alert" className="max-w-40 text-[10px] text-rose-600 sm:max-w-56 sm:text-xs">{saveError}</span>}
+          <button type="button" onClick={handleSave} disabled={isSaving || isProcessingAsset}
+            id="save-invoice-customization-btn"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60">
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{isSaving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}</span>
+          </button>
+          <button type="button" onClick={onClose} disabled={isSaving} aria-label="بستن استودیو"
+            className="p-2 text-slate-500 rounded-xl hover:bg-slate-100 disabled:opacity-50">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
 
-        {savedSuccess && (
-          <div className="m-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
-            <Check className="w-4 h-4 text-emerald-600" />
-            تنظیمات قالب با موفقیت ذخیره و در فاکتورها اعمال گردید.
-          </div>
-        )}
-
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
-          {activeTab === 'settings' ? (
-            <>
+      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-[minmax(350px,0.9fr)_minmax(0,1.1fr)]">
+        <section className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 bg-white" aria-label="تنظیمات فاکتور">
               {/* 1. Template Choice Cards */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <FileCheck2 className="w-4 h-4 text-blue-600" />
                     انتخاب یکی از ۷ قالب استاندارد هابینو:
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('preview')}
-                    className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    مشاهده زنده این قالب
-                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -463,6 +445,48 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                   })}
                 </div>
               </div>
+
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <h2 className="text-xs font-bold text-slate-700">لوگو، مهر و امضای سازمانی</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {([
+                      { field: 'logoUrl', label: 'لوگو', input: logoInputRef },
+                      { field: 'stampUrl', label: 'مهر', input: stampInputRef },
+                      { field: 'signatureUrl', label: 'امضا', input: signatureInputRef }
+                    ] as const).map(asset => (
+                      <div key={asset.field} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <p className="mb-2 text-xs font-semibold text-slate-700">{asset.label}</p>
+                        {brandAssets[asset.field] ? (
+                          <img src={brandAssets[asset.field]} alt={`${asset.label} سازمانی`} className="mb-2 h-16 w-full object-contain" />
+                        ) : (
+                          <div className="mb-2 flex h-16 items-center justify-center text-[11px] text-slate-400">تصویری انتخاب نشده</div>
+                        )}
+                        <input
+                          ref={asset.input}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          onChange={event => void handleAssetFileChange(asset.field, event)}
+                        />
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => asset.input.current?.click()} disabled={isProcessingAsset}
+                            className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-50">
+                            <Upload className="h-3 w-3" />
+                            {brandAssets[asset.field] ? 'جایگزینی' : 'بارگذاری'}
+                          </button>
+                          {brandAssets[asset.field] && (
+                            <button type="button" onClick={() => setBrandAssets(current => ({ ...current, [asset.field]: '' }))}
+                              aria-label={`حذف ${asset.label}`}
+                              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-rose-600">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {assetError && <p role="alert" className="text-xs font-semibold text-rose-600">{assetError}</p>}
+                </div>
 
               {/* 3. Typography */}
               <div className="space-y-3 pt-2 border-t border-slate-100">
@@ -621,7 +645,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* 6. Default Invoice Notes & Settlement Terms */}
+                  {/* 6. Default Invoice Notes & Settlement Terms */}
               <div className="pt-3 border-t border-slate-100 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -675,119 +699,17 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                   </div>
                 </div>
               </div>
-            </>
-          ) : (
-            /* Live Preview Tab */
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs">
-                <div className="flex items-center gap-2 text-blue-900">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span className="font-bold">پیش‌نمایش زنده قالب انتخاب شده:</span>
-                  <span className="font-semibold bg-white px-2 py-0.5 rounded-md text-blue-700 border border-blue-200">
-                    {TEMPLATE_METADATA[selectedTemplate]?.name || 'قالب انتخابی'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-500">رنگ سازمانی:</span>
-                  <span
-                    className="w-4 h-4 rounded-full inline-block border border-black/10"
-                    style={{ backgroundColor: design.primaryColor }}
-                  />
-                </div>
-              </div>
+        </section>
 
-              {/* Render Full Invoice Preview */}
-              <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-sm bg-slate-100 p-2 sm:p-4">
-                <div className="max-w-4xl mx-auto bg-white shadow-md rounded-xl overflow-hidden">
-                  <InvoicePreview
-                    invoice={sampleInvoiceForPreview}
-                    onClose={() => setActiveTab('settings')}
-                    isInline={true}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Actions */}
-        <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            disabled={isSaving}
-            className="flex items-center gap-1 px-3 py-2 text-slate-500 hover:text-slate-800 text-xs rounded-xl hover:bg-slate-200 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>بازگردانی پیش‌فرض</span>
-          </button>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {saveError && (
-              <span className="text-xs text-rose-600 font-semibold px-2">{saveError}</span>
-            )}
-
-            {activeTab === 'settings' ? (
-              <button
-                type="button"
-                onClick={() => setActiveTab('preview')}
-                disabled={isSaving}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Eye className="w-4 h-4 text-blue-600" />
-                <span>مشاهده پیش‌نمایش</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                disabled={isSaving}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Settings className="w-4 h-4 text-slate-600" />
-                <span>ویرایش تنظیمات</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSaving}
-              className="px-4 py-2 text-slate-600 hover:text-slate-900 text-xs font-semibold rounded-xl hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              انصراف و بازگشت
-            </button>
-
-            <button
-              type="button"
-              id="save-invoice-customization-btn"
-              onClick={handleSave}
-              disabled={isSaving}
-              className={`flex items-center gap-1.5 px-6 py-2.5 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer ${
-                savedSuccess
-                  ? 'bg-emerald-600 text-white shadow-emerald-200'
-                  : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white'
-              }`}
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
-                  <span>در حال ذخیره‌سازی...</span>
-                </>
-              ) : savedSuccess ? (
-                <>
-                  <Check className="w-4 h-4 text-emerald-200" />
-                  <span>با موفقیت ذخیره شد</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>ذخیره و اعمال تنظیمات</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
+        <section className="min-h-0 border-t lg:border-t-0 lg:border-r border-slate-200 bg-slate-100" aria-label="پیش‌نمایش زنده فاکتور">
+          <InvoicePreview
+            invoice={sampleInvoiceForPreview}
+            onClose={onClose}
+            onPrintReady={registerSamplePrinter}
+            brandAssets={brandAssets}
+            isInline={true}
+          />
+        </section>
       </div>
     </div>
   );

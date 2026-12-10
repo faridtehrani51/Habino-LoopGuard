@@ -106,6 +106,7 @@ export type InvoiceTemplate =
 
 export interface InvoiceDesignConfig {
   primaryColor?: string; // Hex color or preset e.g. #1e40af, #047857, #b91c1c, #4f46e5, #0f172a
+  accentColor?: string;
   fontFamily?: 'vazir' | 'iranyekan' | 'serif' | 'mono';
   showLogo?: boolean;
   showStamp?: boolean;
@@ -743,6 +744,8 @@ export interface CompanySettings {
   invoiceTerms?: string;
   defaultInvoiceTemplate?: InvoiceTemplate;
   defaultInvoiceDesign?: InvoiceDesignConfig;
+  themePreset?: 'midnight-amber' | 'turquoise-gold' | 'royal-navy' | 'monochrome-slate';
+  themeMode?: 'auto' | 'light' | 'dark';
   openingPeriodStatus?: 'in_progress' | 'completed';
   openingPeriodStandardVersion?: number;
   allowSupportReadOnlyAccess?: boolean;
@@ -1206,6 +1209,7 @@ export interface AppUser {
   status: 'active' | 'disabled';
   avatarUrl?: string;
   themePreset?: 'midnight-amber' | 'turquoise-gold' | 'royal-navy' | 'monochrome-slate';
+  themeMode?: 'auto' | 'light' | 'dark';
   lastLoginAt?: string;
   createdAt: string;
   notes?: string;

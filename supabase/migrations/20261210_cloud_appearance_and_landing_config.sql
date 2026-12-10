@@ -27,6 +27,10 @@ ALTER TABLE public.tenant_users
     ADD COLUMN IF NOT EXISTS theme_preset TEXT,
     ADD COLUMN IF NOT EXISTS theme_mode TEXT;
 
+ALTER TABLE public.company_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_settings FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "company_settings_permissive_access" ON public.company_settings;
 DROP POLICY IF EXISTS "tenant_isolation_company_settings_select" ON public.company_settings;
 DROP POLICY IF EXISTS "tenant_isolation_company_settings_insert" ON public.company_settings;
 DROP POLICY IF EXISTS "tenant_isolation_company_settings_update" ON public.company_settings;

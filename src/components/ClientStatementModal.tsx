@@ -4,6 +4,7 @@ import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { exportClientStatementToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
 import { getClientEntryDocumentLabel, getClientLedgerSummary } from '../lib/clientLedger';
 import { formatDocumentTime } from '../lib/documentTime';
+import { ModalPortal } from './common/ModalPortal';
 import {
   X,
   Printer,
@@ -216,12 +217,12 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
   };
 
   return (
-    <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs print:bg-white ${
-        isMaximized ? 'overflow-hidden p-0' : 'overflow-y-auto p-0 sm:p-6'
+    <ModalPortal
+      portalId="client-statement-modal-portal"
+      onClose={onClose}
+      className={`fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs print:bg-white sm:p-6 ${
+        isMaximized ? 'overflow-hidden p-0' : 'overflow-y-auto'
       }`}
-      dir="rtl"
-      id="client-statement-modal"
     >
       <div id="client-statement-printable" className={`bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:shadow-none print:border-0 ${
         isMaximized
@@ -678,7 +679,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
 
       {/* Share / SMS Reminder Modal */}
       {showShareModal && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <ModalPortal onClose={() => setShowShareModal(false)}>
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200 space-y-4" dir="rtl">
             <div className="flex items-center justify-between border-b pb-3">
               <div className="flex items-center gap-2">
@@ -742,8 +743,8 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
               </a>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
-    </div>
+    </ModalPortal>
   );
 };

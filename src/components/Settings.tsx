@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { getRemainingDays, TIER_DETAILS } from '../lib/licenseEngine';
 import { downloadBackupJson } from '../lib/backupEngine';
+import { compressImageToPngDataUrl } from '../lib/imageAssets';
 import { getStoredSSOConfig, saveStoredSSOConfig } from '../lib/payrollEngine';
 import { COLOR_PALETTES, FONT_OPTIONS, InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
@@ -54,7 +55,13 @@ import {
 } from '../lib/systemAuditService';
 import { toPersianDigits } from '../lib/currencyUtils';
 import { HabinoAuthEngine } from '../lib/authEngine';
-import { applyThemePreset, getStoredThemePreset, isThemePresetId, THEME_PRESETS } from '../lib/themePresets';
+import {
+  applyThemePreset,
+  getStoredThemePreset,
+  isThemePresetId,
+  persistThemePreferencesToCloud,
+  THEME_PRESETS
+} from '../lib/themePresets';
 
 export interface SettingsProps {
   onClose?: () => void;
@@ -241,28 +248,53 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingInvoices, setIsSavingInvoices] = useState(false);
   const [invoiceSaveSuccess, setInvoiceSaveSuccess] = useState(false);
+  const [invoiceSaveMessage, setInvoiceSaveMessage] = useState('');
+  const [themeSaveMessage, setThemeSaveMessage] = useState('');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState('');
   const [showDesignModal, setShowDesignModal] = useState(false);
   const [themePreference, setThemePreference] = useState<'auto' | 'light' | 'dark'>(() => {
-    const stored = localStorage.getItem('habino_desktop_theme');
+    const stored = currentUser?.themeMode || settings.themeMode || localStorage.getItem('habino_desktop_theme');
     return stored === 'dark' || stored === 'light' || stored === 'auto' ? stored : 'auto';
   });
   const [themePreset, setThemePreset] = useState(() =>
-    currentUser?.themePreset || getStoredThemePreset()
+    currentUser?.themePreset || settings.themePreset || getStoredThemePreset()
   );
 
-  const handleThemePreferenceChange = (preference: 'auto' | 'light' | 'dark') => {
+  const handleThemePreferenceChange = async (preference: 'auto' | 'light' | 'dark') => {
     setThemePreference(preference);
     localStorage.setItem('habino_desktop_theme', preference);
     window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: preference }));
+    setThemeSaveMessage('');
+    try {
+      const settingsResult = await updateSettings({ themeMode: preference, themePreset });
+      if (currentUser) {
+        await persistThemePreferencesToCloud(themePreset, preference);
+        HabinoAuthEngine.saveCurrentUser({ ...currentUser, themePreset, themeMode: preference });
+      }
+      if (!settingsResult.savedInCloud) setThemeSaveMessage(settingsResult.message);
+      else setThemeSaveMessage('ترجیح نمایش در فضای ابری و حافظه محلی ذخیره شد.');
+    } catch (error) {
+      setThemeSaveMessage(error instanceof Error ? error.message : 'ذخیره ترجیح نمایش ناموفق بود.');
+    }
   };
 
-  const handleThemePresetChange = (value: string) => {
+  const handleThemePresetChange = async (value: string) => {
     if (!isThemePresetId(value)) return;
     setThemePreset(value);
     applyThemePreset(value);
-    if (currentUser) HabinoAuthEngine.saveCurrentUser({ ...currentUser, themePreset: value });
+    setThemeSaveMessage('');
+    try {
+      const settingsResult = await updateSettings({ themePreset: value, themeMode: themePreference });
+      if (currentUser) {
+        await persistThemePreferencesToCloud(value, themePreference);
+        HabinoAuthEngine.saveCurrentUser({ ...currentUser, themePreset: value, themeMode: themePreference });
+      }
+      if (!settingsResult.savedInCloud) setThemeSaveMessage(settingsResult.message);
+      else setThemeSaveMessage('پالت در فضای ابری و حافظه محلی ذخیره شد.');
+    } catch (error) {
+      setThemeSaveMessage(error instanceof Error ? error.message : 'ذخیره پالت رنگ ناموفق بود.');
+    }
   };
 
   useEffect(() => {
@@ -274,46 +306,6 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     return () => window.removeEventListener('habino-theme-preset-change', handlePresetChange);
   }, []);
 
-  const compressLogoToDataUrl = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
-      if (!allowedTypes.has(file.type)) {
-        reject(new Error('فرمت فایل مجاز نیست. فقط PNG، JPG، WebP یا SVG انتخاب کنید.'));
-        return;
-      }
-      if (file.size > 3 * 1024 * 1024) {
-        reject(new Error('حجم فایل لوگو نباید بیشتر از ۳ مگابایت باشد.'));
-        return;
-      }
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('خواندن فایل تصویر ناموفق بود.'));
-      reader.onload = () => {
-        const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
-        const img = new window.Image();
-        img.onerror = () => reject(new Error('فایل انتخاب‌شده یک تصویر معتبر نیست.'));
-        img.onload = () => {
-          const maxDim = 320;
-          const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
-          const targetWidth = Math.max(1, Math.round((img.width || maxDim) * scale));
-          const targetHeight = Math.max(1, Math.round((img.height || maxDim) * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = targetWidth;
-          canvas.height = targetHeight;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            reject(new Error('مرورگر از پردازش تصویر پشتیبانی نمی‌کند.'));
-            return;
-          }
-          ctx.clearRect(0, 0, targetWidth, targetHeight);
-          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-          const pngUrl = canvas.toDataURL('image/png');
-          resolve(pngUrl);
-        };
-        img.src = rawDataUrl;
-      };
-      reader.readAsDataURL(file);
-    });
-
   const handleLogoFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -321,10 +313,13 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     setLogoError(null);
     setIsProcessingLogo(true);
     try {
-      const dataUrl = await compressLogoToDataUrl(file);
+      const dataUrl = await compressImageToPngDataUrl(file);
       isDirtyRef.current = true;
       setLogoUrl(dataUrl);
-      await updateSettings({ logoUrl: dataUrl });
+      const result = await updateSettings({ logoUrl: dataUrl });
+      setInvoiceSaveMessage(result.savedInCloud
+        ? 'لوگو در ابر و حافظه محلی ذخیره شد.'
+        : result.message);
       setInvoiceSaveSuccess(true);
       setTimeout(() => setInvoiceSaveSuccess(false), 3500);
     } catch (err) {
@@ -338,7 +333,10 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     setLogoError(null);
     isDirtyRef.current = true;
     setLogoUrl('');
-    await updateSettings({ logoUrl: '' });
+    const result = await updateSettings({ logoUrl: '' });
+    setInvoiceSaveMessage(result.savedInCloud
+      ? 'ذخیره در پایگاه داده ابری و حافظه محلی انجام شد.'
+      : result.message);
     setInvoiceSaveSuccess(true);
     setTimeout(() => setInvoiceSaveSuccess(false), 3000);
   };
@@ -360,7 +358,10 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         defaultInvoiceDesign: mergedDesign
       };
 
-      await updateSettings(payload);
+      const result = await updateSettings(payload);
+      setInvoiceSaveMessage(result.savedInCloud
+        ? 'ذخیره در پایگاه داده ابری و حافظه محلی انجام شد.'
+        : result.message);
       isDirtyRef.current = false;
 
       // Force guaranteed direct write to local storage caches as secondary resilience
@@ -381,6 +382,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
       setTimeout(() => setInvoiceSaveSuccess(false), 4000);
     } catch (e) {
       console.error('Invoice settings save error:', e);
+      setInvoiceSaveMessage(e instanceof Error ? e.message : 'ذخیره تنظیمات فاکتور ناموفق بود.');
+      setInvoiceSaveSuccess(false);
     } finally {
       setIsSavingInvoices(false);
     }
@@ -670,6 +673,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
           </div>
         </div>
       </section>
+
+      {themeSaveMessage && (
+        <p role="status" className="text-xs text-[var(--habino-ink-muted)]" aria-live="polite">
+          {themeSaveMessage}
+        </p>
+      )}
 
       <section className="rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 shadow-2xs">
         <div className="flex items-start gap-3">
@@ -1105,7 +1114,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
           {invoiceSaveSuccess && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-800 flex items-center gap-2 animate-in fade-in">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>تنظیمات و متون فاکتور با موفقیت در پایگاه داده و حافظه محلی ذخیره و تثبیت گردید.</span>
+              <span>{invoiceSaveMessage}</span>
             </div>
           )}
 
@@ -1131,7 +1140,10 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
                     key={tmpl.id}
                     type="button"
                     onClick={async () => {
-                      await updateSettings({ defaultInvoiceTemplate: tmpl.id });
+                      const result = await updateSettings({ defaultInvoiceTemplate: tmpl.id });
+                      setInvoiceSaveMessage(result.savedInCloud
+                        ? 'قالب فاکتور در ابر و حافظه محلی ذخیره شد.'
+                        : result.message);
                       setInvoiceSaveSuccess(true);
                       setTimeout(() => setInvoiceSaveSuccess(false), 3000);
                     }}
@@ -1715,7 +1727,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
                 {invoiceSaveSuccess && (
                   <span className="text-[11px] text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 animate-in fade-in">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    ذخیره شد
+                    {invoiceSaveMessage || 'ذخیره شد'}
                   </span>
                 )}
                 <button
@@ -2071,13 +2083,14 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
           currentTemplate={currentTemplate}
           currentDesign={invoiceDesignDraft || currentDesign}
           onClose={() => setShowDesignModal(false)}
-          onSave={async (tmpl, dsg, note, trms) => {
+          onSave={async (tmpl, dsg, note, trms, brandAssets) => {
             const normalizedDesign = buildDesignDraft(dsg);
             setInvoiceDesignDraft(normalizedDesign);
             setEnableVat(Boolean(normalizedDesign.showTaxColumn));
             const updatePayload: any = {
               defaultInvoiceTemplate: tmpl,
-              defaultInvoiceDesign: normalizedDesign
+              defaultInvoiceDesign: normalizedDesign,
+              ...brandAssets
             };
             if (note !== undefined) {
               updatePayload.invoiceNote = note;
@@ -2087,7 +2100,10 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
               updatePayload.invoiceTerms = trms;
               setInvoiceTerms(trms);
             }
-            await updateSettings(updatePayload);
+            const result = await updateSettings(updatePayload);
+            setInvoiceSaveMessage(result.savedInCloud
+              ? 'تنظیمات فاکتور، تصاویر سازمانی و طراحی در ابر و حافظه محلی ذخیره شد.'
+              : result.message);
             isDirtyRef.current = false;
             setInvoiceSaveSuccess(true);
             setTimeout(() => setInvoiceSaveSuccess(false), 3000);

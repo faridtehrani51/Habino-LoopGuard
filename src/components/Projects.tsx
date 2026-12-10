@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ModalPortal } from './common/ModalPortal';
 import { useAccounting } from '../lib/store';
 import { useSiraFlow } from '../lib/siraflowStore';
 import { formatCurrency } from '../lib/currencyUtils';
@@ -1051,7 +1052,7 @@ export const Projects: React.FC = () => {
 
       {/* MODAL: NEW DYNAMIC RFP FORM */}
       {showRfpModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <ModalPortal onClose={() => setShowRfpModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs sm:p-6">
           <div className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl my-8">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
@@ -1300,12 +1301,12 @@ export const Projects: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: FIX TICKET EXCEPTION */}
       {fixTicketModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setFixTicketModal(null)}>
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-bold text-rose-700 flex items-center gap-2 border-b pb-3">
               <AlertTriangle className="w-5 h-5 text-rose-600" />
@@ -1388,12 +1389,12 @@ export const Projects: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: CLASSIC PROJECT */}
       {showClassicProjectModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setShowClassicProjectModal(false)}>
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-bold text-slate-900 border-b pb-3">ثبت پروژه سنتی در دفاتر</h3>
             <form onSubmit={handleClassicSubmit} className="space-y-3 text-xs">
@@ -1450,12 +1451,12 @@ export const Projects: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Contract W3C DID Verification Modal */}
       {contractVerifyModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setContractVerifyModal(null)}>
           <div className="bg-white w-full max-w-xl rounded-3xl p-6 border border-slate-200 space-y-4 shadow-2xl" dir="rtl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -1525,12 +1526,12 @@ export const Projects: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: REGISTER PROJECT ADVANCE PAYMENT (اصل ۶ حسابداری هابینو) */}
       {advanceModalProject && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <ModalPortal onClose={closeAdvanceModal}>
           <div className="bg-white w-full max-w-lg rounded-3xl p-6 border border-slate-200 space-y-4 shadow-2xl" dir="rtl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -1636,7 +1637,7 @@ export const Projects: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: CLOSE AND RECOGNIZE PROJECT PROFIT (اصل ۷ حسابداری هابینو) */}
@@ -1646,7 +1647,7 @@ export const Projects: React.FC = () => {
         const netProfit = income - expense;
 
         return (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <ModalPortal onClose={closeCloseProfitModal}>
             <div className="bg-white w-full max-w-lg rounded-3xl p-6 border border-slate-200 space-y-4 shadow-2xl" dir="rtl">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2">
@@ -1734,7 +1735,7 @@ export const Projects: React.FC = () => {
                 </div>
               </form>
             </div>
-          </div>
+          </ModalPortal>
         );
       })()}
 

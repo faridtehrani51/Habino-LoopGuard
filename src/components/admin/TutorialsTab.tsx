@@ -188,32 +188,32 @@ export const TutorialsTab: React.FC = () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-200" id="tutorials-settings-tab">
       {/* Search & Header Banner */}
-      <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900 text-white rounded-3xl p-6 relative overflow-hidden shadow-xl">
-        <div className="absolute -top-12 -right-12 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
-        <div className="absolute -bottom-12 -left-12 w-48 h-48 bg-purple-500/10 rounded-full blur-2xl pointer-events-none" />
+      <div className="bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] rounded-3xl p-6 relative overflow-hidden shadow-xl">
+        <div className="absolute -top-12 -right-12 w-48 h-48 bg-[var(--habino-surface-secondary)] rounded-full blur-2xl pointer-events-none" />
+        <div className="absolute -bottom-12 -left-12 w-48 h-48 bg-[var(--habino-accent-contrast)]/10 rounded-full blur-2xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-5">
           <div className="space-y-2 text-center sm:text-right">
             <div className="flex items-center justify-center sm:justify-start gap-2">
-              <div className="p-2 rounded-xl bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                <BookOpen className="w-5 h-5 text-blue-400" />
+              <div className="p-2 rounded-xl bg-[var(--habino-accent-contrast)]/10 text-[var(--habino-accent-contrast)] border border-[var(--habino-accent-contrast)]/20">
+                  <BookOpen className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-bold text-white">پایگاه دانش و مرکز آموزش‌های جامع هابینو</h3>
+              <h3 className="text-lg font-bold text-[var(--habino-accent-contrast)]">پایگاه دانش و مرکز آموزش‌های جامع هابینو</h3>
             </div>
-            <p className="text-xs text-slate-300 max-w-xl leading-relaxed">
+            <p className="text-xs text-[var(--habino-accent-contrast)]/90 max-w-xl leading-relaxed">
               راهنماهای تعاملی و کاربردی تسلط بر قوانین ۹‌گانه حسابداری، هوش صوتی سیناپس، خط لوله OCR و تحلیل‌های مالی CFO
             </p>
           </div>
 
           {/* Quick Search */}
           <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+            <Search className="w-4 h-4 text-[var(--habino-ink-muted)] absolute right-3 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="جستجو در سرفصل‌های آموزشی..."
-              className="w-full pr-9 pl-4 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="w-full pr-9 pl-4 py-2 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)] placeholder-[var(--habino-ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--habino-accent)]"
             />
           </div>
         </div>
@@ -227,8 +227,8 @@ export const TutorialsTab: React.FC = () => {
             onClick={() => setSelectedCategory(c.id)}
             className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
               selectedCategory === c.id
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shadow-xs'
+                : 'bg-[var(--habino-surface)] hover:bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] border border-[var(--habino-border)]'
             }`}
           >
             {c.label}
@@ -239,9 +239,9 @@ export const TutorialsTab: React.FC = () => {
       {/* Tutorials Cards List */}
       <div className="space-y-4">
         {filteredTutorials.length === 0 ? (
-          <div className="p-8 text-center bg-white rounded-3xl border border-slate-200">
-            <HelpCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <p className="text-xs text-slate-500 font-medium">موردی متناسب با جستجوی شما یافت نشد.</p>
+          <div className="p-8 text-center bg-[var(--habino-surface)] rounded-3xl border border-[var(--habino-border)]">
+            <HelpCircle className="w-10 h-10 text-[var(--habino-ink-muted)] mx-auto mb-2" />
+            <p className="text-xs text-[var(--habino-ink-muted)] font-medium">موردی متناسب با جستجوی شما یافت نشد.</p>
           </div>
         ) : (
           filteredTutorials.map(tut => {
@@ -249,7 +249,7 @@ export const TutorialsTab: React.FC = () => {
             return (
               <div
                 key={tut.id}
-                className="bg-white border border-slate-200 rounded-3xl p-5 shadow-2xs transition-all hover:border-blue-200"
+                className="bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-3xl p-5 shadow-2xs transition-all hover:border-[var(--habino-border)]"
               >
                 <div
                   className="flex items-start justify-between gap-4 cursor-pointer"
@@ -257,22 +257,22 @@ export const TutorialsTab: React.FC = () => {
                 >
                   <div className="space-y-1.5 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold border border-blue-200">
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] font-bold border border-[var(--habino-border)]">
                         {tut.badge}
                       </span>
-                      <span className="text-[11px] text-slate-400 font-medium">
+                      <span className="text-[11px] text-[var(--habino-ink-muted)] font-medium">
                         ⏱️ {tut.duration}
                       </span>
                     </div>
-                    <h4 className="font-bold text-sm text-slate-800 flex items-center gap-2">
+                    <h4 className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
                       <span>{tut.title}</span>
                     </h4>
-                    <p className="text-xs text-slate-500 leading-relaxed">{tut.summary}</p>
+                    <p className="text-xs text-[var(--habino-ink-muted)] leading-relaxed">{tut.summary}</p>
                   </div>
 
                   <button
                     type="button"
-                    className="p-2 rounded-xl bg-slate-100 text-slate-500 hover:bg-blue-50 hover:text-blue-600 transition-colors shrink-0"
+                    className="p-2 rounded-xl bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] hover:bg-[var(--habino-canvas)] hover:text-[var(--habino-ink)] transition-colors shrink-0"
                   >
                     {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
@@ -280,16 +280,16 @@ export const TutorialsTab: React.FC = () => {
 
                 {/* Expanded Detailed Step-by-Step Guide */}
                 {isExpanded && (
-                  <div className="mt-5 pt-4 border-t border-slate-100 space-y-4 animate-in fade-in duration-200">
+                  <div className="mt-5 pt-4 border-t border-[var(--habino-border)] space-y-4 animate-in fade-in duration-200">
                     <div className="space-y-2">
-                      <h5 className="font-bold text-xs text-slate-700 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <h5 className="font-bold text-xs text-[var(--habino-ink)] flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-[var(--habino-ink)]" />
                         <span>مراحل گام‌به‌گام پیاده‌سازی و اجرا:</span>
                       </h5>
-                      <div className="space-y-2 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                      <div className="space-y-2 bg-[var(--habino-canvas)] p-4 rounded-2xl border border-[var(--habino-border)]">
                         {tut.steps.map((st, idx) => (
-                          <div key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-relaxed">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-2 shrink-0" />
+                          <div key={idx} className="flex items-start gap-2 text-xs text-[var(--habino-ink)] leading-relaxed">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--habino-surface-secondary)] mt-2 shrink-0" />
                             <span>{st}</span>
                           </div>
                         ))}
@@ -298,12 +298,12 @@ export const TutorialsTab: React.FC = () => {
 
                     {/* Key Rules Card */}
                     {tut.keyRules && (
-                      <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-amber-900 space-y-1.5">
-                        <div className="flex items-center gap-1.5 font-bold text-xs text-amber-800">
-                          <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      <div className="p-3.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-2xl text-[var(--habino-ink)] space-y-1.5">
+                        <div className="flex items-center gap-1.5 font-bold text-xs text-[var(--habino-ink)]">
+                          <AlertTriangle className="w-4 h-4 text-[var(--habino-ink)]" />
                           <span>قوانین طلایی غیرقابل تغییر:</span>
                         </div>
-                        <ul className="text-xs space-y-1 text-slate-700 list-disc list-inside">
+                        <ul className="text-xs space-y-1 text-[var(--habino-ink)] list-disc list-inside">
                           {tut.keyRules.map((kr, idx) => (
                             <li key={idx}>{kr}</li>
                           ))}
@@ -313,15 +313,15 @@ export const TutorialsTab: React.FC = () => {
 
                     {/* Sample Accounting Ledger Entry */}
                     {tut.sampleEntry && (
-                      <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-2 font-mono text-xs">
-                        <div className="text-slate-400 text-[11px] font-sans flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-blue-400" />
+                      <div className="p-4 bg-[var(--habino-surface)] text-[var(--habino-ink)] rounded-2xl space-y-2 font-mono text-xs">
+                        <div className="text-[var(--habino-ink-muted)] text-[11px] font-sans flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5 text-[var(--habino-ink-muted)]" />
                           <span>نمونه سند استاندارد در دفتر کل:</span>
                         </div>
-                        <div className="text-emerald-400">بدهکار: {tut.sampleEntry.debit}</div>
-                        <div className="text-cyan-400">بستانکار: {tut.sampleEntry.credit}</div>
+                        <div className="text-[var(--habino-ink-muted)]">بدهکار: {tut.sampleEntry.debit}</div>
+                        <div className="text-[var(--habino-ink-muted)]">بستانکار: {tut.sampleEntry.credit}</div>
                         {tut.sampleEntry.tag && (
-                          <div className="text-amber-300 text-[11px]">برچسب پروژه: {tut.sampleEntry.tag}</div>
+                          <div className="text-[var(--habino-ink-muted)] text-[11px]">برچسب پروژه: {tut.sampleEntry.tag}</div>
                         )}
                       </div>
                     )}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Client, CompanySettings, Invoice } from '../types';
 import { formatCurrency } from '../lib/currencyUtils';
 import { AlertTriangle, ExternalLink, MapPin, Printer, X } from 'lucide-react';
+import { ModalPortal } from './common/ModalPortal';
 
 interface ClientProfilePrintModalProps {
   mode: 'profile' | 'directory';
@@ -316,8 +317,12 @@ export const ClientProfilePrintModal: React.FC<ClientProfilePrintModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-3 backdrop-blur-xs" dir="rtl">
-      <div className="my-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+    <ModalPortal
+      portalId="habino-client-profile-print-portal"
+      onClose={onClose}
+      className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs sm:p-6"
+    >
+      <div dir="rtl" className="my-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="client-profile-print-actions flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -513,7 +518,7 @@ export const ClientProfilePrintModal: React.FC<ClientProfilePrintModalProps> = (
           </article>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { useAccounting } from '../lib/store';
+import { ModalPortal } from './common/ModalPortal';
 import { InventoryItem, InventoryOpeningSource } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { normalizeInventoryNumberDraft, parseInventoryNumberInput } from '../lib/inventoryInputUtils';
@@ -762,7 +763,7 @@ export const Inventory: React.FC = () => {
 
       {/* Modal for Add / Edit Item */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={closeItemModal}>
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1095,10 +1096,10 @@ export const Inventory: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
       {itemToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setItemToDelete(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900">حذف از فهرست انبار</h3>
             <p className="mt-2 text-sm text-slate-600">
@@ -1128,12 +1129,12 @@ export const Inventory: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Barcode Scanner Modal */}
       {showScannerModal && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <ModalPortal onClose={() => setShowScannerModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/70 p-4 backdrop-blur-xs sm:p-6">
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl border border-slate-100">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
@@ -1164,7 +1165,7 @@ export const Inventory: React.FC = () => {
               }}
             />
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Stock In via Barcode Scanner Modal */}

@@ -4476,27 +4476,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     let savedInCloud = false;
     let cloudSyncMessage = '';
-    const cloudConfigured = getIsSupabaseConfigured();
     const isConsentUpdate = newSettings.allowSupportReadOnlyAccess !== undefined;
-    if (cloudConfigured) {
-      try {
-        const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId, {
-          syncSupportConsent: isConsentUpdate
-        });
-        savedInCloud = cloudResult.success;
-        if (!savedInCloud) cloudSyncMessage = cloudResult.message;
-        if (!savedInCloud) {
-          void recordSystemAuditEvent({
-            action: 'SUPABASE_PUSH_FAILED',
-            tenantId: targetTenantId,
-            resourceType: isConsentUpdate ? 'support_consent' : 'settings',
-            outcome: 'failed',
-            reasonCode: isConsentUpdate ? 'SUPPORT_CONSENT_SYNC_FAILED' : 'SETTINGS_SYNC_FAILED'
-          });
-        }
-      } catch (e) {
-        console.warn('Cloud sync error for company settings:', e);
-        cloudSyncMessage = e instanceof Error ? e.message : String(e);
+    try {
+      const cloudResult = await SupabaseSyncEngine.syncCompanySettings(mergedSettings, targetTenantId, {
+        syncSupportConsent: isConsentUpdate,
+        enqueueOnFailure: !isConsentUpdate
+      });
+      savedInCloud = cloudResult.success;
+      if (!savedInCloud) cloudSyncMessage = cloudResult.message;
+      if (!savedInCloud && getIsSupabaseConfigured()) {
         void recordSystemAuditEvent({
           action: 'SUPABASE_PUSH_FAILED',
           tenantId: targetTenantId,
@@ -4505,6 +4493,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           reasonCode: isConsentUpdate ? 'SUPPORT_CONSENT_SYNC_FAILED' : 'SETTINGS_SYNC_FAILED'
         });
       }
+    } catch (e) {
+      console.warn('Cloud sync error for company settings:', e);
+      cloudSyncMessage = e instanceof Error ? e.message : String(e);
+      void recordSystemAuditEvent({
+        action: 'SUPABASE_PUSH_FAILED',
+        tenantId: targetTenantId,
+        resourceType: isConsentUpdate ? 'support_consent' : 'settings',
+        outcome: 'failed',
+        reasonCode: isConsentUpdate ? 'SUPPORT_CONSENT_SYNC_FAILED' : 'SETTINGS_SYNC_FAILED'
+      });
     }
 
     if (currentUser) {
@@ -4536,10 +4534,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     return {
       success: true,
       message: savedInCloud
-        ? 'تنظیمات با موفقیت در فضای ابری و حافظه محلی ذخیره گردید.'
-        : cloudConfigured
-          ? `تنظیمات در حافظه محلی ذخیره شد؛ همگام‌سازی ابری ناموفق بود: ${cloudSyncMessage || 'خطای نامشخص'}`
-          : 'تنظیمات با موفقیت در حافظه محلی ذخیره شد.',
+        ? 'ذخیره در پایگاه داده ابری و حافظه محلی انجام شد.'
+        : isConsentUpdate
+          ? `تغییر مجوز پشتیبانی فقط محلی است و به صف آفلاین سپرده نشد؛ برای اعمال امن دوباره تلاش کنید. علت: ${cloudSyncMessage || 'ارتباط با سرویس ابری برقرار نیست.'}`
+          : `تنظیمات فقط در حافظه محلی ذخیره شد؛ در صف همگام‌سازی آفلاین قرار گرفت. علت: ${cloudSyncMessage || 'ارتباط با سرویس ابری برقرار نیست.'}`,
       savedInCloud
     };
   };

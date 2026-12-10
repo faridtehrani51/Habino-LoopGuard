@@ -14,7 +14,7 @@ import {
   isLocalSupabaseBridgeAllowed,
   type FreshSupabaseAccessToken
 } from './supabaseAuth';
-import { Invoice, InvoiceItem, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, CurrencyType, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
+import { Invoice, InvoiceItem, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
 import { toPostgresDate, fromPostgresDate } from './dateUtils';
 import { HabinoOfflineQueue, OfflineQueueItem } from './offlineQueueEngine';
 import { HabinoAccountingKernel } from './accountingKernel';
@@ -31,6 +31,7 @@ import { InvoiceFinancialSummary, resolveInvoiceFinancialSummary } from './calcu
 import { getInvoiceBalanceDelta } from './invoiceBalance';
 import { fetchAllSupabasePages } from './supabasePagination';
 import { validateOpeningPeriodJournalEntries } from './openingPeriodValidation';
+import { normalizeCompanySettingsRow } from './companySettingsMapper';
 import {
   createDiagnosticCorrelationId,
   recordDocumentDiagnosticEvent
@@ -1128,45 +1129,7 @@ export class SupabaseSyncEngine {
       // Normalize settings from cloud schema
       let normalizedSettings: CompanySettings | undefined = undefined;
       if (settingsRows && settingsRows.length > 0) {
-        const row = settingsRows[0];
-        const meta = typeof row.metadata === 'string' 
-          ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })() 
-          : (row.metadata || {});
-        const latitude = Number(meta.lat ?? meta.latitude ?? meta.habino_latitude);
-        const longitude = Number(meta.lng ?? meta.longitude ?? meta.habino_longitude);
-        normalizedSettings = {
-          name: row.name || meta.name || 'شرکت هابینو',
-          ownerName: row.owner_name || row.ownerName || meta.ownerName || '',
-          legalName: row.legal_name || row.legalName || meta.legalName || '',
-          nationalId: row.national_code || row.nationalId || row.national_id || meta.nationalId || '',
-          economicCode: row.economic_code || row.economicCode || meta.economicCode || '',
-          registrationNumber: row.registration_number || row.registrationNumber || meta.registrationNumber || '',
-          phone: row.phone || meta.phone || '',
-          email: row.email || meta.email || '',
-          address: row.address || meta.address || '',
-          postalCode: row.postal_code || row.postalCode || meta.postalCode || '',
-          lat: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
-          lng: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
-          latitude: Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 ? latitude : undefined,
-          longitude: Number.isFinite(longitude) && longitude >= -180 && longitude <= 180 ? longitude : undefined,
-          website: row.website || meta.website || '',
-          currency: (row.currency || meta.currency || 'IRT') as CurrencyType,
-          defaultTaxRate: Number(row.tax_rate ?? row.default_tax_rate ?? meta.defaultTaxRate ?? 10),
-          invoiceNote: row.invoice_note || row.invoiceNote || meta.invoiceNote || '',
-          invoiceTerms: row.invoice_terms || row.invoiceTerms || meta.invoiceTerms || '',
-          defaultInvoiceTemplate: row.default_template || row.template || meta.defaultInvoiceTemplate || 'professional',
-          defaultInvoiceDesign: meta.defaultInvoiceDesign || row.design_config || row.default_invoice_design || undefined,
-          openingPeriodStatus: meta.openingPeriodStatus || undefined,
-          allowSupportReadOnlyAccess: meta.allowSupportReadOnlyAccess === true,
-          supportAccessGrantedUntil: typeof meta.supportAccessGrantedUntil === 'string'
-            ? meta.supportAccessGrantedUntil
-            : undefined,
-          supportAccessUpdatedAt: typeof meta.supportAccessUpdatedAt === 'string'
-            ? meta.supportAccessUpdatedAt
-            : undefined,
-          guild: row.guild || meta.guild || 'services',
-          ssoConfig: meta.ssoConfig || undefined
-        };
+        normalizedSettings = normalizeCompanySettingsRow(settingsRows[0]);
       }
 
       // Map rows to application domain objects
@@ -2118,7 +2081,7 @@ export class SupabaseSyncEngine {
       if (options.enqueueOnFailure === false) {
         return {
           success: false,
-          message: 'اتصال پایگاه داده در دسترس نیست؛ عملیات در صف فعلی باقی می‌ماند.',
+          message: 'اتصال پایگاه داده در دسترس نیست؛ این عملیات حساس به صف آفلاین سپرده نشد.',
           error: 'Supabase is not configured or client is unavailable.'
         };
       }
@@ -2130,8 +2093,8 @@ export class SupabaseSyncEngine {
         payload: queuePayload
       });
       return {
-        success: true,
-        message: 'تنظیمات در حافظه امن ثبت گردید و پس از برقراری اتصال به صورت خودکار با سوپابیس همگام خواهد شد.'
+        success: false,
+        message: `${config.isConfigured ? 'کلاینت پایگاه داده ابری در دسترس نیست.' : 'پیکربندی Supabase در دسترس نیست.'} تنظیمات فقط در حافظه محلی و صف آفلاین نگهداری می‌شود.`
       };
     }
 
@@ -2170,8 +2133,13 @@ export class SupabaseSyncEngine {
         defaultTaxRate: Number(settings.defaultTaxRate ?? 10),
         invoiceNote: settings.invoiceNote,
         invoiceTerms: settings.invoiceTerms,
+        logoUrl: settings.logoUrl,
+        stampUrl: settings.stampUrl,
+        signatureUrl: settings.signatureUrl,
         defaultInvoiceTemplate: settings.defaultInvoiceTemplate,
         defaultInvoiceDesign: settings.defaultInvoiceDesign,
+        themePreset: settings.themePreset,
+        themeMode: settings.themeMode,
         openingPeriodStatus: settings.openingPeriodStatus,
         allowSupportReadOnlyAccess: settings.allowSupportReadOnlyAccess === true,
         supportAccessGrantedUntil: settings.supportAccessGrantedUntil || null,
@@ -2237,6 +2205,8 @@ export class SupabaseSyncEngine {
         signature_url: settings.signatureUrl || null,
         design_config: settings.defaultInvoiceDesign || null,
         default_invoice_design: settings.defaultInvoiceDesign || null,
+        theme_preset: settings.themePreset || null,
+        theme_mode: settings.themeMode || null,
         metadata: meta,
         updated_at: nowIso
       };
@@ -2271,6 +2241,12 @@ export class SupabaseSyncEngine {
         invoice_note: settings.invoiceNote || null,
         invoice_terms: settings.invoiceTerms || null,
         logo_url: settings.logoUrl || null,
+        stamp_url: settings.stampUrl || null,
+        signature_url: settings.signatureUrl || null,
+        default_invoice_design: settings.defaultInvoiceDesign || null,
+        design_config: settings.defaultInvoiceDesign || null,
+        theme_preset: settings.themePreset || null,
+        theme_mode: settings.themeMode || null,
         metadata: meta,
         updated_at: nowIso
       };

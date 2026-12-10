@@ -5,7 +5,7 @@
   :root {
     --habino-accent: #ea580c;
     --habino-accent-hover: #c2410c;
-    --habino-accent-contrast: #ffffff;
+    --habino-accent-contrast: #0f172a;
     --habino-accent-soft: #fff7ed;
     --habino-chart-secondary: #0f172a;
     --habino-surface: #ffffff;
@@ -127,6 +127,36 @@
     --habino-brand-border: #475569;
   }
 
+  .habino-admin-theme {
+    --habino-canvas: #fafafa;
+    --habino-surface: #ffffff;
+    --habino-surface-secondary: #f8fafc;
+    --habino-border: #e2e8f0;
+    --habino-ink: #0f172a;
+    --habino-ink-body: #334155;
+    --habino-ink-muted: #475569;
+  }
+
+  .dark .habino-admin-theme,
+  [data-theme='dark'] .habino-admin-theme {
+    --habino-canvas: #0b111e;
+    --habino-surface: #111827;
+    --habino-surface-secondary: #162032;
+    --habino-border: #1e293b;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
   html,
   body {
     touch-action: pan-x pan-y pinch-zoom;
@@ -190,11 +220,11 @@
 
   [data-theme='dark'] form :where(.bg-white, .bg-slate-50, .bg-slate-100),
   [data-theme='dark'] [role='dialog'] :where(.bg-white, .bg-slate-50, .bg-slate-100),
-  [data-theme='dark'] main :where(.bg-white, .bg-slate-50, .bg-slate-100) {
+  [data-theme='dark'] main :where(.bg-white, .bg-slate-50, .bg-slate-100):not([data-invoice-isolated="true"] *) {
     background-color: var(--habino-surface);
   }
 
-  [data-theme='dark'] main :where(.border-slate-200, .border-slate-300),
+  [data-theme='dark'] main :where(.border-slate-200, .border-slate-300):not([data-invoice-isolated="true"] *),
   [data-theme='dark'] form :where(.border-slate-200, .border-slate-300),
   [data-theme='dark'] [role='dialog'] :where(.border-slate-200, .border-slate-300) {
     border-color: var(--habino-border);
@@ -202,7 +232,7 @@
 
   [data-theme='dark'] form :where(.text-slate-700, .text-slate-800, .text-slate-900),
   [data-theme='dark'] [role='dialog'] :where(.text-slate-700, .text-slate-800, .text-slate-900),
-  [data-theme='dark'] main :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900) {
+  [data-theme='dark'] main :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900):not([data-invoice-isolated="true"] *) {
     color: var(--habino-ink-body);
   }
 
@@ -329,8 +359,8 @@
   [class^='bg-gray-100'], [class*=' bg-gray-100'],
   [class^='bg-gray-200'], [class*=' bg-gray-200'],
   [class^='bg-neutral-50'], [class*=' bg-neutral-50'],
-  [class^='bg-neutral-100'], [class*=' bg-neutral-100']
-) {
+  [class^='bg-neutral-100'],   [class*=' bg-neutral-100']
+):not([data-invoice-isolated="true"] *) {
   background-color: var(--habino-surface) !important;
   border-color: var(--habino-border) !important;
 }
@@ -343,7 +373,7 @@
   [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
   [class^='bg-blue-'], [class*=' bg-blue-'],
   [class*='bg-gradient-to-']
-):not(button):not(a) {
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
   background: var(--habino-surface) !important;
   border-color: var(--habino-border) !important;
   color: var(--habino-ink) !important;
@@ -357,7 +387,7 @@
   [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
   [class^='bg-blue-'], [class*=' bg-blue-'],
   [class*='bg-gradient-to-']
-) {
+):not([data-invoice-isolated="true"] *) {
   background: var(--habino-brand) !important;
   border-color: var(--habino-brand) !important;
   color: var(--habino-brand-ink) !important;
@@ -371,22 +401,22 @@
   [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
   [class^='bg-blue-'], [class*=' bg-blue-'],
   [class*='bg-gradient-to-']
-) :where(
+):not([data-invoice-isolated="true"] *) :where(
   [class^='text-purple-'], [class*=' text-purple-'],
   [class^='text-indigo-'], [class*=' text-indigo-'],
   [class^='text-violet-'], [class*=' text-violet-'],
   [class^='text-pink-'], [class*=' text-pink-'],
   [class^='text-fuchsia-'], [class*=' text-fuchsia-'],
   [class^='text-blue-'], [class*=' text-blue-']
-) {
+):not([data-invoice-isolated="true"] *) {
   color: var(--habino-brand-ink) !important;
 }
 
 :root[data-habino-view='workspace'] body button:hover:where(
   [class*='hover:bg-purple-'], [class*='hover:bg-indigo-'],
   [class*='hover:bg-violet-'], [class*='hover:bg-pink-'],
-  [class*='hover:bg-fuchsia-'], [class*='hover:bg-blue-']
-) {
+  [class*='hover:bg-fuchsia-'],   [class*='hover:bg-blue-']
+):not([data-invoice-isolated="true"] *) {
   background-color: var(--habino-brand-hover) !important;
   border-color: var(--habino-brand-hover) !important;
   color: var(--habino-brand-ink) !important;
@@ -401,16 +431,16 @@
   [class^='text-blue-'], [class*=' text-blue-'],
   [class*='text-purple-'], [class*='text-indigo-'],
   [class*='text-violet-'], [class*='text-pink-'],
-  [class*='text-fuchsia-'], [class*='text-blue-']
-):not(button):not(a) {
+  [class*='text-fuchsia-'],   [class*='text-blue-']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
   color: var(--habino-brand) !important;
 }
 
 :root[data-habino-view='workspace'] body button:hover:where(
   [class*='hover:text-purple-'], [class*='hover:text-indigo-'],
   [class*='hover:text-violet-'], [class*='hover:text-pink-'],
-  [class*='hover:text-fuchsia-'], [class*='hover:text-blue-']
-) {
+  [class*='hover:text-fuchsia-'],   [class*='hover:text-blue-']
+):not([data-invoice-isolated="true"] *) {
   color: var(--habino-brand-hover) !important;
 }
 
@@ -421,7 +451,7 @@
   [class^='border-pink-'], [class*=' border-pink-'],
   [class^='border-fuchsia-'], [class*=' border-fuchsia-'],
   [class^='border-blue-'], [class*=' border-blue-']
-) {
+):not([data-invoice-isolated="true"] *) {
   border-color: var(--habino-border) !important;
 }
 
@@ -433,8 +463,8 @@
   [class^='text-gray-900'], [class*=' text-gray-900'],
   [class^='text-gray-800'], [class*=' text-gray-800'],
   [class^='text-gray-700'], [class*=' text-gray-700'],
-  [class^='text-neutral-900'], [class*=' text-neutral-900']
-) {
+  [class^='text-neutral-900'],   [class*=' text-neutral-900']
+):not([data-invoice-isolated="true"] *) {
   color: var(--habino-ink) !important;
 }
 
@@ -446,43 +476,43 @@
   [class^='text-gray-600'], [class*=' text-gray-600'],
   [class^='text-gray-400'], [class*=' text-gray-400'],
   [class^='text-neutral-500'], [class*=' text-neutral-500'],
-  [class^='text-neutral-600'], [class*=' text-neutral-600']
-) {
+  [class^='text-neutral-600'],   [class*=' text-neutral-600']
+):not([data-invoice-isolated="true"] *) {
   color: var(--habino-ink-muted) !important;
 }
 
-:root[data-habino-view='workspace'] body :where([class^='text-white'], [class*=' text-white']):not(button):not(a) {
+:root[data-habino-view='workspace'] body :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *):not(button):not(a) {
   color: var(--habino-ink) !important;
 }
 
-:root[data-habino-view='workspace'] body button :where([class^='text-white'], [class*=' text-white']),
-:root[data-habino-view='workspace'] body a :where([class^='text-white'], [class*=' text-white']) {
+:root[data-habino-view='workspace'] body button :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body a :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *) {
   color: var(--habino-brand-ink) !important;
 }
 
 :root[data-habino-view='workspace'] body :where(
   [class^='bg-slate-900'], [class*=' bg-slate-900'],
   [class^='bg-gray-900'], [class*=' bg-gray-900'],
-  [class^='bg-indigo-950'], [class*=' bg-indigo-950']
-):not(button):not(a) {
+  [class^='bg-indigo-950'],   [class*=' bg-indigo-950']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
   background-color: var(--habino-surface) !important;
   border-color: var(--habino-border) !important;
   color: var(--habino-ink) !important;
 }
 
-:root[data-habino-view='workspace'] body [role='tab'][aria-selected='true'],
-:root[data-habino-view='workspace'] body [role='tab'][data-state='active'],
-:root[data-habino-view='workspace'] body [data-state='active'][role='tab'],
-:root[data-habino-view='workspace'] body [aria-selected='true'],
-:root[data-habino-view='workspace'] body [aria-current='page'] {
+:root[data-habino-view='workspace'] body [role='tab'][aria-selected='true']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [role='tab'][data-state='active']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [data-state='active'][role='tab']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [aria-selected='true']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [aria-current='page']:not([data-invoice-isolated="true"] *) {
   background-color: var(--habino-brand) !important;
   border-color: var(--habino-brand) !important;
   color: var(--habino-brand-ink) !important;
 }
 
 :root[data-habino-view='workspace'] body :where(
-  [class*='shadow-lg'], [class*='shadow-xl'], [class*='shadow-2xl']
-):not(button):not(input) {
+  [class*='shadow-lg'], [class*='shadow-xl'],   [class*='shadow-2xl']
+):not([data-invoice-isolated="true"] *):not(button):not(input) {
   box-shadow: 0 1px 2px rgb(23 43 51 / 6%) !important;
 }
 
@@ -493,15 +523,15 @@
   [class^='bg-slate-200'], [class*=' bg-slate-200'],
   [class^='bg-gray-50'], [class*=' bg-gray-50'],
   [class^='bg-gray-100'], [class*=' bg-gray-100'],
-  [class^='bg-gray-200'], [class*=' bg-gray-200']
-):not(button):not(a) {
+  [class^='bg-gray-200'],   [class*=' bg-gray-200']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
   border: 1px solid var(--habino-border);
 }
 
 :root[data-habino-view='workspace'] body :where(
   [class*='bg-[#f6f9f9]'], [class*='bg-[#f7fbfa]'],
   [class*='bg-[#f6f9f9]/'], [class*='bg-[#eff9f7]']
-),
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#f6f9f9]'], [class*='bg-[#f7fbfa]'],
   [class*='bg-[#f6f9f9]/'], [class*='bg-[#eff9f7]']
@@ -512,7 +542,7 @@
 :root[data-habino-view='workspace'] body :where(
   [class*='bg-[#0b161a]'], [class*='dark:bg-[#0b161a]'],
   [class*='bg-[#0b161a]/'], [class*='dark:bg-[#0b161a]/']
-),
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#0b161a]'], [class*='dark:bg-[#0b161a]'],
   [class*='bg-[#0b161a]/'], [class*='dark:bg-[#0b161a]/']
@@ -524,7 +554,7 @@
   [class*='bg-[#122329]'], [class*='dark:bg-[#122329]'],
   [class*='bg-[#162d34]'], [class*='dark:bg-[#162d34]'],
   [class*='bg-[#142b31]'], [class*='dark:bg-[#142b31]']
-),
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#122329]'], [class*='dark:bg-[#122329]'],
   [class*='bg-[#162d34]'], [class*='dark:bg-[#162d34]'],
@@ -536,7 +566,7 @@
 :root[data-habino-view='workspace'] body :where(
   [class*='bg-[#0f1f24]'], [class*='dark:bg-[#0f1f24]'],
   [class*='bg-[#163338]'], [class*='dark:bg-[#163338]']
-),
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#0f1f24]'], [class*='dark:bg-[#0f1f24]'],
   [class*='bg-[#163338]'], [class*='dark:bg-[#163338]']
@@ -546,8 +576,8 @@
 
 :root[data-habino-view='workspace'] body :where(
   [class*='bg-[#e8f6f4]'], [class*='bg-[#fbf4df]'],
-  [class*='bg-[#fff7ed]'], [class*='bg-[#eaf2f1]']
-),
+  [class*='bg-[#fff7ed]'],   [class*='bg-[#eaf2f1]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#e8f6f4]'], [class*='bg-[#fbf4df]'],
   [class*='bg-[#fff7ed]'], [class*='bg-[#eaf2f1]']
@@ -561,7 +591,7 @@
   [class*='border-[#edf2f1]'], [class*='border-[#e1eceb]'],
   [class*='border-[#e2eceb]'], [class*='border-[#eef4f4]'],
   [class*='border-[#23454c]'], [class*='border-[#1f3b41]']
-),
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='border-[#dce8e7]'], [class*='border-[#dcebea]'],
   [class*='border-[#edf2f1]'], [class*='border-[#e1eceb]'],
@@ -573,8 +603,8 @@
 
 :root[data-habino-view='workspace'] body :where(
   [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
-  [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
-),
+  [class*='bg-[#b79a4a]'],   [class*='bg-[#967b2f]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
   [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
@@ -587,7 +617,7 @@
 :root[data-habino-view='workspace'] body :where(
   [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
   [class*='hover:bg-[#9f8439]']
-):hover,
+):not([data-invoice-isolated="true"] *):hover,
 #root [data-habino-landing] :where(
   [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
   [class*='hover:bg-[#9f8439]']
@@ -600,8 +630,8 @@
 :root[data-habino-view='workspace'] body :where(
   [class*='text-[#1e877d]'], [class*='text-[#2aa99d]'],
   [class*='text-[#5fd3c6]'], [class*='text-[#67cfc4]'],
-  [class*='text-[#967b2f]'], [class*='text-[#d4bd70]']
-),
+  [class*='text-[#967b2f]'],   [class*='text-[#d4bd70]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='text-[#1e877d]'], [class*='text-[#2aa99d]'],
   [class*='text-[#5fd3c6]'], [class*='text-[#67cfc4]'],
@@ -613,8 +643,8 @@
 :root[data-habino-view='workspace'] body :where(
   [class*='text-[#172b33]'], [class*='text-[#193b4a]'],
   [class*='text-[#315866]'], [class*='text-[#314a52]'],
-  [class*='dark:text-[#172b33]'], [class*='dark:text-[#edf5f4]']
-),
+  [class*='dark:text-[#172b33]'],   [class*='dark:text-[#edf5f4]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='text-[#172b33]'], [class*='text-[#193b4a]'],
   [class*='text-[#315866]'], [class*='text-[#314a52]'],
@@ -628,8 +658,8 @@
   [class*='text-[#78909a]'], [class*='text-[#82979a]'],
   [class*='text-[#718b91]'], [class*='text-[#698087]'],
   [class*='text-[#8fb0ae]'], [class*='text-[#9bb8b6]'],
-  [class*='text-[#b7d0ce]'], [class*='text-[#d0e4e2]']
-),
+  [class*='text-[#b7d0ce]'],   [class*='text-[#d0e4e2]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='text-[#4c646c]'], [class*='text-[#5a727a]'],
   [class*='text-[#78909a]'], [class*='text-[#82979a]'],
@@ -642,8 +672,8 @@
 
 :root[data-habino-view='workspace'] body :where(
   [class*='border-[#2aa99d]'], [class*='border-[#1e877d]'],
-  [class*='hover:border-[#2aa99d]'], [class*='hover:border-[#1e877d]']
-),
+  [class*='hover:border-[#2aa99d]'],   [class*='hover:border-[#1e877d]']
+):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where(
   [class*='border-[#2aa99d]'], [class*='border-[#1e877d]'],
   [class*='hover:border-[#2aa99d]'], [class*='hover:border-[#1e877d]']
@@ -652,15 +682,15 @@
 }
 
 :root[data-habino-view='workspace'] body :where(
-  [class*='hover:text-[#2aa99d]'], [class*='hover:text-[#238e83]']
-):hover,
+  [class*='hover:text-[#2aa99d]'],   [class*='hover:text-[#238e83]']
+):not([data-invoice-isolated="true"] *):hover,
 #root [data-habino-landing] :where(
   [class*='hover:text-[#2aa99d]'], [class*='hover:text-[#238e83]']
 ):hover {
   color: var(--habino-brand-hover) !important;
 }
 
-:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']),
+:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']):not([data-invoice-isolated="true"] *),
 #root [data-habino-landing] :where([aria-selected='true']) {
   background-color: var(--habino-brand) !important;
   border-color: var(--habino-brand) !important;
@@ -669,13 +699,13 @@
 
 :root[data-habino-view='workspace'] body button:where(
   [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
-  [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
-) :where([class*='text-white']),
+  [class*='bg-[#b79a4a]'],   [class*='bg-[#967b2f]']
+):not([data-invoice-isolated="true"] *) :where([class*='text-white']),
 #root [data-habino-landing] button:where(
   [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
   [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
 ) :where([class*='text-white']),
-:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']) :where([class*='text-white']),
+:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']):not([data-invoice-isolated="true"] *) :where([class*='text-white']),
 #root [data-habino-landing] :where([aria-selected='true']) :where([class*='text-white']) {
   color: var(--habino-brand-ink) !important;
 }
@@ -732,7 +762,7 @@
   [class*='dark:bg-gray-200'], [class*='dark:bg-neutral-50'],
   [class*='dark:bg-neutral-100'], [class*='dark:bg-slate-900'],
   [class*='dark:bg-gray-900']
-),
+):not([data-invoice-isolated="true"] *),
 :root[data-theme='dark'] #root [data-habino-landing] :where(
   [class*='dark:bg-white'], [class*='dark:bg-slate-50'],
   [class*='dark:bg-slate-100'], [class*='dark:bg-slate-200'],
@@ -748,8 +778,8 @@
 :root[data-theme='dark'][data-habino-view='workspace'] body :where(
   [class*='dark:bg-indigo-'], [class*='dark:bg-purple-'],
   [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
-  [class*='dark:bg-fuchsia-'], [class*='dark:bg-blue-']
-):not(button):not(a),
+  [class*='dark:bg-fuchsia-'],   [class*='dark:bg-blue-']
+):not([data-invoice-isolated="true"] *):not(button):not(a),
 :root[data-theme='dark'] #root [data-habino-landing] :where(
   [class*='dark:bg-indigo-'], [class*='dark:bg-purple-'],
   [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
@@ -762,8 +792,8 @@
 :root[data-theme='dark'][data-habino-view='workspace'] body :where(
   [class*='dark:border-indigo-'], [class*='dark:border-purple-'],
   [class*='dark:border-violet-'], [class*='dark:border-pink-'],
-  [class*='dark:border-fuchsia-'], [class*='dark:border-blue-']
-),
+  [class*='dark:border-fuchsia-'],   [class*='dark:border-blue-']
+):not([data-invoice-isolated="true"] *),
 :root[data-theme='dark'] #root [data-habino-landing] :where(
   [class*='dark:border-indigo-'], [class*='dark:border-purple-'],
   [class*='dark:border-violet-'], [class*='dark:border-pink-'],
@@ -777,7 +807,7 @@
   [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
   [class*='dark:bg-fuchsia-'], [class*='dark:bg-blue-'],
   [class*='dark:bg-amber-']
-) :where([class*='text-white']) {
+):not([data-invoice-isolated="true"] *) :where([class*='text-white']) {
   color: var(--habino-brand-ink) !important;
 }
 
@@ -786,7 +816,7 @@
   [class*='dark:hover:bg-violet-'], [class*='dark:hover:bg-pink-'],
   [class*='dark:hover:bg-fuchsia-'], [class*='dark:hover:bg-blue-'],
   [class*='dark:hover:bg-amber-']
-):hover {
+):not([data-invoice-isolated="true"] *):hover {
   background-color: var(--habino-brand-hover) !important;
   border-color: var(--habino-brand-hover) !important;
   color: var(--habino-brand-ink) !important;
@@ -972,7 +1002,73 @@
   box-shadow: 0 0 0 2px var(--habino-accent);
 }
 
+:root {
+  --habino-surface-hover: color-mix(in srgb, var(--habino-ink) 8%, var(--habino-surface));
+}
+
+:root[data-habino-view='workspace'] body :is(
+  [class*='hover:bg-slate-'],
+  [class*='hover:bg-gray-']
+):not([data-invoice-isolated="true"] *):hover {
+  background-color: var(--habino-surface-hover) !important;
+}
+
 @media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body.habino-print-portal-active > *:not(#habino-print-portal) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body.habino-print-portal-active > #habino-print-portal,
+  body.habino-print-portal-active > #habino-print-portal * {
+    visibility: visible !important;
+  }
+
+  body.habino-print-portal-active > #habino-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    direction: rtl !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(
+    .overflow-x-auto, .overflow-y-auto, .overflow-hidden
+  ) {
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(button, input, select, textarea, .no-print) {
+    display: none !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal table {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(th, td) {
+    max-width: none !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  body.habino-client-statement-print #client-statement-modal-portal {
+    display: none !important;
+  }
+
   :root[data-habino-view='workspace'] {
     --habino-surface: #ffffff;
     --habino-surface-secondary: #ffffff;
@@ -1328,9 +1424,9 @@
 
   /* Hide non-printable UI elements */
   .no-print,
-  header,
-  nav,
-  aside,
+  #root header,
+  #root nav,
+  #root aside,
   #top-navbar,
   .modal-backdrop-nondoc {
     display: none !important;

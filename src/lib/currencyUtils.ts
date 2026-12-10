@@ -84,3 +84,12 @@ export function toPersianDigits(num: number | string | undefined | null): string
   const persianDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
   return num.toString().replace(/\d/g, (x) => persianDigits[parseInt(x, 10)]);
 }
+
+export function normalizeLocalizedNumericInput(value: string): string {
+  return value
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632))
+    .replace(/[٬,]/g, '')
+    .replace(/٫/g, '.')
+    .trim();
+}

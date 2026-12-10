@@ -1,4 +1,8 @@
+import { getFreshSupabaseAccessToken } from './supabaseAuth';
+import { getSupabaseClient } from './supabase';
+
 export type ThemePresetId = 'midnight-amber' | 'turquoise-gold' | 'royal-navy' | 'monochrome-slate';
+export type ThemeMode = 'auto' | 'light' | 'dark';
 
 export const THEME_PRESET_STORAGE_KEY = 'habino_theme_preset';
 
@@ -29,4 +33,30 @@ export const applyThemePreset = (preset: ThemePresetId): void => {
   localStorage.setItem(THEME_PRESET_STORAGE_KEY, preset);
   window.dispatchEvent(new CustomEvent('habino-theme-preset-change', { detail: preset }));
   window.dispatchEvent(new CustomEvent('habino-theme-change'));
+};
+
+export const persistThemePreferencesToCloud = async (
+  themePreset: ThemePresetId,
+  themeMode: ThemeMode
+): Promise<void> => {
+  const client = getSupabaseClient();
+  if (!client) throw new Error('اتصال Supabase برای ذخیره ترجیح ظاهری کاربر پیکربندی نشده است.');
+
+  const { accessToken, error } = await getFreshSupabaseAccessToken(client);
+  if (!accessToken) {
+    throw new Error(error || 'نشست ورود برای ذخیره ترجیح ظاهری کاربر معتبر نیست.');
+  }
+
+  const response = await fetch('/api/auth/theme-preferences', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`
+    },
+    body: JSON.stringify({ themePreset, themeMode })
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.success !== true) {
+    throw new Error(payload?.error || `ذخیره ترجیح ظاهری کاربر ناموفق بود (HTTP ${response.status}).`);
+  }
 };

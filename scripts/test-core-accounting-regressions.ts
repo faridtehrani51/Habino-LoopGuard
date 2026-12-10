@@ -1209,19 +1209,25 @@ const installmentPlan = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPl
   installmentBaseState,
   {
     invoiceId: registeredSale.invoice.id,
-    totalInstallments: 2,
+    totalInstallments: 3,
     firstDueDate: '1405/02/10',
-    totalInterest: 100_000,
-    totalServiceFee: 50_000,
+    totalInterest: 100_001,
+    totalServiceFee: 50_002,
     approvedBy: 'accountant-test'
   },
   tenantId
 );
 assert.equal(installmentPlan.installments.reduce((sum, item) => sum + item.principalAmount, 0), 1_925_000);
-assert.equal(installmentPlan.installments.reduce((sum, item) => sum + item.interestAmount, 0), 100_000);
-assert.equal(installmentPlan.installments.reduce((sum, item) => sum + item.serviceFeeAmount, 0), 50_000);
-assert.equal(installmentPlan.invoice.remainingAmount, registeredSale.invoice.remainingAmount + 150_000);
-assert.equal(installmentPlan.nextState.clients.find(client => client.id === clientId)?.balance, 14_075_000);
+assert.equal(installmentPlan.installments.reduce((sum, item) => sum + item.interestAmount, 0), 100_001);
+assert.equal(installmentPlan.installments.reduce((sum, item) => sum + item.serviceFeeAmount, 0), 50_002);
+const installmentPlanTotal = installmentPlan.installments.reduce((sum, item) => sum + item.amount, 0);
+assert.equal(
+  installmentPlanTotal,
+  1_925_000 + 100_001 + 50_002,
+  'the installment amounts, including the final remainder, must exactly match the invoice balance and charges'
+);
+assert.equal(installmentPlan.invoice.remainingAmount, registeredSale.invoice.remainingAmount + 150_003);
+assert.equal(installmentPlan.nextState.clients.find(client => client.id === clientId)?.balance, 14_075_003);
 assertBalanced(installmentPlan.nextState.accountingEntries, `INST-PLAN-${registeredSale.invoice.invoiceNumber}`);
 assert.throws(
   () => HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
@@ -1268,7 +1274,10 @@ const installmentCheck = HabinoAtomicTransactionWrapper.atomicRegisterCheck(
   tenantId
 );
 assert.equal(installmentCheck.nextState.installments[0].status, 'paid');
-assert.equal(installmentCheck.nextState.invoices.find(invoice => invoice.id === registeredSale.invoice.id)?.remainingAmount, 1_037_500);
+assert.equal(
+  installmentCheck.nextState.invoices.find(invoice => invoice.id === registeredSale.invoice.id)?.remainingAmount,
+  installmentPlanTotal - installmentPlan.installments[0].amount
+);
 assertBalanced(installmentCheck.nextState.accountingEntries, 'DOC-CHK-INST-CHECK-001');
 assertBalanced(installmentCheck.nextState.accountingEntries, 'DOC-CHK-INST-REV-INST-CHECK-001');
 const bouncedInstallmentCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck(
@@ -1278,7 +1287,10 @@ const bouncedInstallmentCheck = HabinoAtomicTransactionWrapper.atomicUpdateCheck
   tenantId
 );
 assert.equal(bouncedInstallmentCheck.nextState.installments[0].paidAmount, 0);
-assert.equal(bouncedInstallmentCheck.nextState.invoices.find(invoice => invoice.id === registeredSale.invoice.id)?.remainingAmount, 2_075_000);
+assert.equal(
+  bouncedInstallmentCheck.nextState.invoices.find(invoice => invoice.id === registeredSale.invoice.id)?.remainingAmount,
+  installmentPlanTotal
+);
 assertBalanced(bouncedInstallmentCheck.nextState.accountingEntries, 'DOC-CHK-BOUNCE-INST-CHECK-001');
 console.log('✔ check receipts settle linked installments and bounced checks restore invoice, client, and ledger balances');
 
@@ -1296,7 +1308,10 @@ const partialInstallmentPayment = HabinoAtomicTransactionWrapper.atomicRecordIns
 assert.equal(partialInstallmentPayment.installment.status, 'pending');
 assert.equal(partialInstallmentPayment.installment.paidAmount, 300_000);
 assert.equal(partialInstallmentPayment.invoice.remainingAmount, installmentPlan.invoice.remainingAmount - 300_000);
-assert.equal(partialInstallmentPayment.nextState.clients.find(client => client.id === clientId)?.balance, 13_775_000);
+assert.equal(
+  partialInstallmentPayment.nextState.clients.find(client => client.id === clientId)?.balance,
+  installmentPlan.nextState.clients.find(client => client.id === clientId)!.balance - 300_000
+);
 assertBalanced(partialInstallmentPayment.nextState.accountingEntries, 'INST-PAY-core-regression-payment-1');
 assertBalanced(partialInstallmentPayment.nextState.accountingEntries, 'INST-REV-core-regression-payment-1');
 const duplicateInstallmentPayment = HabinoAtomicTransactionWrapper.atomicRecordInstallmentPayment(
