@@ -1,0 +1,743 @@
+import assert from 'node:assert/strict';
+import { execSync, spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import net from 'node:net';
+import { chromium, type Browser, type Page } from 'playwright';
+
+const ROOT = process.cwd();
+const DIST_SERVER = path.join(ROOT, 'dist', 'server.cjs');
+
+const getFreePort = async (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 4199;
+      srv.close(() => resolve(port));
+    });
+  });
+
+const buildProductionArtifacts = () => {
+  console.log('[E2E] Building fresh production client and server...');
+  execSync('npm run build', { cwd: ROOT, stdio: 'inherit' });
+};
+
+const startTestServer = async (port: number): Promise<ChildProcess> => {
+  const child = spawn('node', [DIST_SERVER], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: String(port),
+      SUPABASE_URL: '',
+      SUPABASE_ANON_KEY: '',
+      SUPABASE_SERVICE_ROLE_KEY: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`Timed out waiting for E2E test server on port ${port}`));
+    }, 15_000);
+
+    const onData = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      if (text.includes('listening on')) {
+        clearTimeout(timeout);
+        resolve();
+      }
+    };
+
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', chunk => {
+      const msg = chunk.toString('utf8');
+      if (msg.toLowerCase().includes('error') && !msg.includes('ExperimentalWarning')) {
+        console.error('[E2E Server stderr]', msg.trim());
+      }
+    });
+    child.once('exit', code => {
+      clearTimeout(timeout);
+      reject(new Error(`E2E test server exited early with code ${code}`));
+    });
+  });
+
+  return child;
+};
+
+const seedTenantWorkspaceStorage = async (page: Page) => {
+  await page.addInitScript(() => {
+    if (window.sessionStorage.getItem('habino_e2e_seeded')) return;
+    window.sessionStorage.setItem('habino_e2e_seeded', '1');
+
+    const tenantId = 'tenant-main';
+    const userId = 'e2e-owner-1';
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 90 * 86_400_000).toISOString();
+
+    localStorage.setItem('habino_view_mode', 'classic');
+    localStorage.setItem('habino_desktop_theme', 'light');
+    localStorage.setItem('habino_theme_preset', 'turquoise-gold');
+
+    localStorage.setItem('habino_tenants', JSON.stringify([
+      {
+        id: tenantId,
+        name: 'فروشگاه نمونه تست E2E',
+        guildType: 'commercial',
+        ownerName: 'کاربر آزمایشی',
+        ownerEmail: 'owner-e2e@habino.local',
+        createdAt: nowIso,
+        subscription: {
+          plan: 'professional',
+          status: 'active',
+          maxUsers: 5,
+          startDate: nowIso,
+          expiryDate: futureIso,
+          trialDaysRemaining: 0,
+          activeAddons: []
+        }
+      }
+    ]));
+
+    localStorage.setItem('habino_current_user', JSON.stringify({
+      id: userId,
+      fullName: 'کاربر آزمایشی E2E',
+      email: 'owner-e2e@habino.local',
+      role: 'tenant_owner',
+      tenantId,
+      permissions: [
+        'tenant:manage_users',
+        'tenant:manage_settings',
+        'tenant:manage_license',
+        'accounting:access_ledger',
+        'accounting:manage_invoices',
+        'accounting:manage_checks',
+        'accounting:manage_installments',
+        'accounting:view_reports',
+        'accounting:view_profit',
+        'inventory:manage_stock'
+      ],
+      themePreset: 'turquoise-gold',
+      themeMode: 'light'
+    }));
+
+    localStorage.setItem('habino_clients', JSON.stringify([
+      {
+        id: 'e2e-client-1',
+        tenantId,
+        name: 'شرکت مشتری آزمایشی',
+        phone: '09120000001',
+        type: 'corporate',
+        balance: 0,
+        isActive: true
+      }
+    ]));
+
+    localStorage.setItem('habino_inventory', JSON.stringify([
+      {
+        id: 'e2e-item-1',
+        tenantId,
+        name: 'کالای تست E2E',
+        code: 'E2E-100',
+        unit: 'عدد',
+        buyPrice: 300_000,
+        sellPrice: 500_000,
+        stock: 25,
+        type: 'good'
+      }
+    ]));
+
+    localStorage.setItem('habino_bank_accounts', JSON.stringify([
+      {
+        id: 'e2e-bank-1',
+        tenantId,
+        bankName: 'بانک ملت مرکزی',
+        accountNumber: '1234567890',
+        accountCode: '1010201',
+        accountType: 'bank',
+        balance: 50_000_000
+      },
+      {
+        id: 'e2e-cash-1',
+        tenantId,
+        bankName: 'صندوق اصلی',
+        accountCode: '1010101',
+        accountType: 'cash',
+        balance: 10_000_000
+      }
+    ]));
+
+    localStorage.setItem('habino_invoices', JSON.stringify([
+      {
+        id: 'e2e-inv-101',
+        tenantId,
+        invoiceNumber: '101',
+        clientId: 'e2e-client-1',
+        clientName: 'شرکت مشتری آزمایشی',
+        type: 'sale',
+        status: 'pending',
+        template: 'modern',
+        date: '1405/01/15',
+        items: [
+          {
+            id: 'e2e-inv-row-1',
+            itemId: 'e2e-item-1',
+            description: 'کالای تست E2E',
+            quantity: 2,
+            unitPrice: 5_000_000,
+            discount: 0,
+            taxRate: 0,
+            total: 10_000_000
+          }
+        ],
+        subtotal: 10_000_000,
+        totalDiscount: 0,
+        totalTax: 0,
+        grandTotal: 10_000_000,
+        amountPaid: 0,
+        remainingAmount: 10_000_000,
+        created_at: nowIso
+      }
+    ]));
+  });
+};
+
+const parseRgb = (color: string): [number, number, number] => {
+  const m = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+};
+
+const luminance = ([r, g, b]: [number, number, number]): number =>
+  0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+const contrastRatio = (foreground: [number, number, number], background: [number, number, number]): number => {
+  const toLinear = (value: number) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const relativeLuminance = (color: [number, number, number]) =>
+    0.2126 * toLinear(color[0]) + 0.7152 * toLinear(color[1]) + 0.0722 * toLinear(color[2]);
+  const light = relativeLuminance(foreground);
+  const dark = relativeLuminance(background);
+  return (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05);
+};
+
+async function run() {
+  buildProductionArtifacts();
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const server = await startTestServer(port);
+  let browser: Browser | null = null;
+
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage']
+    });
+
+    const pageErrors: string[] = [];
+
+    // 1. Landing Copy Honesty Check
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`landing: ${err.message}`));
+      page.on('console', message => {
+        if (message.type() === 'error') console.error(`[E2E landing console] ${message.text()}`);
+      });
+      const response = await page.goto(`${baseUrl}/?view=landing`, { waitUntil: 'networkidle' });
+      assert.ok(response?.ok(), `Landing page request failed with status ${response?.status()}`);
+      const landingText = await page.locator('body').innerText();
+      assert.doesNotMatch(landingText, /داروخانه/);
+      assert.match(landingText, /فروشگاه‌های عمومی/, `Landing page did not render expected content: ${pageErrors.join(' | ')}`);
+      await context.close();
+      console.log('✓ 1. Landing copy accurately positions V1.0 for general stores (no pharmacy overclaim)');
+    }
+
+    // 2. Desktop E2E: Single Scroll, Frequent Tools (Pin/Persist/Alt+1), Enter Nav, Thermal 80/58mm + 2nd Print, Isolation
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`desktop: ${err.message}`));
+      await seedTenantWorkspaceStorage(page);
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+      assert.equal(await page.locator('#admin-sidebar-navigation').count(), 0, 'Tenant workspace must not expose platform admin navigation');
+
+      // Single desktop scrollbar invariant: <main> should overflow-visible (no trapped desktop scroll)
+      const mainOverflow = await page.locator('main').evaluate(el => getComputedStyle(el).overflowY);
+      assert.equal(mainOverflow, 'visible', 'Desktop <main> must use visible overflow for single page scroll');
+
+      // Verify "ابزارهای پرکاربرد من" bar & zero "گلچین"
+      const bodyText = await page.locator('body').innerText();
+      assert.match(bodyText, /ابزارهای پرکاربرد من/);
+      assert.doesNotMatch(bodyText, /گلچین/);
+      assert.equal(await page.locator('#frequent-tools-bar [data-frequent-tool-btn]').count(), 6);
+      assert.equal(await page.locator('#sidebar-frequent-tools [data-sidebar-frequent-tool]').count(), 6);
+      const workspaceNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').first();
+      await workspaceNavItem.hover();
+      const lightHoverColors = await workspaceNavItem.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { foreground: style.color, background: style.backgroundColor };
+      });
+      assert.ok(
+        contrastRatio(parseRgb(lightHoverColors.foreground), parseRgb(lightHoverColors.background)) >= 4.5,
+        `Workspace navigation hover must meet WCAG AA contrast in light mode: ${JSON.stringify(lightHoverColors)}`
+      );
+
+      // Test max-6 cap and pin persistence across reload
+      await page.click('#customize-frequent-tools-btn');
+      await page.waitForSelector('#frequent-tools-customizer');
+      await page.click('[data-frequent-toggle="inventory"]'); // 7th while 6 active -> limit warning
+      await page.waitForSelector('#frequent-tools-customizer [role="status"]');
+      await page.click('[data-frequent-toggle="ledger"]'); // unpin 1
+      await page.click('[data-frequent-toggle="inventory"]'); // pin inventory
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('#frequent-tools-bar');
+      assert.equal(
+        await page.locator('#frequent-tools-bar [data-frequent-tool-btn="inventory"]').count(),
+        1,
+        'Pinned frequent tool must persist after reload'
+      );
+      assert.equal(
+        await page.locator('#sidebar-frequent-tools [data-sidebar-frequent-tool="inventory"]').count(),
+        1,
+        'Sidebar frequent tools must sync with Dashboard bar'
+      );
+
+      // Welcome Guide day contrast check
+      await page.click('#workflow-guide-btn');
+      const welcomeDialog = page.locator('[role="dialog"]').last();
+      await welcomeDialog.waitFor();
+      const welcomeCard = welcomeDialog.locator('> div').first();
+      const welcomeColors = await welcomeCard.evaluate(el => {
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, fg: s.color };
+      });
+      assert.ok(luminance(parseRgb(welcomeColors.bg)) > 190, `Welcome modal light bg too dark: ${welcomeColors.bg}`);
+      assert.ok(luminance(parseRgb(welcomeColors.fg)) < 90, `Welcome modal light text too faint: ${welcomeColors.fg}`);
+      await page.keyboard.press('Escape');
+
+      // Test Alt+1 launches tool 1 ("صدور فاکتور جدید" -> opens Invoice form modal!)
+      await page.keyboard.press('Alt+1');
+      await page.waitForSelector('form[data-enter-nav="true"] [data-invoice-row-desc="0"]', { timeout: 10_000 });
+
+      // Test Space key preserves typing spaces in Persian text & Enter navigates forward + adds row
+      const row0Desc = page.locator('[data-invoice-row-desc="0"]');
+      await row0Desc.click();
+      await page.keyboard.type('کالای تست یک');
+      assert.equal(await row0Desc.inputValue(), 'کالای تست یک', 'Space key must never skip or get hijacked inside text inputs');
+
+      await page.keyboard.press('Enter'); // moves to row 0 qty
+      const row0Qty = page.locator('input[aria-label="تعداد کالای تست یک"]');
+      assert.equal(await row0Qty.evaluate(el => el === document.activeElement), true, 'Enter from description must focus qty');
+      await page.keyboard.press('Enter'); // moves to row 0 unitPrice
+
+      const row0Price = page.locator('form[data-enter-nav="true"] input[placeholder="قیمت واحد"]').first();
+      assert.equal(await row0Price.evaluate(el => el === document.activeElement), true, 'Enter from qty must focus unitPrice');
+      await page.keyboard.type('250000');
+      await page.keyboard.press('Enter'); // adds row 1 and moves focus to [data-invoice-row-desc="1"]
+      await page.waitForSelector('[data-invoice-row-desc="1"]');
+      assert.equal(
+        await page.locator('[data-invoice-row-desc="1"]').evaluate(el => el === document.activeElement),
+        true,
+        'Enter on last filled row unitPrice must add and focus next row description'
+      );
+
+      // Verify zero horizontal scroll on initial compact invoice form & add up to 15 rows for multi-row vertical scroll
+      const invoiceForm = page.locator('form[data-enter-nav="true"]').last();
+      const initialDims = await invoiceForm.evaluate(el => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth
+      }));
+      assert.ok(initialDims.sw <= initialDims.cw + 1, `Invoice form must have zero horizontal scroll (got ${initialDims.sw} > ${initialDims.cw})`);
+
+      const addRowBtn = invoiceForm.locator('button:has-text("+ افزودن سطر جدید")');
+      for (let i = 0; i < 13; i++) {
+        await addRowBtn.click();
+      }
+      await page.waitForSelector('[data-invoice-row-desc="14"]');
+      const multiRowDims = await invoiceForm.evaluate(el => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+        sh: el.scrollHeight,
+        ch: el.clientHeight
+      }));
+      assert.ok(multiRowDims.sw <= multiRowDims.cw + 1, `15-row invoice form must not overflow horizontally (got ${multiRowDims.sw} > ${multiRowDims.cw})`);
+      assert.ok(multiRowDims.sh > multiRowDims.ch, '15-row invoice form must scroll vertically inside a single form container');
+
+      await page.click('button[aria-label="بستن فرم فاکتور"]');
+
+      // Dark mode + Theme Preset + Invoice White Isolation + Thermal 80mm/58mm + 2nd Print + Print Overlay Isolation
+      await page.evaluate(() => {
+        localStorage.setItem('habino_desktop_theme', 'dark');
+        localStorage.setItem('habino_theme_preset', 'midnight-amber');
+        window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'dark' }));
+      });
+      await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+      await workspaceNavItem.hover();
+      const darkHoverColors = await workspaceNavItem.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { foreground: style.color, background: style.backgroundColor };
+      });
+      assert.ok(
+        contrastRatio(parseRgb(darkHoverColors.foreground), parseRgb(darkHoverColors.background)) >= 4.5,
+        `Workspace navigation hover must meet WCAG AA contrast in dark mode: ${JSON.stringify(darkHoverColors)}`
+      );
+
+      // Preview invoice #101
+      await page.locator('button[title*="پیش‌نمایش"], button:has-text("مشاهده")').first().click();
+      await page.waitForSelector('#printable-invoice', { timeout: 10_000 });
+
+      const invoiceBox = await page.locator('#printable-invoice').boundingBox();
+      assert.ok(invoiceBox && invoiceBox.y >= 0 && invoiceBox.height > 200, 'Invoice preview must render cleanly in viewport');
+      const invoiceBg = await page.locator('#printable-invoice').evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(invoiceBg, 'rgb(255, 255, 255)', 'Printable invoice paper must stay pure white even in dark mode');
+      const invoiceText = await page.locator('#printable-invoice').innerText();
+      assert.doesNotMatch(invoiceText, /سند مالی/, 'Standard non-paid invoice must not display redundant سند مالی ribbon');
+
+      // Verify @media print isolation: modal portal hidden and elementFromPoint hits #habino-invoice-print-portal (no white overlay!)
+      await page.evaluate(() => {
+        (window as any).__e2ePrintTriggered = false;
+        window.print = () => {
+          (window as any).__e2ePrintTriggered = true;
+        };
+      });
+      await page.click('button[title="چاپ سند"]');
+      await page.waitForFunction(() => (window as any).__e2ePrintTriggered === true, null, { timeout: 5_000 });
+      await page.emulateMedia({ media: 'print' });
+      const printIsolation = await page.evaluate(() => {
+        const portal = document.getElementById('habino-invoice-print-portal');
+        const printable = portal?.querySelector('#printable-invoice') as HTMLElement | null;
+        const modalPortal = document.querySelector('[data-habino-modal-portal="true"]') as HTMLElement | null;
+        if (!portal || !printable) return { ok: false, reason: 'missing print portal' };
+        const rect = printable.getBoundingClientRect();
+        const cx = rect.left + Math.min(rect.width / 2, 120);
+        const cy = rect.top + Math.min(rect.height / 2, 120);
+        const topEl = document.elementFromPoint(cx, cy);
+        return {
+          ok: Boolean(topEl && portal.contains(topEl)),
+          modalDisplay: modalPortal ? getComputedStyle(modalPortal).display : 'none',
+          portalVisibility: getComputedStyle(portal).visibility,
+          topTag: topEl?.tagName || 'none',
+          rectW: rect.width,
+          rectH: rect.height
+        };
+      });
+      await page.emulateMedia({ media: 'screen' });
+      assert.equal(printIsolation.ok, true, `Print view must not be obscured by white modal overlay: ${JSON.stringify(printIsolation)}`);
+      assert.equal(printIsolation.modalDisplay, 'none', 'Modal portal backdrop must be display:none during @media print');
+
+      // Switch to Thermal 80mm
+      await page.selectOption('#invoice-paper-format-select', 'thermal_80');
+      const width80 = await page.locator('#printable-invoice.paper-thermal_80').evaluate(el => el.style.width);
+      assert.equal(width80, '302px');
+
+      // Switch to Thermal 58mm
+      await page.selectOption('#invoice-paper-format-select', 'thermal_58');
+      const width58 = await page.locator('#printable-invoice.paper-thermal_58').evaluate(el => el.style.width);
+      assert.equal(width58, '220px');
+
+      // Switch back to A4, click Second Thermal Print, verify print portal + body classes + @page rule
+      await page.selectOption('#invoice-paper-format-select', 'a4');
+      await page.evaluate(() => {
+        (window as any).__e2ePrintLog = [];
+        window.print = () => {
+          (window as any).__e2ePrintLog.push({
+            hasActive: document.body.classList.contains('habino-print-active'),
+            hasThermal80: document.body.classList.contains('habino-print-thermal-80'),
+            portalHtml: document.getElementById('habino-invoice-print-portal')?.innerHTML.includes('paper-thermal_80') || false,
+            pageStyle: document.getElementById('habino-dynamic-thermal-page-style')?.textContent || ''
+          });
+        };
+      });
+      await page.click('#print-second-thermal-btn');
+      await page.waitForFunction(() => ((window as any).__e2ePrintLog?.length || 0) > 0, null, { timeout: 5_000 });
+      const printLog = await page.evaluate(() => (window as any).__e2ePrintLog[0]);
+      assert.equal(printLog.hasActive, true);
+      assert.equal(printLog.hasThermal80, true);
+      assert.equal(printLog.portalHtml, true);
+      assert.match(printLog.pageStyle, /80mm auto/);
+
+      await page.click('button[aria-label="بستن پیش‌نمایش"]');
+
+      // Sidebar Accordion Submenus (Reports + Settings) & Compact Theme Dropdowns
+      await page.evaluate(() => {
+        localStorage.setItem('habino_desktop_theme', 'light');
+        window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'light' }));
+      });
+      const reportsAccordionBtn = page.locator('#accounting-sidebar-nav button[data-accounting-nav]:has-text("صورت‌های مالی و تراز")');
+      await reportsAccordionBtn.click();
+      await page.waitForSelector('#accounting-sidebar-nav #tab-btn-trial-balance');
+      await page.click('#accounting-sidebar-nav #tab-btn-trial-balance');
+      assert.equal(await page.locator('main #tab-btn-pnl').count(), 0, 'Reports inner tab strip must stay hidden when driven from sidebar accordion');
+
+      const settingsAccordionBtn = page.locator('#accounting-sidebar-nav button[data-accounting-nav]:has-text("تنظیمات سیستم")');
+      await settingsAccordionBtn.click();
+      await page.waitForSelector('#accounting-sidebar-nav [data-settings-subtab="business"]');
+      await page.click('#accounting-sidebar-nav [data-settings-subtab="business"]');
+      await page.waitForSelector('#habino-theme-preset-select');
+      await page.waitForSelector('#habino-theme-mode-select');
+      assert.equal(await page.locator('main [role="tablist"]').count(), 0, 'Settings inner horizontal tablist must stay hidden when driven from sidebar accordion');
+
+      // Checks modal portal positioning & Enter navigation
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("چک‌های صیادی")');
+      await page.waitForSelector('button:has-text("ثبت چک")');
+      const openCheckFormButton = page.locator('button:has-text("ثبت چک")').first();
+      await openCheckFormButton.click();
+      const checkForm = page.locator('form[data-enter-nav="true"]').last();
+      await checkForm.waitFor();
+      const checkRect = await checkForm.boundingBox();
+      assert.ok(checkRect && checkRect.y > 40, 'Check modal must sit clear of top header bar inside portal');
+      const modalState = await page.evaluate(() => {
+        const portal = document.querySelector<HTMLElement>('[data-modal-portal="true"]');
+        const dialog = portal?.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+        return {
+          portalVisible: Boolean(portal && getComputedStyle(portal).display !== 'none'),
+          background: portal ? getComputedStyle(portal).backgroundColor : '',
+          zIndex: portal ? getComputedStyle(portal).zIndex : '',
+          focusInsideDialog: Boolean(dialog && document.activeElement && dialog.contains(document.activeElement))
+        };
+      });
+      assert.equal(modalState.portalVisible, true, 'Modal overlay must be rendered and visible');
+      assert.notEqual(modalState.background, 'rgba(0, 0, 0, 0)', 'Modal overlay must visibly dim the page');
+      assert.equal(modalState.zIndex, '90', 'Modal portal must stay above workspace chrome');
+      assert.equal(modalState.focusInsideDialog, true, 'Opening a modal must move focus inside its dialog');
+
+      const focusBoundary = await page.evaluate(() => {
+        const dialog = document.querySelector<HTMLElement>('[data-modal-portal="true"] [role="dialog"][aria-modal="true"]');
+        if (!dialog) return null;
+        const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        )).filter(element => element.getClientRects().length > 0);
+        if (focusable.length < 2) return null;
+        focusable[0].focus();
+        return { count: focusable.length };
+      });
+      assert.ok(focusBoundary, 'The check dialog must expose focusable controls for keyboard navigation');
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(
+        await page.evaluate(() => {
+          const dialog = document.querySelector('[data-modal-portal="true"] [role="dialog"][aria-modal="true"]');
+          const focusable = dialog ? Array.from(dialog.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          )).filter(element => element.getClientRects().length > 0) : [];
+          return focusable.length > 0 && document.activeElement === focusable[focusable.length - 1];
+        }),
+        true,
+        'Shift+Tab from the first modal control must wrap to the last'
+      );
+      await page.keyboard.press('Tab');
+      assert.equal(
+        await page.evaluate(() => {
+          const dialog = document.querySelector('[data-modal-portal="true"] [role="dialog"][aria-modal="true"]');
+          const focusable = dialog ? Array.from(dialog.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )).filter(element => element.getClientRects().length > 0) : [];
+          return focusable.length > 0 && document.activeElement === focusable[0];
+        }),
+        true,
+        'Tab from the last modal control must wrap to the first'
+      );
+      await page.keyboard.press('Escape');
+      assert.equal(await openCheckFormButton.evaluate(element => element === document.activeElement), true, 'Closing a modal must restore focus to its opener');
+
+      await context.close();
+      console.log('✓ 2. Desktop E2E: single scroll, contrast, modal portals/focus, compact forms, print isolation, and sidebar accordions passed');
+    }
+
+    // 3. Mobile (390x844): Installment Persian Digits + (N/2)+1 Formula, Transaction Simplification
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`mobile: ${err.message}`));
+      await seedTenantWorkspaceStorage(page);
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+
+      // Navigate via mobile drawer to Installments
+      await page.click('button[aria-label="باز کردن منوی ناوبری"]');
+      await page.click('[data-accounting-nav]:has-text("اقساط")');
+      await page.waitForSelector('button:has-text("ایجاد برنامه تقسیط")');
+      await page.click('button:has-text("ایجاد برنامه تقسیط")');
+      await page.waitForSelector('form[data-enter-nav="true"] select');
+
+      await page.selectOption('form[data-enter-nav="true"] select', 'e2e-inv-101');
+      const inputs = page.locator('form[data-enter-nav="true"] input[type="text"]');
+      assert.equal(await inputs.nth(0).getAttribute('inputmode'), 'numeric');
+      assert.equal(await inputs.nth(2).getAttribute('inputmode'), 'decimal');
+      const installmentForm = page.locator('form[data-enter-nav="true"]').last();
+      const installmentSize = await installmentForm.evaluate(element => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth
+      }));
+      assert.ok(
+        installmentSize.scrollWidth <= installmentSize.clientWidth + 1,
+        `Installment form must fit mobile viewport without horizontal scrolling (${installmentSize.scrollWidth} > ${installmentSize.clientWidth})`
+      );
+      await inputs.nth(0).fill('۵'); // installmentCount = 5 (Persian digit)
+      await inputs.nth(2).fill('۲'); // monthlyCommissionRate = 2 (Persian digit)
+      await inputs.nth(3).fill('۱۰۰۰۰۰'); // operationCost = 100,000
+      await page.locator('form[data-enter-nav="true"] input[type="checkbox"]').check(); // headInterest => (5/2 + 1) = 3.5 * 2% = 7% -> 700,000
+
+      const estimateText = await page.locator('form[data-enter-nav="true"]').innerText();
+      assert.match(estimateText, /۱۰٬۸۰۰٬۰۰۰|10,800,000/); // 10,000,000 + 700,000 + 100,000
+      await page.keyboard.press('Escape');
+
+      // Navigate to Transactions and verify simplified purpose/counter account labels
+      await page.click('button[aria-label="باز کردن منوی ناوبری"]');
+      await page.click('[data-accounting-nav]:has-text("تراکنش‌ها")');
+      await page.waitForSelector('button:has-text("ثبت تراکنش جدید")');
+      await page.click('button:has-text("ثبت تراکنش جدید")');
+      const transactionForm = page.locator('form[data-enter-nav="true"]').last();
+      const txFormText = await transactionForm.innerText();
+      assert.match(txFormText, /دسته‌بندی حساب \/ ماهیت رویداد/);
+      assert.match(txFormText, /نوع هزینه \/ سرفصل درآمد/);
+      const transactionSize = await transactionForm.evaluate(element => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth
+      }));
+      assert.ok(
+        transactionSize.scrollWidth <= transactionSize.clientWidth + 1,
+        `Transaction form must fit mobile viewport without horizontal scrolling (${transactionSize.scrollWidth} > ${transactionSize.clientWidth})`
+      );
+      await transactionForm.locator('input[type="text"]').first().fill('آزمون تایپ موبایل');
+      assert.equal(await transactionForm.locator('input[type="text"]').first().inputValue(), 'آزمون تایپ موبایل');
+      await transactionForm.locator('input[type="number"]').first().fill('125000');
+      assert.equal(await transactionForm.locator('input[type="number"]').first().inputValue(), '125000');
+
+      await context.close();
+      console.log('✓ 3. Mobile E2E: Persian digits in installment form, (N/2)+1 head interest math, and transaction form simplification passed');
+    }
+
+    // 4. Admin Console (/admin): Theme Toggle, Sidebar Accordions, Admin-Only Guild Strategy, Responsive Tables, Support Directory
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`admin: ${err.message}`));
+      await page.addInitScript(() => {
+        if (window.sessionStorage.getItem('habino_admin_e2e_seeded')) return;
+        window.sessionStorage.setItem('habino_admin_e2e_seeded', '1');
+        localStorage.setItem('habino_desktop_theme', 'light');
+        localStorage.setItem('habino_current_user', JSON.stringify({
+          id: 'superadmin-e2e',
+          fullName: 'فرید تهرانی',
+          email: 'tehrani.smart51@gmail.com',
+          role: 'super_admin',
+          adminTier: 'founder',
+          tenantId: 'tenant-main',
+          permissions: ['*']
+        }));
+      });
+      await page.goto(`${baseUrl}/?view=admin`, { waitUntil: 'networkidle' });
+      await page.waitForSelector('.habino-admin-theme', { timeout: 15_000 });
+      assert.equal(await page.locator('#accounting-sidebar-nav').count(), 0, 'Platform control plane must not expose the tenant accounting workspace');
+      const lightBg = await page.locator('.habino-admin-theme').evaluate(el => getComputedStyle(el).backgroundColor);
+      await page.click('.habino-admin-theme button[aria-label*="حالت شب"], .habino-admin-theme button[title*="حالت شب"]');
+      const isDarkAfterToggle = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+      const darkBg = await page.locator('.habino-admin-theme').evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(isDarkAfterToggle, true, 'Admin theme toggle must enable html.dark');
+      assert.notEqual(lightBg, darkBg, 'Admin light and dark backgrounds must be visually distinct');
+
+      // Switch back to light for visibility checks and admin-only navigation
+      await page.click('.habino-admin-theme button[aria-label*="حالت روز"], .habino-admin-theme button[title*="حالت روز"]');
+      assert.ok((await page.locator('#admin-sidebar-navigation [data-admin-accordion]').count()) >= 2, 'Admin sidebar must use collapsible accordions');
+      const auditAccordion = page.locator('#admin-sidebar-navigation [data-admin-accordion="audit"]');
+      if ((await auditAccordion.getAttribute('aria-expanded')) === 'false') {
+        await auditAccordion.click();
+      }
+      const sidebarText = await page.locator('#admin-sidebar-navigation').innerText();
+      assert.match(sidebarText, /استراتژی اصناف کسب‌وکار/, 'Guild strategy must remain available inside the Admin control plane');
+      await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("استراتژی اصناف کسب‌وکار")');
+      await page.waitForSelector('main h2:has-text("استراتژی اصناف کسب‌وکار")');
+
+      // Expand Platform Governance accordion if needed and test Operators table zero horizontal overflow
+      const platformGovernanceBtn = page.locator('#admin-sidebar-navigation [data-admin-accordion="operators"]');
+      if ((await platformGovernanceBtn.getAttribute('aria-expanded')) === 'false') {
+        await platformGovernanceBtn.click();
+      }
+      await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("مدیریت اپراتورها")');
+      await page.waitForSelector('#admin-operators-table');
+      const opsOverflow = await page.locator('#admin-operators-table').evaluate(el => {
+        const wrapper = el.parentElement;
+        return wrapper ? wrapper.scrollWidth <= wrapper.clientWidth + 1 : true;
+      });
+      assert.equal(opsOverflow, true, 'Platform Operators table must fit cleanly without horizontal scrollbar on desktop');
+
+      // Test Support Desk full-screen workspace + Integrated Tenant Directory
+      const supportOpsBtn = page.locator('#admin-sidebar-navigation [data-admin-accordion="support"]');
+      if ((await supportOpsBtn.getAttribute('aria-expanded')) === 'false') {
+        await supportOpsBtn.click();
+      }
+      await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("میز کار پشتیبانی و دایرکتوری")');
+      await page.waitForSelector('#support-workspace-fullscreen');
+      await page.click('#support-workspace-fullscreen [data-support-tab="directory"]');
+      await page.waitForSelector('#support-integrated-tenant-directory');
+      const dirOverflow = await page.locator('#support-integrated-tenant-directory').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      assert.equal(dirOverflow, true, 'Integrated Tenant Directory inside Support workspace must have zero horizontal overflow');
+
+      // Test modernized Admin License Manager (no tenant upsell store CTAs)
+      const commercialBtn = page.locator('#admin-sidebar-navigation [data-admin-accordion="billing"]');
+      if ((await commercialBtn.getAttribute('aria-expanded')) === 'false') {
+        await commercialBtn.click();
+      }
+      await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("صدور و تمدید لایسنس و افزونه")');
+      await page.waitForSelector('#license-manager-module');
+      const licenseText = await page.locator('#license-manager-module').innerText();
+      assert.doesNotMatch(licenseText, /فروشگاه افزونه‌ها|خرید و ارتقای اشتراک|خرید و تمدید اشتراک/, 'Admin License view must not display tenant-facing upsell store buttons');
+
+      // Test V1.0-only Roadmap Studio
+      await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("نقشهٔ راه V1.0 و ایجنت‌ها")');
+      await page.waitForSelector('#roadmap-studio', { timeout: 10_000 });
+      const roadmapText = await page.locator('#roadmap-studio').innerText();
+      assert.doesNotMatch(
+        roadmapText,
+        /SQLite|Electron|Tauri|Hybrid LAN|W3C DID|تسویه همتابه‌همتا|چندکشوری خاورمیانه/,
+        'Roadmap Studio must hide Desktop OS, Landing, MENA, P2P, and future-version noise by default'
+      );
+
+      await context.close();
+      console.log('✓ 4. Admin console E2E: themes, role-gated guild strategy, responsive tables, Support directory, License, and V1.0 Roadmap passed');
+    }
+
+    // 5. Tenant support role: read-only control plane without tenant write or infrastructure tools
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`support: ${err.message}`));
+      await page.addInitScript(() => {
+        localStorage.setItem('habino_desktop_theme', 'light');
+        localStorage.setItem('habino_current_user', JSON.stringify({
+          id: 'support-e2e',
+          fullName: 'پشتیبان آزمایشی',
+          email: 'support-e2e@habino.local',
+          role: 'hubino_support',
+          adminTier: 'support',
+          tenantId: 'tenant-main',
+          permissions: []
+        }));
+      });
+      await page.goto(`${baseUrl}/?view=admin`, { waitUntil: 'networkidle' });
+      await page.waitForSelector('text=برای ورود به کنسول ابتدا وارد شوید');
+      assert.equal(await page.locator('#admin-sidebar-navigation').count(), 0, 'A localStorage-seeded support identity must not grant control-plane access');
+      assert.equal(await page.locator('#accounting-sidebar-nav').count(), 0, 'Unverified support identity must not enter the tenant accounting workspace');
+      await context.close();
+      console.log('✓ 5. Production auth E2E: unverified support data in localStorage does not grant platform or tenant access');
+    }
+
+    assert.equal(pageErrors.length, 0, `Uncaught browser runtime errors: ${pageErrors.join(' | ')}`);
+    console.log('ALL REAL BROWSER E2E TESTS PASSED.');
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    server.kill('SIGTERM');
+  }
+}
+
+run().catch(err => {
+  console.error('Browser E2E suite failed:', err);
+  process.exit(1);
+});

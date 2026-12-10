@@ -15,14 +15,31 @@ const installments = read('src/components/Installments.tsx');
 const transactions = read('src/components/Transactions.tsx');
 const clients = read('src/components/Clients.tsx');
 const clientProfile = read('src/components/ClientProfilePrintModal.tsx');
+const dashboard = read('src/components/Dashboard.tsx');
+const bankLogo = read('src/components/common/BankLogo.tsx');
 const css = read('src/index.css');
 const printPortal = read('src/lib/printPortal.ts');
 
 assert.doesNotMatch(app, /<main[^>]*\bz-10\b/);
+assert.match(dashboard, /id="dashboard-metrics-grid"/);
+assert.match(dashboard, /id="dashboard-main-grid"/);
+assert.match(dashboard, /xl:col-span-8/);
+assert.match(dashboard, /id="dashboard-bank-accounts-widget"/);
+assert.match(dashboard, /id="dashboard-recent-invoices"/);
+assert.match(dashboard, /id="dashboard-expense-widget"/);
+assert.match(dashboard, /id="frequent-tools-bar"/);
+assert.doesNotMatch(app, /frequent-tools-bar|frequent-tools-title|data-frequent-tool-btn/);
+assert.match(dashboard, /xl:grid-cols-12/);
+assert.match(dashboard, /grid-cols-1 sm:grid-cols-2 lg:grid-cols-4/);
+assert.match(dashboard, /dark:bg-emerald-950\/40|dark:text-emerald-200/);
 assert.match(portal, /createPortal\([\s\S]*document\.body/);
+assert.match(portal, /data-modal-portal="true"/);
 assert.match(portal, /z-\[90\]/);
+assert.match(portal, /bg-slate-950\/60/);
 assert.match(portal, /p-4 sm:p-6/);
-assert.match(portal, /event\.key !== 'Escape'/);
+assert.match(portal, /event\.key === 'Escape'/);
+assert.match(portal, /event\.key !== 'Tab'/);
+assert.match(portal, /previouslyFocused\.focus\(\{ preventScroll: true \}\)/);
 assert.match(invoicePreview, /<ModalPortal onClose=\{onClose\}/);
 assert.match(checks, /<ModalPortal onClose=\{\(\) => setShowModal\(false\)\}/);
 assert.match(checks, /max-w-2xl/);
@@ -69,7 +86,7 @@ assert.match(installments, /هزینه عملیات/);
 assert.doesNotMatch(installments, /type="number"|مالیات|بالابود/);
 
 assert.doesNotMatch(transactions, /setCategory|value=\{category\}[\s\S]{0,100}onChange/);
-assert.doesNotMatch(transactions, /دسته‌بندی حساب<\/label>/);
+assert.match(transactions, /دسته‌بندی حساب \/ ماهیت رویداد/);
 assert.match(transactions, /category,/);
 assert.match(transactions, /\(purpose === 'revenue' \|\| purpose === 'expense'\) && \(/);
 assert.match(transactions, /نوع هزینه \/ سرفصل درآمد/);
@@ -81,4 +98,21 @@ assert.match(css, /body\.habino-print-portal-active >\s*\*:\s*not\(#habino-print
 assert.match(css, /@page\s*\{\s*margin:\s*12mm/);
 assert.match(css, /#habino-print-portal :where\(\s*\.overflow-x-auto/);
 
-console.log('UI modal/print portals, installment calculation/mobile input, transaction form, and hover regressions passed.');
+assert.match(bankLogo, /data-bank-logo="fallback"/);
+assert.match(bankLogo, /<Landmark/);
+assert.match(bankLogo, /var\(--habino-surface-secondary\)/);
+assert.match(bankLogo, /var\(--habino-border\)/);
+assert.match(bankLogo, /var\(--habino-ink-muted\)/);
+for (const file of [
+  'src/components/Banks.tsx',
+  'src/components/Dashboard.tsx',
+  'src/components/Checks.tsx',
+  'src/components/Transactions.tsx',
+  'src/components/Installments.tsx',
+  'src/components/EquityCapitalManagement.tsx',
+  'src/components/Ledger.tsx'
+]) {
+  assert.match(read(file), /<BankLogo\b/, `${file} must render a bank identity icon`);
+}
+
+console.log('UI portals, accounting form, theme, and BankLogo fallback regressions passed.');

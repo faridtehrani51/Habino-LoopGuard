@@ -38,6 +38,12 @@ import { Tenant } from '../types';
 interface SupportMessagingCenterProps {
   mode: 'tenant' | 'support';
   tenants?: Tenant[];
+  selectedTenantId?: string;
+  tenantsLoading?: boolean;
+  onSelectTenant?: (tenantId: string) => void;
+  onEditTenant?: (tenantId: string) => void;
+  onOpenTenantLicense?: (tenantId: string) => void;
+  onRefreshTenants?: () => void | Promise<void>;
   onRequestReadOnlyPreview?: (tenantId: string, reason: string) => void | Promise<void>;
   onQuickCreateSupportNote?: (
     tenantId: string,
@@ -141,6 +147,12 @@ const getWaitLabel = (timestamp: string): string => {
 const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   mode,
   tenants = [],
+  selectedTenantId,
+  tenantsLoading = false,
+  onSelectTenant,
+  onEditTenant,
+  onOpenTenantLicense,
+  onRefreshTenants,
   onRequestReadOnlyPreview,
   onQuickCreateSupportNote
 }) => {
@@ -183,7 +195,9 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
   const [quickNoteCategory, setQuickNoteCategory] = useState<SupportNoteCategory>('onboarding');
   const [quickNoteContent, setQuickNoteContent] = useState('');
   const [quickNoteSaving, setQuickNoteSaving] = useState(false);
-  const [supportWorkspaceView, setSupportWorkspaceView] = useState<'inbox' | 'notes'>('inbox');
+  const [supportWorkspaceView, setSupportWorkspaceView] = useState<'inbox' | 'notes' | 'directory'>('inbox');
+  const [directorySearch, setDirectorySearch] = useState('');
+  const [directoryPage, setDirectoryPage] = useState(0);
   const [supportNotesTenantId, setSupportNotesTenantId] = useState('');
   const [supportNotesSearch, setSupportNotesSearch] = useState('');
   const [supportNotesCategory, setSupportNotesCategory] = useState<SupportNoteCategory | ''>('');
@@ -231,6 +245,22 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     () => supportNotes.filter(note => !supportNotesCategory || note.category === supportNotesCategory),
     [supportNotes, supportNotesCategory]
   );
+  const filteredDirectoryTenants = useMemo(() => {
+    const query = directorySearch.trim().toLocaleLowerCase();
+    return tenants.filter(tenant =>
+      !query || [tenant.name, tenant.ownerName, tenant.ownerPhone, tenant.ownerEmail]
+        .some(value => value?.toLocaleLowerCase().includes(query))
+    );
+  }, [tenants, directorySearch]);
+  const directoryPageCount = Math.max(1, Math.ceil(filteredDirectoryTenants.length / 25));
+  const visibleDirectoryTenants = useMemo(
+    () => filteredDirectoryTenants.slice(directoryPage * 25, directoryPage * 25 + 25),
+    [filteredDirectoryTenants, directoryPage]
+  );
+
+  useEffect(() => {
+    setDirectoryPage(page => Math.min(page, directoryPageCount - 1));
+  }, [directoryPageCount]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setInboxSearch(tenantSearch.trim()), 250);
@@ -660,7 +690,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
     setIsRefreshing(true);
     setError('');
     try {
-      await refreshConversations();
+      await Promise.all([refreshConversations(), onRefreshTenants?.()]);
       if (selectedId) {
         await refreshMessages(selectedId);
       }
@@ -873,6 +903,7 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
 
   return (
     <section
+      id={isSupport ? 'support-workspace-fullscreen' : undefined}
       className={isSupport
         ? 'flex min-h-[65vh] flex-col rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 lg:h-[calc(100vh-6.5rem)]'
         : 'rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6'}
@@ -1346,13 +1377,21 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-black text-slate-900">
-                    {supportWorkspaceView === 'notes' ? 'تماس‌ها و یادداشت‌های پشتیبانی' : 'میز کار پشتیبانی'}
+                    {supportWorkspaceView === 'notes'
+                      ? 'تماس‌ها و یادداشت‌های پشتیبانی'
+                      : supportWorkspaceView === 'directory'
+                        ? 'فهرست مستأجران'
+                        : 'میز کار پشتیبانی'}
                   </h2>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    {supportWorkspaceView === 'notes' ? 'جستجو، ثبت و مرور کامل سوابق تماس مستأجران' : `${inboxTotal.toLocaleString('fa-IR')} تیکت مطابق فیلتر`}
+                    {supportWorkspaceView === 'notes'
+                      ? 'جستجو، ثبت و مرور کامل سوابق تماس مستأجران'
+                      : supportWorkspaceView === 'directory'
+                        ? `${filteredDirectoryTenants.length.toLocaleString('fa-IR')} مستأجر`
+                        : `${inboxTotal.toLocaleString('fa-IR')} تیکت مطابق فیلتر`}
                   </p>
                 </div>
-                <button type="button" disabled={isRefreshing} onClick={() => void handleManualRefresh()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                <button type="button" disabled={isRefreshing || tenantsLoading} onClick={() => void handleManualRefresh()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
                   <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                   تازه‌سازی
                 </button>
@@ -1366,6 +1405,16 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
                   className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${supportWorkspaceView === 'inbox' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                 >
                   صف تیکت‌ها
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-support-tab="directory"
+                  aria-selected={supportWorkspaceView === 'directory'}
+                  onClick={() => { setSupportWorkspaceView('directory'); setSelectedId(null); }}
+                  className={`rounded-lg px-3 py-2 text-[11px] font-bold transition-colors ${supportWorkspaceView === 'directory' ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                >
+                  فهرست مستأجران
                 </button>
                 <button
                   type="button"
@@ -1454,6 +1503,104 @@ const SupportMessagingCenter: React.FC<SupportMessagingCenterProps> = ({
               </div>
             </footer>
               </>
+            ) : supportWorkspaceView === 'directory' ? (
+              <div id="support-integrated-tenant-directory" className="min-h-0 flex-1 overflow-y-auto p-4">
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                  <label className="relative min-w-[220px] flex-1">
+                    <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={directorySearch}
+                      onChange={event => { setDirectorySearch(event.target.value); setDirectoryPage(0); }}
+                      placeholder="جستجوی نام مستأجر یا راه تماس"
+                      aria-label="جستجوی فهرست مستأجران"
+                      className="w-full rounded-lg border border-slate-200 py-2.5 pr-9 pl-3 text-xs outline-none focus:border-teal-500"
+                    />
+                  </label>
+                  {tenantsLoading && <span role="status" className="text-[11px] text-slate-500">در حال دریافت فهرست...</span>}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleDirectoryTenants.map(tenant => {
+                    const isSelected = tenant.id === selectedTenantId;
+                    return (
+                      <article
+                        key={tenant.id}
+                        className={`min-w-0 rounded-xl border p-3 ${isSelected ? 'border-teal-500 bg-teal-50/60' : 'border-slate-200 bg-white'}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectTenant?.(tenant.id)}
+                          aria-pressed={isSelected}
+                          className="w-full min-w-0 text-right"
+                        >
+                          <span className="block truncate text-xs font-black text-slate-900">{tenant.name}</span>
+                          <span className="mt-1 block truncate text-[11px] text-slate-600">
+                            {tenant.ownerName || 'مالک ثبت نشده'}
+                          </span>
+                          <span className="mt-1 block truncate text-[10px] text-slate-500" dir="ltr">
+                            {tenant.ownerPhone || tenant.ownerEmail || 'راه تماس ثبت نشده'}
+                          </span>
+                        </button>
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectTenant?.(tenant.id)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            انتخاب
+                          </button>
+                          {onEditTenant && (
+                            <button
+                              type="button"
+                              onClick={() => onEditTenant(tenant.id)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              ویرایش
+                            </button>
+                          )}
+                          {onOpenTenantLicense && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTenantLicense(tenant.id)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              لایسنس
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                  {!tenantsLoading && filteredDirectoryTenants.length === 0 && (
+                    <p className="col-span-full rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                      مستأجری مطابق جستجو پیدا نشد.
+                    </p>
+                  )}
+                </div>
+                <footer className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                  <span className="text-[10px] text-slate-500">
+                    صفحه {(directoryPage + 1).toLocaleString('fa-IR')} از {directoryPageCount.toLocaleString('fa-IR')}
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={directoryPage <= 0}
+                      onClick={() => setDirectoryPage(page => Math.max(0, page - 1))}
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-40"
+                    >
+                      صفحه قبل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={directoryPage + 1 >= directoryPageCount}
+                      onClick={() => setDirectoryPage(page => Math.min(directoryPageCount - 1, page + 1))}
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 disabled:opacity-40"
+                    >
+                      صفحه بعد
+                    </button>
+                  </div>
+                </footer>
+              </div>
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto space-y-5 p-4">
                 <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">

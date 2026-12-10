@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { Check, CheckType, CheckStatus } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
@@ -23,12 +23,19 @@ import { SayadCheckQrData } from '../lib/sayadBarcodeParser';
 import { validateInvoiceClientId } from './Invoices';
 import { formatDocumentTime } from '../lib/documentTime';
 import { ModalPortal } from './common/ModalPortal';
+import { BankLogo } from './common/BankLogo';
 
 interface ChecksProps {
   initialSayadData?: SayadCheckQrData | null;
+  newCheckRequest?: number | null;
+  onNewCheckRequestHandled?: (request: number) => void;
 }
 
-export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
+export const Checks: React.FC<ChecksProps> = ({
+  initialSayadData,
+  newCheckRequest,
+  onNewCheckRequestHandled
+}) => {
   const { checks, addCheck, updateCheck, deleteCheck, clients, bankAccounts, settings, activeTenant } = useAccounting();
   const [showModal, setShowModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
@@ -94,6 +101,15 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
       }
     }
   }, [initialSayadData]);
+
+  const handledNewCheckRequestRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (newCheckRequest === undefined || newCheckRequest === null) return;
+    if (handledNewCheckRequestRef.current === newCheckRequest) return;
+    handledNewCheckRequestRef.current = newCheckRequest;
+    setShowModal(true);
+    onNewCheckRequestHandled?.(newCheckRequest);
+  }, [newCheckRequest, onNewCheckRequestHandled]);
 
   // Filtered checks list
   const filteredChecks = useMemo(() => {
@@ -592,10 +608,15 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
 
       {/* New Check Modal */}
       {showModal && (
-        <ModalPortal onClose={() => setShowModal(false)}>
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+        <ModalPortal onClose={() => setShowModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-950/60 p-3 sm:p-5 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="check-form-modal-title"
+            className="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-5 space-y-3 shadow-2xl border border-slate-100 max-h-[92dvh] overflow-y-auto overflow-x-hidden"
+          >
+            <div className="flex items-center justify-between border-b pb-2.5">
+              <h3 id="check-form-modal-title" className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-purple-600" />
                 ثبت چک صیادی جدید
               </h3>
@@ -610,8 +631,8 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleSubmit} data-enter-nav="true" className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">نوع سند چک *</label>
                   <select
@@ -620,7 +641,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                       setType(e.target.value as CheckType);
                       setSubmitError(null);
                     }}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
                   >
                     <option value="receivable">دریافتی از مشتری</option>
                     <option value="payable">پرداختی به تامین‌کننده</option>
@@ -635,7 +656,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                       value={bankAccountId}
                       onChange={e => setBankAccountId(e.target.value)}
                       disabled={payableBankAccounts.length === 0}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs disabled:opacity-60"
+                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs disabled:opacity-60"
                     >
                       <option value="">
                         {payableBankAccounts.length ? 'انتخاب حساب بانکی...' : 'ابتدا حساب بانکی تعریف کنید'}
@@ -646,6 +667,12 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                         </option>
                       ))}
                     </select>
+                    {payableBankAccounts.filter(account => account.id === bankAccountId).map(account => (
+                      <div key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-[var(--habino-ink-muted)]">
+                        <BankLogo bankName={account.bankName} />
+                        <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+                      </div>
+                    ))}
                     {payableBankAccounts.length === 0 && (
                       <p className="text-[10px] text-amber-700 mt-1">
                         صدور چک تا زمان تعریف حساب بانکی و اتصال آن به دفتر کل غیرفعال است.
@@ -661,7 +688,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                       placeholder="مثال: بانک ملت، ملی، پاسارگاد"
                       value={bankName}
                       onChange={e => setBankName(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                     />
                   </div>
                 )}
@@ -679,7 +706,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">شماره سریال چک *</label>
                   <input
@@ -688,7 +715,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                     placeholder="مثال: ۹۸۷۶۵۴"
                     value={checkNumber}
                     onChange={e => setCheckNumber(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                   />
                 </div>
 
@@ -709,12 +736,12 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                     placeholder="شناسه یکتای صیادی"
                     value={sayadNumber}
                     onChange={e => setSayadNumber(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tracking-wider"
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tracking-wider"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">مبلغ چک ({settings.currency}) *</label>
                   <input
@@ -724,7 +751,7 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                     placeholder="مبلغ به عدد"
                     value={amount || ''}
                     onChange={e => setAmount(Number(e.target.value))}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
                   />
                 </div>
 
@@ -746,11 +773,11 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                   placeholder="مثال: بابت پیش‌پرداخت قرارداد طراحی معماری"
                   value={notes}
                   onChange={e => setNotes(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2 pt-2.5 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
@@ -835,6 +862,12 @@ export const Checks: React.FC<ChecksProps> = ({ initialSayadData }) => {
                 </option>
               ))}
             </select>
+            {receivableSettlementAccounts.filter(account => account.id === clearingBankAccountId && account.accountType !== 'cash').map(account => (
+              <div key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-[var(--habino-ink-muted)]">
+                <BankLogo bankName={account.bankName} />
+                <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+              </div>
+            ))}
             {receivableSettlementAccounts.length === 0 && (
               <p className="mt-2 text-xs text-amber-700">
                 برای وصول چک، ابتدا یک صندوق یا حساب بانکی متصل به دفتر کل تعریف کنید.

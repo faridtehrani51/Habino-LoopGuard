@@ -63,11 +63,21 @@ import {
   THEME_PRESETS
 } from '../lib/themePresets';
 
+export type SettingsSubTab = 'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit';
+
 export interface SettingsProps {
   onClose?: () => void;
+  activeSubTab?: SettingsSubTab;
+  onSubTabChange?: (tab: SettingsSubTab) => void;
+  hideInnerTabs?: boolean;
 }
 
-export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
+export const Settings: React.FC<SettingsProps> = ({
+  onClose,
+  activeSubTab: controlledActiveSubTab,
+  onSubTabChange,
+  hideInnerTabs = false
+}) => {
   const {
     settings,
     updateSettings,
@@ -121,6 +131,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
     showTaxColumn: source?.showTaxColumn ?? (settings.defaultTaxRate > 0),
     showDiscountColumn: source?.showDiscountColumn ?? true,
     showPreviousBalance: source?.showPreviousBalance ?? true,
+    defaultPaperFormat: source?.defaultPaperFormat || 'a4',
+    secondaryThermalFormat: source?.secondaryThermalFormat || 'thermal_80',
     headerTitle: source?.headerTitle || '',
     notesTitle: source?.notesTitle || 'توضیحات:',
     signatureSignerTitle: source?.signatureSignerTitle || 'مهر و امضای مجاز صادرکننده'
@@ -184,7 +196,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
   }, [settings, activeTenantId]);
 
   // UI state for Save operations
-  const [activeTab, setActiveTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
+  const [internalActiveTab, setInternalActiveTab] = useState<SettingsSubTab>('business');
+  const activeTab = controlledActiveSubTab ?? internalActiveTab;
+  const setActiveTab = (tab: SettingsSubTab) => {
+    setInternalActiveTab(tab);
+    onSubTabChange?.(tab);
+  };
   const [tenantAuditEvents, setTenantAuditEvents] = useState<SystemAuditEvent[]>([]);
   const [tenantAuditLoading, setTenantAuditLoading] = useState(false);
   const [tenantAuditError, setTenantAuditError] = useState('');
@@ -571,252 +588,202 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
         </div>
       )}
 
-      {/* Quick License & Backup summary card */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-blue-50 text-blue-600">
-              <Key className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-800">{tierInfo.title}</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold">
-                  {license.tier.toUpperCase()}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                {license.tier === 'enterprise' ? 'بدون محدودیت زمانی (مادام‌العمر)' : `${remaining} روز تا پایان دوره`}
-              </p>
-            </div>
-          </div>
-          <span className="text-xs text-slate-400 font-mono dir-ltr">{license.licenseKey}</span>
-        </div>
+      {/* Compact Status + Theme Controls Strip */}
+      <div className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3.5 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[var(--habino-border)]">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-[var(--habino-ink)]">
+              <Key className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
+              {tierInfo.title}
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] font-semibold">
+                {license.tier.toUpperCase()}
+              </span>
+              <span className="text-[var(--habino-ink-muted)] font-normal">
+                ({license.tier === 'enterprise' ? 'مادام‌العمر' : `${remaining} روز`})
+              </span>
+            </span>
 
-        <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-600">
-              <Database className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-xs font-bold text-slate-800">وضعیت پایگاه داده ابری</span>
-              <button
-                type="button"
-                onClick={needsCloudLogin ? requestSupabaseLogin : undefined}
-                disabled={!needsCloudLogin}
-                className={`text-xs mt-1 flex items-center gap-1.5 ${
-                  needsCloudLogin ? 'text-amber-700 font-semibold cursor-pointer' : 'text-slate-400'
-                }`}
-              >
-                <span className={`w-2 h-2 rounded-full ${
-                  isCloudAuthenticated ? 'bg-emerald-500 animate-pulse' : needsCloudLogin ? 'bg-amber-500' : 'bg-amber-400'
-                }`} />
-                <span>
-                  {isCloudAuthenticated
-                    ? 'متصل به سرور ابری سوپابیس'
-                    : needsCloudLogin
-                      ? 'نیازمند ورود مجدد برای همگام‌سازی ابری'
-                      : 'ذخیره‌ساز محلی (آفلاین / صف امن)'}
-                </span>
-              </button>
-            </div>
+            <span className="h-3.5 w-px bg-[var(--habino-border)] hidden sm:inline-block" />
+
+            <button
+              type="button"
+              onClick={needsCloudLogin ? requestSupabaseLogin : undefined}
+              disabled={!needsCloudLogin}
+              className={`inline-flex items-center gap-1.5 text-xs ${
+                needsCloudLogin ? 'text-amber-700 font-semibold cursor-pointer' : 'text-[var(--habino-ink-muted)]'
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${
+                isCloudAuthenticated ? 'bg-emerald-500 animate-pulse' : needsCloudLogin ? 'bg-amber-500' : 'bg-amber-400'
+              }`} />
+              <span>
+                {isCloudAuthenticated
+                  ? 'متصل به سرور ابری سوپابیس'
+                  : needsCloudLogin
+                    ? 'نیازمند ورود مجدد برای همگام‌سازی ابری'
+                    : 'ذخیره‌ساز محلی (آفلاین / صف امن)'}
+              </span>
+            </button>
           </div>
+
           <button
             type="button"
             onClick={handleQuickBackup}
-            className="flex items-center gap-1.5 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-xl font-medium transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs text-[var(--habino-ink)] bg-[var(--habino-canvas)] hover:bg-[var(--habino-accent-soft)] border border-[var(--habino-border)] px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>پشتیبان‌گیری JSON</span>
           </button>
         </div>
-      </div>
 
-      <section className="rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 shadow-2xs">
-        <div className="flex items-start gap-3">
-          <div className="rounded-2xl bg-[var(--habino-accent-soft)] p-2.5 text-[var(--habino-accent)]">
-            <Palette className="h-5 w-5" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-sm font-bold text-[var(--habino-ink)]">پالت رنگ نرم‌افزار</h3>
-            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
-              پالت‌های کالیبره‌شده کنتراست ارقام مالی را حفظ می‌کنند و در حالت روز و شب هماهنگ تغییر می‌کنند.
-            </p>
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label htmlFor="habino-theme-preset-select" className="flex items-center gap-1.5 text-xs font-bold text-[var(--habino-ink)] mb-1">
+              <Palette className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
+              <span>پالت رنگ نرم‌افزار</span>
+            </label>
+            <select
+              id="habino-theme-preset-select"
+              value={themePreset}
+              onChange={e => handleThemePresetChange(e.target.value)}
+              className="w-full p-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] text-xs font-semibold text-[var(--habino-ink)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
+            >
               {THEME_PRESETS.map(preset => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => handleThemePresetChange(preset.id)}
-                  aria-pressed={themePreset === preset.id}
-                  className={`rounded-2xl border p-3 text-right transition-colors focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] ${
-                    themePreset === preset.id
-                      ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] ring-2 ring-[var(--habino-accent)]'
-                      : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] hover:border-[var(--habino-accent)]'
-                  }`}
-                >
-                  <span className="block text-xs font-bold">{preset.label}</span>
-                  <span className="mt-2 flex items-center gap-2 text-[10px] text-[var(--habino-ink-muted)]">
-                    <span className="flex items-center gap-1">
-                      <i className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: preset.dayAccent }} />
-                      روز
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <i className="h-3 w-3 rounded-full border border-white/20" style={{ backgroundColor: preset.nightAccent }} />
-                      شب
-                    </span>
-                    <i className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: preset.chart }} title="رنگ ثانویه نمودار" />
-                  </span>
-                </button>
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
               ))}
-            </div>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="habino-theme-mode-select" className="flex items-center gap-1.5 text-xs font-bold text-[var(--habino-ink)] mb-1">
+              <Sliders className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
+              <span>حالت نمایش نرم‌افزار</span>
+            </label>
+            <select
+              id="habino-theme-mode-select"
+              value={themePreference}
+              onChange={e => handleThemePreferenceChange(e.target.value as 'auto' | 'light' | 'dark')}
+              className="w-full p-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] text-xs font-semibold text-[var(--habino-ink)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
+            >
+              <option value="auto">خودکار (هماهنگ با ساعت و سیستم)</option>
+              <option value="light">همیشه روز (روشن)</option>
+              <option value="dark">همیشه شب (تاریک)</option>
+            </select>
           </div>
         </div>
-      </section>
 
-      {themeSaveMessage && (
-        <p role="status" className="text-xs text-[var(--habino-ink-muted)]" aria-live="polite">
-          {themeSaveMessage}
-        </p>
-      )}
-
-      <section className="rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 shadow-2xs">
-        <div className="flex items-start gap-3">
-          <div className="rounded-2xl bg-[var(--habino-accent-soft)] p-2.5 text-[var(--habino-accent)]">
-            <Palette className="h-5 w-5" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-sm font-bold text-[var(--habino-ink)]">حالت نمایش نرم‌افزار</h3>
-            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
-              در حالت خودکار، ساعت سیستم و ترجیح روشن/تاریک سیستم‌عامل یا مرورگر برای انتخاب حالت استفاده می‌شود.
-            </p>
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {([
-                ['auto', 'خودکار (سیستم)', 'هماهنگ با ساعت و تنظیمات دستگاه'],
-                ['light', 'همیشه روز', 'نمای روشن دستی'],
-                ['dark', 'همیشه شب', 'نمای تاریک دستی']
-              ] as const).map(([value, title, description]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => handleThemePreferenceChange(value)}
-                  className={`rounded-2xl border p-3 text-right transition-colors ${
-                    themePreference === value
-                      ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] ring-2 ring-[var(--habino-accent)]'
-                      : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] hover:border-[var(--habino-accent)]'
-                  }`}
-                  aria-pressed={themePreference === value}
-                >
-                  <span className="block text-xs font-bold">{title}</span>
-                  <span className="mt-1 block text-[10px]">{description}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Settings Navigation Tabs */}
-      <div role="tablist" aria-label="بخش‌های تنظیمات" className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto no-scrollbar">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'business'}
-          tabIndex={activeTab === 'business' ? 0 : -1}
-          onClick={() => setActiveTab('business')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'business'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-          }`}
-        >
-          <Building className="w-4 h-4" />
-          <span>مشخصات کسب‌وکار و مالیات</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'invoices'}
-          tabIndex={activeTab === 'invoices' ? 0 : -1}
-          onClick={() => setActiveTab('invoices')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'invoices'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          <span>قالب‌ها و توضیحات فاکتور</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'security'}
-          tabIndex={activeTab === 'security' ? 0 : -1}
-          onClick={() => setActiveTab('security')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'security'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-          }`}
-        >
-          <Lock className="w-4 h-4" />
-          <span>امنیت و تنظیم کلمه عبور</span>
-        </button>
-
-        {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'pos_survey'}
-            tabIndex={activeTab === 'pos_survey' ? 0 : -1}
-            onClick={() => setActiveTab('pos_survey')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'pos_survey'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>اطلاعات پوز بانکی</span>
-          </button>
+        {themeSaveMessage && (
+          <p role="status" className="text-[11px] text-[var(--habino-ink-muted)]" aria-live="polite">
+            {themeSaveMessage}
+          </p>
         )}
-
-        {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'support'}
-            tabIndex={activeTab === 'support' ? 0 : -1}
-            onClick={() => setActiveTab('support')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'support'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>پشتیبانی و گفت‌وگو</span>
-          </button>
-        )}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'audit'}
-          tabIndex={activeTab === 'audit' ? 0 : -1}
-          onClick={() => setActiveTab('audit')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'audit'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>لاگ‌های امنیتی و فعالیت</span>
-        </button>
       </div>
+
+      {/* Settings Navigation Tabs (Hidden when driven from sidebar accordion) */}
+      {!hideInnerTabs && (
+        <div role="tablist" aria-label="بخش‌های تنظیمات" className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'business'}
+            tabIndex={activeTab === 'business' ? 0 : -1}
+            onClick={() => setActiveTab('business')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'business'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <Building className="w-4 h-4" />
+            <span>مشخصات کسب‌وکار و مالیات</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'invoices'}
+            tabIndex={activeTab === 'invoices' ? 0 : -1}
+            onClick={() => setActiveTab('invoices')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'invoices'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            <span>قالب‌ها و توضیحات فاکتور</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'security'}
+            tabIndex={activeTab === 'security' ? 0 : -1}
+            onClick={() => setActiveTab('security')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'security'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <Lock className="w-4 h-4" />
+            <span>امنیت و تنظیم کلمه عبور</span>
+          </button>
+
+          {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'pos_survey'}
+              tabIndex={activeTab === 'pos_survey' ? 0 : -1}
+              onClick={() => setActiveTab('pos_survey')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === 'pos_survey'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+              }`}
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>اطلاعات پوز بانکی</span>
+            </button>
+          )}
+
+          {!isSuperAdmin && currentUser?.role !== 'hubino_support' && activeTenant?.id !== 'all' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'support'}
+              tabIndex={activeTab === 'support' ? 0 : -1}
+              onClick={() => setActiveTab('support')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === 'support'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>پشتیبانی و گفت‌وگو</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'audit'}
+            tabIndex={activeTab === 'audit' ? 0 : -1}
+            onClick={() => setActiveTab('audit')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'audit'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>لاگ‌های امنیتی و فعالیت</span>
+          </button>
+        </div>
+      )}
 
       {activeTab === 'security' && (
         <div className="space-y-4">
@@ -1339,6 +1306,47 @@ export const Settings: React.FC<SettingsProps> = ({ onClose }) => {
                   <span className="font-semibold text-slate-700">{label}</span>
                 </label>
               ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 text-xs">
+              <label className="block">
+                <span className="font-bold text-slate-700 block mb-1">فرمت کاغذ پیش‌فرض فاکتور:</span>
+                <select
+                  value={invoiceDesignDraft.defaultPaperFormat || 'a4'}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setInvoiceDesignDraft(prev => ({
+                      ...prev,
+                      defaultPaperFormat: e.target.value as InvoiceDesignConfig['defaultPaperFormat']
+                    }));
+                  }}
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+                >
+                  <option value="a4">کاغذ A4 رسمی</option>
+                  <option value="a5_portrait">کاغذ A5 عمودی</option>
+                  <option value="a5_landscape">کاغذ A5 افقی</option>
+                  <option value="thermal_80">فیش پرینتر حرارتی ۸۰mm</option>
+                  <option value="thermal_58">فیش پرینتر حرارتی ۵۸mm</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="font-bold text-slate-700 block mb-1">چاپ دوم (فرمت چاپگر حرارتی):</span>
+                <select
+                  value={invoiceDesignDraft.secondaryThermalFormat || 'thermal_80'}
+                  onChange={e => {
+                    isDirtyRef.current = true;
+                    setInvoiceDesignDraft(prev => ({
+                      ...prev,
+                      secondaryThermalFormat: e.target.value as 'thermal_80' | 'thermal_58'
+                    }));
+                  }}
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+                >
+                  <option value="thermal_80">رول حرارتی ۸۰ میلی‌متری (۸۰mm)</option>
+                  <option value="thermal_58">رول حرارتی ۵۸ میلی‌متری (۵۸mm)</option>
+                </select>
+              </label>
             </div>
           </div>
 

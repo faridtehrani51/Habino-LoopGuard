@@ -168,6 +168,8 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
     showTaxColumn: currentDesign?.showTaxColumn ?? settings.defaultInvoiceDesign?.showTaxColumn ?? true,
     showDiscountColumn: currentDesign?.showDiscountColumn ?? settings.defaultInvoiceDesign?.showDiscountColumn ?? true,
     showPreviousBalance: currentDesign?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true,
+    defaultPaperFormat: currentDesign?.defaultPaperFormat || settings.defaultInvoiceDesign?.defaultPaperFormat || 'a4',
+    secondaryThermalFormat: currentDesign?.secondaryThermalFormat || settings.defaultInvoiceDesign?.secondaryThermalFormat || 'thermal_80',
     headerTitle: currentDesign?.headerTitle || settings.defaultInvoiceDesign?.headerTitle || '',
     notesTitle: String(currentDesign?.notesTitle || settings.defaultInvoiceDesign?.notesTitle || 'توضیحات:').replace(/و\s*شرایط\s*تسویه/g, '').trim() || 'توضیحات:',
     signatureSignerTitle: currentDesign?.signatureSignerTitle || settings.defaultInvoiceDesign?.signatureSignerTitle || 'مهر و امضای مجاز صادرکننده'
@@ -310,6 +312,8 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
       showWatermark: true,
       showTaxColumn: true,
       showDiscountColumn: true,
+      defaultPaperFormat: 'a4',
+      secondaryThermalFormat: 'thermal_80',
       headerTitle: '',
       notesTitle: 'توضیحات:',
       signatureSignerTitle: 'مهر و امضای مجاز صادرکننده'
@@ -321,7 +325,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="استودیوی طراحی فاکتور"
-      className="fixed inset-0 bg-slate-100 z-[200] flex flex-col"
+      className="fixed inset-0 bg-slate-100 z-[200] flex flex-col no-print"
       id="habino-invoice-settings-modal"
       data-invoice-isolated="true"
       style={{ zIndex: 99999 }}
@@ -642,6 +646,41 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                     onChange={e => setDesign(prev => ({ ...prev, signatureSignerTitle: e.target.value }))}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                   />
+                </div>
+              </div>
+
+              {/* 5.5 Paper Format & Secondary Thermal Printer */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 text-xs">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">فرمت کاغذ پیش‌فرض فاکتور:</label>
+                  <select
+                    value={design.defaultPaperFormat || 'a4'}
+                    onChange={e => setDesign(prev => ({
+                      ...prev,
+                      defaultPaperFormat: e.target.value as InvoiceDesignConfig['defaultPaperFormat']
+                    }))}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+                  >
+                    <option value="a4">کاغذ A4 رسمی</option>
+                    <option value="a5_portrait">کاغذ A5 عمودی</option>
+                    <option value="a5_landscape">کاغذ A5 افقی</option>
+                    <option value="thermal_80">فیش پرینتر حرارتی ۸۰mm</option>
+                    <option value="thermal_58">فیش پرینتر حرارتی ۵۸mm</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">چاپ دوم (فرمت چاپگر حرارتی):</label>
+                  <select
+                    value={design.secondaryThermalFormat || 'thermal_80'}
+                    onChange={e => setDesign(prev => ({
+                      ...prev,
+                      secondaryThermalFormat: e.target.value as 'thermal_80' | 'thermal_58'
+                    }))}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+                  >
+                    <option value="thermal_80">رول حرارتی ۸۰ میلی‌متری (۸۰mm)</option>
+                    <option value="thermal_58">رول حرارتی ۵۸ میلی‌متری (۵۸mm)</option>
+                  </select>
                 </div>
               </div>
 

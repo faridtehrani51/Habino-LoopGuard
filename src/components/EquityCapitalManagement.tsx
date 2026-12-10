@@ -21,6 +21,7 @@ import {
 } from '../lib/equityCapitalEngine';
 import { getLatestEquityProfile, getLatestOwnershipPositions, loadEquityRecords, saveEquityRecord } from '../lib/equityRepository';
 import { AccountingEntry, EquityCompanyProfile, EquityEvent, EquityOwnershipPosition, FixedAssetClass, FixedAssetRecord } from '../types';
+import { BankLogo } from './common/BankLogo';
 
 const JOURNAL_ACCOUNTS = [
   { code: '10101', title: 'صندوق و موجودی نقد' },
@@ -999,6 +1000,12 @@ export const EquityCapitalManagement: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                  {sourceAccount === '10102' && matchingTreasuryAccounts.filter(account => account.id === selectedBankAccountId).map(account => (
+                    <span key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-[var(--habino-ink-muted)]">
+                      <BankLogo bankName={account.bankName} />
+                      <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+                    </span>
+                  ))}
                   {matchingTreasuryAccounts.length === 0 && (
                     <span className="block text-[11px] text-rose-600 dark:text-rose-400">
                       ابتدا در بخش «بانک‌ها و صندوق» یک {sourceAccount === '10101' ? 'صندوق' : 'حساب بانکی'} ایجاد کنید.

@@ -1396,7 +1396,7 @@ assert(tenantDrawerIsResponsiveAndComplete, {
 });
 
 const supportCallHistoryIsTenantSelectableAndComplete =
-  supportMessagingCenterSource.includes("useState<'inbox' | 'notes'>('inbox')") &&
+  supportMessagingCenterSource.includes("useState<'inbox' | 'notes' | 'directory'>('inbox')") &&
   supportMessagingCenterSource.includes('filteredSupportNoteTenants') &&
   supportMessagingCenterSource.includes('supportNotesCategory') &&
   supportMessagingCenterSource.includes('listSupportNotes(supportNotesTenantId)') &&

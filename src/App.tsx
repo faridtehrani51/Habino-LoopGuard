@@ -16,6 +16,12 @@ import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
 import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
+import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
+import {
+  resolveVisibleFrequentTools,
+  useFrequentTools
+} from './lib/frequentTools';
+import { toPersianDigits } from './lib/currencyUtils';
 import {
   applyThemePreset,
   getStoredThemePreset,
@@ -137,7 +143,8 @@ import {
   Moon,
   Keyboard,
   Search,
-  Command
+  Command,
+  Pin
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -170,8 +177,16 @@ const MainLayout: React.FC = () => {
     return stored === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : stored;
   });
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
+  const [settingsSubTab, setSettingsSubTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
+  const [expandedAccordionMenus, setExpandedAccordionMenus] = useState<{ reports: boolean; settings: boolean }>({
+    reports: false,
+    settings: false
+  });
   const [rovingNavId, setRovingNavId] = useState('dashboard');
   const [pendingNewInvoiceRequest, setPendingNewInvoiceRequest] = useState<number | null>(null);
+  const [pendingNewCheckRequest, setPendingNewCheckRequest] = useState<number | null>(null);
+  const [pendingNewTransactionRequest, setPendingNewTransactionRequest] = useState<number | null>(null);
   const [hasDismissedAdminRoute, setHasDismissedAdminRoute] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
@@ -316,6 +331,53 @@ const MainLayout: React.FC = () => {
     setRovingNavId(activeTab);
   }, [activeTab]);
 
+  const { toolIds: frequentToolIds, toggleTool: toggleFrequentTool } = useFrequentTools(
+    activeTenant?.id,
+    currentUser?.id
+  );
+  const visibleFrequentTools = resolveVisibleFrequentTools(frequentToolIds, {
+    canAccessModule: moduleId => ({ allowed: canShowNavModule(moduleId) }),
+    isReadOnly: isImpersonatingReadOnly,
+    guildType: activeTenant?.guildType
+  });
+
+  const launchFrequentTool = (toolId: string) => {
+    if (!canUseWorkspaceShortcuts) return;
+    if (toolId === 'action_new_invoice') {
+      if (!canShowNavModule('invoices')) return;
+      setActiveTab('invoices');
+      setRovingNavId('invoices');
+      setMobileMenuOpen(false);
+      if (!isImpersonatingReadOnly) {
+        setPendingNewInvoiceRequest(request => (request || 0) + 1);
+      }
+      return;
+    }
+    if (toolId === 'action_new_check') {
+      if (!canShowNavModule('checks')) return;
+      setActiveTab('checks');
+      setRovingNavId('checks');
+      setMobileMenuOpen(false);
+      if (!isImpersonatingReadOnly) {
+        setPendingNewCheckRequest(request => (request || 0) + 1);
+      }
+      return;
+    }
+    if (toolId === 'action_new_transaction') {
+      if (!canShowNavModule('transactions')) return;
+      setActiveTab('transactions');
+      setRovingNavId('transactions');
+      setMobileMenuOpen(false);
+      if (!isImpersonatingReadOnly) {
+        setPendingNewTransactionRequest(request => (request || 0) + 1);
+      }
+      return;
+    }
+    handleShortcutNavigation(toolId);
+  };
+
+  useGlobalFormEnterNavigation(canUseWorkspaceShortcuts);
+
   const shortcuts = useAccountingShortcuts({
     enabled: canUseWorkspaceShortcuts,
     onNavigate: handleShortcutNavigation,
@@ -324,6 +386,11 @@ const MainLayout: React.FC = () => {
       if (!currentUser || isImpersonatingReadOnly) return;
       setPendingNewInvoiceRequest(request => (request || 0) + 1);
     },
+    quickLaunchers: visibleFrequentTools.map(tool => ({
+      id: tool.id,
+      label: tool.label,
+      onSelect: () => launchFrequentTool(tool.id)
+    })),
     onEscape: () => {
       const visibleDialogs = Array.from(
         document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
@@ -392,6 +459,7 @@ const MainLayout: React.FC = () => {
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (!navigator.serviceWorker.controller) return;
     let reloaded = false;
     const handleControllerChange = () => {
       if (reloaded) return;
@@ -653,12 +721,49 @@ const MainLayout: React.FC = () => {
     return canShowNavModule(item.id);
   });
 
+  const reportAccordionSubItems: Array<{
+    id: 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios';
+    domId: string;
+    label: string;
+  }> = [
+    { id: 'pnl', domId: 'tab-btn-pnl', label: 'صورت سود و زیان (P&L)' },
+    { id: 'trial_balance', domId: 'tab-btn-trial-balance', label: 'تراز آزمایشی ۴ ستونی' },
+    { id: 'balance_sheet', domId: 'tab-btn-balance-sheet', label: 'ترازنامه استاندارد' },
+    { id: 'ratios', domId: 'tab-btn-ratios', label: 'نسبت‌های مالی و تحلیل' }
+  ];
+
+  const settingsAccordionSubItems: Array<{
+    id: 'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit';
+    label: string;
+  }> = [
+    { id: 'business', label: 'مشخصات کسب‌وکار و مالیات' },
+    { id: 'invoices', label: 'قالب‌ها و توضیحات فاکتور' },
+    { id: 'security', label: 'امنیت و کلمه عبور' },
+    ...(!isPlatformOperator && activeTenant?.id !== 'all'
+      ? [
+          { id: 'pos_survey' as const, label: 'اطلاعات پوز بانکی' },
+          { id: 'support' as const, label: 'پشتیبانی و گفت‌وگو' }
+        ]
+      : []),
+    { id: 'audit', label: 'لاگ‌های امنیتی و فعالیت' }
+  ];
+
+  const reportsAccordionOpen = expandedAccordionMenus.reports || activeTab === 'reports';
+  const settingsAccordionOpen = expandedAccordionMenus.settings || activeTab === 'settings';
   const studiosExpanded = showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab);
   const visibleNavIds = [
     ...(!isPlatformOperator ? ['landing_link'] : []),
-    ...visibleCoreNavItems.map(item => item.id),
+    ...visibleCoreNavItems.flatMap(item =>
+      item.id === 'reports' && reportsAccordionOpen
+        ? ['reports', ...reportAccordionSubItems.map(sub => `reports:${sub.id}`)]
+        : [item.id]
+    ),
     ...visibleModularHubItems.map(item => item.id),
-    ...visibleSettingsNavItems.map(item => item.id),
+    ...visibleSettingsNavItems.flatMap(item =>
+      item.id === 'settings' && settingsAccordionOpen
+        ? ['settings', ...settingsAccordionSubItems.map(sub => `settings:${sub.id}`)]
+        : [item.id]
+    ),
     'studios-toggle',
     ...(studiosExpanded ? visibleAdvancedStudioItems.map(item => item.id) : [])
   ];
@@ -846,7 +951,7 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-2">
+          <nav id="accounting-sidebar-nav" className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-2">
             {!isPlatformOperator && (
               <div>
                 <button
@@ -867,6 +972,50 @@ const MainLayout: React.FC = () => {
                 </button>
               </div>
             )}
+            {/* ۰. ابزارهای پرکاربرد من */}
+            {visibleFrequentTools.length > 0 && (
+              <div id="sidebar-frequent-tools" className="space-y-1 pb-2 border-b border-[#dce8e7] dark:border-[#23454c]">
+                <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
+                  ابزارهای پرکاربرد من
+                </span>
+                {visibleFrequentTools.map((tool, index) => {
+                  const Icon = tool.icon;
+                  const isActive = tool.kind === 'module' && activeTab === tool.targetModuleId;
+                  return (
+                    <div key={tool.id} className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-sidebar-frequent-tool={tool.id}
+                        onClick={() => launchFrequentTool(tool.id)}
+                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#1e877d] text-white'
+                            : 'text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-[#1e877d] dark:text-[#5fd3c6]'}`} />
+                          <span className="truncate">{tool.label}</span>
+                        </span>
+                        <span className="text-[10px] opacity-70 font-mono tabular-nums shrink-0">
+                          Alt+{toPersianDigits(index + 1)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFrequentTool(tool.id)}
+                        aria-label={`حذف ${tool.label} از ابزارهای پرکاربرد من`}
+                        title="حذف از ابزارهای پرکاربرد من"
+                        className="p-1.5 rounded-lg text-[#78909a] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-[#163338] cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* ۱. عملیات حسابداری */}
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
@@ -875,29 +1024,102 @@ const MainLayout: React.FC = () => {
               {visibleCoreNavItems.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
+                const isPinned = frequentToolIds.includes(item.id);
+                const isReportsItem = item.id === 'reports';
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={event => {
-                      shortcuts.engageMenuNavigation(event.currentTarget);
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    onKeyDown={shortcuts.handleNavigationKeyDown}
-                    data-accounting-nav
-                    onFocus={() => setRovingNavId(item.id)}
-                    tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#1e877d] text-white'
-                        : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                    } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                  >
-                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
-                    <span>{item.label}</span>
-                  </button>
+                  <div key={item.id} className="space-y-1">
+                    <div className="group flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={event => {
+                          shortcuts.engageMenuNavigation(event.currentTarget);
+                          if (isReportsItem) {
+                            if (activeTab === 'reports') {
+                              setExpandedAccordionMenus(prev => ({ ...prev, reports: !prev.reports }));
+                            } else {
+                              setActiveTab('reports');
+                              setExpandedAccordionMenus(prev => ({ ...prev, reports: true }));
+                              setMobileMenuOpen(false);
+                            }
+                            return;
+                          }
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        onKeyDown={shortcuts.handleNavigationKeyDown}
+                        data-accounting-nav
+                        data-accordion-trigger={isReportsItem ? 'reports' : undefined}
+                        aria-expanded={isReportsItem ? reportsAccordionOpen : undefined}
+                        onFocus={() => setRovingNavId(item.id)}
+                        tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#1e877d] text-white'
+                            : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                        } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {isReportsItem && (
+                          reportsAccordionOpen
+                            ? <ChevronUp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                            : <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        data-sidebar-pin={item.id}
+                        aria-pressed={isPinned}
+                        aria-label={isPinned ? `حذف ${item.label} از ابزارهای پرکاربرد من` : `افزودن ${item.label} به ابزارهای پرکاربرد من`}
+                        title={isPinned ? 'سنجاق‌شده در ابزارهای پرکاربرد من' : 'افزودن به ابزارهای پرکاربرد من'}
+                        onClick={() => toggleFrequentTool(item.id)}
+                        className={`p-1.5 rounded-lg transition-opacity cursor-pointer shrink-0 ${
+                          isPinned
+                            ? 'text-[#1e877d] dark:text-[#5fd3c6] opacity-100'
+                            : 'text-[#78909a] opacity-40 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#1e877d]'
+                        }`}
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {isReportsItem && reportsAccordionOpen && (
+                      <div className="space-y-0.5 pr-4 border-r-2 border-[#dce8e7] dark:border-[#23454c] mr-3">
+                        {reportAccordionSubItems.map(sub => {
+                          const isSubActive = activeTab === 'reports' && reportsSubTab === sub.id;
+                          return (
+                            <button
+                              key={sub.id}
+                              id={sub.domId}
+                              type="button"
+                              onClick={event => {
+                                shortcuts.engageMenuNavigation(event.currentTarget);
+                                setActiveTab('reports');
+                                setReportsSubTab(sub.id);
+                                setExpandedAccordionMenus(prev => ({ ...prev, reports: true }));
+                                setMobileMenuOpen(false);
+                              }}
+                              onKeyDown={shortcuts.handleNavigationKeyDown}
+                              data-accounting-nav
+                              onFocus={() => setRovingNavId(`reports:${sub.id}`)}
+                              tabIndex={effectiveRovingNavId === `reports:${sub.id}` ? 0 : -1}
+                              aria-current={isSubActive ? 'page' : undefined}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer text-right ${
+                                isSubActive
+                                  ? 'bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] dark:text-[#5fd3c6] font-bold'
+                                  : 'text-[#5a727a] dark:text-[#98b8b5] hover:bg-[#e8f6f4]/70 dark:hover:bg-[#163338]/70 hover:text-[#1e877d]'
+                              } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                            >
+                              <span className="truncate">{sub.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -957,29 +1179,84 @@ const MainLayout: React.FC = () => {
                 {visibleSettingsNavItems.map(item => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
+                  const isSettingsItem = item.id === 'settings';
                   return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={event => {
-                        shortcuts.engageMenuNavigation(event.currentTarget);
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      onKeyDown={shortcuts.handleNavigationKeyDown}
-                      data-accounting-nav
-                      onFocus={() => setRovingNavId(item.id)}
-                      tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
-                      aria-current={isActive ? 'page' : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#1e877d] text-white'
-                          : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                      } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                    >
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
-                      <span>{item.label}</span>
-                    </button>
+                    <div key={item.id} className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={event => {
+                          shortcuts.engageMenuNavigation(event.currentTarget);
+                          if (isSettingsItem) {
+                            if (activeTab === 'settings') {
+                              setExpandedAccordionMenus(prev => ({ ...prev, settings: !prev.settings }));
+                            } else {
+                              setActiveTab('settings');
+                              setExpandedAccordionMenus(prev => ({ ...prev, settings: true }));
+                              setMobileMenuOpen(false);
+                            }
+                            return;
+                          }
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        onKeyDown={shortcuts.handleNavigationKeyDown}
+                        data-accounting-nav
+                        data-accordion-trigger={isSettingsItem ? 'settings' : undefined}
+                        aria-expanded={isSettingsItem ? settingsAccordionOpen : undefined}
+                        onFocus={() => setRovingNavId(item.id)}
+                        tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#1e877d] text-white'
+                            : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                        } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {isSettingsItem && (
+                          settingsAccordionOpen
+                            ? <ChevronUp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                            : <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                        )}
+                      </button>
+
+                      {isSettingsItem && settingsAccordionOpen && (
+                        <div className="space-y-0.5 pr-4 border-r-2 border-[#dce8e7] dark:border-[#23454c] mr-3">
+                          {settingsAccordionSubItems.map(sub => {
+                            const isSubActive = activeTab === 'settings' && settingsSubTab === sub.id;
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                data-settings-subtab={sub.id}
+                                onClick={event => {
+                                  shortcuts.engageMenuNavigation(event.currentTarget);
+                                  setActiveTab('settings');
+                                  setSettingsSubTab(sub.id);
+                                  setExpandedAccordionMenus(prev => ({ ...prev, settings: true }));
+                                  setMobileMenuOpen(false);
+                                }}
+                                onKeyDown={shortcuts.handleNavigationKeyDown}
+                                data-accounting-nav
+                                onFocus={() => setRovingNavId(`settings:${sub.id}`)}
+                                tabIndex={effectiveRovingNavId === `settings:${sub.id}` ? 0 : -1}
+                                aria-current={isSubActive ? 'page' : undefined}
+                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer text-right ${
+                                  isSubActive
+                                    ? 'bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] dark:text-[#5fd3c6] font-bold'
+                                    : 'text-[#5a727a] dark:text-[#98b8b5] hover:bg-[#e8f6f4]/70 dark:hover:bg-[#163338]/70 hover:text-[#1e877d]'
+                                } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                              >
+                                <span className="truncate">{sub.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -1077,7 +1354,12 @@ const MainLayout: React.FC = () => {
                 <span className="text-xs font-semibold">در حال بارگذاری ماژول تخصصی...</span>
               </div>
             }>
-              {activeTab === 'dashboard' && <Dashboard onNavigate={(tab) => setActiveTab(tab)} />}
+              {activeTab === 'dashboard' && (
+                <Dashboard
+                  onNavigate={(tab) => setActiveTab(tab)}
+                  onLaunchFrequentTool={launchFrequentTool}
+                />
+              )}
               {activeTab === 'analytics' && <FinancialAnalyticsDashboard onNavigateToModule={(mod) => setActiveTab(mod)} />}
               {activeTab === 'hub' && <AppHub onSelectModule={(mod) => setActiveTab(mod)} />}
               {activeTab === 'invoices' && (
@@ -1088,9 +1370,23 @@ const MainLayout: React.FC = () => {
                   }}
                 />
               )}
-              {activeTab === 'checks' && <Checks />}
+              {activeTab === 'checks' && (
+                <Checks
+                  newCheckRequest={pendingNewCheckRequest}
+                  onNewCheckRequestHandled={request => {
+                    setPendingNewCheckRequest(current => current === request ? null : current);
+                  }}
+                />
+              )}
               {activeTab === 'installments' && <Installments />}
-              {activeTab === 'transactions' && <Transactions />}
+              {activeTab === 'transactions' && (
+                <Transactions
+                  newTransactionRequest={pendingNewTransactionRequest}
+                  onNewTransactionRequestHandled={request => {
+                    setPendingNewTransactionRequest(current => current === request ? null : current);
+                  }}
+                />
+              )}
               {activeTab === 'clients' && <Clients onNavigateToPayroll={() => setActiveTab('payroll')} />}
               {activeTab === 'inventory' && <Inventory />}
               {activeTab === 'barcode_scanner' && (
@@ -1112,7 +1408,13 @@ const MainLayout: React.FC = () => {
               {activeTab === 'payroll' && <PayrollStudio />}
               {activeTab === 'ledger' && <Ledger />}
               {activeTab === 'equity' && <EquityCapitalManagement />}
-              {activeTab === 'reports' && <Reports />}
+              {activeTab === 'reports' && (
+                <Reports
+                  activeTab={reportsSubTab}
+                  onTabChange={setReportsSubTab}
+                  hideInnerTabs
+                />
+              )}
               {activeTab === 'synapse' && <SynapseVoiceChat />}
               {activeTab === 'diagnostics' && <DiagnosticModule />}
               {activeTab === 'pre_launch_qa' && <PreLaunchAcceptanceStudio />}
@@ -1125,7 +1427,14 @@ const MainLayout: React.FC = () => {
               {activeTab === 'license' && <LicenseManager />}
               {activeTab === 'backup' && <BackupManager />}
               {activeTab === 'roadmap' && <RoadmapStudio />}
-              {activeTab === 'settings' && <Settings onClose={() => setActiveTab('dashboard')} />}
+              {activeTab === 'settings' && (
+                <Settings
+                  onClose={() => setActiveTab('dashboard')}
+                  activeSubTab={settingsSubTab}
+                  onSubTabChange={setSettingsSubTab}
+                  hideInnerTabs
+                />
+              )}
             </Suspense>
           </SecurityGate>
         </main>
@@ -1209,7 +1518,10 @@ const MainLayout: React.FC = () => {
             <dl className="space-y-2 text-xs">
               {[
                 ['Ctrl+K / Alt+Space', 'پرش سریع به ماژول'],
-                ['Alt+1 تا Alt+9', 'داشبورد، فاکتورها، چک‌ها، تراکنش‌ها، طرف‌حساب‌ها، انبار، بانک‌ها، دفتر کل، گزارش‌ها'],
+                ['Alt+1 تا Alt+6', 'اجرای سریع ابزارهای پرکاربرد من'],
+                ['Alt+7 تا Alt+9', 'بانک‌ها، دفتر کل و گزارش‌های مالی'],
+                ['Enter / Shift+Enter', 'حرکت به فیلد بعدی / قبلی در فرم‌های ثبت'],
+                ['Ctrl+Enter', 'ثبت و ذخیره فرم فعال'],
                 ['Alt+N', 'فاکتور جدید'],
                 ['Alt+T', 'تغییر حالت روز و شب'],
                 ['Shift+?', 'نمایش این راهنما'],

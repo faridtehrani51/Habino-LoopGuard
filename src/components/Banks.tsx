@@ -25,6 +25,7 @@ import {
   ArrowUpRight,
   UserPlus
 } from 'lucide-react';
+import { BankLogo } from './common/BankLogo';
 
 interface BankCardexRow {
   id: string;
@@ -626,7 +627,7 @@ export const Banks: React.FC = () => {
               <div key={account.id} className="habino-bank-card relative space-y-4 overflow-hidden rounded-3xl p-6">
                 <div className="flex justify-between items-start">
                   <div className="flex items-center gap-2">
-                    <Landmark className="w-6 h-6 text-[var(--habino-accent)]" />
+                    <BankLogo bankName={account.bankName} />
                     <span className="bank-card-ink font-bold text-base">{account.bankName}</span>
                   </div>
                   <div className="flex items-center gap-1">
@@ -675,9 +676,9 @@ export const Banks: React.FC = () => {
           <div role="dialog" aria-modal="true" aria-labelledby="banks-cardex-title" className="habino-cardex-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl">
             <div className="habino-cardex-header p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-2xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]">
-                  {selectedCardexAccount.accountType === 'cash' ? <Wallet className="w-5 h-5" /> : <Landmark className="w-5 h-5" />}
-                </div>
+                {selectedCardexAccount.accountType === 'cash'
+                  ? <div className="p-2.5 rounded-2xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]"><Wallet className="w-5 h-5" /></div>
+                  : <BankLogo bankName={selectedCardexAccount.bankName} />}
                 <div>
                   <h3 id="banks-cardex-title" className="font-bold text-base text-[var(--habino-ink)]">
                     کارتکس حساب تفصیلی: {selectedCardexAccount.bankName}
@@ -865,67 +866,66 @@ export const Banks: React.FC = () => {
       )}
 
       {showModal && (
-        <ModalPortal onClose={() => setShowModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-xs sm:p-6">
-          <div role="dialog" aria-modal="true" aria-labelledby="bank-account-form-title" className="habino-cardex-modal rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-6 space-y-4 shadow-2xl my-auto">
-            <h3 id="bank-account-form-title" className="text-lg font-bold text-[var(--habino-ink)] border-b border-[var(--habino-border)] pb-3">
+        <ModalPortal onClose={() => setShowModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-900/50 p-3 sm:p-5 backdrop-blur-xs">
+          <div role="dialog" aria-modal="true" aria-labelledby="bank-account-form-title" className="habino-cardex-modal rounded-2xl max-w-xl w-full max-h-[92dvh] overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-5 space-y-3 shadow-2xl my-auto">
+            <h3 id="bank-account-form-title" className="text-base font-bold text-[var(--habino-ink)] border-b border-[var(--habino-border)] pb-2.5">
               {editingAccount
                 ? `ویرایش ${accountType === 'cash' ? 'صندوق' : 'حساب بانکی'}`
                 : `افزودن ${accountType === 'cash' ? 'صندوق جدید' : 'حساب بانکی جدید'}`}
             </h3>
-            <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
               {!editingAccount && (
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} aria-pressed={accountType === 'cash'} className={`p-2.5 rounded-xl border font-bold ${accountType === 'cash' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>صندوق نقدی</button>
-                  <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} aria-pressed={accountType === 'bank'} className={`p-2.5 rounded-xl border font-bold ${accountType === 'bank' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>حساب بانکی</button>
+                  <button type="button" onClick={() => { setAccountType('cash'); setAccountCode('10101'); setBankName('صندوق اصلی'); }} aria-pressed={accountType === 'cash'} className={`p-2 rounded-xl border font-bold ${accountType === 'cash' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>صندوق نقدی</button>
+                  <button type="button" onClick={() => { setAccountType('bank'); setAccountCode('10102'); setBankName('بانک سامان'); }} aria-pressed={accountType === 'bank'} className={`p-2 rounded-xl border font-bold ${accountType === 'bank' ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]' : 'border-[var(--habino-border)] text-[var(--habino-ink-muted)]'}`}>حساب بانکی</button>
                 </div>
               )}
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">{accountType === 'cash' ? 'نام صندوق *' : 'نام بانک *'}</label>
-                <input
-                  type="text"
-                  required
-                  value={bankName}
-                  onChange={e => setBankName(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border rounded-xl"
-                />
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">{accountType === 'cash' ? 'نام صندوق *' : 'نام بانک *'}</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankName}
+                    onChange={e => setBankName(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border rounded-xl"
+                  />
+                </div>
 
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">حساب معین دفتر کل *</label>
-                <select
-                  required
-                  value={accountCode}
-                  onChange={event => setAccountCode(event.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border rounded-xl"
-                >
-                  {cashAndBankAccounts
-                    .filter(account =>
-                      accountType === 'cash'
-                        ? account.code !== '10102' && account.code !== '10104'
-                        : account.code !== '10101'
-                    )
-                    .map(account => (
-                    <option key={account.code} value={account.code}>
-                      {account.code} - {account.title}
-                    </option>
-                    ))}
-                </select>
-                <p className="text-[10px] text-slate-500 mt-1">
-                  این حساب در دفتر معین کل ۱۰ و هم‌زمان در کارتکس تفصیلی شناور بانک/صندوق ثبت می‌شود.
-                </p>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">حساب معین دفتر کل *</label>
+                  <select
+                    required
+                    value={accountCode}
+                    onChange={event => setAccountCode(event.target.value)}
+                    className="w-full p-2 bg-slate-50 border rounded-xl"
+                  >
+                    {cashAndBankAccounts
+                      .filter(account =>
+                        accountType === 'cash'
+                          ? account.code !== '10102' && account.code !== '10104'
+                          : account.code !== '10101'
+                      )
+                      .map(account => (
+                      <option key={account.code} value={account.code}>
+                        {account.code} - {account.title}
+                      </option>
+                      ))}
+                  </select>
+                </div>
               </div>
 
               {accountType === 'bank' && (
-                <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="font-semibold text-slate-600 block mb-1">شماره حساب *</label>
-                    <input type="text" required value={accountNumber} onChange={e => setAccountNumber(e.target.value)} className="w-full p-2.5 bg-slate-50 border rounded-xl font-mono" />
+                    <input type="text" required value={accountNumber} onChange={e => setAccountNumber(e.target.value)} className="w-full p-2 bg-slate-50 border rounded-xl font-mono" />
                   </div>
                   <div>
                     <label className="font-semibold text-slate-600 block mb-1">شماره کارت (۱۶ رقم)</label>
-                    <input type="text" value={cardNumber} onChange={e => setCardNumber(e.target.value)} placeholder="6037-...." className="w-full p-2.5 bg-slate-50 border rounded-xl font-mono" />
+                    <input type="text" value={cardNumber} onChange={e => setCardNumber(e.target.value)} placeholder="6037-...." className="w-full p-2 bg-slate-50 border rounded-xl font-mono" />
                   </div>
-                </>
+                </div>
               )}
 
               <div>

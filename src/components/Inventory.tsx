@@ -763,10 +763,10 @@ export const Inventory: React.FC = () => {
 
       {/* Modal for Add / Edit Item */}
       {showModal && (
-        <ModalPortal onClose={closeItemModal}>
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+        <ModalPortal onClose={closeItemModal} className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-950/60 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-5 space-y-3 shadow-2xl border border-slate-100 max-h-[92dvh] overflow-y-auto overflow-x-hidden">
+            <div className="flex items-center justify-between border-b pb-2.5">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <Package className="w-4 h-4 text-emerald-600" />
                 {editingItem ? 'ویرایش کالا یا خدمت' : 'افزودن خدمت یا کالای جدید'}
               </h3>
@@ -781,19 +781,19 @@ export const Inventory: React.FC = () => {
             </div>
 
             {formError && (
-              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">
                 {formError}
               </p>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleSubmit} data-enter-nav="true" className="space-y-2.5 text-xs">
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">نوع ماهیت آیتم</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => { setType('service'); setUnit('ساعت / پروژه'); }}
-                    className={`p-2.5 rounded-xl border text-center font-bold transition-all cursor-pointer ${
+                    className={`p-2 rounded-xl border text-center font-bold transition-all cursor-pointer ${
                       type === 'service' ? 'bg-blue-50 border-blue-600 text-blue-700 shadow-xs' : 'bg-slate-50 border-slate-200 text-slate-600'
                     }`}
                   >
@@ -802,7 +802,7 @@ export const Inventory: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => { setType('good'); setUnit('عدد'); }}
-                    className={`p-2.5 rounded-xl border text-center font-bold transition-all cursor-pointer ${
+                    className={`p-2 rounded-xl border text-center font-bold transition-all cursor-pointer ${
                       type === 'good' ? 'bg-amber-50 border-amber-600 text-amber-700 shadow-xs' : 'bg-slate-50 border-slate-200 text-slate-600'
                     }`}
                   >
@@ -819,7 +819,7 @@ export const Inventory: React.FC = () => {
                   value={name}
                   onChange={e => setName(e.target.value)}
                   placeholder="مثال: خدمات طراحی و مدلسازی BIM یا سرور فیزیکی"
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                 />
               </div>
 

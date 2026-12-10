@@ -115,6 +115,8 @@ export interface InvoiceDesignConfig {
   showTaxColumn?: boolean;
   showDiscountColumn?: boolean;
   showPreviousBalance?: boolean; // نمایش مانده از قبل و جمع کل بدهی طرف‌حساب
+  defaultPaperFormat?: 'a4' | 'a5_portrait' | 'a5_landscape' | 'thermal_80' | 'thermal_58';
+  secondaryThermalFormat?: 'thermal_80' | 'thermal_58';
   headerTitle?: string;
   notesTitle?: string;
   signatureSignerTitle?: string;

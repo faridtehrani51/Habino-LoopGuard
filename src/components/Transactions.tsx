@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { Transaction, TransactionPurpose, TransactionType } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SearchableClientSelect } from './SearchableClientSelect';
 import { ModalPortal } from './common/ModalPortal';
+import { BankLogo } from './common/BankLogo';
 import { formatDocumentTime } from '../lib/documentTime';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
@@ -29,7 +30,15 @@ import {
 const isPartnerCurrentPurpose = (purpose: TransactionPurpose): boolean =>
   purpose === 'owner_contribution' || purpose === 'owner_withdrawal';
 
-export const Transactions: React.FC = () => {
+interface TransactionsProps {
+  newTransactionRequest?: number | null;
+  onNewTransactionRequestHandled?: (request: number) => void;
+}
+
+export const Transactions: React.FC<TransactionsProps> = ({
+  newTransactionRequest,
+  onNewTransactionRequestHandled
+}) => {
   const { transactions, clients, projects, bankAccounts, settings, activeTenant, currentUser, addTransaction, deleteTransaction } = useAccounting();
   const tenantId = activeTenant?.id && activeTenant.id !== 'all'
     ? activeTenant.id
@@ -38,6 +47,14 @@ export const Transactions: React.FC = () => {
     .filter(account => account.type === 'partner' && account.isActive !== false && account.tenantId === tenantId),
   [clients, tenantId]);
   const [showModal, setShowModal] = useState(false);
+  const handledNewTransactionRequestRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (newTransactionRequest === undefined || newTransactionRequest === null) return;
+    if (handledNewTransactionRequestRef.current === newTransactionRequest) return;
+    handledNewTransactionRequestRef.current = newTransactionRequest;
+    setShowModal(true);
+    onNewTransactionRequestHandled?.(newTransactionRequest);
+  }, [newTransactionRequest, onNewTransactionRequestHandled]);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
 
@@ -411,9 +428,12 @@ export const Transactions: React.FC = () => {
                       {tx.category}
                     </span>
                     {tx.cashAccountId && (
-                      <span className="block mt-1 text-[10px] text-slate-500">
-                        حساب: {bankAccounts.find(account => account.id === tx.cashAccountId)?.bankName || 'صندوق/بانک'}
-                      </span>
+                      bankAccounts.filter(account => account.id === tx.cashAccountId).map(account => (
+                        <span key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                          {account.accountType !== 'cash' && <BankLogo bankName={account.bankName} />}
+                          <span>حساب: {account.bankName}{account.accountNumber ? ` — ${account.accountNumber}` : ''}</span>
+                        </span>
+                      ))
                     )}
                   </td>
                   <td className="p-4 text-slate-700 font-medium text-xs">{tx.clientName || '—'}</td>
@@ -446,10 +466,10 @@ export const Transactions: React.FC = () => {
 
       {/* Modal for New Transaction */}
       {showModal && (
-        <ModalPortal onClose={() => setShowModal(false)}>
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+        <ModalPortal onClose={() => setShowModal(false)} className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-950/60 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-5 space-y-3 shadow-2xl border border-slate-100 max-h-[92dvh] overflow-y-auto overflow-x-hidden">
+            <div className="flex items-center justify-between border-b pb-2.5">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-blue-600" />
                 ثبت تراکنش مالی جدید
               </h3>
@@ -464,12 +484,12 @@ export const Transactions: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleSubmit} data-enter-nav="true" className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => chooseTransactionType('income')}
-                  className={`p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'income' ? 'bg-emerald-50 border-emerald-600 text-emerald-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
                 >
@@ -478,80 +498,79 @@ export const Transactions: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => chooseTransactionType('expense')}
-                  className={`p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'expense' ? 'bg-rose-50 border-rose-600 text-rose-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
                 >
-                  پرداخت / خروج وجه (-)
+                  پرداخت وجه (-)
                 </button>
                 <button
                   type="button"
                   onClick={() => chooseTransactionType('transfer')}
-                  className={`col-span-2 p-2.5 rounded-xl border font-bold text-center transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border font-bold text-center transition-all cursor-pointer ${
                     type === 'transfer' ? 'bg-blue-50 border-blue-600 text-blue-700 shadow-xs' : 'bg-slate-50 text-slate-600'
                   }`}
                 >
-                  انتقال بین صندوق و بانک‌های خودمان
+                  انتقال بین حساب‌ها
                 </button>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">ماهیت حسابداری رویداد *</label>
-                <select
-                  required
-                  value={purpose}
-                  onChange={event => {
-                    const nextPurpose = event.target.value as TransactionPurpose;
-                    setPurpose(nextPurpose);
-                    setCounterAccountCode(getPurposeDefaultAccount(nextPurpose));
-                    if (isPartnerCurrentPurpose(nextPurpose)) setClientId('');
-                  }}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                >
-                  {transactionPurposeOptions.map(option => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-slate-500 mt-1">
-                  دریافت و پرداخت الزاماً درآمد یا هزینه نیستند؛ ماهیت صحیح را برای ثبت حسابداری انتخاب کنید.
-                </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">دسته‌بندی حساب / ماهیت رویداد *</label>
+                  <select
+                    required
+                    value={purpose}
+                    onChange={event => {
+                      const nextPurpose = event.target.value as TransactionPurpose;
+                      setPurpose(nextPurpose);
+                      setCounterAccountCode(getPurposeDefaultAccount(nextPurpose));
+                      if (isPartnerCurrentPurpose(nextPurpose)) setClientId('');
+                    }}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  >
+                    {transactionPurposeOptions.map(option => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {(purpose === 'revenue' || purpose === 'expense') && (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">نوع هزینه / سرفصل درآمد *</label>
+                    <select
+                      required
+                      value={counterAccountCode}
+                      onChange={event => setCounterAccountCode(event.target.value)}
+                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    >
+                      {counterAccounts.map(account => (
+                        <option key={account.code} value={account.code}>
+                          {account.code} - {account.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {(purpose === 'owner_contribution' || purpose === 'owner_withdrawal') && (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">شریک / سهامدار *</label>
+                    <select
+                      required
+                      value={partnerTafsiliCode}
+                      onChange={event => setPartnerTafsiliCode(event.target.value)}
+                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    >
+                      <option value="">انتخاب تفصیلی شریک همین مستأجر...</option>
+                      {partnerTafsilis.map(partner => (
+                        <option key={partner.id} value={partner.code}>{partner.code} - {partner.title}</option>
+                      ))}
+                    </select>
+                    {partnerTafsilis.length === 0 && <p className="mt-1 text-[10px] text-rose-700">ابتدا تفصیلی نوع «شریک/سهامدار» را تعریف کنید.</p>}
+                  </div>
+                )}
               </div>
-
-              {(purpose === 'revenue' || purpose === 'expense') && (
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">نوع هزینه / سرفصل درآمد *</label>
-                  <select
-                    required
-                    value={counterAccountCode}
-                    onChange={event => setCounterAccountCode(event.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  >
-                    {counterAccounts.map(account => (
-                      <option key={account.code} value={account.code}>
-                        {account.code} - {account.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {(purpose === 'owner_contribution' || purpose === 'owner_withdrawal') && (
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">شریک / سهامدار *</label>
-                  <select
-                    required
-                    value={partnerTafsiliCode}
-                    onChange={event => setPartnerTafsiliCode(event.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  >
-                    <option value="">انتخاب تفصیلی شریک همین مستأجر...</option>
-                    {partnerTafsilis.map(partner => (
-                      <option key={partner.id} value={partner.code}>{partner.code} - {partner.title}</option>
-                    ))}
-                  </select>
-                  {partnerTafsilis.length === 0 && <p className="mt-1 text-[10px] text-rose-700">ابتدا تفصیلی نوع «شریک/سهامدار» را برای همین مستأجر تعریف کنید.</p>}
-                </div>
-              )}
 
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">شرح تراکنش *</label>
@@ -561,11 +580,11 @@ export const Transactions: React.FC = () => {
                   value={description}
                   onChange={e => setDescription(e.target.value)}
                   placeholder="مثال: واریز پیش‌پرداخت قرارداد / خرید تجهیزات کارگاه"
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">مبلغ ({settings.currency}) *</label>
                   <input
@@ -574,53 +593,97 @@ export const Transactions: React.FC = () => {
                     min="1"
                     value={amount || ''}
                     onChange={e => setAmount(Number(e.target.value))}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
                   />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">تاریخ تراکنش</label>
-                  <CalendarJalaliDateInput value={date} onChange={setDate} />
+                  <CalendarJalaliDateInput value={date} onChange={setDate} inputClassName="p-2 rounded-xl" />
                 </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">
-                  {type === 'income' ? 'واریز به صندوق / حساب بانکی *' : 'پرداخت از صندوق / حساب بانکی *'}
-                </label>
-                <select
-                  required
-                  value={cashAccountId}
-                  onChange={event => setCashAccountId(event.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                >
-                  <option value="">انتخاب حساب...</option>
-                  {bankAccounts.map(account => (
-                    <option key={account.id} value={account.id}>
-                      {account.accountType === 'cash' ? 'صندوق' : 'بانک'}: {account.bankName}
-                    </option>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">
+                    {type === 'income' ? 'واریز به صندوق / حساب بانکی *' : 'پرداخت از صندوق / حساب بانکی *'}
+                  </label>
+                  <select
+                    required
+                    value={cashAccountId}
+                    onChange={event => setCashAccountId(event.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  >
+                    <option value="">انتخاب حساب...</option>
+                    {bankAccounts.map(account => (
+                      <option key={account.id} value={account.id}>
+                        {account.accountType === 'cash' ? 'صندوق' : 'بانک'}: {account.bankName}{account.accountNumber ? ` — ${account.accountNumber}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {bankAccounts.filter(account => account.id === cashAccountId && account.accountType !== 'cash').map(account => (
+                    <div key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                      <BankLogo bankName={account.bankName} />
+                      <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+                    </div>
                   ))}
-                </select>
-                {bankAccounts.length === 0 && (
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    برای ثبت گردش به تفکیک صندوق یا بانک، ابتدا حساب موردنظر را در بخش «صندوق و حساب‌های بانکی» بسازید.
-                  </p>
+                  {bankAccounts.length === 0 && (
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      ابتدا حساب موردنظر را در بخش «صندوق و حساب‌های بانکی» بسازید.
+                    </p>
+                  )}
+                </div>
+
+                {type === 'transfer' ? (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">واریز به حساب مقصد *</label>
+                    <select
+                      required
+                      value={destinationAccountId}
+                      onChange={event => setDestinationAccountId(event.target.value)}
+                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    >
+                      <option value="">انتخاب حساب مقصد...</option>
+                      {bankAccounts.filter(account => account.id !== cashAccountId).map(account => (
+                        <option key={account.id} value={account.id}>
+                          {account.accountType === 'cash' ? 'صندوق' : 'بانک'}: {account.bankName}{account.accountNumber ? ` — ${account.accountNumber}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {bankAccounts.filter(account => account.id === destinationAccountId && account.accountType !== 'cash').map(account => (
+                      <div key={account.id} className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                        <BankLogo bankName={account.bankName} />
+                        <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">برچسب پروژه (اختیاری)</label>
+                    <select
+                      value={projectId}
+                      onChange={event => setProjectId(event.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs"
+                    >
+                      <option value="">بدون تخصیص به پروژه</option>
+                      {projects.map(project => (
+                        <option key={project.id} value={project.id}>{project.title}</option>
+                      ))}
+                    </select>
+                  </div>
                 )}
               </div>
 
               {type === 'transfer' && (
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">واریز به حساب مقصد *</label>
+                  <label className="font-semibold text-slate-600 block mb-1">برچسب پروژه (اختیاری)</label>
                   <select
-                    required
-                    value={destinationAccountId}
-                    onChange={event => setDestinationAccountId(event.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    value={projectId}
+                    onChange={event => setProjectId(event.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs"
                   >
-                    <option value="">انتخاب حساب مقصد...</option>
-                    {bankAccounts.filter(account => account.id !== cashAccountId).map(account => (
-                      <option key={account.id} value={account.id}>
-                        {account.accountType === 'cash' ? 'صندوق' : 'بانک'}: {account.bankName}
-                      </option>
+                    <option value="">بدون تخصیص به پروژه</option>
+                    {projects.map(project => (
+                      <option key={project.id} value={project.id}>{project.title}</option>
                     ))}
                   </select>
                 </div>
@@ -639,28 +702,13 @@ export const Transactions: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">برچسب پروژه (اختیاری)</label>
-                <select
-                  value={projectId}
-                  onChange={event => setProjectId(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs"
-                >
-                  <option value="">بدون تخصیص به پروژه</option>
-                  {projects.map(project => (
-                    <option key={project.id} value={project.id}>{project.title}</option>
-                  ))}
-                </select>
-                <p className="mt-1 text-[10px] text-slate-500">برچسب پروژه برای گزارش‌گیری است و حساب دفتر کل جداگانه ایجاد نمی‌کند.</p>
-              </div>
-
               {formError && (
-                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-rose-700">
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700">
                   {formError}
                 </p>
               )}
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2 pt-2.5 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}

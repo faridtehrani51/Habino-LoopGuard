@@ -28,7 +28,8 @@ import {
   RotateCcw,
   Maximize2,
   Minimize2,
-  Building2
+  Building2,
+  Receipt
 } from 'lucide-react';
 import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { ModalPortal } from './common/ModalPortal';
@@ -40,7 +41,7 @@ import { getClientBalanceBeforeInvoice } from '../lib/clientLedger';
 import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
 import { formatDocumentTime } from '../lib/documentTime';
 
-export type PaperFormat = 'a4' | 'a5_portrait' | 'a5_landscape';
+export type PaperFormat = 'a4' | 'a5_portrait' | 'a5_landscape' | 'thermal_80' | 'thermal_58';
 
 const isInvoiceTemplate = (value: string): value is InvoiceTemplate =>
   value === 'professional' ||
@@ -163,7 +164,12 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     }
   };
 
-  const [paperSize, setPaperSize] = useState<PaperFormat>('a4');
+  const configuredDefaultPaperFormat: PaperFormat =
+    initialInvoice.designConfig?.defaultPaperFormat ||
+    savedSettings.defaultInvoiceDesign?.defaultPaperFormat ||
+    'a4';
+  const [paperSize, setPaperSize] = useState<PaperFormat>(configuredDefaultPaperFormat);
+  const previousPaperSizeRef = useRef<PaperFormat | null>(null);
   const [isPreviewMaximized, setIsPreviewMaximized] = useState<boolean>(false);
   const [previewZoom, setPreviewZoom] = useState<number>(1);
   const [previewFitMode, setPreviewFitMode] = useState<'page' | 'width'>('page');
@@ -219,10 +225,24 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     showTaxColumn: invoice.designConfig?.showTaxColumn ?? settings.defaultInvoiceDesign?.showTaxColumn ?? true,
     showDiscountColumn: invoice.designConfig?.showDiscountColumn ?? settings.defaultInvoiceDesign?.showDiscountColumn ?? true,
     showPreviousBalance: invoice.designConfig?.showPreviousBalance ?? settings.defaultInvoiceDesign?.showPreviousBalance ?? true,
+    defaultPaperFormat: invoice.designConfig?.defaultPaperFormat || settings.defaultInvoiceDesign?.defaultPaperFormat || 'a4',
+    secondaryThermalFormat: invoice.designConfig?.secondaryThermalFormat || settings.defaultInvoiceDesign?.secondaryThermalFormat || 'thermal_80',
     headerTitle: invoice.designConfig?.headerTitle || settings.defaultInvoiceDesign?.headerTitle || '',
     notesTitle: (invoice.designConfig?.notesTitle || settings.defaultInvoiceDesign?.notesTitle || 'توضیحات:').replace(/و\s*شرایط\s*تسویه/g, '').trim() || 'توضیحات:',
     signatureSignerTitle: invoice.designConfig?.signatureSignerTitle || settings.defaultInvoiceDesign?.signatureSignerTitle || 'مهر و امضای مجاز صادرکننده'
   };
+
+  useEffect(() => {
+    if (previousPaperSizeRef.current === null && design.defaultPaperFormat) {
+      setPaperSize(design.defaultPaperFormat);
+    }
+  }, [design.defaultPaperFormat]);
+
+  useEffect(() => {
+    if (isInline && design.defaultPaperFormat) {
+      setPaperSize(design.defaultPaperFormat);
+    }
+  }, [isInline, design.defaultPaperFormat]);
 
   const resolvedNotes = (invoice.notes && invoice.notes.trim()) || (settings.invoiceNote && settings.invoiceNote.trim()) || '';
   const resolvedTerms = (invoice.terms && invoice.terms.trim()) || (settings.invoiceTerms && settings.invoiceTerms.trim()) || '';
@@ -318,19 +338,64 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   };
   const presentation = templatePresentation[activeTemplate];
 
-  const handlePrint = useCallback(() => {
+  const runPrintWithPaperFormat = useCallback((targetFormat: PaperFormat) => {
+    const restoreFormat = targetFormat !== paperSize ? paperSize : null;
+    if (restoreFormat) {
+      previousPaperSizeRef.current = restoreFormat;
+      setPaperSize(targetFormat);
+    }
+    const thermalStyleId = 'habino-dynamic-thermal-page-style';
+    const existingStyle = document.getElementById(thermalStyleId);
+    if (existingStyle) existingStyle.remove();
+    if (targetFormat === 'thermal_80' || targetFormat === 'thermal_58') {
+      const styleEl = document.createElement('style');
+      styleEl.id = thermalStyleId;
+      styleEl.textContent = targetFormat === 'thermal_80'
+        ? '@media print { @page { size: 80mm auto; margin: 2mm 3mm; } }'
+        : '@media print { @page { size: 58mm auto; margin: 2mm; } }';
+      document.head.appendChild(styleEl);
+    }
     document.body.classList.add('habino-print-active');
     document.body.classList.add('is-printing-invoice');
+    document.body.classList.toggle('habino-print-thermal-80', targetFormat === 'thermal_80');
+    document.body.classList.toggle('habino-print-thermal-58', targetFormat === 'thermal_58');
     setIsPrintPortalReady(true);
+
+    let cleanedUp = false;
+    const cleanupPrint = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      setIsPrintPortalReady(false);
+      document.body.classList.remove(
+        'is-printing-invoice',
+        'habino-print-active',
+        'habino-print-thermal-80',
+        'habino-print-thermal-58'
+      );
+      document.getElementById(thermalStyleId)?.remove();
+      if (previousPaperSizeRef.current) {
+        const formatToRestore = previousPaperSizeRef.current;
+        previousPaperSizeRef.current = null;
+        setPaperSize(formatToRestore);
+      }
+    };
+
+    window.addEventListener('afterprint', cleanupPrint, { once: true });
     setTimeout(() => {
       window.print();
-      setTimeout(() => {
-        setIsPrintPortalReady(false);
-        document.body.classList.remove('is-printing-invoice');
-        document.body.classList.remove('habino-print-active');
-      }, 1200);
+      setTimeout(cleanupPrint, 1200);
     }, 150);
-  }, []);
+  }, [paperSize]);
+
+  const handlePrint = useCallback(() => {
+    runPrintWithPaperFormat(paperSize);
+  }, [paperSize, runPrintWithPaperFormat]);
+
+  const handleSecondThermalPrint = useCallback(() => {
+    const targetThermal: PaperFormat =
+      design.secondaryThermalFormat === 'thermal_58' ? 'thermal_58' : 'thermal_80';
+    runPrintWithPaperFormat(targetThermal);
+  }, [design.secondaryThermalFormat, runPrintWithPaperFormat]);
 
   useEffect(() => {
     onPrintReady?.(handlePrint);
@@ -474,13 +539,23 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         pdf = new jsPDF('portrait', 'mm', 'a5');
         pdfWidth = 148;
         pdfHeight = 210;
+      } else if (paperSize === 'thermal_80') {
+        pdfWidth = 80;
+        const estimatedHeight = Math.max(120, Math.ceil((canvas.height * 74) / Math.max(1, canvas.width)) + 12);
+        pdfHeight = estimatedHeight;
+        pdf = new jsPDF('portrait', 'mm', [80, estimatedHeight]);
+      } else if (paperSize === 'thermal_58') {
+        pdfWidth = 58;
+        const estimatedHeight = Math.max(100, Math.ceil((canvas.height * 54) / Math.max(1, canvas.width)) + 10);
+        pdfHeight = estimatedHeight;
+        pdf = new jsPDF('portrait', 'mm', [58, estimatedHeight]);
       } else {
         pdf = new jsPDF('landscape', 'mm', 'a5');
         pdfWidth = 210;
         pdfHeight = 148;
       }
 
-      const margin = paperSize.startsWith('a5') ? 5 : 8;
+      const margin = paperSize.startsWith('thermal_') ? 2 : paperSize.startsWith('a5') ? 5 : 8;
       const printableWidth = pdfWidth - (margin * 2);
       const printableHeight = pdfHeight - (margin * 2);
       const totalRenderHeight = (canvas.height * printableWidth) / canvas.width;
@@ -651,13 +726,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     design.fontFamily === 'mono' ? 'font-mono' : 'font-sans';
 
   const primaryHex = design.primaryColor || design.accentColor || '#1e40af';
+  const isThermal80 = paperSize === 'thermal_80';
+  const isThermal58 = paperSize === 'thermal_58';
+  const isThermal = isThermal80 || isThermal58;
   const isA5Portrait = paperSize === 'a5_portrait';
   const isA5Landscape = paperSize === 'a5_landscape';
-  const isCompact = isA5Portrait || isA5Landscape;
-  const containerMaxWidth = isA5Portrait ? 'max-w-xl' : 'max-w-4xl';
+  const isCompact = isA5Portrait || isA5Landscape || isThermal;
+  const containerMaxWidth = isThermal ? 'max-w-md' : isA5Portrait ? 'max-w-xl' : 'max-w-4xl';
   const baseSheetWidth = isA5Portrait ? 560 : 794;
+  const resolvedSheetWidth = isThermal80 ? 302 : isThermal58 ? 220 : baseSheetWidth;
   const getHeaderFontSize = (text: string, maxSize: number, widthRatio = 0.43) =>
-    Math.max(10, Math.min(maxSize, (baseSheetWidth * widthRatio) / (Math.max(text.trim().length, 1) * 0.58)));
+    Math.max(10, Math.min(maxSize, (resolvedSheetWidth * widthRatio) / (Math.max(text.trim().length, 1) * 0.58)));
   const hasVat = financialSummary.totalTax > 0;
   const invoiceTaxRates = Array.from(new Set(
     (invoice.items || [])
@@ -688,7 +767,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     const viewport = previewViewportRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !viewport) return;
 
-    const maxX = Math.max(0, (baseSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxX = Math.max(0, (resolvedSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
     const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
     const nextX = drag.originX + event.clientX - drag.startX;
     const nextY = drag.originY + event.clientY - drag.startY;
@@ -718,7 +797,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       const availableHeight = Math.max(0, viewport.clientHeight - 24);
       if (!sheetHeight || !availableWidth || (!isInline && !availableHeight)) return;
 
-      const widthScale = Math.min(1, availableWidth / baseSheetWidth);
+      const widthScale = Math.min(1, availableWidth / resolvedSheetWidth);
       const scale = isInline || previewFitMode === 'width'
         ? widthScale
         : Math.min(widthScale, availableHeight / sheetHeight);
@@ -732,7 +811,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     updatePreviewScale();
 
     return () => observer.disconnect();
-  }, [isInline, isPrintPortalReady, invoice, paperSize, baseSheetWidth, previewFitMode, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
+  }, [isInline, isPrintPortalReady, invoice, paperSize, resolvedSheetWidth, previewFitMode, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
 
   useEffect(() => {
     if (previewZoom <= 1) {
@@ -744,21 +823,130 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
     const viewport = previewViewportRef.current;
     if (!viewport || isInline) return;
-    const maxX = Math.max(0, (baseSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
+    const maxX = Math.max(0, (resolvedSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
     const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
     setPreviewOffset(current => ({
       x: Math.max(-maxX, Math.min(maxX, current.x)),
       y: Math.max(-maxY, Math.min(maxY, current.y))
     }));
-  }, [isInline, previewZoom, previewScale, previewSheetHeight, baseSheetWidth]);
+  }, [isInline, previewZoom, previewScale, previewSheetHeight, resolvedSheetWidth]);
 
-  const paperContent = (
+  const paperContent = isThermal ? (
+    <div
+      ref={printRef}
+      id="printable-invoice"
+      data-invoice-isolated="true"
+      className={`paper-${paperSize} bg-white text-slate-950 ${fontClass} relative select-text ${
+        isThermal58 ? 'p-2.5 text-[10px]' : 'p-3.5 text-[11px]'
+      } leading-relaxed`}
+      style={{ width: resolvedSheetWidth, minHeight: 280 }}
+      dir="rtl"
+    >
+      <div className="text-center border-b border-dashed border-slate-500 pb-2 mb-2 space-y-0.5">
+        <h1 className={`font-black text-slate-950 ${isThermal58 ? 'text-xs' : 'text-sm'}`}>
+          {settings.name || 'فروشگاه'}
+        </h1>
+        {settings.phone && (
+          <p className="text-[10px] text-slate-800 font-mono">تلفن: {toPersianDigits(settings.phone)}</p>
+        )}
+        {settings.address && (
+          <p className="text-[9px] text-slate-700 leading-snug">{settings.address}</p>
+        )}
+      </div>
+
+      <div className="border-b border-dashed border-slate-400 pb-2 mb-2 space-y-1">
+        <div className="flex items-center justify-between font-bold text-slate-950">
+          <span>{isProforma ? 'پیش‌فاکتور' : documentTitle}</span>
+          <span className="font-mono">#{invoice.invoiceNumber}</span>
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-slate-800">
+          <span>تاریخ: {toPersianDigits(invoice.date)}</span>
+          <span className="font-mono">{formatDocumentTime(invoice.created_at)}</span>
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-slate-900">
+          <span>مشتری:</span>
+          <strong className="truncate max-w-[65%]">{invoice.clientName || 'مشتری عمومی'}</strong>
+        </div>
+      </div>
+
+      <div className="border-b border-dashed border-slate-500 pb-2 mb-2 space-y-1.5">
+        <div className="flex justify-between text-[9px] font-bold text-slate-700 border-b border-slate-300 pb-1">
+          <span>کالا / شرح</span>
+          <span>مبلغ کل</span>
+        </div>
+        {invoice.items.map((it, idx) => (
+          <div key={it.id || idx} className="space-y-0.5 border-b border-dotted border-slate-300 pb-1 last:border-b-0 last:pb-0">
+            <div className="font-bold text-slate-950 leading-snug">
+              {toPersianDigits(idx + 1)}. {it.description}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-slate-800 font-mono">
+              <span>
+                {toPersianDigits(it.quantity)} × {formatCurrency(it.unitPrice, settings.currency)}
+                {it.discount > 0 ? ` (تخفیف ${formatCurrency(it.discount, settings.currency)})` : ''}
+              </span>
+              <strong className="text-slate-950">{formatCurrency(calculateItemTotal(it), settings.currency)}</strong>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-1 border-b border-dashed border-slate-500 pb-2 mb-2 text-[10px]">
+        <div className="flex justify-between text-slate-800">
+          <span>جمع کل اقلام:</span>
+          <span className="font-mono tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
+        </div>
+        {financialSummary.totalDiscount > 0 && (
+          <div className="flex justify-between text-slate-800">
+            <span>تخفیف:</span>
+            <span className="font-mono tabular-nums">-{formatCurrency(financialSummary.totalDiscount, settings.currency)}</span>
+          </div>
+        )}
+        {hasVat && (
+          <div className="flex justify-between text-slate-800">
+            <span>مالیات ارزش افزوده:</span>
+            <span className="font-mono tabular-nums">{formatCurrency(financialSummary.totalTax, settings.currency)}</span>
+          </div>
+        )}
+        <div className="flex justify-between font-black text-xs text-slate-950 border-t border-slate-400 pt-1">
+          <span>مبلغ قابل پرداخت:</span>
+          <span className="font-mono tabular-nums">{formatCurrency(resolvedGrandTotal, settings.currency)}</span>
+        </div>
+        {!isProforma && financialSummary.amountPaid > 0 && (
+          <>
+            <div className="flex justify-between text-slate-800">
+              <span>پرداخت‌شده:</span>
+              <span className="font-mono tabular-nums">{formatCurrency(financialSummary.amountPaid, settings.currency)}</span>
+            </div>
+            <div className="flex justify-between font-bold text-slate-950">
+              <span>مانده فاکتور:</span>
+              <span className="font-mono tabular-nums">{formatCurrency(resolvedRemainingAmount, settings.currency)}</span>
+            </div>
+          </>
+        )}
+        {design.showPreviousBalance && !isProforma && (
+          <div className="flex justify-between text-slate-900 border-t border-dotted border-slate-300 pt-1">
+            <span>جمع مانده حساب:</span>
+            <span className="font-mono font-bold tabular-nums">
+              {formatCurrency(Math.abs(resolvedTotalDebt), settings.currency)} {getBalanceStatusText(resolvedTotalDebt)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {resolvedNotes && (
+        <p className="text-[9px] text-slate-700 leading-snug mb-2 whitespace-pre-line">{resolvedNotes}</p>
+      )}
+      <div className="text-center text-[9px] font-semibold text-slate-700 pt-1">
+        از خرید و اعتماد شما سپاسگزاریم
+      </div>
+    </div>
+  ) : (
     <div
       ref={printRef}
       id="printable-invoice"
       data-invoice-isolated="true"
       className={`paper-${paperSize} ${isCompact ? 'p-4 sm:p-6 text-xs' : 'p-6 sm:p-10 md:p-12 text-slate-900'} bg-white ${fontClass} relative select-text`}
-      style={{ width: baseSheetWidth, minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
+      style={{ width: resolvedSheetWidth, minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
     >
       {design.showWatermark && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.04] overflow-hidden">
@@ -775,9 +963,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       )}
 
       <div className={`space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}>
-          <div className={`flex items-center justify-end border px-4 py-2.5 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
-            <span>{isProforma ? 'پیش‌فاکتور' : invoice.status === 'paid' ? 'تسویه‌شده' : 'سند مالی'}</span>
-          </div>
+          {(isProforma || invoice.status === 'paid') && (
+            <div className={`flex items-center justify-end border px-4 py-2 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
+              <span>{isProforma ? 'پیش‌فاکتور' : 'تسویه‌شده'}</span>
+            </div>
+          )}
           <div className="flex justify-between items-start gap-4 border-b pb-6" style={{ borderColor: primaryHex }}>
             <div className="flex flex-1 min-w-0 items-start gap-3">
               {design.showLogo && (() => {
@@ -1023,13 +1213,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   );
 
   const effectivePreviewZoom = isInline ? 1 : previewZoom;
-  const measuredSheetHeight = previewSheetHeight || (isA5Portrait ? 480 : isA5Landscape ? 380 : 650);
+  const measuredSheetHeight = previewSheetHeight || (isThermal ? 380 : isA5Portrait ? 480 : isA5Landscape ? 380 : 650);
 
   const previewContent = (
     <>
-    <div data-invoice-isolated="true" className={isInline ? "w-full h-full" : `fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center overflow-hidden ${isPreviewMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
+    <div data-invoice-isolated="true" className={isInline ? "w-full h-full no-print" : `w-full h-full flex items-center justify-center overflow-hidden no-print ${isPreviewMaximized ? 'p-0' : ''}`}>
       <div className={`bg-white shadow-2xl border border-slate-200 w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
-        isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[96dvh] max-h-[96dvh]'
+        isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[92dvh] max-h-[92dvh]'
       }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
@@ -1081,6 +1271,31 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>اشتراک‌گذاری</span>
+              </button>
+
+              <select
+                value={paperSize}
+                onChange={e => setPaperSize(e.target.value as PaperFormat)}
+                aria-label="انتخاب سایز کاغذ و چاپگر"
+                id="invoice-paper-format-select"
+                className="min-h-10 rounded-xl bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                <option value="a4">کاغذ A4 رسمی</option>
+                <option value="a5_portrait">کاغذ A5 عمودی</option>
+                <option value="a5_landscape">کاغذ A5 افقی</option>
+                <option value="thermal_80">فیش حرارتی ۸۰mm</option>
+                <option value="thermal_58">فیش حرارتی ۵۸mm</option>
+              </select>
+
+              <button
+                type="button"
+                id="print-second-thermal-btn"
+                onClick={handleSecondThermalPrint}
+                className="min-h-10 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title={`چاپ دوم روی فیش حرارتی (${design.secondaryThermalFormat === 'thermal_58' ? '۵۸mm' : '۸۰mm'})`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>چاپ دوم (فیش حرارتی)</span>
               </button>
 
               <button
@@ -1202,7 +1417,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           <div
             className="relative mx-auto shrink-0"
             style={{
-              width: baseSheetWidth * previewScale * effectivePreviewZoom,
+              width: resolvedSheetWidth * previewScale * effectivePreviewZoom,
               height: measuredSheetHeight * previewScale * effectivePreviewZoom,
               transform: isInline ? undefined : `translate(${previewOffset.x}px, ${previewOffset.y}px)`
             }}
@@ -1213,7 +1428,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 position: 'absolute',
                 top: 0,
                 left: 0,
-                width: baseSheetWidth,
+                width: resolvedSheetWidth,
                 transform: `scale(${previewScale * effectivePreviewZoom})`,
                 transformOrigin: 'top left'
               }}
@@ -1258,7 +1473,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   return isInline
     ? previewContent
     : (
-      <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] p-4 sm:p-6">
+      <ModalPortal onClose={onClose} portalId="habino-invoice-preview-modal-portal" className="fixed inset-0 z-[90] p-4 sm:p-6 no-print">
         {previewContent}
       </ModalPortal>
     );

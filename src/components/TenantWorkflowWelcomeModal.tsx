@@ -105,10 +105,12 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
       <div className='bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden text-right font-sans'>
         <div className='relative bg-[var(--habino-surface)] p-6 border-b border-[var(--habino-border)]'>
           <div className='flex items-center justify-between'>
-            {openingPeriodStatus !== undefined && (
+            {(!isPostReset || openingPeriodStatus !== undefined) && (
               <button
+                type='button'
                 onClick={onClose}
-                className='p-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)] rounded-lg hover:bg-[var(--habino-accent-soft)] transition'
+                className='p-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)] rounded-lg hover:bg-[var(--habino-accent-soft)] transition cursor-pointer'
+                aria-label='بستن'
                 title='بستن'
               >
                 <X className='w-5 h-5' />

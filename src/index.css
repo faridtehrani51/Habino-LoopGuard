@@ -1408,13 +1408,23 @@
     max-height: none !important;
   }
 
-  /* Complete isolation: When printing an invoice, hide the entire #root application */
+  /* Complete isolation: When printing an invoice, hide the entire #root application and all modal portals */
   body.habino-invoice-modal-open #root,
   body.habino-print-active #root,
   body.is-printing-invoice #root,
-  body:has(#habino-invoice-print-portal) #root {
+  body:has(#habino-invoice-print-portal) #root,
+  body.habino-print-active > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body.is-printing-invoice > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body:has(#habino-invoice-print-portal) > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body.habino-print-active [data-habino-modal-portal="true"],
+  body.is-printing-invoice [data-habino-modal-portal="true"],
+  body:has(#habino-invoice-print-portal) [data-habino-modal-portal="true"],
+  body.habino-client-statement-print > *:not(#habino-client-statement-print-portal):not(script):not(style),
+  body.habino-client-statement-print [data-habino-modal-portal="true"] {
     display: none !important;
     visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
     height: 0 !important;
     max-height: 0 !important;
     overflow: hidden !important;
@@ -1448,6 +1458,9 @@
   #habino-invoice-print-portal {
     display: block !important;
     position: static !important;
+    z-index: auto !important;
+    visibility: visible !important;
+    opacity: 1 !important;
     width: 100% !important;
     height: auto !important;
     margin: 0 !important;
@@ -1511,6 +1524,26 @@
     padding: 4mm 6mm !important;
     font-size: 10px !important;
     line-height: 1.3 !important;
+  }
+
+  /* Thermal Receipt 80mm Paper Format */
+  #printable-invoice.paper-thermal_80 {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 2mm 3mm !important;
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+  }
+
+  /* Thermal Receipt 58mm Paper Format */
+  #printable-invoice.paper-thermal_58 {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    font-size: 9.5px !important;
+    line-height: 1.35 !important;
   }
 
   /* Prevent table rows and headers from awkward page cuts */

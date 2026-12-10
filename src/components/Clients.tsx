@@ -1461,7 +1461,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
               ))}
             </div>
 
-            <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col" data-enter-nav="true">
               <div className="flex-1 min-h-0 overflow-y-auto py-2">
                 {formStep === 1 && (
                   <section className="space-y-4" aria-labelledby="client-form-step-1">
@@ -1875,6 +1875,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                     )}
                     <button
                       type="button"
+                      data-enter-target="true"
                       onClick={advanceClientForm}
                       className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
                     >
@@ -1884,6 +1885,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                 ) : (
                   <button
                     type="button"
+                    data-enter-target="true"
                     onClick={() => void handleSubmit()}
                     className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
                   >

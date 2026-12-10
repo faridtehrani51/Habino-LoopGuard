@@ -27,7 +27,19 @@ import {
   Percent
 } from 'lucide-react';
 
-export const Reports: React.FC = () => {
+export type ReportSubTab = 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios';
+
+export interface ReportsProps {
+  activeTab?: ReportSubTab;
+  onTabChange?: (tab: ReportSubTab) => void;
+  hideInnerTabs?: boolean;
+}
+
+export const Reports: React.FC<ReportsProps> = ({
+  activeTab: controlledActiveTab,
+  onTabChange,
+  hideInnerTabs = false
+}) => {
   const {
     invoices,
     transactions,
@@ -41,7 +53,12 @@ export const Reports: React.FC = () => {
     settings
   } = useAccounting();
 
-  const [activeTab, setActiveTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
+  const [internalActiveTab, setInternalActiveTab] = useState<ReportSubTab>('pnl');
+  const activeTab = controlledActiveTab ?? internalActiveTab;
+  const setActiveTab = (tab: ReportSubTab) => {
+    setInternalActiveTab(tab);
+    onTabChange?.(tab);
+  };
   const [period, setPeriod] = useState<'all' | 'year' | 'quarter'>('all');
   const activeReportTitle = {
     pnl: 'صورت سود و زیان رسمی',
@@ -327,19 +344,19 @@ export const Reports: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6" id="reports-module" dir="rtl">
+    <div className="space-y-4" id="reports-module" dir="rtl">
       {/* Module Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs no-print">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs no-print">
         <div className="flex items-center gap-3">
-          <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
-            <BarChart3 className="w-6 h-6" />
+          <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
+            <BarChart3 className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-bold text-slate-900">صورت‌های مالی و گزارش عملکرد</h2>
-              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1 font-medium">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-bold text-slate-900">صورت‌های مالی و {activeReportTitle}</h2>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1 font-medium">
                 <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                متصل به کش امن محلی (پایدار در آفلاین)
+                متصل به کش امن محلی
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -349,12 +366,12 @@ export const Reports: React.FC = () => {
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleExportCSV}
             id="btn-export-reports-csv"
-            className="flex items-center gap-2 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             title="دریافت فایل خروجی اکسل و CSV"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
@@ -365,7 +382,7 @@ export const Reports: React.FC = () => {
             type="button"
             onClick={handlePrintReport}
             id="btn-print-reports"
-            className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
+            className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
             title="چاپ رسمی صورت مالی"
           >
             <Printer className="w-4 h-4 text-blue-300" />
@@ -383,65 +400,67 @@ export const Reports: React.FC = () => {
         </p>
       </div>
 
-      {/* Top Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2 overflow-x-auto no-scrollbar no-print">
-        <button
-          type="button"
-          onClick={() => setActiveTab('pnl')}
-          id="tab-btn-pnl"
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'pnl'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <TrendingUp className="w-4 h-4" />
-          <span>صورت سود و زیان (P&L)</span>
-        </button>
+      {/* Top Navigation Tabs (Hidden when driven from sidebar accordion) */}
+      {!hideInnerTabs && (
+        <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2 overflow-x-auto no-scrollbar no-print">
+          <button
+            type="button"
+            onClick={() => setActiveTab('pnl')}
+            id="tab-btn-pnl"
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'pnl'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>صورت سود و زیان (P&L)</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('trial_balance')}
-          id="tab-btn-trial-balance"
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'trial_balance'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Scale className="w-4 h-4" />
-          <span>تراز آزمایشی ۴ ستونی</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20">دوبل</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('trial_balance')}
+            id="tab-btn-trial-balance"
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'trial_balance'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>تراز آزمایشی ۴ ستونی</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20">دوبل</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('balance_sheet')}
-          id="tab-btn-balance-sheet"
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'balance_sheet'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>ترازنامه استاندارد (Balance Sheet)</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('balance_sheet')}
+            id="tab-btn-balance-sheet"
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'balance_sheet'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>ترازنامه استاندارد (Balance Sheet)</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('ratios')}
-          id="tab-btn-ratios"
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'ratios'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Percent className="w-4 h-4" />
-          <span>نسبت‌های نقدینگی و تحلیل AI</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ratios')}
+            id="tab-btn-ratios"
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'ratios'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Percent className="w-4 h-4" />
+            <span>نسبت‌های نقدینگی و تحلیل AI</span>
+          </button>
+        </div>
+      )}
 
       {/* ==================================================== */}
       {/* TAB 1: PROFIT & LOSS STATEMENT (صورت سود و زیان)     */}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
-import { formatCurrency } from '../lib/currencyUtils';
+import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import {
   TrendingUp,
   TrendingDown,
@@ -24,7 +24,10 @@ import {
   AlertTriangle,
   Key,
   X,
-  BookOpen
+  BookOpen,
+  Pin,
+  SlidersHorizontal,
+  Check
 } from 'lucide-react';
 import { getCashflowInsights } from '../services/geminiService';
 import { calculateAccountingCycle, calculateInvoiceNetSalesAmount } from '../lib/financialAccountingEngine';
@@ -36,6 +39,12 @@ import { loadEquityRecords } from '../lib/equityRepository';
 import { validateFixedAssetOpeningRegister } from '../lib/openingPeriodValidation';
 import { FixedAssetRecord } from '../types';
 import {
+  FREQUENT_TOOL_CATALOG,
+  MAX_FREQUENT_TOOLS,
+  resolveVisibleFrequentTools,
+  useFrequentTools
+} from '../lib/frequentTools';
+import {
   ResponsiveContainer,
   ComposedChart,
   Bar,
@@ -44,10 +53,17 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend
+  Legend,
+  PieChart,
+  Pie,
+  Cell
 } from 'recharts';
+import { BankLogo } from './common/BankLogo';
 
-export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onNavigate }) => {
+export const Dashboard: React.FC<{
+  onNavigate: (tab: string) => void;
+  onLaunchFrequentTool?: (toolId: string) => void;
+}> = ({ onNavigate, onLaunchFrequentTool }) => {
   const {
     invoices,
     checks,
@@ -61,17 +77,33 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
     settings,
     activeTenant,
     currentUser,
+    impersonationSession,
     canAccessModule,
     hasPermission,
     updateSettings,
     reconcileLedgerAndOpeningBalances,
     executeFactoryReset
   } = useAccounting();
+  const isReadOnlyImpersonation = impersonationSession?.isActive === true && impersonationSession.readOnly;
   const canShowModule = (moduleId: string): boolean =>
     canAccessModule(moduleId).allowed &&
     isModuleRelevantToGuild(moduleId, activeTenant?.guildType);
   const canManageWorkspace = currentUser?.role === 'super_admin' ||
     hasPermission('tenant:manage_settings');
+  const { toolIds: frequentToolIds, toggleTool: toggleFrequentTool, resetTools: resetFrequentTools } =
+    useFrequentTools(activeTenant?.id, currentUser?.id);
+  const visibleFrequentTools = resolveVisibleFrequentTools(frequentToolIds, {
+    canAccessModule: moduleId => canAccessModule(moduleId),
+    isReadOnly: isReadOnlyImpersonation,
+    guildType: activeTenant?.guildType
+  });
+  const customizableFrequentCatalog = FREQUENT_TOOL_CATALOG.filter(tool =>
+    (!isReadOnlyImpersonation || !tool.requiresWrite) &&
+    canAccessModule(tool.targetModuleId).allowed &&
+    isModuleRelevantToGuild(tool.targetModuleId, activeTenant?.guildType)
+  );
+  const [showFrequentCustomizer, setShowFrequentCustomizer] = useState(false);
+  const [frequentLimitWarning, setFrequentLimitWarning] = useState(false);
   const [insights, setInsights] = useState<string>('');
   const [loadingInsights, setLoadingInsights] = useState<boolean>(false);
   const [showPnlDetails, setShowPnlDetails] = useState<boolean>(false);
@@ -324,6 +356,24 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
     return data;
   }, [invoices, transactions, inventory]);
 
+  const expenseCategories = React.useMemo(() => {
+    const totals = new Map<string, number>();
+    transactions.forEach(tx => {
+      if (getTransactionPurpose(tx) !== 'expense' || tx.relatedInvoiceId) return;
+      const label = tx.category?.trim() || 'سایر هزینه‌ها';
+      totals.set(label, (totals.get(label) || 0) + (Number(tx.amount) || 0));
+    });
+
+    const entries = Array.from(totals.entries())
+      .map(([name, value]) => ({ name, value }))
+      .filter(item => item.value > 0)
+      .sort((a, b) => b.value - a.value);
+
+    return entries.length > 0
+      ? entries.slice(0, 6)
+      : [{ name: 'بدون هزینه ثبت‌شده', value: 1 }];
+  }, [transactions]);
+
   useEffect(() => {
     const fetchInsights = async () => {
       setLoadingInsights(true);
@@ -357,10 +407,10 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--habino-ink)]" id="dashboard-title">
-                داشبورد مالی
+                سلام {currentUser?.fullName || 'کاربر هابینو'}! 👋
               </h1>
               <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
-                نمای یکپارچه فروش، نقدینگی و وضعیت اسناد
+                امروز، وضعیت مالی کسب‌وکارتان را اینجا بررسی کنید.
               </p>
             </div>
           </div>
@@ -426,6 +476,145 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           </div>
         )}
       </div>
+
+      {/* ابزارهای پرکاربرد من */}
+      <section
+        id="frequent-tools-bar"
+        aria-labelledby="frequent-tools-title"
+        className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Pin className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
+            <h2 id="frequent-tools-title" className="text-sm font-bold text-[var(--habino-ink)]">
+              ابزارهای پرکاربرد من
+            </h2>
+            <span className="text-[11px] font-semibold text-[var(--habino-ink-muted)] tabular-nums">
+              {toPersianDigits(visibleFrequentTools.length)} / {toPersianDigits(MAX_FREQUENT_TOOLS)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              id="customize-frequent-tools-btn"
+              aria-expanded={showFrequentCustomizer}
+              onClick={() => {
+                setFrequentLimitWarning(false);
+                setShowFrequentCustomizer(prev => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-1.5 text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
+              <span>{showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی'}</span>
+            </button>
+          </div>
+        </div>
+
+        {visibleFrequentTools.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--habino-border)] px-3 py-4 text-xs text-[var(--habino-ink-muted)] flex flex-wrap items-center justify-between gap-2">
+            <span>هنوز ابزاری در «ابزارهای پرکاربرد من» انتخاب نشده است.</span>
+            <button
+              type="button"
+              onClick={() => {
+                resetFrequentTools();
+                setFrequentLimitWarning(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--habino-accent)] px-3 py-1.5 text-xs font-bold text-[var(--habino-accent-contrast)] cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>بازگردانی ابزارهای پیش‌فرض</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {visibleFrequentTools.map((tool, index) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  data-frequent-tool-btn={tool.id}
+                  onClick={() => onLaunchFrequentTool ? onLaunchFrequentTool(tool.id) : onNavigate(tool.targetModuleId)}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-2.5 text-right text-xs font-bold text-[var(--habino-ink)] transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Icon className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
+                    <span className="truncate">{tool.label}</span>
+                  </span>
+                  <kbd className="rounded border border-[var(--habino-border)] bg-[var(--habino-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--habino-ink-muted)] tabular-nums shrink-0">
+                    Alt+{toPersianDigits(index + 1)}
+                  </kbd>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {showFrequentCustomizer && (
+          <div
+            id="frequent-tools-customizer"
+            className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--habino-ink)]">
+                حداکثر ۶ ابزار یا فرم پرکاربرد را برای دسترسی سریع با ماوس یا کلیدهای Alt+۱ تا Alt+۶ انتخاب کنید:
+              </p>
+              <button
+                type="button"
+                id="reset-frequent-tools-btn"
+                onClick={() => {
+                  resetFrequentTools();
+                  setFrequentLimitWarning(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--habino-ink)] hover:border-[var(--habino-accent)] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>بازگشت به پیش‌فرض</span>
+              </button>
+            </div>
+            {frequentLimitWarning && (
+              <p role="status" className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                حداکثر ۶ ابزار قابل انتخاب است. ابتدا یکی از موارد فعلی را بردارید.
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {customizableFrequentCatalog.map(tool => {
+                const isSelected = frequentToolIds.includes(tool.id);
+                const Icon = tool.icon;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    data-frequent-toggle={tool.id}
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      const res = toggleFrequentTool(tool.id);
+                      setFrequentLimitWarning(res.limitReached);
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-right text-xs transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] text-[var(--habino-ink)] font-bold'
+                        : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-3.5 h-3.5 text-[var(--habino-accent)] shrink-0" />
+                      <span className="truncate">{tool.label}</span>
+                    </span>
+                    <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                      isSelected
+                        ? 'border-[var(--habino-accent)] bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                        : 'border-[var(--habino-border)] bg-[var(--habino-surface)]'
+                    }`}>
+                      {isSelected && <Check className="w-3 h-3" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* اعلان نتیجه بازنشانی کارخانه */}
       {resetNotice && (
@@ -750,8 +939,9 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>}
       </div>}
 
-      {/* Monthly Financial Performance Analytics Card */}
-      {canShowModule('analytics') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
+      {/* Core dashboard composition: central trend chart + bank balance rail */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4" id="dashboard-main-grid">
+      {canShowModule('analytics') && <div className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
           <div className="flex items-center gap-2.5">
             <BarChart3 className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
@@ -853,10 +1043,53 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
         </div>
       </div>}
 
-      {/* Recent Invoices & Checks Split */}
-      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section className="xl:col-span-4 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="dashboard-bank-accounts-widget" aria-labelledby="dashboard-bank-accounts-title">
+          <div className="flex items-center justify-between pb-2 border-b border-[var(--habino-border)]">
+            <h3 id="dashboard-bank-accounts-title" className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[var(--habino-accent)]" />
+              وضعیت حساب‌های بانکی
+            </h3>
+            {canShowModule('banks') && (
+              <button type="button" onClick={() => onNavigate('banks')} className="text-xs font-semibold text-[var(--habino-accent)] hover:underline cursor-pointer">
+                مشاهده همه
+              </button>
+            )}
+          </div>
+          <div className="space-y-2">
+            {bankAccounts.slice(0, 4).map((account, index) => (
+              <button
+                type="button"
+                key={account.id}
+                onClick={() => canShowModule('banks') && onNavigate('banks')}
+                className="w-full flex items-center justify-between gap-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-3 text-right transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <BankLogo bankName={account.bankName || 'حساب بانکی'} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-bold text-[var(--habino-ink)]">{account.bankName || 'حساب بانکی'}</span>
+                    <span className="block mt-1 text-[10px] text-[var(--habino-ink-muted)] tabular-nums">
+                      {account.accountNumber ? `•••• ${account.accountNumber.slice(-4)}` : `حساب ${toPersianDigits(index + 1)}`}
+                    </span>
+                  </span>
+                </span>
+                <span className="text-sm font-black text-[var(--habino-ink)] tabular-nums whitespace-nowrap">
+                  {formatCurrency(account.balance || 0, settings.currency)}
+                </span>
+              </button>
+            ))}
+            {bankAccounts.length === 0 && (
+              <div className="rounded-xl border border-dashed border-[var(--habino-border)] px-3 py-8 text-center text-xs text-[var(--habino-ink-muted)]">
+                حساب بانکی ثبت‌شده‌ای وجود ندارد.
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Recent Invoices & expense composition */}
+      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Invoices */}
-        {canShowModule('invoices') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
+        {canShowModule('invoices') && <div className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="dashboard-recent-invoices">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
               <FileText className="w-4 h-4 text-[var(--habino-accent)]" />
@@ -886,44 +1119,69 @@ export const Dashboard: React.FC<{ onNavigate: (tab: string) => void }> = ({ onN
           </div>
         </div>}
 
-        {/* Checks */}
-        {canShowModule('checks') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-[var(--habino-accent)]" />
-              چک‌های صیادی پیش‌رو
-            </h3>
-            <button onClick={() => onNavigate('checks')} className="text-xs font-semibold text-[var(--habino-accent)] hover:underline cursor-pointer">
-              مشاهده همه
+        {/* Expense composition */}
+        {canShowModule('reports') && <section className="xl:col-span-4 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)]" id="dashboard-expense-widget" aria-labelledby="dashboard-expense-title">
+          <div className="flex items-center justify-between pb-2 border-b border-[var(--habino-border)]">
+            <h3 id="dashboard-expense-title" className="font-bold text-sm text-[var(--habino-ink)]">دسته‌بندی هزینه‌ها</h3>
+            <button type="button" onClick={() => onNavigate('reports')} className="text-xs font-semibold text-[var(--habino-accent)] hover:underline cursor-pointer">
+              گزارش کامل
             </button>
           </div>
-          <div className="divide-y divide-[var(--habino-border)]">
-            {checks.slice(0, 4).map(chk => (
-              <div key={chk.id} className="py-2.5 flex items-center justify-between text-sm">
-                <div>
-                  <p className="font-medium text-[var(--habino-ink)]">{chk.bankName} - {chk.clientName}</p>
-                  <p className="text-xs text-[var(--habino-ink-muted)] tabular-nums">سررسید: {chk.dueDate} | #{chk.checkNumber}</p>
-                </div>
-                <div className="text-left">
-                  <p className="font-bold text-[var(--habino-ink)] tabular-nums">{formatCurrency(chk.amount, settings.currency)}</p>
-                  <span className={`inline-block text-[11px] font-semibold ${
-                    chk.status === 'cleared' ? 'text-[var(--habino-positive)]' :
-                    chk.status === 'endorsed' ? 'text-sky-500' :
-                    chk.status === 'bounced' ? 'text-rose-500' :
-                    chk.status === 'cancelled' ? 'text-[var(--habino-ink-muted)]' :
-                    'text-[var(--habino-accent)]'
-                  }`}>
-                    {chk.status === 'cleared' ? 'وصول شده' :
-                     chk.status === 'endorsed' ? `خرج‌شده به ${chk.metadata?.endorsedToClientName || 'طرف‌حساب'}` :
-                     chk.status === 'bounced' ? 'برگشتی' :
-                     chk.status === 'cancelled' ? 'باطل‌شده' :
-                     'در جریان وصول'}
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)] xl:grid-cols-1 items-center gap-3">
+            <div className="h-44 w-full" dir="ltr">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={expenseCategories}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={48}
+                    outerRadius={72}
+                    paddingAngle={2}
+                    stroke="none"
+                  >
+                    {expenseCategories.map((_, index) => (
+                      <Cell
+                        key={index}
+                        fill={['#38bdf8', '#34d399', '#f59e0b', '#fb7185', '#60a5fa', '#a78bfa'][index % 6]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(value) => formatCurrency(Number(value), settings.currency)}
+                    contentStyle={{
+                      borderRadius: 12,
+                      borderColor: 'var(--habino-border)',
+                      backgroundColor: 'var(--habino-surface)',
+                      color: 'var(--habino-ink)',
+                      fontSize: 12
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="space-y-2">
+              {expenseCategories.map((item, index) => (
+                <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="flex items-center gap-2 min-w-0 text-[var(--habino-ink-muted)]">
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: ['#38bdf8', '#34d399', '#f59e0b', '#fb7185', '#60a5fa', '#a78bfa'][index % 6] }}
+                    />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  <span className="font-bold tabular-nums text-[var(--habino-ink)]">
+                    {expenseCategories.length === 1 && item.name === 'بدون هزینه ثبت‌شده'
+                      ? '۰%'
+                      : `${Math.round((item.value / expenseCategories.reduce((sum, entry) => sum + entry.value, 0)) * 100)}٪`}
                   </span>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>}
+        </section>}
       </div>}
 
       {/* Quiet Workspace Maintenance Strip */}

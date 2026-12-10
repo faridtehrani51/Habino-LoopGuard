@@ -35,12 +35,18 @@ import {
 import { HABINO_ADDONS, PLAN_LIMITS } from '../lib/authEngine';
 
 interface LicenseManagerProps {
+  adminMode?: boolean;
   defaultTab?: 'comparison' | 'plans' | 'environment' | 'master';
   tenantsOverride?: Tenant[];
   initialTenantId?: string;
 }
 
-export const LicenseManager: React.FC<LicenseManagerProps> = ({ defaultTab, tenantsOverride, initialTenantId }) => {
+export const LicenseManager: React.FC<LicenseManagerProps> = ({
+  adminMode = false,
+  defaultTab,
+  tenantsOverride,
+  initialTenantId
+}) => {
   const {
     license,
     activeTenant,
@@ -218,26 +224,30 @@ export const LicenseManager: React.FC<LicenseManagerProps> = ({ defaultTab, tena
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              setModalInitialTab('addons');
-              setUpgradeModalOpen(true);
-            }}
-            className="text-xs px-3.5 py-1.5 rounded-xl font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
-          >
-            <PackagePlus className="w-4 h-4" />
-            <span>فروشگاه افزونه‌ها (Add-ons)</span>
-          </button>
-          <button
-            onClick={() => {
-              setModalInitialTab('plans');
-              setUpgradeModalOpen(true);
-            }}
-            className="text-xs px-3.5 py-1.5 rounded-xl font-bold bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 shadow-sm flex items-center gap-1.5 cursor-pointer transition-all"
-          >
-            <Crown className="w-4 h-4 text-slate-950" />
-            <span>خرید و ارتقای اشتراک</span>
-          </button>
+          {!adminMode && (
+            <>
+              <button
+                onClick={() => {
+                  setModalInitialTab('addons');
+                  setUpgradeModalOpen(true);
+                }}
+                className="text-xs px-3.5 py-1.5 rounded-xl font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <PackagePlus className="w-4 h-4" />
+                <span>فروشگاه افزونه‌ها (Add-ons)</span>
+              </button>
+              <button
+                onClick={() => {
+                  setModalInitialTab('plans');
+                  setUpgradeModalOpen(true);
+                }}
+                className="text-xs px-3.5 py-1.5 rounded-xl font-bold bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 shadow-sm flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <Crown className="w-4 h-4 text-slate-950" />
+                <span>خرید و ارتقای اشتراک</span>
+              </button>
+            </>
+          )}
           <span className="text-xs px-3 py-1.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1.5">
             <Crown className="w-4 h-4 text-amber-500" />
             {activeTenant?.subscription?.plan === 'enterprise' ? 'سطح ۳: سازمانی' : activeTenant?.subscription?.plan === 'professional' ? 'سطح ۲: کارگاه‌ها' : 'سطح ۱: پایه'}
@@ -370,26 +380,30 @@ export const LicenseManager: React.FC<LicenseManagerProps> = ({ defaultTab, tena
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5 shrink-0">
-            <button
-              onClick={() => {
-                setModalInitialTab('addons');
-                setUpgradeModalOpen(true);
-              }}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
-            >
-              <PackagePlus className="w-4 h-4" />
-              <span>فروشگاه افزونه‌ها</span>
-            </button>
-            <button
-              onClick={() => {
-                setModalInitialTab('plans');
-                setUpgradeModalOpen(true);
-              }}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 text-xs font-bold shadow-md transition-all cursor-pointer"
-            >
-              <Crown className="w-4 h-4 text-slate-950" />
-              <span>خرید و تمدید اشتراک</span>
-            </button>
+            {!adminMode && (
+              <>
+                <button
+                  onClick={() => {
+                    setModalInitialTab('addons');
+                    setUpgradeModalOpen(true);
+                  }}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
+                >
+                  <PackagePlus className="w-4 h-4" />
+                  <span>فروشگاه افزونه‌ها</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setModalInitialTab('plans');
+                    setUpgradeModalOpen(true);
+                  }}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 text-xs font-bold shadow-md transition-all cursor-pointer"
+                >
+                  <Crown className="w-4 h-4 text-slate-950" />
+                  <span>خرید و تمدید اشتراک</span>
+                </button>
+              </>
+            )}
             {isServerIssuedLicenseKey && (
               <button
                 onClick={() => handleCopyKey(license.licenseKey)}

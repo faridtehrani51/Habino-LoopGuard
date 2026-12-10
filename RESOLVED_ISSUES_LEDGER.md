@@ -145,3 +145,38 @@
 - **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/common/ModalPortal.tsx`، اجزای مالی/چاپ، `src/lib/installmentCalculations.ts`، `src/lib/printPortal.ts`، `src/index.css` — منطق اتمیک و دوبل دفتر کل و مرزبندی نقش‌های سوپرادمین، پشتیبان فقط‌خواندنی و مستأجر تغییر نکند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts`، `scripts/test-core-accounting-regressions.ts` و اجرای موفق `npm run verify:release`.
 
+### `FEAT-UX-E2E-01` — «ابزارهای پرکاربرد من»، ناوبری Enter در فرم‌ها، چاپگر حرارتی ۸۰/۵۸mm و تست E2E مرورگر
+- **دامنه و استاندارد:** افزودن بخش قابل‌سنجاق «ابزارهای پرکاربرد من» (سقف ۶ مورد + میانبر `Alt+1..6`، بدون عنوان «گلچین» و با فیلتر نقش فقط‌خواندنی)، پرش استاندارد `Enter` / `Shift+Enter` و ثبت `Ctrl+Enter` بدون مداخله در `Space`، پشتیبانی کاغذ حرارتی ۸۰/۵۸mm و دکمه «چاپ دوم (فیش حرارتی)»، اصلاح لندینگ به فروشگاه‌های عمومی و اجرای خودکار تست واقعی مرورگر در `Playwright`.
+- **فایل‌ها و قید ممنوعه:** `src/lib/frequentTools.ts`، `src/hooks/useFormEnterNavigation.ts`، `src/App.tsx`، `src/components/Dashboard.tsx`، `src/components/InvoicePreview.tsx`، `src/components/InvoiceSettingsModal.tsx`، `src/components/Settings.tsx`، `src/components/HabinoLandingPage.tsx`، `scripts/test-browser-e2e.ts` — هرگز در نسخه پایه چندانباره یا محاسبه‌گر متریال تولید اضافه نشود و Space در ورودی متنی رهگیری نگردد.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts` (`npm run test:browser-e2e` و `npm run verify:release`).
+
+### `BUG-UI-MODAL-FOCUS-01` — خروج فوکوس از مودال با صفحه‌کلید
+- **ریشه دقیق:** پورتال مشترک مودال، فوکوس اولیه و مهار Tab در محدودهٔ گفتگو را مدیریت نمی‌کرد.
+- **فایل‌ها و قید ممنوعه:** `src/components/common/ModalPortal.tsx`، `src/components/Checks.tsx` — فقط رفتار نمایشی/دسترس‌پذیری تغییر کند؛ منطق فرم و تراکنش دست‌نخورده بماند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-UI-ADMIN-GUILD-01` — حذف ناخواستهٔ استراتژی اصناف از کنترل‌پلین
+- **ریشه دقیق:** بازطراحی پنل مدیریت مسیر بصری ابزار راهبرد اصناف را حذف کرده بود.
+- **فایل اصلاح‌شده:** `src/components/HabinoAdminPanel.tsx` — ابزار فقط زیر گیت دسترسی قبلی کنسول مدیریت نمایش داده می‌شود.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-UI-SUPPORT-DIRECTORY-01` — دایرکتوری ناقص در میز کار پشتیبانی
+- **ریشه دقیق:** پنل پشتیبانی دایرکتوری قابل جستجو/صفحه‌بندی و دسترسی یکپارچه به اطلاعات مستأجر را نداشت.
+- **فایل‌ها و قید ممنوعه:** `src/components/SupportMessagingCenter.tsx`، `src/components/HabinoAdminPanel.tsx` — عملیات مدیریتی همچنان از گیت‌های نقش و مجوز پیشین تبعیت کند.
+- **تست رگرسیون:** `scripts/test-support-ticket-workspace.ts`، `scripts/test-browser-e2e.ts` و ممیزی `SEC-SUPPORT-14`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-UI-TRANSACTION-CATEGORY-01` — نامشخص‌بودن بصری دسته‌بندی حساب
+- **ریشه دقیق:** برچسب انتخاب موجود، ماهیت آن به‌عنوان دسته‌بندی حساب را روشن نمی‌کرد.
+- **فایل اصلاح‌شده:** `src/components/Transactions.tsx` — فقط عنوان فیلد موجود روشن شد؛ state و محاسبات تغییر نکردند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-UI-ADMIN-LICENSE-01` — نمایش CTA خرید مستأجر در مدیریت لایسنس
+- **ریشه دقیق:** نمای ادمین CTAهای خرید مخصوص مستأجر را هم نشان می‌داد.
+- **فایل اصلاح‌شده:** `src/components/LicenseManager.tsx` — فقط CTAهای نمای ادمین پنهان شدند و ابزار صدور مجوز حفظ شد.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-QA-STALE-DIST-01` — اجرای E2E با خروجی production قدیمی
+- **ریشه دقیق:** وجود پوشهٔ `dist` به‌اشتباه به‌عنوان نشانهٔ معتبر بودن خروجی ساخته‌شده تلقی می‌شد.
+- **فایل اصلاح‌شده:** `scripts/test-browser-e2e.ts` — پیش از آزمون مرورگر، خروجی client و server تازه ساخته می‌شود.
+- **تست رگرسیون:** `npm run test:browser-e2e`؛ اجرای موفق `npm run verify:release`.
+

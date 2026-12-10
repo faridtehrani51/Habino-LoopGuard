@@ -8,6 +8,7 @@ import { Invoice, Installment } from '../types';
 import { ModalPortal } from './common/ModalPortal';
 import { normalizeLocalizedNumericInput } from '../lib/currencyUtils';
 import { calculateInstallmentPlanAmounts } from '../lib/installmentCalculations';
+import { BankLogo } from './common/BankLogo';
 
 export const Installments: React.FC = () => {
   const {
@@ -278,7 +279,7 @@ export const Installments: React.FC = () => {
 
       {showPlanModal && (
         <Modal title="تأیید و ایجاد برنامه اقساط" onClose={() => setShowPlanModal(false)}>
-          <form onSubmit={handleCreatePlan} className="space-y-4 text-sm">
+          <form onSubmit={handleCreatePlan} data-enter-nav="true" className="space-y-4 text-sm">
             <label className="block">
               <span className="block mb-1 font-semibold text-slate-700">فاکتور قطعی فروش یا خدمات *</span>
               <select required value={selectedInvoiceId} onChange={event => {
@@ -358,7 +359,7 @@ export const Installments: React.FC = () => {
 
       {paymentInstallment && (
         <Modal title={`ثبت دریافت قسط ${paymentInstallment.installmentNumber}`} onClose={() => setPaymentInstallment(null)}>
-          <form onSubmit={handleRecordPayment} className="space-y-4 text-sm">
+          <form onSubmit={handleRecordPayment} data-enter-nav="true" className="space-y-4 text-sm">
             <div className="rounded-xl bg-slate-50 p-3 text-slate-700">
               مانده قسط: <strong>{formatCurrency(paymentInstallment.amount - paymentInstallment.paidAmount, settings.currency)}</strong>
             </div>
@@ -388,6 +389,12 @@ export const Installments: React.FC = () => {
                     <option key={account.id} value={account.id}>{account.bankName} — {account.accountNumber}</option>
                   ))}
                 </select>
+                {bankAccounts.filter(account => account.id === bankAccountId && account.accountType !== 'cash').map(account => (
+                  <span key={account.id} className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                    <BankLogo bankName={account.bankName} />
+                    <span>{account.bankName} — {account.accountNumber || 'بدون شماره'}</span>
+                  </span>
+                ))}
               </label>
             )}
             {paymentError && <p role="alert" className="text-sm text-rose-700">{paymentError}</p>}

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import {
   Milestone,
   MilestoneStatus,
+  RoadmapPhase,
   ROADMAP_PHASES,
   NextStepAnalysis,
   ProposedNextStep,
@@ -47,6 +48,7 @@ import {
 
 interface VisualRoadmapTimelineProps {
   milestones: Milestone[];
+  phases?: RoadmapPhase[];
   onMilestonesChange: (updated: Milestone[]) => void;
   onNavigateToBazaar?: () => void;
   onOpenAgentChat?: (promptText?: string) => void;
@@ -55,11 +57,16 @@ interface VisualRoadmapTimelineProps {
 
 export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
   milestones,
+  phases,
   onMilestonesChange,
   onNavigateToBazaar,
   onOpenAgentChat,
   onOpenHandbook
 }) => {
+  const visiblePhases = useMemo(
+    () => phases ?? ROADMAP_PHASES.filter(p => milestones.some(m => m.phaseId === p.id)),
+    [phases, milestones]
+  );
   const [selectedPhaseFilter, setSelectedPhaseFilter] = useState<string>('all');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [adoptedFeedback, setAdoptedFeedback] = useState<string | null>(null);
@@ -164,67 +171,52 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
+    <div className="space-y-5" dir="rtl">
       {/* 1. EXECUTIVE JOURNEY HEADER BANNER */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 md:p-8 shadow-xl border border-indigo-500/30 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-          <div className="space-y-2.5 max-w-3xl">
+      <div className="bg-[var(--habino-surface)] text-[var(--habino-ink)] rounded-2xl p-5 md:p-6 shadow-xs border border-[var(--habino-border)]">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-3xl">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-2 rounded-2xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                <Compass className="w-6 h-6 animate-spin-slow" />
+              <span className="p-2 rounded-xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] border border-[var(--habino-border)]">
+                <Compass className="w-5 h-5" />
               </span>
-              <span className="text-xs px-3 py-1 rounded-full bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 font-bold">
-                سیر زمانی تعاملی نقشه راه (Visual Roadmap Journey)
+              <span className="text-xs px-3 py-1 rounded-xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] border border-[var(--habino-border)] font-bold">
+                مسیر پیشرفت هسته حسابداری V1.0
               </span>
-              <span className="text-xs px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
-                {analysis.completedCount} از {analysis.totalCount} مایلستون تحقق‌یافته
+              <span className="text-xs px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold">
+                {analysis.completedCount} از {analysis.totalCount} مایلستون تکمیل‌شده
               </span>
             </div>
 
-            <h2 className="text-2xl md:text-3xl font-black tracking-tight text-white">
-              مسیر پیشرفت کلان و قطب‌نمای گام‌های بعدی هابینو
+            <h2 className="text-xl md:text-2xl font-black tracking-tight text-[var(--habino-ink)]">
+              پیشرفت مایلستون‌ها و گام بعدی نسخه V1.0 هابینو
             </h2>
 
-            <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-              نمای پیوسته سیر تکامل سیستم‌عامل مالی از پی‌ریزی هسته دوبل تا استقرار پرشتاب در کافه‌بازار؛ پایش زنده
-              نقطه فعلی تیم، تعیین گام بحرانی بعدی و ارائه پیشنهادات هوشمند فنی جهت تصمیم‌گیری در جلسات بنیانگذار.
+            <p className="text-xs md:text-sm text-[var(--habino-ink-muted)] leading-relaxed">
+              پایش متمرکز هسته حسابداری دوبل، طرف‌حساب، چک صیادی، اقساط، انبارداری پایه و آماده‌سازی انتشار پایدار نسخه اول بدون حاشیه.
             </p>
           </div>
 
           {/* Odometer-style Progress Gauge */}
-          <div className="bg-slate-900/90 border border-indigo-500/40 rounded-3xl p-5 shrink-0 flex flex-col items-center justify-center min-w-[240px] shadow-lg">
-            <span className="text-[11px] font-bold text-indigo-300 mb-1">پیشرفت کلان کل چرخه حیات</span>
-            <div className="text-4xl md:text-5xl font-black font-mono text-white flex items-baseline gap-1">
+          <div className="bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-2xl p-4 shrink-0 flex flex-col items-center justify-center min-w-[230px] shadow-xs">
+            <span className="text-[11px] font-bold text-[var(--habino-ink-muted)] mb-1">تحقق نسخه V1.0</span>
+            <div className="text-4xl font-black font-mono text-[var(--habino-ink)] flex items-baseline gap-1">
               <span>{analysis.overallProgressPercent}</span>
-              <span className="text-xl text-indigo-400 font-sans">%</span>
+              <span className="text-xl text-[var(--habino-accent)] font-sans">%</span>
             </div>
-            
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden mt-3">
+
+            <div className="w-full bg-[var(--habino-surface-secondary)] h-2 rounded-full overflow-hidden mt-3 border border-[var(--habino-border)]">
               <div
-                className="bg-gradient-to-r from-indigo-500 via-blue-400 to-emerald-400 h-full rounded-full transition-all duration-700"
+                className="bg-[var(--habino-accent)] h-full rounded-full transition-all duration-700"
                 style={{ width: `${analysis.overallProgressPercent}%` }}
               />
             </div>
 
-            <div className="flex items-center justify-between w-full text-[10px] text-slate-400 mt-2 font-mono">
-              <span>شروع: فاز ۱</span>
-              <span className="text-amber-400 font-bold">فاز جاری: کافه‌بازار</span>
-              <span>افق: فاز ۶</span>
+            <div className="flex items-center justify-between w-full text-[10px] text-[var(--habino-ink-muted)] mt-2 font-mono">
+              <span>هسته پایه</span>
+              <span className="text-[var(--habino-accent)] font-bold">نسخه V1.0</span>
+              <span>عرضه پایدار</span>
             </div>
-
-            {onOpenHandbook && (
-              <button
-                type="button"
-                onClick={onOpenHandbook}
-                className="mt-3 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 text-xs font-bold transition-all cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-indigo-300" />
-                <span>دفترچه راهنمای مهندسی (Playbook)</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -608,39 +600,41 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
         )}
       </div>
 
-      {/* 3. VISUAL GRAPHICAL TIMELINE RAIL (FROM DAY 1 TO MARKET & FUTURE) */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+      {/* 3. VISUAL GRAPHICAL TIMELINE RAIL */}
+      <div className="bg-[var(--habino-surface)] rounded-2xl p-5 border border-[var(--habino-border)] shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--habino-border)] pb-4">
           <div>
-            <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
-              <Layers className="w-5 h-5 text-indigo-600" />
-              <span>تایم‌لاین گرافیکی پیوسته مایلستون‌ها (Visual Progress Rail)</span>
+            <h3 className="font-black text-[var(--habino-ink)] text-base flex items-center gap-2">
+              <Layers className="w-5 h-5 text-[var(--habino-accent)]" />
+              <span>تایم‌لاین مایلستون‌های نسخه V1.0</span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              ترسیم پیوند گره‌های زمانی از نقطه شروع معماری تا فاز ضربتی بازار و چشم‌انداز آینده
+            <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
+              نمای یکپارچه پیشرفت تسک‌های هسته حسابداری و آمادگی انتشار V1.0
             </p>
           </div>
 
           {/* Phase Filter Tabs */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl flex-wrap">
+          <div className="flex items-center gap-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] p-1 rounded-xl flex-wrap">
             <button
+              type="button"
               onClick={() => setSelectedPhaseFilter('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 selectedPhaseFilter === 'all'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shadow-xs'
+                  : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
               }`}
             >
-              همه فازها ({milestones.length})
+              همه ({milestones.length})
             </button>
-            {ROADMAP_PHASES.map(ph => (
+            {visiblePhases.map(ph => (
               <button
+                type="button"
                 key={ph.id}
                 onClick={() => setSelectedPhaseFilter(ph.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   selectedPhaseFilter === ph.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shadow-xs'
+                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
                 }`}
               >
                 {ph.number}. {ph.badge}
@@ -649,73 +643,60 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
           </div>
         </div>
 
-        {/* The Graphic Interactive Timeline Stream */}
-        <div className="relative py-4 overflow-x-auto">
-          {/* Main Connecting Track Line */}
-          <div className="relative min-w-[900px]">
-            <div className="absolute top-1/2 left-0 right-0 h-1.5 bg-gradient-to-r from-emerald-500 via-blue-500 via-amber-500 to-slate-200 -translate-y-1/2 z-0 rounded-full" />
+        {/* Responsive Milestone Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {timelineMilestones.map((m, idx) => {
+            const isCompleted = m.status === 'completed';
+            const isInProgress = m.status === 'in_progress';
+            const isSelected = selectedNodeId === m.id;
+            const isImmediateNext = analysis.immediateNextStep?.id === m.id;
 
-            {/* Timeline Nodes Grid */}
-            <div className="relative z-10 flex items-center justify-between gap-3">
-              {timelineMilestones.map((m, idx) => {
-                const isCompleted = m.status === 'completed';
-                const isInProgress = m.status === 'in_progress';
-                const isSelected = selectedNodeId === m.id;
-                const isImmediateNext = analysis.immediateNextStep?.id === m.id;
+            return (
+              <button
+                type="button"
+                key={m.id}
+                onClick={() => setSelectedNodeId(m.id)}
+                className={`flex flex-col items-center justify-between gap-2 rounded-2xl border p-3 text-center transition-all cursor-pointer ${
+                  isSelected
+                    ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)] ring-2 ring-[var(--habino-accent)]/25'
+                    : 'border-[var(--habino-border)] bg-[var(--habino-canvas)] hover:bg-[var(--habino-surface-secondary)]'
+                }`}
+              >
+                <span className="text-[10px] font-mono font-bold text-[var(--habino-ink-muted)]">
+                  روز {m.day}
+                </span>
 
-                return (
-                  <div
-                    key={m.id}
-                    onClick={() => setSelectedNodeId(m.id)}
-                    className="flex flex-col items-center group cursor-pointer shrink-0 max-w-[140px] text-center"
-                  >
-                    {/* Top Tag */}
-                    <span className="text-[9px] font-mono font-bold text-slate-400 group-hover:text-indigo-600 mb-2 transition-colors">
-                      روز {m.day}
-                    </span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
+                    isCompleted
+                      ? 'bg-emerald-600 text-white'
+                      : isInProgress
+                        ? 'bg-amber-500 text-slate-950'
+                        : isImmediateNext
+                          ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                          : 'bg-[var(--habino-surface)] border border-[var(--habino-border)] text-[var(--habino-ink-muted)]'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <CheckCircle2 className="w-4 h-4" />
+                  ) : isInProgress ? (
+                    <Clock className="w-4 h-4" />
+                  ) : (
+                    <span className="text-xs font-bold font-mono">{idx + 1}</span>
+                  )}
+                </div>
 
-                    {/* Node Visual Bubble */}
-                    <div
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all duration-300 shadow-sm relative ${
-                        isCompleted
-                          ? 'bg-emerald-600 text-white hover:scale-110 shadow-emerald-600/30'
-                          : isInProgress
-                          ? 'bg-amber-500 text-slate-950 ring-4 ring-amber-400/40 hover:scale-110 animate-bounce-subtle'
-                          : isImmediateNext
-                          ? 'bg-blue-600 text-white ring-4 ring-blue-400/40 hover:scale-110'
-                          : 'bg-white border-2 border-slate-300 text-slate-400 hover:border-indigo-400 hover:text-indigo-600'
-                      } ${isSelected ? 'ring-4 ring-indigo-600/50 scale-115' : ''}`}
-                    >
-                      {isCompleted ? (
-                        <CheckCircle2 className="w-5 h-5" />
-                      ) : isInProgress ? (
-                        <Clock className="w-5 h-5 animate-spin-slow" />
-                      ) : (
-                        <span className="text-xs font-bold font-mono">{idx + 1}</span>
-                      )}
-
-                      {/* Floating Marker Badge for In-Progress (You are here) */}
-                      {isInProgress && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 font-bold text-[8px] whitespace-nowrap shadow-xs">
-                          اسپرینت
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Node Title & Phase */}
-                    <div className="mt-2.5 space-y-0.5">
-                      <span className="text-[10px] font-bold text-slate-800 line-clamp-2 leading-tight group-hover:text-indigo-600 transition-colors">
-                        {m.title}
-                      </span>
-                      <span className="text-[9px] text-slate-400 block font-mono">
-                        {m.progressPercent}%
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                <div className="space-y-0.5">
+                  <span className="text-[11px] font-bold text-[var(--habino-ink)] line-clamp-2 leading-tight block">
+                    {m.title}
+                  </span>
+                  <span className="text-[10px] text-[var(--habino-ink-muted)] block font-mono">
+                    {m.progressPercent}%
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* 4. DRAWER / DETAIL PANEL FOR SELECTED MILESTONE */}

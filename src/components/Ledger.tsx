@@ -7,6 +7,7 @@ import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { validateDocumentEntries } from '../lib/accountingEngine';
 import { exportContactsLedgerToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
+import { BankLogo } from './common/BankLogo';
 import {
   Plus,
   BookOpen,
@@ -566,34 +567,43 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
         const isCash = account.accountType === 'cash' || (!account.accountType && account.accountCode === '10101');
         return wantCash ? isCash : !isCash;
       });
+      const selectedAccount = matchingAccounts.find(account => account.id === row.tafsiliCode);
       return (
-        <select
-          value={row.tafsiliCode || ''}
-          onChange={event => {
-            setJournalError(null);
-            const bank = matchingAccounts.find(item => item.id === event.target.value);
-            const updated = [...rows];
-            updated[idx] = {
-              ...updated[idx],
-              tafsiliCode: bank?.id,
-              tafsiliTitle: bank?.bankName,
-              tafsiliType: bank ? 'bank_fund' : undefined
-            };
-            setRows(updated);
-          }}
-          className="w-full p-2 bg-white border border-blue-200 rounded-lg text-xs"
-        >
-          <option value="">
-            {matchingAccounts.length === 0
-              ? (wantCash ? 'ابتدا یک صندوق در بخش بانک‌ها و صندوق تعریف کنید' : 'ابتدا یک حساب بانکی در بخش بانک‌ها و صندوق تعریف کنید')
-              : (wantCash ? 'انتخاب صندوق مشخص *' : 'انتخاب حساب بانکی مشخص *')}
-          </option>
-          {matchingAccounts.map(account => (
-            <option key={account.id} value={account.id}>
-              {account.bankName}{account.accountNumber ? ` (${account.accountNumber})` : ''} — موجودی: {formatCurrency(account.balance, settings.currency)}
+        <div className="space-y-1">
+          <select
+            value={row.tafsiliCode || ''}
+            onChange={event => {
+              setJournalError(null);
+              const bank = matchingAccounts.find(item => item.id === event.target.value);
+              const updated = [...rows];
+              updated[idx] = {
+                ...updated[idx],
+                tafsiliCode: bank?.id,
+                tafsiliTitle: bank?.bankName,
+                tafsiliType: bank ? 'bank_fund' : undefined
+              };
+              setRows(updated);
+            }}
+            className="w-full p-2 bg-white border border-blue-200 rounded-lg text-xs"
+          >
+            <option value="">
+              {matchingAccounts.length === 0
+                ? (wantCash ? 'ابتدا یک صندوق در بخش بانک‌ها و صندوق تعریف کنید' : 'ابتدا یک حساب بانکی در بخش بانک‌ها و صندوق تعریف کنید')
+                : (wantCash ? 'انتخاب صندوق مشخص *' : 'انتخاب حساب بانکی مشخص *')}
             </option>
-          ))}
-        </select>
+            {matchingAccounts.map(account => (
+              <option key={account.id} value={account.id}>
+                {account.bankName}{account.accountNumber ? ` (${account.accountNumber})` : ''} — موجودی: {formatCurrency(account.balance, settings.currency)}
+              </option>
+            ))}
+          </select>
+          {!wantCash && selectedAccount && (
+            <span className="flex items-center gap-2 text-[10px] text-slate-500">
+              <BankLogo bankName={selectedAccount.bankName} />
+              <span>{selectedAccount.bankName} — {selectedAccount.accountNumber || 'بدون شماره'}</span>
+            </span>
+          )}
+        </div>
       );
     }
 

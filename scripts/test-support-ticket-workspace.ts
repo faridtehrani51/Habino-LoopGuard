@@ -8,6 +8,7 @@ const migration = fs.readFileSync(
 );
 const service = fs.readFileSync(path.join(root, 'src', 'lib', 'supportMessagingService.ts'), 'utf8');
 const workspace = fs.readFileSync(path.join(root, 'src', 'components', 'SupportMessagingCenter.tsx'), 'utf8');
+const adminPanel = fs.readFileSync(path.join(root, 'src', 'components', 'HabinoAdminPanel.tsx'), 'utf8');
 const securitySuite = fs.readFileSync(path.join(root, 'scripts', 'run-security-and-rls-tests.ts'), 'utf8');
 
 const checks: Array<{ name: string; passed: boolean }> = [];
@@ -86,7 +87,7 @@ check(
 );
 
 check(
-  'support workspace separates inbox and ticket detail while tenant mode remains separate',
+  'support directory is integrated while privileged actions remain tier-gated',
   workspace.includes('بازگشت به لیست تیکت‌ها') &&
     workspace.includes('نیاز به پاسخ فوری') &&
     workspace.includes('ارجاع‌شده به من') &&
@@ -96,6 +97,12 @@ check(
     workspace.includes('ticketEventPresentation') &&
     workspace.includes('اولویت تیکت') &&
     workspace.includes('پرونده ۳۶۰ درجه مستأجر') &&
+    workspace.includes('data-support-tab="directory"') &&
+    workspace.includes('id="support-integrated-tenant-directory"') &&
+    workspace.includes('{onEditTenant && (') &&
+    workspace.includes('{onOpenTenantLicense && (') &&
+    adminPanel.includes('onEditTenant={canManageOperators ?') &&
+    adminPanel.includes('onOpenTenantLicense={canViewBilling ?') &&
     workspace.includes("mode: 'tenant' | 'support'") &&
     workspace.includes('{isSupport ? (')
 );

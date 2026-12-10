@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAccounting } from '../lib/store';
-import { GUILD_STRATEGIES, ROLE_DETAILS_FA } from '../lib/authEngine';
+import { GUILD_STRATEGIES } from '../lib/authEngine';
 import { AdminTier, Tenant, GuildType } from '../types';
 import { toPersianDigits } from '../lib/currencyUtils';
 import {
@@ -35,38 +35,23 @@ const LandingSiteBuilder = lazyWithRetry(() =>
   import('./admin/LandingSiteBuilder')
 );
 import {
-  ShieldAlert,
   ShieldCheck,
   Headphones,
-  Crown,
   Search,
   Filter,
-  Users,
   Building2,
   Key,
   CheckCircle2,
   AlertTriangle,
-  AlertTriangle as AlertTriangleIcon,
   RefreshCw,
-  Phone,
-  Mail,
-  FileText,
-  Layers,
-  Wrench,
-  Upload,
   ArrowRightLeft,
   Eye,
-  Bot,
   Zap,
   Database,
   CreditCard,
-  Lock,
-  Unlock,
-  Radio,
-  Send,
-  Terminal,
-  Sliders,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Layers,
   Menu,
   Pencil,
   Save,
@@ -114,6 +99,12 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   const [activeTab, setActiveTab] = useState<AdminPanelTab>(() =>
     adminTier === 'support' ? 'inbox' : adminTier === 'sre' ? 'infra' : 'tenants'
   );
+  const [expandedAdminSections, setExpandedAdminSections] = useState<Record<string, boolean>>({
+    support: true,
+    billing: adminTier === 'billing' || adminTier === 'founder',
+    operators: false,
+    audit: adminTier === 'sre'
+  });
   const [rovingAdminTab, setRovingAdminTab] = useState<AdminPanelTab>(activeTab);
   const [adminNavEngaged, setAdminNavEngaged] = useState(false);
   const adminNavEngagedRef = useRef(false);
@@ -384,13 +375,13 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     {
       id: 'support',
       title: adminTier === 'support' ? 'میز کار پشتیبانی مستأجران' : 'عملیات پشتیبانی مستأجران',
-      description: 'میز کار هدایت‌شدهٔ تیکت‌ها، تماس‌ها و پروندهٔ مستأجران.',
+      description: 'میز کار هدایت‌شدهٔ تیکت‌ها، تماس‌ها و دایرکتوری مستأجران.',
       icon: Headphones,
       visible: canViewSupportDesk,
       tabs: [
-        { id: 'inbox' as const, label: 'میز کار پشتیبانی (تیکت و تماس)', icon: Headphones },
+        { id: 'inbox' as const, label: 'میز کار پشتیبانی و دایرکتوری', icon: Headphones },
         ...(adminTier === 'support'
-          ? [{ id: 'tenants' as const, label: `دایرکتوری مستأجران (${tenantDirectory.length})`, icon: Building2 }]
+          ? [{ id: 'tenants' as const, label: `فهرست مستأجران (${tenantDirectory.length})`, icon: Building2 }]
           : [])
       ]
     },
@@ -408,14 +399,14 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
     },
     {
       id: 'operators',
-      title: 'حاکمیت سوپرادمین (فقط بنیان‌گذار)',
-      description: 'مدیریت نقش و سطح دسترسی اپراتورهای پلتفرم.',
+      title: 'حاکمیت سوپرادمین (بنیان‌گذار)',
+      description: 'مدیریت اپراتورها، سایت‌ساز و آزمایشگاه مهندسی.',
       icon: ShieldCheck,
       visible: canManageOperators,
       tabs: [
         { id: 'super_admin' as const, label: 'مدیریت اپراتورها', icon: ShieldCheck },
         { id: 'landing_builder' as const, label: 'سایت‌ساز و مدیریت لندینگ', icon: Globe },
-        { id: 'rnd_lab' as const, label: 'آزمایشگاه مهندسی و رودمپ', icon: Zap }
+        { id: 'rnd_lab' as const, label: 'نقشهٔ راه V1.0 و ایجنت‌ها', icon: Zap }
       ]
     },
     {
@@ -451,6 +442,12 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       setActiveTab(adminSections[0].tabs[0].id);
     }
   }, [activeTab, adminTier]);
+
+  useEffect(() => {
+    if (activeSection?.id) {
+      setExpandedAdminSections(prev => (prev[activeSection.id] ? prev : { ...prev, [activeSection.id]: true }));
+    }
+  }, [activeSection?.id]);
 
   const scrollAdminNavItemIntoContainer = (item: HTMLElement) => {
     const navContainer = item.closest<HTMLElement>('#admin-sidebar-navigation');
@@ -823,43 +820,94 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         <nav
           id="admin-sidebar-navigation"
           aria-label="ناوبری کنسول مدیریت"
-          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-3 lg:block lg:overflow-visible`}
+          className={`${mobileNavOpen ? 'block' : 'hidden'} flex-1 min-h-0 space-y-2.5 overflow-y-auto overscroll-contain p-3 lg:block lg:overflow-visible`}
         >
-          {adminSections.map(section => (
-            <section key={section.id} className="space-y-1">
-              <h2 className="px-2 text-[10px] font-bold text-[var(--habino-ink-muted)]">{section.title}</h2>
-              {section.tabs.map(tab => {
-                const TabIcon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    data-admin-nav
-                    onClick={event => {
-                      setAdminNavEngagedSafe(true);
-                      event.currentTarget.focus({ preventScroll: true });
-                      scrollAdminNavItemIntoContainer(event.currentTarget);
-                      setActiveTab(tab.id);
-                      setMobileNavOpen(false);
-                    }}
-                    onKeyDown={handleAdminNavKeyDown}
-                    onFocus={() => setRovingAdminTab(tab.id)}
-                    tabIndex={effectiveRovingAdminTab === tab.id ? 0 : -1}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none ${
-                      isActive
-                        ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
-                        : 'text-[var(--habino-ink-muted)] hover:bg-[var(--habino-accent-soft)] hover:text-[var(--habino-ink)]'
-                    }`}
-                  >
-                    <TabIcon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </section>
-          ))}
+          {adminSections.map(section => {
+            const isSectionOpen = expandedAdminSections[section.id] || section.tabs.some(tab => tab.id === activeTab);
+            return (
+              <section key={section.id} className="space-y-1 border-b border-[var(--habino-border)]/60 pb-2 last:border-b-0">
+                <button
+                  type="button"
+                  aria-expanded={isSectionOpen}
+                  data-admin-accordion={section.id}
+                  onClick={() =>
+                    setExpandedAdminSections(prev => ({ ...prev, [section.id]: !isSectionOpen }))
+                  }
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-right text-[10px] font-bold text-[var(--habino-ink-muted)] hover:bg-[var(--habino-accent-soft)] hover:text-[var(--habino-ink)] cursor-pointer transition-colors"
+                >
+                  <span className="truncate">{section.title}</span>
+                  {isSectionOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  )}
+                </button>
+
+                {isSectionOpen && (
+                  <div className="space-y-1 pr-1">
+                    {section.tabs.map(tab => {
+                      const TabIcon = tab.icon;
+                      const isActive = activeTab === tab.id;
+                      return (
+                        <div key={tab.id} className="space-y-1">
+                          <button
+                            type="button"
+                            data-admin-nav
+                            onClick={event => {
+                              setAdminNavEngagedSafe(true);
+                              event.currentTarget.focus({ preventScroll: true });
+                              scrollAdminNavItemIntoContainer(event.currentTarget);
+                              setActiveTab(tab.id);
+                              setMobileNavOpen(false);
+                            }}
+                            onKeyDown={handleAdminNavKeyDown}
+                            onFocus={() => setRovingAdminTab(tab.id)}
+                            tabIndex={effectiveRovingAdminTab === tab.id ? 0 : -1}
+                            aria-current={isActive ? 'page' : undefined}
+                            className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-right text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none ${
+                              isActive
+                                ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                                : 'text-[var(--habino-ink-muted)] hover:bg-[var(--habino-accent-soft)] hover:text-[var(--habino-ink)]'
+                            }`}
+                          >
+                            <TabIcon className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{tab.label}</span>
+                          </button>
+
+                          {tab.id === 'rnd_lab' && isActive && (
+                            <div className="space-y-0.5 pr-4 border-r-2 border-[var(--habino-border)] mr-2.5">
+                              <button
+                                type="button"
+                                onClick={() => setRndLabView('roadmap')}
+                                className={`w-full rounded-md px-2 py-1 text-right text-[10px] font-bold transition-colors cursor-pointer ${
+                                  rndLabView === 'roadmap'
+                                    ? 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'
+                                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                                }`}
+                              >
+                                نقشهٔ راه و تصمیمات V1.0
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRndLabView('agents')}
+                                className={`w-full rounded-md px-2 py-1 text-right text-[10px] font-bold transition-colors cursor-pointer ${
+                                  rndLabView === 'agents'
+                                    ? 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'
+                                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                                }`}
+                              >
+                                استودیو ۵ ایجنت هابینو
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </nav>
 
         <footer className={`${mobileNavOpen ? 'block' : 'hidden'} space-y-2 border-t border-[var(--habino-border)] p-3 lg:block`}>
@@ -962,7 +1010,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 space-y-4 p-4 sm:p-5">
+        <main className={activeTab === 'inbox' || activeTab === 'rnd_lab' ? 'min-h-0 flex-1 space-y-3 p-2.5 sm:p-3.5' : 'min-h-0 flex-1 space-y-4 p-4 sm:p-5'}>
           {getSupabaseConfig().isConfigured && hasLiveCloudSession === false && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-4 text-xs text-[var(--habino-ink)]" role="status">
               <div className="flex items-start gap-2.5">
@@ -1022,18 +1070,20 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       {activeTab === 'guilds' && canViewInfraAndAudit && (
         <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5" dir="rtl">
           <div>
-            <h2 className="font-black text-[var(--habino-ink)] text-sm">استراتژی اصناف کسب‌وکار</h2>
+            <h2 className="text-sm font-black text-[var(--habino-ink)]">استراتژی اصناف کسب‌وکار</h2>
             <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">تنظیمات سرفصل‌های دفتر کل و نرخ‌های مالیاتی پیش‌فرض به تفکیک اصناف.</p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {(Object.keys(GUILD_STRATEGIES) as GuildType[]).map(key => {
               const strategy = GUILD_STRATEGIES[key];
               return (
-                <div key={key} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-4 space-y-2 text-xs">
+                <article key={key} className="space-y-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-4 text-xs">
                   <h3 className="font-bold text-[var(--habino-ink)]">{strategy.nameFa}</h3>
-                  <p className="text-[var(--habino-ink)] leading-relaxed">{strategy.description}</p>
-                  <p className="text-[var(--habino-ink)]">نرخ پیش‌فرض ارزش افزوده: <strong>٪{toPersianDigits(strategy.defaultTaxRate)}</strong></p>
-                </div>
+                  <p className="leading-relaxed text-[var(--habino-ink)]">{strategy.description}</p>
+                  <p className="text-[var(--habino-ink)]">
+                    نرخ پیش‌فرض ارزش افزوده: <strong>٪{toPersianDigits(strategy.defaultTaxRate)}</strong>
+                  </p>
+                </article>
               );
             })}
           </div>
@@ -1041,18 +1091,44 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       )}
 
       {activeTab === 'rnd_lab' && canManageOperators && (
-        <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5" dir="rtl">
-          <div>
-            <h2 className="font-black text-[var(--habino-ink)]">آزمایشگاه مهندسی و رودمپ</h2>
-            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">ابزارهای مهندسی و نقشهٔ راه فقط در این فضای بنیان‌گذار در دسترس هستند.</p>
+        <section className="space-y-3" dir="rtl">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3">
+            <div>
+              <h2 className="text-sm font-black text-[var(--habino-ink)]">
+                {rndLabView === 'roadmap' ? 'نقشهٔ راه هسته حسابداری V1.0 و تصمیمات معماری' : 'استودیو ۵ ایجنت هابینو'}
+              </h2>
+              <p className="mt-0.5 text-[11px] text-[var(--habino-ink-muted)]">
+                ابزارهای مهندسی بنیان‌گذار — متمرکز بر پایداری نسخه V1.0 حسابداری
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-1">
+              <button
+                type="button"
+                onClick={() => setRndLabView('roadmap')}
+                aria-pressed={rndLabView === 'roadmap'}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  rndLabView === 'roadmap'
+                    ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                }`}
+              >
+                نقشهٔ راه V1.0
+              </button>
+              <button
+                type="button"
+                onClick={() => setRndLabView('agents')}
+                aria-pressed={rndLabView === 'agents'}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  rndLabView === 'agents'
+                    ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                }`}
+              >
+                استودیو ایجنت‌ها
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setRndLabView('roadmap')} aria-pressed={rndLabView === 'roadmap'} className={`rounded-lg px-3 py-2 text-xs font-bold ${rndLabView === 'roadmap' ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]' : 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'}`}>رودمپ</button>
-            <button type="button" onClick={() => setRndLabView('agents')} aria-pressed={rndLabView === 'agents'} className={`rounded-lg px-3 py-2 text-xs font-bold ${rndLabView === 'agents' ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]' : 'bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]'}`}>استودیو ایجنت‌ها</button>
-            <button type="button" onClick={() => setActiveTab('infra')} className="rounded-lg bg-[var(--habino-accent-soft)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">پایش سلامت سامانه</button>
-            <button type="button" onClick={() => setActiveTab('audit')} className="rounded-lg bg-[var(--habino-accent-soft)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">گزارش‌های مهندسی</button>
-          </div>
-          <React.Suspense fallback={<p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری رودمپ مهندسی...</p>}>
+          <React.Suspense fallback={<p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری...</p>}>
             {rndLabView === 'roadmap' ? <EngineeringRoadmap /> : <EngineeringAgentsStudio />}
           </React.Suspense>
         </section>
@@ -1066,6 +1142,12 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         <SupportMessagingCenter
           mode="support"
           tenants={tenantDirectory}
+          selectedTenantId={selectedTenantId}
+          onSelectTenant={setSelectedTenantId}
+          onEditTenant={canManageOperators ? (tenantId) => { setSelectedTenantId(tenantId); setTenantEditOpen(true); } : undefined}
+          onOpenTenantLicense={canViewBilling ? (tenantId) => { setSelectedTenantId(tenantId); setActiveTab('license'); } : undefined}
+          onRefreshTenants={() => setTenantSummaryRefreshKey(key => key + 1)}
+          tenantsLoading={tenantSummaryLoading}
           onRequestReadOnlyPreview={(tenantId, reason) => handleImpersonateTenant(tenantId, reason)}
           onQuickCreateSupportNote={handleQuickCreateSupportNote}
         />
@@ -1118,7 +1200,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           )}
 
           <div className="overflow-x-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)]">
-            <table className="w-full min-w-[950px] border-collapse text-right text-xs">
+            <table className="w-full table-auto border-collapse text-right text-xs">
               <thead className="bg-[var(--habino-canvas)] text-[10px] font-bold text-[var(--habino-ink-muted)]">
                 <tr>
                   <th className="px-3 py-2.5">کسب‌وکار / شناسه</th>
@@ -1264,7 +1346,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
       {canViewBilling && activeTab === 'license' && (
         <div className="space-y-4">
           <React.Suspense fallback={<div role="status" className="p-6 text-center text-sm text-[var(--habino-ink-muted)]" dir="rtl">در حال بارگذاری مدیریت لایسنس...</div>}>
-            <AdminLicenseManager defaultTab="master" tenantsOverride={tenantDirectory} initialTenantId={selectedTenantId} />
+            <AdminLicenseManager adminMode={true} defaultTab="master" tenantsOverride={tenantDirectory} initialTenantId={selectedTenantId} />
           </React.Suspense>
         </div>
       )}
@@ -1287,7 +1369,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             <p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری اپراتورهای واقعی پلتفرم...</p>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-[var(--habino-border)] p-4">
-              <table className="w-full min-w-[700px] text-right text-sm">
+              <table id="admin-operators-table" className="w-full table-auto text-right text-sm">
                 <thead>
                   <tr className="border-b border-[var(--habino-border)] text-[var(--habino-ink-muted)]">
                     <th className="pb-2 font-medium">نام</th>
