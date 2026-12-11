@@ -111,8 +111,15 @@
 - **وضعیت نهایی:** رفع شد؛ همه‌ی جریان‌های مرورگر موفق‌اند.
 
 ### BUG-BANK-LOGO-01 — نبود نشان یکنواخت برای حساب بانکی
-- **Root Cause:** نماهای بانکی و انتخاب حساب از نشان عمومی یا متن تنها استفاده می‌کردند؛ Asset رسمیِ مجاز در مخزن موجود نبود.
-- **فایل‌های اصلاح‌شده:** `src/components/common/BankLogo.tsx`، `Banks.tsx`، `Dashboard.tsx`، `Checks.tsx`، `Transactions.tsx`، `Installments.tsx`، `EquityCapitalManagement.tsx`، `Ledger.tsx`.
+- **Root Cause:** نماهای بانکی و انتخاب حساب از نشان عمومی یا متن تنها استفاده می‌کردند؛ نگاشت مشترک نام بانک به Asset وجود نداشت.
+- **فایل‌های اصلاح‌شده:** `src/lib/bankLogos.ts`، `src/components/common/BankLogo.tsx`، `public/assets/banks/`، `Banks.tsx`، `Dashboard.tsx`، `Checks.tsx`، `Transactions.tsx`، `Installments.tsx`، `EquityCapitalManagement.tsx`، `Ledger.tsx`.
 - **تاریخ رفع:** 2026-12-11.
-- **تست افزوده‌شده:** `scripts/test-ui-regressions.ts` — BankLogoRegression.test برای Placeholder، توکن‌های سازگار با تم و پوشش نماهای حساب بانکی.
-- **وضعیت:** آیکون عمومی پیاده‌سازی شد؛ نگاشت لوگوهای رسمی معلق تا دریافت Asset مجاز.
+- **تست افزوده‌شده:** `scripts/test-ui-regressions.ts` — `BankLogoRegression.test` برای نگاشت لوگوها، Asset صحیح، Placeholder ناشناخته، تم‌ها و Dark Mode.
+- **وضعیت:** لوگوهای موجود فعال‌اند؛ برای «بانک اقتصاد نوین» Assetی در بسته موجود نبود و Placeholder نمایش داده می‌شود.
+
+### BUG-EXPENSE-CHART-01 — نمودار تک‌رنگ و بدون جمع هزینه
+- **Root Cause:** رنگ نمودار بر اساس ترتیب دسته‌ها تکرار می‌شد و جمع هزینه در مرکز دونات نمایش داده نمی‌شد.
+- **فایل‌های اصلاح‌شده:** `src/lib/expenseChartAppearance.ts`، `src/components/Dashboard.tsx`، `scripts/test-ui-regressions.ts`.
+- **تاریخ رفع:** 2026-12-11.
+- **تست افزوده‌شده:** `scripts/test-ui-regressions.ts` — `ExpenseChartRegression.test` برای رنگ دسته‌ها، یکتایی رنگ‌ها، درصدها، Legend، جمع مرکز و حالت‌های تم.
+- **قید حفظ‌شده:** منبع داده و محاسبات مالی/حسابداری تغییر نکردند.

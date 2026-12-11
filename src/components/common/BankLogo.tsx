@@ -1,14 +1,24 @@
 import React from 'react';
 import { Landmark } from 'lucide-react';
+import { resolveBankLogoAsset } from '../../lib/bankLogos';
 
-export const BankLogo: React.FC<{ bankName?: string }> = ({ bankName }) => (
-  <span
-    data-bank-logo="fallback"
-    role="img"
-    aria-label={bankName ? `نشان عمومی ${bankName}` : 'نشان عمومی بانک'}
-    title={bankName ? `نشان عمومی ${bankName}` : 'نشان عمومی بانک'}
-    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)]"
-  >
-    <Landmark className="h-5 w-5" aria-hidden="true" />
-  </span>
-);
+export const BankLogo: React.FC<{ bankName?: string }> = ({ bankName }) => {
+  const logoAsset = bankName ? resolveBankLogoAsset(bankName) : undefined;
+  const label = bankName ? `لوگوی ${bankName}` : 'لوگوی بانک';
+
+  return (
+    <span
+      data-bank-logo={logoAsset ? 'official' : 'fallback'}
+      role="img"
+      aria-label={logoAsset ? label : `${label} (نشان عمومی)`}
+      title={label}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--habino-border)] ${
+        logoAsset ? 'bg-white p-1' : 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)]'
+      }`}
+    >
+      {logoAsset
+        ? <img src={logoAsset} alt="" aria-hidden="true" className="h-full w-full object-contain" />
+        : <Landmark className="h-5 w-5" aria-hidden="true" />}
+    </span>
+  );
+};

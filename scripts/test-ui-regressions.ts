@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { calculateInstallmentPlanAmounts } from '../src/lib/installmentCalculations';
 import { normalizeLocalizedNumericInput } from '../src/lib/currencyUtils';
+import { resolveBankLogoAsset } from '../src/lib/bankLogos';
+import { resolveExpenseCategoryColors } from '../src/lib/expenseChartAppearance';
+import { BankLogo } from '../src/components/common/BankLogo';
 
 const root = process.cwd();
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -98,21 +103,119 @@ assert.match(css, /body\.habino-print-portal-active >\s*\*:\s*not\(#habino-print
 assert.match(css, /@page\s*\{\s*margin:\s*12mm/);
 assert.match(css, /#habino-print-portal :where\(\s*\.overflow-x-auto/);
 
-assert.match(bankLogo, /data-bank-logo="fallback"/);
-assert.match(bankLogo, /<Landmark/);
-assert.match(bankLogo, /var\(--habino-surface-secondary\)/);
-assert.match(bankLogo, /var\(--habino-border\)/);
-assert.match(bankLogo, /var\(--habino-ink-muted\)/);
-for (const file of [
-  'src/components/Banks.tsx',
-  'src/components/Dashboard.tsx',
-  'src/components/Checks.tsx',
-  'src/components/Transactions.tsx',
-  'src/components/Installments.tsx',
-  'src/components/EquityCapitalManagement.tsx',
-  'src/components/Ledger.tsx'
-]) {
-  assert.match(read(file), /<BankLogo\b/, `${file} must render a bank identity icon`);
-}
+const BankLogoRegression = {
+  test() {
+    const supportedBankAssets = [
+      ['بانک ملی', 'bank-meli.jpg'],
+      ['بانک ملت', 'bank-mellat.jpg'],
+      ['بانک تجارت', 'bank-tejarat.jpg'],
+      ['بانک صادرات', 'bank-Saderat.jpg'],
+      ['بانک سپه', 'bank-sepah.jpg'],
+      ['بانک مسکن', 'bank-maskan.jpg'],
+      ['بانک کشاورزی', 'Bank-Keshavarzi-Logo.jpg'],
+      ['بانک رفاه', 'bank-refah.jpg'],
+      ['بانک پاسارگاد', 'bank-pasargad-500x500.jpg'],
+      ['بانک پارسیان', 'bank-parsian.jpg'],
+      ['بانک سامان', 'bank-saman.jpg'],
+      ['بانک آینده', 'bank-ayandeh.jpg'],
+      ['بانک شهر', 'bank-shahr.jpg'],
+      ['بانک سینا', 'bank-sina.jpg'],
+      ['بانک گردشگری', 'bank-gardeshgari.jpg'],
+      ['بانک ایران زمین', 'bank-iranzamin.jpg'],
+      ['بانک دی', 'bank-day.jpg'],
+      ['بانک کارآفرین', 'bank-karafarin.jpg'],
+      ['بانک خاورمیانه', 'bank-khavarmiyaneh.jpg'],
+      ['بانک توسعه صادرات', 'Export-Development-Bank-of-Iran-Logo.jpg'],
+      ['بانک صنعت و معدن', 'bank-sm.jpg'],
+      ['پست بانک', 'postbank.jpg']
+    ] as const;
 
-console.log('UI portals, accounting form, theme, and BankLogo fallback regressions passed.');
+    for (const [bankName, fileName] of supportedBankAssets) {
+      const asset = resolveBankLogoAsset(bankName);
+      assert.equal(asset, `/assets/banks/${fileName}`, `${bankName} must map to its logo`);
+      assert.ok(asset, `${bankName} logo path must resolve`);
+      assert.equal(
+        fs.existsSync(path.join(root, 'public', asset.slice(1))),
+        true,
+        `${bankName} logo asset must exist`
+      );
+    }
+
+    assert.equal(resolveBankLogoAsset('بانک اقتصاد نوین'), undefined);
+    assert.equal(resolveBankLogoAsset('بانک ناشناخته'), undefined);
+    const unavailableLogoMarkup = renderToStaticMarkup(createElement(BankLogo, { bankName: 'بانک اقتصاد نوین' }));
+    assert.match(unavailableLogoMarkup, /data-bank-logo="fallback"/);
+    const unknownMarkup = renderToStaticMarkup(createElement(BankLogo, { bankName: 'بانک ناشناخته' }));
+    assert.match(unknownMarkup, /data-bank-logo="fallback"/);
+    assert.match(unknownMarkup, /<svg/);
+    const knownMarkup = renderToStaticMarkup(createElement(BankLogo, { bankName: 'بانک ملی' }));
+    assert.match(knownMarkup, /data-bank-logo="official"/);
+    assert.match(knownMarkup, /\/assets\/banks\/bank-meli\.jpg/);
+
+    assert.match(bankLogo, /var\(--habino-surface-secondary\)/);
+    assert.match(bankLogo, /var\(--habino-border\)/);
+    assert.match(bankLogo, /var\(--habino-ink-muted\)/);
+    assert.match(css, /\[data-theme='dark'\]/);
+    for (const theme of ['turquoise-gold', 'royal-navy', 'monochrome-slate']) {
+      assert.match(css, new RegExp(`data-theme-preset=['"]${theme}['"]`), `${theme} theme is supported`);
+    }
+    for (const file of [
+      'src/components/Banks.tsx',
+      'src/components/Dashboard.tsx',
+      'src/components/Checks.tsx',
+      'src/components/Transactions.tsx',
+      'src/components/Installments.tsx',
+      'src/components/EquityCapitalManagement.tsx',
+      'src/components/Ledger.tsx'
+    ]) {
+      assert.match(read(file), /<BankLogo\b/, `${file} must render a bank identity icon`);
+    }
+  }
+};
+
+BankLogoRegression.test();
+
+const ExpenseChartRegression = {
+  test() {
+    const categories = [
+      { name: 'حقوق و دستمزد' },
+      { name: 'اجاره' },
+      { name: 'خرید کالا' },
+      { name: 'بازاریابی' },
+      { name: 'هزینه اداری' },
+      { name: 'سایر هزینه‌ها' }
+    ];
+    assert.deepEqual(resolveExpenseCategoryColors(categories), [
+      '#2563eb',
+      '#ea580c',
+      '#0f766e',
+      '#7e22ce',
+      '#15803d',
+      '#64748b'
+    ]);
+
+    const customColors = resolveExpenseCategoryColors(
+      Array.from({ length: 6 }, (_, index) => ({ name: `دسته ${index + 1}` }))
+    );
+    assert.equal(new Set(customColors).size, customColors.length);
+    assert.match(dashboard, /<PieChart>/);
+    assert.match(dashboard, /innerRadius=\{48\}/);
+    assert.match(dashboard, /data-expense-chart-total/);
+    assert.match(dashboard, /formatCurrency\(expenseChartTotal, settings\.currency\)/);
+    assert.match(dashboard, /fill=\{expenseCategoryColors\[index\]\}/);
+    assert.match(dashboard, /backgroundColor: expenseCategoryColors\[index\]/);
+    assert.match(dashboard, /className="space-y-2"[\s\S]*expenseCategories\.map\(\(item, index\)/);
+    assert.match(dashboard, /\{percentage\}٪/);
+    assert.match(dashboard, /Math\.round\(\(item\.value \/ expenseChartTotal\) \* 100\)/);
+    assert.match(dashboard, /var\(--habino-surface\)/);
+    assert.match(dashboard, /var\(--habino-ink\)/);
+    assert.match(css, /\[data-theme='dark'\]/);
+    for (const theme of ['turquoise-gold', 'royal-navy', 'monochrome-slate']) {
+      assert.match(css, new RegExp(`data-theme-preset=['"]${theme}['"]`), `${theme} theme is supported`);
+    }
+  }
+};
+
+ExpenseChartRegression.test();
+
+console.log('UI, BankLogoRegression.test, and ExpenseChartRegression.test passed.');

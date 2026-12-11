@@ -36,6 +36,7 @@ import { fromPostgresDate } from '../lib/dateUtils';
 import { isModuleRelevantToGuild } from '../lib/moduleVisibility';
 import { getTransactionPurpose } from '../lib/transactionAccounting';
 import { loadEquityRecords } from '../lib/equityRepository';
+import { resolveExpenseCategoryColors } from '../lib/expenseChartAppearance';
 import { validateFixedAssetOpeningRegister } from '../lib/openingPeriodValidation';
 import { FixedAssetRecord } from '../types';
 import {
@@ -373,6 +374,14 @@ export const Dashboard: React.FC<{
       ? entries.slice(0, 6)
       : [{ name: 'بدون هزینه ثبت‌شده', value: 1 }];
   }, [transactions]);
+  const expenseCategoryColors = React.useMemo(
+    () => resolveExpenseCategoryColors(expenseCategories),
+    [expenseCategories]
+  );
+  const expenseChartTotal = expenseCategories.reduce(
+    (total, item) => item.name === 'بدون هزینه ثبت‌شده' ? total : total + item.value,
+    0
+  );
 
   useEffect(() => {
     const fetchInsights = async () => {
@@ -1128,7 +1137,7 @@ export const Dashboard: React.FC<{
             </button>
           </div>
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)] xl:grid-cols-1 items-center gap-3">
-            <div className="h-44 w-full" dir="ltr">
+            <div className="relative h-44 w-full min-w-0" dir="ltr" role="img" aria-label="نمودار دوناتی دسته‌بندی هزینه‌ها">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -1140,12 +1149,13 @@ export const Dashboard: React.FC<{
                     innerRadius={48}
                     outerRadius={72}
                     paddingAngle={2}
-                    stroke="none"
+                    stroke="var(--habino-surface)"
+                    strokeWidth={2}
                   >
                     {expenseCategories.map((_, index) => (
                       <Cell
                         key={index}
-                        fill={['#38bdf8', '#34d399', '#f59e0b', '#fb7185', '#60a5fa', '#a78bfa'][index % 6]}
+                        fill={expenseCategoryColors[index]}
                       />
                     ))}
                   </Pie>
@@ -1161,24 +1171,37 @@ export const Dashboard: React.FC<{
                   />
                 </PieChart>
               </ResponsiveContainer>
+              <div dir="rtl" className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center text-center">
+                <span className="text-[10px] font-medium text-[var(--habino-ink-muted)]">جمع هزینه</span>
+                <span
+                  data-expense-chart-total
+                  className="max-w-[92px] truncate text-[10px] font-black leading-tight tabular-nums text-[var(--habino-ink)]"
+                  title={formatCurrency(expenseChartTotal, settings.currency)}
+                >
+                  {formatCurrency(expenseChartTotal, settings.currency)}
+                </span>
+              </div>
             </div>
             <div className="space-y-2">
-              {expenseCategories.map((item, index) => (
-                <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="flex items-center gap-2 min-w-0 text-[var(--habino-ink-muted)]">
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: ['#38bdf8', '#34d399', '#f59e0b', '#fb7185', '#60a5fa', '#a78bfa'][index % 6] }}
-                    />
-                    <span className="truncate">{item.name}</span>
-                  </span>
+              {expenseCategories.map((item, index) => {
+                const percentage = expenseChartTotal > 0
+                  ? Math.round((item.value / expenseChartTotal) * 100)
+                  : 0;
+                return (
+                  <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="flex items-center gap-2 min-w-0 text-[var(--habino-ink-muted)]">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: expenseCategoryColors[index] }}
+                      />
+                      <span className="truncate">{item.name}</span>
+                    </span>
                   <span className="font-bold tabular-nums text-[var(--habino-ink)]">
-                    {expenseCategories.length === 1 && item.name === 'بدون هزینه ثبت‌شده'
-                      ? '۰%'
-                      : `${Math.round((item.value / expenseCategories.reduce((sum, entry) => sum + entry.value, 0)) * 100)}٪`}
+                    {percentage}٪
                   </span>
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>}
