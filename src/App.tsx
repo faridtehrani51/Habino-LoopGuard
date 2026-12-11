@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { AccountingProvider, useAccounting } from './lib/store';
 import { SiraFlowProvider } from './lib/siraflowStore';
 import { Dashboard } from './components/Dashboard';
@@ -17,11 +18,7 @@ import { lazyWithRetry } from './lib/lazyWithRetry';
 import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
 import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
 import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
-import {
-  resolveVisibleFrequentTools,
-  useFrequentTools
-} from './lib/frequentTools';
-import { toPersianDigits } from './lib/currencyUtils';
+import { HabinoBrandLogo } from './components/common/HabinoBrandLogo';
 import {
   applyThemePreset,
   getStoredThemePreset,
@@ -139,12 +136,13 @@ import {
   Zap,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Sun,
   Moon,
   Keyboard,
   Search,
-  Command,
-  Pin
+  Command
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -179,10 +177,14 @@ const MainLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
   const [settingsSubTab, setSettingsSubTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
-  const [expandedAccordionMenus, setExpandedAccordionMenus] = useState<{ reports: boolean; settings: boolean }>({
-    reports: false,
-    settings: false
-  });
+  const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | null>(null);
+  const [flyoutPosition, setFlyoutPosition] = useState<{ left: number; top: number } | null>(null);
+  const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const flyoutPanelRef = useRef<HTMLDivElement | null>(null);
+  const mobileFlyoutRef = useRef<HTMLElement | null>(null);
+  const suppressFlyoutFocusRef = useRef(false);
+  const flyoutCloseTimeoutRef = useRef<number | null>(null);
+  const flyoutFocusRequestedRef = useRef(false);
   const [rovingNavId, setRovingNavId] = useState('dashboard');
   const [pendingNewInvoiceRequest, setPendingNewInvoiceRequest] = useState<number | null>(null);
   const [pendingNewCheckRequest, setPendingNewCheckRequest] = useState<number | null>(null);
@@ -331,16 +333,6 @@ const MainLayout: React.FC = () => {
     setRovingNavId(activeTab);
   }, [activeTab]);
 
-  const { toolIds: frequentToolIds, toggleTool: toggleFrequentTool } = useFrequentTools(
-    activeTenant?.id,
-    currentUser?.id
-  );
-  const visibleFrequentTools = resolveVisibleFrequentTools(frequentToolIds, {
-    canAccessModule: moduleId => ({ allowed: canShowNavModule(moduleId) }),
-    isReadOnly: isImpersonatingReadOnly,
-    guildType: activeTenant?.guildType
-  });
-
   const launchFrequentTool = (toolId: string) => {
     if (!canUseWorkspaceShortcuts) return;
     if (toolId === 'action_new_invoice') {
@@ -386,11 +378,6 @@ const MainLayout: React.FC = () => {
       if (!currentUser || isImpersonatingReadOnly) return;
       setPendingNewInvoiceRequest(request => (request || 0) + 1);
     },
-    quickLaunchers: visibleFrequentTools.map(tool => ({
-      id: tool.id,
-      label: tool.label,
-      onSelect: () => launchFrequentTool(tool.id)
-    })),
     onEscape: () => {
       const visibleDialogs = Array.from(
         document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
@@ -453,6 +440,105 @@ const MainLayout: React.FC = () => {
       window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     }
   };
+
+  const openSidebarFlyout = (
+    menu: 'reports' | 'settings',
+    trigger: HTMLButtonElement,
+    moveFocus = false
+  ) => {
+    if (flyoutCloseTimeoutRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimeoutRef.current);
+      flyoutCloseTimeoutRef.current = null;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - 440);
+    setFlyoutPosition({
+      left: Math.max(8, rect.left - 296),
+      top: Math.min(Math.max(8, rect.top), maxTop)
+    });
+    flyoutTriggerRef.current = trigger;
+    flyoutFocusRequestedRef.current = moveFocus;
+    setActiveFlyout(menu);
+  };
+
+  const closeSidebarFlyout = () => {
+    if (flyoutCloseTimeoutRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimeoutRef.current);
+      flyoutCloseTimeoutRef.current = null;
+    }
+    setActiveFlyout(null);
+  };
+
+  const scheduleSidebarFlyoutClose = () => {
+    if (flyoutCloseTimeoutRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimeoutRef.current);
+    }
+    flyoutCloseTimeoutRef.current = window.setTimeout(() => {
+      flyoutCloseTimeoutRef.current = null;
+      setActiveFlyout(null);
+    }, 135);
+  };
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    const main = document.querySelector<HTMLElement>('main');
+    if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
+  }, [activeTab, reportsSubTab, settingsSubTab, viewMode]);
+
+  useEffect(() => {
+    if (!activeFlyout) return;
+
+    const isWithinFlyout = (target: EventTarget | null) =>
+      target instanceof Node && (
+        flyoutPanelRef.current?.contains(target) ||
+        mobileFlyoutRef.current?.contains(target) ||
+        flyoutTriggerRef.current?.contains(target)
+      );
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!isWithinFlyout(event.target)) closeSidebarFlyout();
+    };
+    const closeOnOutsideFocus = (event: FocusEvent) => {
+      if (!isWithinFlyout(event.target)) closeSidebarFlyout();
+    };
+    const handleFlyoutKeyboard = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const trigger = flyoutTriggerRef.current;
+      closeSidebarFlyout();
+      if (trigger) {
+        suppressFlyoutFocusRef.current = true;
+        trigger.focus({ preventScroll: true });
+        window.setTimeout(() => {
+          suppressFlyoutFocusRef.current = false;
+        }, 0);
+      }
+    };
+    const closeOnResize = () => setActiveFlyout(null);
+
+    document.addEventListener('pointerdown', closeOnOutsidePointer, true);
+    document.addEventListener('focusin', closeOnOutsideFocus, true);
+    document.addEventListener('keydown', handleFlyoutKeyboard, true);
+    window.addEventListener('resize', closeOnResize);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
+      document.removeEventListener('focusin', closeOnOutsideFocus, true);
+      document.removeEventListener('keydown', handleFlyoutKeyboard, true);
+      window.removeEventListener('resize', closeOnResize);
+      if (flyoutCloseTimeoutRef.current !== null) {
+        window.clearTimeout(flyoutCloseTimeoutRef.current);
+        flyoutCloseTimeoutRef.current = null;
+      }
+    };
+  }, [activeFlyout]);
+
+  useEffect(() => {
+    if (!activeFlyout || !flyoutFocusRequestedRef.current) return;
+    flyoutFocusRequestedRef.current = false;
+    const panel = window.innerWidth < 1024 ? mobileFlyoutRef.current : flyoutPanelRef.current;
+    panel?.querySelector<HTMLButtonElement>('[role="menuitem"], button')
+      ?.focus({ preventScroll: true });
+  }, [activeFlyout]);
 
   const wasImpersonatingRef = useRef(impersonationSession?.isActive === true);
   const switchedAccountFromAdminRef = useRef(false);
@@ -748,22 +834,27 @@ const MainLayout: React.FC = () => {
     { id: 'audit', label: 'لاگ‌های امنیتی و فعالیت' }
   ];
 
-  const reportsAccordionOpen = expandedAccordionMenus.reports || activeTab === 'reports';
-  const settingsAccordionOpen = expandedAccordionMenus.settings || activeTab === 'settings';
+  const selectFlyoutSubItem = (menu: 'reports' | 'settings', subId: string) => {
+    if (menu === 'reports') {
+      const report = reportAccordionSubItems.find(sub => sub.id === subId);
+      if (!report) return;
+      setReportsSubTab(report.id);
+    } else {
+      const setting = settingsAccordionSubItems.find(sub => sub.id === subId);
+      if (!setting) return;
+      setSettingsSubTab(setting.id);
+    }
+    setActiveTab(menu);
+    setActiveFlyout(null);
+    setMobileMenuOpen(false);
+  };
+
   const studiosExpanded = showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab);
   const visibleNavIds = [
     ...(!isPlatformOperator ? ['landing_link'] : []),
-    ...visibleCoreNavItems.flatMap(item =>
-      item.id === 'reports' && reportsAccordionOpen
-        ? ['reports', ...reportAccordionSubItems.map(sub => `reports:${sub.id}`)]
-        : [item.id]
-    ),
+    ...visibleCoreNavItems.map(item => item.id),
     ...visibleModularHubItems.map(item => item.id),
-    ...visibleSettingsNavItems.flatMap(item =>
-      item.id === 'settings' && settingsAccordionOpen
-        ? ['settings', ...settingsAccordionSubItems.map(sub => `settings:${sub.id}`)]
-        : [item.id]
-    ),
+    ...visibleSettingsNavItems.map(item => item.id),
     'studios-toggle',
     ...(studiosExpanded ? visibleAdvancedStudioItems.map(item => item.id) : [])
   ];
@@ -798,9 +889,7 @@ const MainLayout: React.FC = () => {
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 bg-[#1e877d] rounded-xl flex items-center justify-center text-white font-bold text-lg">
-                هـ
-              </div>
+              <HabinoBrandLogo className="h-9 w-9" />
               <div>
                 <h1 className="text-base font-bold text-[#172b33] dark:text-white leading-tight">هابینو حسابداری</h1>
                 <p className="text-[10px] text-[#5a727a] dark:text-[#8fb0ae]">نرم‌افزار جامع حسابداری ابری</p>
@@ -923,7 +1012,7 @@ const MainLayout: React.FC = () => {
         <aside
           aria-label="منوی ناوبری حسابداری"
           data-menu-engaged={shortcuts.menuNavEngaged ? 'true' : 'false'}
-          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:inset-y-auto lg:top-auto lg:self-auto lg:z-20 lg:flex lg:h-auto lg:max-h-none lg:w-56 lg:shrink-0 lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
+          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:inset-y-auto lg:top-auto lg:self-auto lg:z-20 lg:flex lg:h-auto lg:max-h-none lg:w-56 lg:shrink-0 lg:overflow-visible lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
             mobileMenuOpen
               ? 'translate-x-0 pointer-events-auto'
               : 'translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
@@ -951,7 +1040,37 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav id="accounting-sidebar-nav" className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:overflow-visible lg:pb-2">
+          <nav id="accounting-sidebar-nav" dir="ltr" className="h-auto max-h-none flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:h-auto lg:max-h-none lg:overflow-visible lg:pb-2">
+            {mobileMenuOpen && activeFlyout && (
+              <section
+                ref={mobileFlyoutRef}
+                dir="rtl"
+                data-sidebar-mobile-flyout={activeFlyout}
+                aria-label={activeFlyout === 'reports' ? 'زیرمنوی گزارش‌ها' : 'زیرمنوی تنظیمات'}
+                className="space-y-2"
+              >
+                <h3 className="px-2 pt-2 text-xs font-bold text-[var(--habino-ink-muted)]">
+                  {activeFlyout === 'reports' ? 'صورت‌های مالی و تراز' : 'تنظیمات سیستم'}
+                </h3>
+                {(activeFlyout === 'reports' ? reportAccordionSubItems : settingsAccordionSubItems).map(sub => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    id={activeFlyout === 'reports'
+                      ? reportAccordionSubItems.find(report => report.id === sub.id)?.domId
+                      : undefined}
+                    data-settings-subtab={activeFlyout === 'settings' ? sub.id : undefined}
+                    onClick={() => {
+                      selectFlyoutSubItem(activeFlyout, sub.id);
+                    }}
+                    className="w-full rounded-xl px-3 py-2 text-right text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:bg-[var(--habino-surface-hover)]"
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </section>
+            )}
+            <div dir="rtl">
             {!isPlatformOperator && (
               <div>
                 <button
@@ -972,50 +1091,6 @@ const MainLayout: React.FC = () => {
                 </button>
               </div>
             )}
-            {/* ۰. ابزارهای پرکاربرد من */}
-            {visibleFrequentTools.length > 0 && (
-              <div id="sidebar-frequent-tools" className="space-y-1 pb-2 border-b border-[#dce8e7] dark:border-[#23454c]">
-                <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
-                  ابزارهای پرکاربرد من
-                </span>
-                {visibleFrequentTools.map((tool, index) => {
-                  const Icon = tool.icon;
-                  const isActive = tool.kind === 'module' && activeTab === tool.targetModuleId;
-                  return (
-                    <div key={tool.id} className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        data-sidebar-frequent-tool={tool.id}
-                        onClick={() => launchFrequentTool(tool.id)}
-                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-[#1e877d] text-white'
-                            : 'text-[#172b33] dark:text-[#d0e4e2] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-[#1e877d] dark:text-[#5fd3c6]'}`} />
-                          <span className="truncate">{tool.label}</span>
-                        </span>
-                        <span className="text-[10px] opacity-70 font-mono tabular-nums shrink-0">
-                          Alt+{toPersianDigits(index + 1)}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleFrequentTool(tool.id)}
-                        aria-label={`حذف ${tool.label} از ابزارهای پرکاربرد من`}
-                        title="حذف از ابزارهای پرکاربرد من"
-                        className="p-1.5 rounded-lg text-[#78909a] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-[#163338] cursor-pointer shrink-0"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
             {/* ۱. عملیات حسابداری */}
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
@@ -1024,101 +1099,60 @@ const MainLayout: React.FC = () => {
               {visibleCoreNavItems.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
-                const isPinned = frequentToolIds.includes(item.id);
                 const isReportsItem = item.id === 'reports';
                 return (
-                  <div key={item.id} className="space-y-1">
-                    <div className="group flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={event => {
-                          shortcuts.engageMenuNavigation(event.currentTarget);
-                          if (isReportsItem) {
-                            if (activeTab === 'reports') {
-                              setExpandedAccordionMenus(prev => ({ ...prev, reports: !prev.reports }));
-                            } else {
-                              setActiveTab('reports');
-                              setExpandedAccordionMenus(prev => ({ ...prev, reports: true }));
-                              setMobileMenuOpen(false);
-                            }
-                            return;
-                          }
-                          setActiveTab(item.id);
-                          setMobileMenuOpen(false);
-                        }}
-                        onKeyDown={shortcuts.handleNavigationKeyDown}
-                        data-accounting-nav
-                        data-accordion-trigger={isReportsItem ? 'reports' : undefined}
-                        aria-expanded={isReportsItem ? reportsAccordionOpen : undefined}
-                        onFocus={() => setRovingNavId(item.id)}
-                        tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-[#1e877d] text-white'
-                            : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
-                        } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {isReportsItem && (
-                          reportsAccordionOpen
-                            ? <ChevronUp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
-                            : <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        data-sidebar-pin={item.id}
-                        aria-pressed={isPinned}
-                        aria-label={isPinned ? `حذف ${item.label} از ابزارهای پرکاربرد من` : `افزودن ${item.label} به ابزارهای پرکاربرد من`}
-                        title={isPinned ? 'سنجاق‌شده در ابزارهای پرکاربرد من' : 'افزودن به ابزارهای پرکاربرد من'}
-                        onClick={() => toggleFrequentTool(item.id)}
-                        className={`p-1.5 rounded-lg transition-opacity cursor-pointer shrink-0 ${
-                          isPinned
-                            ? 'text-[#1e877d] dark:text-[#5fd3c6] opacity-100'
-                            : 'text-[#78909a] opacity-40 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#1e877d]'
-                        }`}
-                      >
-                        <Pin className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {isReportsItem && reportsAccordionOpen && (
-                      <div className="space-y-0.5 pr-4 border-r-2 border-[#dce8e7] dark:border-[#23454c] mr-3">
-                        {reportAccordionSubItems.map(sub => {
-                          const isSubActive = activeTab === 'reports' && reportsSubTab === sub.id;
-                          return (
-                            <button
-                              key={sub.id}
-                              id={sub.domId}
-                              type="button"
-                              onClick={event => {
-                                shortcuts.engageMenuNavigation(event.currentTarget);
-                                setActiveTab('reports');
-                                setReportsSubTab(sub.id);
-                                setExpandedAccordionMenus(prev => ({ ...prev, reports: true }));
-                                setMobileMenuOpen(false);
-                              }}
-                              onKeyDown={shortcuts.handleNavigationKeyDown}
-                              data-accounting-nav
-                              onFocus={() => setRovingNavId(`reports:${sub.id}`)}
-                              tabIndex={effectiveRovingNavId === `reports:${sub.id}` ? 0 : -1}
-                              aria-current={isSubActive ? 'page' : undefined}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer text-right ${
-                                isSubActive
-                                  ? 'bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] dark:text-[#5fd3c6] font-bold'
-                                  : 'text-[#5a727a] dark:text-[#98b8b5] hover:bg-[#e8f6f4]/70 dark:hover:bg-[#163338]/70 hover:text-[#1e877d]'
-                              } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                            >
-                              <span className="truncate">{sub.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                  <div key={item.id}>
+                    <button
+                      type="button"
+                      onClick={event => {
+                        shortcuts.engageMenuNavigation(event.currentTarget);
+                        if (isReportsItem) {
+                          if (activeFlyout === 'reports') closeSidebarFlyout();
+                          else openSidebarFlyout('reports', event.currentTarget);
+                          setActiveTab('reports');
+                          return;
+                        }
+                        setActiveTab(item.id);
+                        closeSidebarFlyout();
+                        setMobileMenuOpen(false);
+                      }}
+                      onKeyDown={shortcuts.handleNavigationKeyDown}
+                      data-accounting-nav
+                      data-sidebar-flyout-trigger={isReportsItem ? 'reports' : undefined}
+                      aria-haspopup={isReportsItem ? 'menu' : undefined}
+                      aria-expanded={isReportsItem ? activeFlyout === 'reports' : undefined}
+                      onMouseEnter={event => {
+                        if (isReportsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                          openSidebarFlyout('reports', event.currentTarget);
+                        }
+                      }}
+                      onMouseLeave={() => {
+                        if (isReportsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                          scheduleSidebarFlyoutClose();
+                        }
+                      }}
+                      onFocus={event => {
+                        setRovingNavId(item.id);
+                        if (isReportsItem && !suppressFlyoutFocusRef.current && event.currentTarget.matches(':focus-visible')) {
+                          openSidebarFlyout('reports', event.currentTarget, true);
+                        }
+                      }}
+                      tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#1e877d] text-white'
+                          : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                      } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {isReportsItem && (
+                        <ChevronLeft className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                      )}
+                    </button>
                   </div>
                 );
               })}
@@ -1181,29 +1215,42 @@ const MainLayout: React.FC = () => {
                   const isActive = activeTab === item.id;
                   const isSettingsItem = item.id === 'settings';
                   return (
-                    <div key={item.id} className="space-y-1">
+                    <div key={item.id}>
                       <button
                         type="button"
                         onClick={event => {
                           shortcuts.engageMenuNavigation(event.currentTarget);
                           if (isSettingsItem) {
-                            if (activeTab === 'settings') {
-                              setExpandedAccordionMenus(prev => ({ ...prev, settings: !prev.settings }));
-                            } else {
-                              setActiveTab('settings');
-                              setExpandedAccordionMenus(prev => ({ ...prev, settings: true }));
-                              setMobileMenuOpen(false);
-                            }
+                            if (activeFlyout === 'settings') closeSidebarFlyout();
+                            else openSidebarFlyout('settings', event.currentTarget);
+                            setActiveTab('settings');
                             return;
                           }
                           setActiveTab(item.id);
+                          closeSidebarFlyout();
                           setMobileMenuOpen(false);
                         }}
                         onKeyDown={shortcuts.handleNavigationKeyDown}
                         data-accounting-nav
-                        data-accordion-trigger={isSettingsItem ? 'settings' : undefined}
-                        aria-expanded={isSettingsItem ? settingsAccordionOpen : undefined}
-                        onFocus={() => setRovingNavId(item.id)}
+                        data-sidebar-flyout-trigger={isSettingsItem ? 'settings' : undefined}
+                        aria-haspopup={isSettingsItem ? 'menu' : undefined}
+                        aria-expanded={isSettingsItem ? activeFlyout === 'settings' : undefined}
+                        onMouseEnter={event => {
+                          if (isSettingsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                            openSidebarFlyout('settings', event.currentTarget);
+                          }
+                        }}
+                        onMouseLeave={() => {
+                          if (isSettingsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                            scheduleSidebarFlyoutClose();
+                          }
+                        }}
+                        onFocus={event => {
+                          setRovingNavId(item.id);
+                          if (isSettingsItem && !suppressFlyoutFocusRef.current && event.currentTarget.matches(':focus-visible')) {
+                            openSidebarFlyout('settings', event.currentTarget, true);
+                          }
+                        }}
                         tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
                         aria-current={isActive ? 'page' : undefined}
                         className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
@@ -1217,45 +1264,9 @@ const MainLayout: React.FC = () => {
                           <span className="truncate">{item.label}</span>
                         </span>
                         {isSettingsItem && (
-                          settingsAccordionOpen
-                            ? <ChevronUp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
-                            : <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
+                          <ChevronLeft className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
                         )}
                       </button>
-
-                      {isSettingsItem && settingsAccordionOpen && (
-                        <div className="space-y-0.5 pr-4 border-r-2 border-[#dce8e7] dark:border-[#23454c] mr-3">
-                          {settingsAccordionSubItems.map(sub => {
-                            const isSubActive = activeTab === 'settings' && settingsSubTab === sub.id;
-                            return (
-                              <button
-                                key={sub.id}
-                                type="button"
-                                data-settings-subtab={sub.id}
-                                onClick={event => {
-                                  shortcuts.engageMenuNavigation(event.currentTarget);
-                                  setActiveTab('settings');
-                                  setSettingsSubTab(sub.id);
-                                  setExpandedAccordionMenus(prev => ({ ...prev, settings: true }));
-                                  setMobileMenuOpen(false);
-                                }}
-                                onKeyDown={shortcuts.handleNavigationKeyDown}
-                                data-accounting-nav
-                                onFocus={() => setRovingNavId(`settings:${sub.id}`)}
-                                tabIndex={effectiveRovingNavId === `settings:${sub.id}` ? 0 : -1}
-                                aria-current={isSubActive ? 'page' : undefined}
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer text-right ${
-                                  isSubActive
-                                    ? 'bg-[#e8f6f4] dark:bg-[#163338] text-[#1e877d] dark:text-[#5fd3c6] font-bold'
-                                    : 'text-[#5a727a] dark:text-[#98b8b5] hover:bg-[#e8f6f4]/70 dark:hover:bg-[#163338]/70 hover:text-[#1e877d]'
-                                } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                              >
-                                <span className="truncate">{sub.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -1335,8 +1346,59 @@ const MainLayout: React.FC = () => {
                 </div>
               )}
             </div>
+            </div>
           </nav>
         </aside>
+
+        {activeFlyout && flyoutPosition && window.innerWidth >= 1024 && createPortal(
+          <div
+            ref={flyoutPanelRef}
+            dir="rtl"
+            role="menu"
+            aria-label={activeFlyout === 'reports' ? 'زیرمنوی گزارش‌ها' : 'زیرمنوی تنظیمات'}
+            data-sidebar-flyout={activeFlyout}
+            className="fixed z-[60] flex max-h-[calc(100dvh-1rem)] w-72 flex-col overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl"
+            style={{ left: flyoutPosition.left, top: flyoutPosition.top }}
+            onMouseEnter={() => {
+              if (flyoutCloseTimeoutRef.current !== null) {
+                window.clearTimeout(flyoutCloseTimeoutRef.current);
+                flyoutCloseTimeoutRef.current = null;
+              }
+            }}
+            onMouseLeave={() => {
+              if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                scheduleSidebarFlyoutClose();
+              }
+            }}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3">
+              <span className="text-xs font-bold">
+                {activeFlyout === 'reports' ? 'صورت‌های مالی و تراز' : 'تنظیمات سیستم'}
+              </span>
+            </div>
+            <div className="space-y-1 p-2">
+              {(activeFlyout === 'reports' ? reportAccordionSubItems : settingsAccordionSubItems).map(sub => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="menuitem"
+                  id={activeFlyout === 'reports'
+                    ? reportAccordionSubItems.find(report => report.id === sub.id)?.domId
+                    : undefined}
+                  data-settings-subtab={activeFlyout === 'settings' ? sub.id : undefined}
+                  aria-current={activeFlyout === 'reports'
+                    ? activeTab === 'reports' && reportsSubTab === sub.id ? 'page' : undefined
+                    : activeTab === 'settings' && settingsSubTab === sub.id ? 'page' : undefined}
+                  onClick={() => selectFlyoutSubItem(activeFlyout, sub.id)}
+                  className="w-full rounded-xl px-3 py-2 text-right text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:bg-[var(--habino-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body
+        )}
 
         {/* Content Area */}
         <main className="relative min-h-0 flex-1 w-full min-w-0">

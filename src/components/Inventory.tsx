@@ -447,42 +447,9 @@ export const Inventory: React.FC = () => {
               <Package className="w-5 h-5 text-emerald-600" />
               انبار
             </h2>
-            {isSupabaseLive ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200" title="متصل به دیتابیس زنده سوپابیس">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                سوپابیس ابری
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                حافظه محلی
-              </span>
-            )}
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            مدیریت تعرفه خدمات تخصصی، بهای تمام‌شده و کنترل موجودی انبار هابینو
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            id="sync-inventory-from-supabase-btn"
-            onClick={handleSyncCloud}
-            disabled={syncingCloud}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200/80 transition-all cursor-pointer disabled:opacity-50"
-            title="دریافت و ادغام آخرین اطلاعات کالاها، قیمت‌ها و موجودی از سوپابیس"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${syncingCloud ? 'animate-spin' : ''}`} />
-            <span>{syncingCloud ? 'در حال همگام‌سازی...' : 'همگام‌سازی سوپابیس'}</span>
-          </button>
-          <button
-            id="push-inventory-to-supabase-btn"
-            onClick={handlePushCloud}
-            disabled={syncingCloud}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
-            title="ارسال کلیه اقلام انبار به دیتابیس سوپابیس"
-          >
-            <Cloud className="w-3.5 h-3.5 text-slate-500" />
-            <span>ارسال به سوپابیس</span>
-          </button>
           {isOpeningPeriod ? (
             <button
               id="open-stock-in-barcode-btn"

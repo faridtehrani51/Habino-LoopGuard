@@ -22,6 +22,7 @@ import { LoginModal } from './LoginModal';
 import { UpgradeModal } from './UpgradeModal';
 import { PLATFORM_ONLY_MODULES, ROLE_DETAILS_FA } from '../lib/authEngine';
 import { PlatformImpersonationBanner } from './PlatformImpersonationBanner';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
 import { Dashboard } from './Dashboard';
 import { LicenseManager } from './LicenseManager';
 import { BackupManager } from './BackupManager';
@@ -1110,10 +1111,9 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       <div className={`absolute top-12 left-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none ${isDarkMode ? 'bg-sky-500/10' : 'bg-sky-300/20'}`} />
       <div className={`absolute bottom-20 right-1/3 w-80 h-80 rounded-full blur-3xl pointer-events-none ${isDarkMode ? 'bg-indigo-500/10' : 'bg-indigo-200/30'}`} />
       <div className="absolute inset-0 hidden md:flex items-center justify-center pointer-events-none overflow-hidden" aria-hidden="true">
-        <img
-          src="/habino-desktop-logo-transparent.png"
+        <HabinoBrandLogo
           alt=""
-          className={`w-[min(38vw,520px)] h-auto object-contain translate-y-10 drop-shadow-[0_8px_18px_rgba(80,65,35,0.18)] ${isDarkMode ? 'opacity-[0.58]' : 'opacity-[0.72]'}`}
+          className={`w-[min(38vw,520px)] h-auto translate-y-10 drop-shadow-[0_8px_18px_rgba(80,65,35,0.18)] ${isDarkMode ? 'opacity-[0.58]' : 'opacity-[0.72]'}`}
         />
       </div>
 
@@ -1123,7 +1123,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       }`}>
         <div className="flex items-center gap-2 sm:gap-4">
           <div className={`flex items-center gap-2 font-bold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
-            <img src="/habino-desktop-logo-transparent.png" alt="لوگوی هابینو" className="w-8 h-8 object-contain rounded-lg shadow-sm" />
+            <HabinoBrandLogo className="h-8 w-8 rounded-lg shadow-sm" />
             <span className="hidden xs:inline">میزکار هابینو</span>
             <span className="text-[10px] text-[#927832] font-medium px-1.5 py-0.5 bg-[#fff9e8] border border-[#eadcae] rounded-md">هابینو</span>
           </div>
@@ -1779,7 +1779,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
               startMenuOpen ? 'bg-blue-700 text-white ring-2 ring-blue-200' : 'bg-blue-600 hover:bg-blue-700 text-white'
             }`}
           >
-            <div className="w-4 h-4 bg-white/20 rounded flex items-center justify-center text-[10px]">هـ</div>
+            <HabinoBrandLogo className="h-4 w-4" />
             <span>هابینو</span>
           </button>
 

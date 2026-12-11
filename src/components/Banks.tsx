@@ -673,8 +673,8 @@ export const Banks: React.FC = () => {
       {/* Bank & Cash Tafsili Cardex Modal */}
       {selectedCardexAccount && (
         <ModalPortal onClose={() => setSelectedCardexAccount(null)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="banks-cardex-title" className="habino-cardex-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl">
-            <div className="habino-cardex-header p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div role="dialog" aria-modal="true" aria-labelledby="banks-cardex-title" className="habino-cardex-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl">
+            <div className="habino-cardex-header bg-[var(--habino-surface-secondary)] p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 {selectedCardexAccount.accountType === 'cash'
                   ? <div className="p-2.5 rounded-2xl bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]"><Wallet className="w-5 h-5" /></div>
@@ -712,26 +712,26 @@ export const Banks: React.FC = () => {
             </div>
 
             {/* Summary KPI Strip */}
-            <div className="habino-cardex-kpis grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b">
-              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+            <div className="habino-cardex-kpis bg-[var(--habino-surface-secondary)] grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b">
+              <div className="habino-cardex-kpi bg-[var(--habino-surface)] p-3 rounded-2xl border">
                 <span className="text-[11px] text-[var(--habino-ink-muted)] block">جمع واریزی‌ها (بدهکار)</span>
                 <span className="text-sm font-bold text-[var(--habino-accent)] tabular-nums mt-1 block">
                   {formatCurrency(cardexData.totalDebit, settings.currency)}
                 </span>
               </div>
-              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+              <div className="habino-cardex-kpi bg-[var(--habino-surface)] p-3 rounded-2xl border">
                 <span className="text-[11px] text-[var(--habino-ink-muted)] block">جمع برداشت‌ها (بستانکار)</span>
                 <span className="text-sm font-bold text-[var(--habino-chart-secondary)] tabular-nums mt-1 block">
                   {formatCurrency(cardexData.totalCredit, settings.currency)}
                 </span>
               </div>
-              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+              <div className="habino-cardex-kpi bg-[var(--habino-surface)] p-3 rounded-2xl border">
                 <span className="text-[11px] text-[var(--habino-ink-muted)] block">مانده فعلی حساب</span>
                 <span className="text-sm font-bold text-[var(--habino-ink)] tabular-nums mt-1 block">
                   {formatCurrency(selectedCardexAccount.balance, settings.currency)}
                 </span>
               </div>
-              <div className="habino-cardex-kpi p-3 rounded-2xl border">
+              <div className="habino-cardex-kpi bg-[var(--habino-surface)] p-3 rounded-2xl border">
                 <span className="text-[11px] text-[var(--habino-ink-muted)] block">تعداد ردیف‌های گردش</span>
                 <span className="text-sm font-bold text-[var(--habino-accent)] tabular-nums mt-1 block">
                   {cardexData.rows.length.toLocaleString('fa-IR')} گردش
@@ -740,7 +740,7 @@ export const Banks: React.FC = () => {
             </div>
 
             {/* Search & Direction Filter Bar */}
-            <div className="habino-cardex-filters px-4 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="habino-cardex-filters bg-[var(--habino-surface-secondary)] px-4 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
                 <input

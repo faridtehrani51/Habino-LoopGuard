@@ -180,3 +180,8 @@
 - **فایل اصلاح‌شده:** `scripts/test-browser-e2e.ts` — پیش از آزمون مرورگر، خروجی client و server تازه ساخته می‌شود.
 - **تست رگرسیون:** `npm run test:browser-e2e`؛ اجرای موفق `npm run verify:release`.
 
+### `BUG-UI-NAV-CARDEX-01` — ناوبری آکاردئونی، ابزارهای پرکاربرد سایدبار و شفافیت کارتکس
+- **ریشه دقیق:** ابزارهای سنجاق‌شده بیرون داشبورد نمایش داده می‌شدند، زیرمنوها ارتفاع/اسکرول سایدبار را تغییر می‌دادند و CSS کارتکس به والد خارج از `ModalPortal` وابسته بود.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/Dashboard.tsx`، `src/components/Banks.tsx`، `src/index.css`، `src/hooks/useAccountingShortcuts.ts` — گیت‌های سه نقش و منطق اتمیک/دوبل دفتر کل، به‌ویژه `accountingKernel.ts`، دست‌نخورده بمانند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts`؛ `npm run verify:release` با بیلد تولیدی، E2E و ممیزی عرضی موفق اجرا شد.
+

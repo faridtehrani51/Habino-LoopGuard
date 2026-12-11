@@ -120,6 +120,27 @@ export const Dashboard: React.FC<{
   const [isPostResetGuide, setIsPostResetGuide] = useState<boolean>(false);
   const openingStartInitiatedRef = useRef(false);
 
+  useEffect(() => {
+    const handleFrequentToolShortcut = (event: KeyboardEvent) => {
+      if (!event.altKey || !/^[1-6]$/.test(event.key)) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')
+      )) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
+      const tool = visibleFrequentTools[Number(event.key) - 1];
+      if (!tool) return;
+      event.preventDefault();
+      if (onLaunchFrequentTool) onLaunchFrequentTool(tool.id);
+      else onNavigate(tool.targetModuleId);
+    };
+
+    document.addEventListener('keydown', handleFrequentToolShortcut);
+    return () => document.removeEventListener('keydown', handleFrequentToolShortcut);
+  }, [onLaunchFrequentTool, onNavigate, visibleFrequentTools]);
+
   const showResetNotice = (message: string, kind: 'success' | 'error' | 'warning') => {
     setResetNotice(message);
     setResetNoticeKind(kind);
@@ -506,15 +527,22 @@ export const Dashboard: React.FC<{
             <button
               type="button"
               id="customize-frequent-tools-btn"
+              aria-label={showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی ابزارهای پرکاربرد'}
+              title={showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی ابزارهای پرکاربرد'}
               aria-expanded={showFrequentCustomizer}
               onClick={() => {
                 setFrequentLimitWarning(false);
                 setShowFrequentCustomizer(prev => !prev);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-1.5 text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
+              className="group relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:border-[var(--habino-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
-              <span>{showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی'}</span>
+              <span
+                role="tooltip"
+                className="pointer-events-none absolute right-0 top-full z-20 mt-2 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              >
+                {showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی ابزارهای پرکاربرد'}
+              </span>
             </button>
           </div>
         </div>

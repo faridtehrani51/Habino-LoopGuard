@@ -149,7 +149,7 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
       }
     ]));
 
-    localStorage.setItem('habino_bank_accounts', JSON.stringify([
+    localStorage.setItem('habino_banks', JSON.stringify([
       {
         id: 'e2e-bank-1',
         tenantId,
@@ -277,7 +277,8 @@ async function run() {
       assert.match(bodyText, /ابزارهای پرکاربرد من/);
       assert.doesNotMatch(bodyText, /گلچین/);
       assert.equal(await page.locator('#frequent-tools-bar [data-frequent-tool-btn]').count(), 6);
-      assert.equal(await page.locator('#sidebar-frequent-tools [data-sidebar-frequent-tool]').count(), 6);
+      assert.equal(await page.locator('#sidebar-frequent-tools').count(), 0, 'Frequent tools must not appear in sidebar navigation');
+      assert.equal(await page.locator('#accounting-sidebar-nav [data-sidebar-pin]').count(), 0, 'Sidebar navigation must not expose pin controls');
       const workspaceNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').first();
       await workspaceNavItem.hover();
       const lightHoverColors = await workspaceNavItem.evaluate(element => {
@@ -304,9 +305,9 @@ async function run() {
         'Pinned frequent tool must persist after reload'
       );
       assert.equal(
-        await page.locator('#sidebar-frequent-tools [data-sidebar-frequent-tool="inventory"]').count(),
-        1,
-        'Sidebar frequent tools must sync with Dashboard bar'
+        await page.locator('#sidebar-frequent-tools').count(),
+        0,
+        'Frequent tools must remain exclusive to the Dashboard after reload'
       );
 
       // Welcome Guide day contrast check
@@ -465,24 +466,92 @@ async function run() {
 
       await page.click('button[aria-label="بستن پیش‌نمایش"]');
 
-      // Sidebar Accordion Submenus (Reports + Settings) & Compact Theme Dropdowns
+      // Desktop flyouts: forward opening, keyboard/backdrop return, selection collapse, and scroll reset
       await page.evaluate(() => {
         localStorage.setItem('habino_desktop_theme', 'light');
         window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'light' }));
       });
-      const reportsAccordionBtn = page.locator('#accounting-sidebar-nav button[data-accounting-nav]:has-text("صورت‌های مالی و تراز")');
-      await reportsAccordionBtn.click();
-      await page.waitForSelector('#accounting-sidebar-nav #tab-btn-trial-balance');
-      await page.click('#accounting-sidebar-nav #tab-btn-trial-balance');
-      assert.equal(await page.locator('main #tab-btn-pnl').count(), 0, 'Reports inner tab strip must stay hidden when driven from sidebar accordion');
+      const reportsFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]');
+      await reportsFlyoutBtn.click();
+      const reportsFlyout = page.locator('[data-sidebar-flyout="reports"]');
+      await reportsFlyout.waitFor();
+      const reportsFlyoutPlacement = await Promise.all([
+        reportsFlyout.boundingBox(),
+        reportsFlyoutBtn.boundingBox()
+      ]);
+      assert.ok(
+        reportsFlyoutPlacement[0] && reportsFlyoutPlacement[1] &&
+          reportsFlyoutPlacement[0].x + reportsFlyoutPlacement[0].width <= reportsFlyoutPlacement[1].x,
+        'Reports flyout must open forward into the workspace to the left of the RTL sidebar'
+      );
+      await reportsFlyout.locator('[data-sidebar-flyout-back]').click();
+      assert.equal(await page.locator('[data-sidebar-flyout="reports"]').count(), 0, 'Reports flyout back control must collapse the pane');
 
-      const settingsAccordionBtn = page.locator('#accounting-sidebar-nav button[data-accounting-nav]:has-text("تنظیمات سیستم")');
-      await settingsAccordionBtn.click();
-      await page.waitForSelector('#accounting-sidebar-nav [data-settings-subtab="business"]');
-      await page.click('#accounting-sidebar-nav [data-settings-subtab="business"]');
+      await reportsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="reports"]');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-sidebar-flyout="reports"]').count(), 0, 'Escape must collapse the desktop flyout');
+
+      await reportsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="reports"]');
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await page.locator('[data-sidebar-flyout="reports"]').count(), 0, 'ArrowRight must return from the desktop flyout');
+
+      await reportsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="reports"]');
+      await page.click('#tab-btn-trial-balance');
+      assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting a report must collapse the flyout');
+      assert.equal(await page.locator('main #tab-btn-pnl').count(), 0, 'Reports inner tab strip must stay hidden when driven from the sidebar flyout');
+
+      const settingsFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="settings"]');
+      await settingsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="settings"]');
+      await page.locator('main').click({ position: { x: 10, y: 10 } });
+      assert.equal(await page.locator('[data-sidebar-flyout="settings"]').count(), 0, 'Clicking outside must collapse the settings flyout');
+
+      await settingsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="settings"]');
+      await page.click('[data-sidebar-flyout="settings"] [data-settings-subtab="business"]');
       await page.waitForSelector('#habino-theme-preset-select');
       await page.waitForSelector('#habino-theme-mode-select');
-      assert.equal(await page.locator('main [role="tablist"]').count(), 0, 'Settings inner horizontal tablist must stay hidden when driven from sidebar accordion');
+      assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting a settings item must collapse the flyout');
+      assert.equal(await page.locator('main [role="tablist"]').count(), 0, 'Settings inner horizontal tablist must stay hidden when driven from the sidebar flyout');
+
+      await page.evaluate(() => {
+        document.body.style.minHeight = '250vh';
+        window.scrollTo({ top: 1000, left: 0, behavior: 'auto' });
+      });
+      assert.ok(await page.evaluate(() => window.scrollY > 0), 'Regression setup must place the document below the top');
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("بانک‌ها و صندوق")');
+      await page.waitForSelector('#banks-module');
+      await page.waitForSelector('#banks-module .bank-card-action');
+      assert.equal(await page.evaluate(() => window.scrollY), 0, 'Changing workspace sections must reset the document scroll position');
+      await page.evaluate(() => {
+        document.body.style.minHeight = '';
+      });
+
+      // Cardex modal surface must be fully opaque in both color schemes.
+      const assertOpaqueBankCardex = async (theme: 'light' | 'dark') => {
+        await page.evaluate(mode => {
+          localStorage.setItem('habino_desktop_theme', mode);
+          window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: mode }));
+        }, theme);
+        await page.waitForFunction(mode => document.documentElement.dataset.theme === mode, theme);
+        await page.click('#banks-module .bank-card-action');
+        const dialog = page.locator('[role="dialog"][aria-labelledby="banks-cardex-title"]');
+        await dialog.waitFor();
+        const backgroundColor = await dialog.evaluate(element => getComputedStyle(element).backgroundColor);
+        const channels = backgroundColor.match(/[\d.]+/g) || [];
+        const alpha = channels.length >= 4 ? Number(channels[channels.length - 1]) : 1;
+        assert.equal(alpha, 1, `Bank/cash cardex must be opaque in ${theme} theme (got ${backgroundColor})`);
+        await page.click('button[aria-label="بستن کارتکس"]');
+      };
+      await assertOpaqueBankCardex('light');
+      await assertOpaqueBankCardex('dark');
+      await page.evaluate(() => {
+        localStorage.setItem('habino_desktop_theme', 'light');
+        window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'light' }));
+      });
 
       // Checks modal portal positioning & Enter navigation
       await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("چک‌های صیادی")');
@@ -547,7 +616,7 @@ async function run() {
       assert.equal(await openCheckFormButton.evaluate(element => element === document.activeElement), true, 'Closing a modal must restore focus to its opener');
 
       await context.close();
-      console.log('✓ 2. Desktop E2E: single scroll, contrast, modal portals/focus, compact forms, print isolation, and sidebar accordions passed');
+      console.log('✓ 2. Desktop E2E: single scroll, contrast, modal portals/focus, compact forms, print isolation, and navigation flyouts passed');
     }
 
     // 3. Mobile (390x844): Installment Persian Digits + (N/2)+1 Formula, Transaction Simplification
@@ -558,6 +627,17 @@ async function run() {
       await seedTenantWorkspaceStorage(page);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+
+      // Mobile drawer replaces its main list with a back-navigable flyout panel.
+      await page.click('button[aria-label="باز کردن منوی ناوبری"]');
+      await page.click('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]');
+      await page.waitForSelector('[data-sidebar-mobile-flyout="reports"]');
+      await page.click('[data-sidebar-mobile-flyout="reports"] [data-sidebar-flyout-back]');
+      assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Mobile back control must return to the main navigation list');
+      await page.click('#accounting-sidebar-nav [data-sidebar-flyout-trigger="settings"]');
+      await page.waitForSelector('[data-sidebar-mobile-flyout="settings"]');
+      await page.click('[data-sidebar-mobile-flyout="settings"] [data-settings-subtab="business"]');
+      assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Selecting a mobile settings item must collapse the drawer submenu');
 
       // Navigate via mobile drawer to Installments
       await page.click('button[aria-label="باز کردن منوی ناوبری"]');

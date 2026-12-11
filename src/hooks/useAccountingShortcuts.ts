@@ -14,12 +14,6 @@ const QUICK_MODULES = [
   { id: 'settings', label: 'تنظیمات سیستم' }
 ] as const;
 
-export interface AccountingQuickLauncher {
-  id: string;
-  label: string;
-  onSelect: () => void;
-}
-
 interface AccountingShortcutsOptions {
   enabled: boolean;
   onNavigate: (moduleId: string) => void;
@@ -27,7 +21,6 @@ interface AccountingShortcutsOptions {
   onNewInvoice: () => void;
   onEscape: () => void;
   onOpenStudios: () => void;
-  quickLaunchers?: AccountingQuickLauncher[];
 }
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -82,8 +75,7 @@ export const useAccountingShortcuts = ({
   onToggleTheme,
   onNewInvoice,
   onEscape,
-  onOpenStudios,
-  quickLaunchers
+  onOpenStudios
 }: AccountingShortcutsOptions) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -91,8 +83,6 @@ export const useAccountingShortcuts = ({
   const [menuNavEngaged, setMenuNavEngaged] = useState(false);
   const paletteInputRef = useRef<HTMLInputElement>(null);
   const menuNavEngagedRef = useRef(false);
-  const quickLaunchersRef = useRef<AccountingQuickLauncher[] | undefined>(quickLaunchers);
-  quickLaunchersRef.current = quickLaunchers;
 
   const setMenuEngaged = useCallback((next: boolean) => {
     menuNavEngagedRef.current = next;
@@ -298,17 +288,7 @@ export const useAccountingShortcuts = ({
         }
       }
 
-      const digitMatch = /^Digit([1-9])$/.exec(event.code);
-      if (event.altKey && (/^[1-9]$/.test(event.key) || Boolean(digitMatch))) {
-        event.preventDefault();
-        const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : Number(digitMatch![1]);
-        const launcher = quickLaunchersRef.current?.[digit - 1];
-        if (launcher) {
-          launcher.onSelect();
-        } else if (QUICK_MODULES[digit - 1]) {
-          onNavigate(QUICK_MODULES[digit - 1].id);
-        }
-      } else if (event.altKey && (event.key.toLowerCase() === 'n' || event.code === 'KeyN')) {
+      if (event.altKey && (event.key.toLowerCase() === 'n' || event.code === 'KeyN')) {
         event.preventDefault();
         onNavigate('invoices');
         window.requestAnimationFrame(onNewInvoice);

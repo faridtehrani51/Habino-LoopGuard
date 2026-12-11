@@ -740,9 +740,6 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
           <h2 className="text-xl font-bold text-slate-800" id="clients-title">
             مدیریت طرف‌های حساب و مخاطبین
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            فهرست کرکره‌ای یکپارچه، جستجوی سریع، کارت حساب تفصیلی، کنترل سقف اعتبار و دفتر کل
-          </p>
           {syncStatusMsg && (
             <div className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium ${
               syncStatusMsg.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
@@ -772,17 +769,6 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
             خروجی CSV
-          </button>
-          <button
-            type="button"
-            onClick={handleCloudSync}
-            disabled={isSyncingCloud}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer border border-emerald-200 disabled:opacity-60 shadow-2xs"
-            title="دریافت و بروزرسانی بلادرنگ مخاطبین از پایگاه داده ابری سوپابیس"
-            id="cloud-sync-clients-btn"
-          >
-            <Cloud className={`w-3.5 h-3.5 text-emerald-600 ${isSyncingCloud ? 'animate-pulse' : ''}`} />
-            <span>{isSyncingCloud ? 'در حال همگام‌سازی...' : 'بروزرسانی از ابر'}</span>
           </button>
           <button
             type="button"

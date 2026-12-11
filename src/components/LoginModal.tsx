@@ -4,6 +4,7 @@ import { supabase, syncSupabaseConfigWithServer } from '../lib/supabase';
 import { SUPABASE_LOGIN_SUCCEEDED_EVENT } from '../lib/supabaseAuth';
 import { GuildType, SubscriptionPlanType } from '../types';
 import { ROLE_DETAILS_FA, PLAN_LIMITS } from '../lib/authEngine';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
 import {
   Shield,
   Building2,
@@ -462,9 +463,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-sm shadow-xs">
-              هـ
-            </div>
+            <HabinoBrandLogo className="h-9 w-9" />
             <div>
               <h2 className="text-sm font-bold text-white leading-tight">پرتال حسابداری هابینو</h2>
               <p className="text-[11px] text-slate-300">سامانه چندمستأجری و امنیت داده‌ها</p>
@@ -1142,9 +1141,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               {/* Profile Card */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-blue-600 text-white font-bold text-lg flex items-center justify-center shadow-xs shrink-0">
-                    {currentUser.fullName ? currentUser.fullName[0] : 'هـ'}
-                  </div>
+                  {currentUser.fullName ? (
+                    <div className="w-12 h-12 rounded-xl bg-blue-600 text-white font-bold text-lg flex items-center justify-center shadow-xs shrink-0">
+                      {currentUser.fullName[0]}
+                    </div>
+                  ) : (
+                    <HabinoBrandLogo className="h-12 w-12 shrink-0" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-bold text-slate-900 truncate">
                       {currentUser.fullName}
