@@ -528,11 +528,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
   // Guild Strategy & Composite Dynamic Form Builder
   const [expandedRowIndex, setExpandedRowIndex] = useState<number | null>(null);
-  const [guildStrategyKey, setGuildStrategyKey] = useState<string>('auto');
-  const effectiveGuild = settings.guild || activeTenant?.metadata?.guildCategory || activeTenant?.guildType;
-  const guildStrategy = useMemo(() => {
-    return GuildStrategyResolver.resolve(guildStrategyKey === 'auto' ? effectiveGuild : guildStrategyKey);
-  }, [effectiveGuild, guildStrategyKey]);
+  const effectiveGuild = settings.guild || settings.guildType;
+  const guildStrategy = useMemo(() => GuildStrategyResolver.resolve(effectiveGuild), [effectiveGuild]);
 
   // ==========================================
   // Auto-Save Draft Engine (ذخیره‌سازی موقت فاکتورهای نیمه‌کاره در LocalStorage)
@@ -2125,8 +2122,19 @@ export const Invoices: React.FC<InvoicesProps> = ({
       </div>
 
       {/* Filter Tabs & Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+      <div className="flex flex-col gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
+        <div className="relative order-first w-full">
+          <input
+            type="text"
+            placeholder="جستجوی سریع شماره فاکتور، طرف‌حساب، یا نام کالا و خدمات..."
+            aria-label="جستجو در فاکتورها"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full pl-3 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+          />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+        </div>
+        <div data-invoice-type-filters="true" className="order-last flex flex-wrap items-center gap-1.5">
           <button
             onClick={() => setActiveTypeTab('all')}
             aria-pressed={activeTypeTab === 'all'}
@@ -2191,20 +2199,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            مرجوعی‌ها (برگشت خرید/فروش)
+            مرجوعی‌ها
           </button>
-        </div>
-
-        {/* Search across invoice number, client name, and items */}
-        <div className="relative w-full md:w-80">
-          <input
-            type="text"
-            placeholder="جستجوی سریع شماره فاکتور، طرف‌حساب، یا نام کالا و خدمات..."
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="w-full pl-3 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-          />
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
         </div>
       </div>
 
@@ -2621,9 +2617,12 @@ export const Invoices: React.FC<InvoicesProps> = ({
                 </div>
               </div>
 
-              <details className="rounded-xl border border-slate-200 bg-white">
+              <details className="group rounded-xl border border-slate-200 bg-white">
                 <summary className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
-                  <span>تنظیمات تکمیلی سند (تاریخ، شماره، پروژه، قالب چاپ، تخفیف کل و توضیحات)</span>
+                  <span className="flex items-center gap-1.5">
+                    <span>تنظیمات تکمیلی سند (تاریخ، شماره، پروژه، قالب چاپ، تخفیف کل و توضیحات)</span>
+                    <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+                  </span>
                   <span className="text-[10px] font-medium text-slate-500">
                     مالیات: {applyTax ? 'فعال' : 'غیرفعال'} · تخفیف کل: {formatCurrency(invoiceWideDiscount, settings.currency)}
                   </span>
@@ -2692,23 +2691,6 @@ export const Invoices: React.FC<InvoicesProps> = ({
                         <option value="">بدون تخصیص به پروژه</option>
                         {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
                       </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">الگوی صنف</label>
-                      <select
-                        value={guildStrategyKey}
-                        onChange={e => setGuildStrategyKey(e.target.value)}
-                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-                      >
-                        <option value="auto">تشخیص خودکار (بر اساس مستأجر فعال)</option>
-                        <option value="installation_construction">نصاب‌ها و ابنیه (متراژ، ضریب سختی و پرت)</option>
-                        <option value="consumables_food_health">مواد مصرفی، بهداشتی و دارویی (انقضا و بچ)</option>
-                        <option value="gold_jewelry">طلا و جواهر (وزن، عیار، اجرت و سود)</option>
-                        <option value="it_digital">فناوری اطلاعات و شبکه (سریال قطعه و SLA)</option>
-                        <option value="automotive_parts">قطعات خودرو و تعمیرگاه (کد فنی و گارانتی)</option>
-                        <option value="general_standard">خدمات و مهندسی استاندارد</option>
-                      </select>
-                      <span className="mt-1 block text-[10px] text-slate-500">الگوی فعلی: {guildStrategy.badge}</span>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
@@ -3027,15 +3009,17 @@ export const Invoices: React.FC<InvoicesProps> = ({
                             className="w-full min-h-9 p-2 bg-white border border-blue-200 rounded-lg text-xs font-mono text-blue-700 disabled:bg-slate-100"
                           />
                         </div>
-                        <div className="sm:col-span-2">
-                          <DynamicGuildFormSection
-                            strategy={guildStrategy}
-                            compositeGroup={guildStrategy.buildItemFormComposite()}
-                            values={item.metadata || {}}
-                            onChange={(newMeta) => handleItemMetadataChange(idx, newMeta)}
-                            compact={true}
-                          />
-                        </div>
+                        {guildStrategy.guildKey !== 'general_standard' && (
+                          <div className="sm:col-span-2">
+                            <DynamicGuildFormSection
+                              strategy={guildStrategy}
+                              compositeGroup={guildStrategy.buildItemFormComposite()}
+                              values={item.metadata || {}}
+                              onChange={(newMeta) => handleItemMetadataChange(idx, newMeta)}
+                              compact={true}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

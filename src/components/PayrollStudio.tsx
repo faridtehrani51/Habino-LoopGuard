@@ -72,6 +72,43 @@ import { PayrollSummaryCards } from './PayrollSummaryCards';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { ModalPortal } from './common/ModalPortal';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
+import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
+import { printElementInPortal } from '../lib/printPortal';
+
+interface PayrollContractSignature {
+  dataUrl: string;
+  signerName: string;
+  signedAt: string;
+  signatureHash: string;
+}
+
+interface PayrollEmploymentContract {
+  employerName: string;
+  employerNationalId: string;
+  jobTitle: string;
+  workplace: string;
+  startDate: string;
+  endDate: string;
+  workHours: number;
+  baseSalary: number;
+  housingAllowance: number;
+  groceryAllowance: number;
+  positionAllowance: number;
+  terminationConditions: string;
+  provisions: string;
+  employerSignature?: PayrollContractSignature;
+  employeeSignature?: PayrollContractSignature;
+}
+
+function getStoredEmploymentContracts(tenantId: string): Record<string, PayrollEmploymentContract> {
+  const raw = localStorage.getItem(`habino_payroll_contracts_${tenantId}`);
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('پرونده قراردادهای حقوقی ذخیره‌شده معتبر نیست.');
+  }
+  return parsed as Record<string, PayrollEmploymentContract>;
+}
 
 export const PayrollStudio: React.FC = () => {
   const { addAccountingEntries, settings, activeTenantId } = useAccounting();
@@ -84,6 +121,14 @@ export const PayrollStudio: React.FC = () => {
   const [periods, setPeriods] = useState<PayrollPeriod[]>(() => getStoredPayrollPeriods(activeTenantId));
   const [slips, setSlips] = useState<PayrollSlip[]>(() => getStoredPayrollSlips(undefined, activeTenantId));
   const [ssoConfig, setSsoConfig] = useState<SSODisketteConfig>(() => getStoredSSOConfig(activeTenantId));
+  const [employmentContracts, setEmploymentContracts] = useState<Record<string, PayrollEmploymentContract>>(
+    () => getStoredEmploymentContracts(activeTenantId)
+  );
+  const [contractEmployee, setContractEmployee] = useState<Employee | null>(null);
+  const [contractDraft, setContractDraft] = useState<PayrollEmploymentContract | null>(null);
+  const [contractSignatureRole, setContractSignatureRole] = useState<'employer' | 'employee' | null>(null);
+  const [selectedSlipIds, setSelectedSlipIds] = useState<string[]>([]);
+  const [showBulkSlipPrint, setShowBulkSlipPrint] = useState(false);
 
   // Active Period selection
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(() => {
@@ -172,6 +217,7 @@ export const PayrollStudio: React.FC = () => {
     setSelectedPeriodId(tenantPeriods[0]?.id || '');
     setSlips(getStoredPayrollSlips(undefined, activeTenantId));
     setSsoConfig(getStoredSSOConfig(activeTenantId));
+    setEmploymentContracts(getStoredEmploymentContracts(activeTenantId));
   }, [activeTenantId]);
 
   useEffect(() => {
@@ -182,6 +228,8 @@ export const PayrollStudio: React.FC = () => {
       setPeriods(getStoredPayrollPeriods(activeTenantId));
       setSlips(getStoredPayrollSlips(undefined, activeTenantId));
       setSelectedPeriodId('');
+      localStorage.removeItem(`habino_payroll_contracts_${activeTenantId}`);
+      setEmploymentContracts({});
     };
 
     window.addEventListener('habino_factory_reset_occurred', handleFactoryReset);
@@ -217,6 +265,66 @@ export const PayrollStudio: React.FC = () => {
   const showToast = (text: string, type: 'success' | 'info' | 'error' = 'success') => {
     setNotificationMsg({ text, type });
     setTimeout(() => setNotificationMsg(null), 4000);
+  };
+
+  const openEmploymentContract = (employee: Employee) => {
+    const savedContract = employmentContracts[employee.id];
+    const currentSlip = currentPeriodSlips.find(slip => slip.employeeId === employee.id);
+    setContractEmployee(employee);
+    setContractDraft(savedContract || {
+      employerName: settings.legalName || settings.name || '',
+      employerNationalId: settings.nationalId || '',
+      jobTitle: employee.jobTitle,
+      workplace: employee.workplace || settings.address || '',
+      startDate: employee.contractDate || employee.hireDate,
+      endDate: employee.contractEndDate || '',
+      workHours: employee.monthlyWorkHours || 220,
+      baseSalary: employee.monthlyBaseSalary || employee.baseDailyWage * 30,
+      housingAllowance: employee.hasHousingAllowance ? currentSlip?.housingAllowance || 0 : 0,
+      groceryAllowance: employee.hasGroceryAllowance ? currentSlip?.groceryAllowance || 0 : 0,
+      positionAllowance: employee.positionAllowance,
+      terminationConditions: employee.terminationConditions || 'فسخ قرارداد با رعایت تشریفات و الزامات قانون کار و تأمین اجتماعی انجام می‌شود.',
+      provisions: 'این قرارداد مطابق قانون کار جمهوری اسلامی ایران تنظیم شده و پرداخت حقوق و مزایای مصوب در موعد مقرر انجام می‌شود.'
+    });
+  };
+
+  const persistEmploymentContract = (): boolean => {
+    if (!contractEmployee || !contractDraft) return false;
+    const updatedContracts = { ...employmentContracts, [contractEmployee.id]: contractDraft };
+    try {
+      localStorage.setItem(`habino_payroll_contracts_${activeTenantId}`, JSON.stringify(updatedContracts));
+      setEmploymentContracts(updatedContracts);
+      showToast('قرارداد در پرونده پرسنل ذخیره شد.');
+      return true;
+    } catch (error) {
+      showToast(`ذخیره قرارداد ناموفق بود: ${error instanceof Error ? error.message : String(error)}`, 'error');
+      return false;
+    }
+  };
+
+  const handleContractSignatureSave = (payload: SignatureDataPayload) => {
+    if (!contractDraft || !contractSignatureRole) return;
+    const signature: PayrollContractSignature = {
+      dataUrl: payload.dataUrl,
+      signerName: payload.signerName,
+      signedAt: payload.signedAt,
+      signatureHash: payload.signatureHash
+    };
+    setContractDraft({
+      ...contractDraft,
+      [contractSignatureRole === 'employer' ? 'employerSignature' : 'employeeSignature']: signature
+    });
+    setContractSignatureRole(null);
+  };
+
+  const selectedSlipsForPrint = selectedSlipIds.length
+    ? currentPeriodSlips.filter(slip => selectedSlipIds.includes(slip.id))
+    : currentPeriodSlips;
+
+  const toggleSlipSelection = (slipId: string) => {
+    setSelectedSlipIds(current =>
+      current.includes(slipId) ? current.filter(id => id !== slipId) : [...current, slipId]
+    );
   };
 
   // Copy helper
@@ -823,6 +931,15 @@ export const PayrollStudio: React.FC = () => {
                 <RefreshCw className="w-3.5 h-3.5" />
                 محاسبه مجدد کل لیست
               </button>
+              <button
+                type="button"
+                disabled={currentPeriodSlips.length === 0}
+                onClick={() => setShowBulkSlipPrint(true)}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                چاپ گروهی {selectedSlipIds.length ? `(${toPersianDigits(selectedSlipIds.length)} انتخاب‌شده)` : '(کل دوره)'}
+              </button>
             </div>
           </div>
 
@@ -832,6 +949,14 @@ export const PayrollStudio: React.FC = () => {
               <table className="w-full text-right text-xs">
                 <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
                   <tr>
+                    <th className="py-3 px-2 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="انتخاب همه فیش‌های دوره"
+                        checked={currentPeriodSlips.length > 0 && currentPeriodSlips.every(slip => selectedSlipIds.includes(slip.id))}
+                        onChange={event => setSelectedSlipIds(event.target.checked ? currentPeriodSlips.map(slip => slip.id) : [])}
+                      />
+                    </th>
                     <th className="py-3 px-4">پرسنل و شغل</th>
                     <th className="py-3 px-3">کد ملی / بیمه</th>
                     <th className="py-3 px-2 text-center">کارکرد (روز)</th>
@@ -842,6 +967,7 @@ export const PayrollStudio: React.FC = () => {
                     <th className="py-3 px-3 text-blue-700">بیمه ۷٪</th>
                     <th className="py-3 px-3 text-amber-700">مالیات ماده ۸۴</th>
                     <th className="py-3 px-3 text-emerald-700 font-bold">خالص پرداختی</th>
+                    <th className="py-3 px-3">وضعیت</th>
                     <th className="py-3 px-3 text-center">عملیات</th>
                   </tr>
                 </thead>
@@ -849,7 +975,23 @@ export const PayrollStudio: React.FC = () => {
                   {currentPeriodSlips.map((slip) => {
                     const totalAllowances = slip.housingAllowance + slip.groceryAllowance + slip.childAllowance + slip.positionAllowance + slip.bonuses;
                     return (
-                      <tr key={slip.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr
+                        key={slip.id}
+                        className="cursor-pointer hover:bg-slate-50/80 transition-colors"
+                        onClick={event => {
+                          if ((event.target as HTMLElement).closest('input, button')) return;
+                          setSelectedSlipId(slip.id);
+                          setActiveTab('digital_payslip');
+                        }}
+                      >
+                        <td className="py-3.5 px-2 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`انتخاب فیش ${slip.employeeName}`}
+                            checked={selectedSlipIds.includes(slip.id)}
+                            onChange={() => toggleSlipSelection(slip.id)}
+                          />
+                        </td>
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-slate-900 text-sm">{slip.employeeName}</div>
                           <div className="text-slate-600 text-[11px]">{slip.jobTitle}</div>
@@ -896,6 +1038,9 @@ export const PayrollStudio: React.FC = () => {
                         <td className="py-3.5 px-3 font-bold text-emerald-700 text-sm">
                           {formatCurrency(slip.netPayable, 'IRR')}
                         </td>
+                        <td className="py-3.5 px-3 text-xs">
+                          {currentPeriod?.status === 'posted_to_ledger' ? 'ثبت در دفتر کل' : currentPeriod?.status === 'approved' ? 'تأییدشده' : 'آماده پرداخت'}
+                        </td>
                         <td className="py-3.5 px-3 text-center">
                           <button
                             onClick={() => {
@@ -915,13 +1060,14 @@ export const PayrollStudio: React.FC = () => {
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200 text-slate-900">
                   <tr>
-                    <td colSpan={6} className="py-3.5 px-4 text-left">
+                    <td colSpan={7} className="py-3.5 px-4 text-left">
                       جمع کل دوره ({toPersianDigits(currentPeriodSlips.length)} پرسنل):
                     </td>
                     <td className="py-3.5 px-3">{formatCurrency(periodTotals.totalGrossSalary, 'IRR')}</td>
                     <td className="py-3.5 px-3 text-blue-700">{formatCurrency(periodTotals.totalEmployeeInsurance7Percent, 'IRR')}</td>
                     <td className="py-3.5 px-3 text-amber-700">{formatCurrency(periodTotals.totalPayrollTax, 'IRR')}</td>
                     <td className="py-3.5 px-3 text-emerald-700">{formatCurrency(periodTotals.totalNetSalary, 'IRR')}</td>
+                    <td></td>
                     <td></td>
                   </tr>
                 </tfoot>
@@ -1024,6 +1170,15 @@ export const PayrollStudio: React.FC = () => {
 
                   <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
+                      onClick={() => openEmploymentContract(emp)}
+                      className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                      title="قرارداد کار"
+                      aria-label={`قرارداد کار ${emp.firstName} ${emp.lastName}`}
+                    >
+                      <FileText className="w-4 h-4" />
+                    </button>
+                    <button
                       onClick={() => handleEditClick(emp)}
                       className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                       title="ویرایش حکم"
@@ -1102,18 +1257,22 @@ export const PayrollStudio: React.FC = () => {
 
             <div className="flex items-center gap-3">
               <button
-                onClick={() => window.print()}
+                type="button"
+                onClick={() => printElementInPortal('payroll-single-slip-print', ['habino-payroll-slip-print'])}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-sm transition-all"
               >
                 <Printer className="w-4 h-4" />
                 چاپ رسمی فیش حقوقی
+              </button>
+              <button type="button" onClick={() => setActiveTab('slips')} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700">
+                بستن پیش‌نمایش
               </button>
             </div>
           </div>
 
           {/* The Payslip (Print Optimized) */}
           {activeSlip ? (
-            <div className="bg-white border-2 border-slate-300 rounded-2xl p-8 max-w-4xl mx-auto shadow-md space-y-6 print:shadow-none print:border-slate-400 print:p-4 print:max-w-full">
+            <div id="payroll-single-slip-print" className="bg-white border-2 border-slate-300 rounded-2xl p-8 max-w-4xl mx-auto shadow-md space-y-6 print:shadow-none print:border-slate-400 print:p-4 print:max-w-full">
               {/* Slip Header */}
               <div className="flex flex-col sm:flex-row items-center justify-between pb-6 border-b-2 border-slate-800 gap-4">
                 <div className="flex items-center gap-3">
@@ -2442,8 +2601,205 @@ export const PayrollStudio: React.FC = () => {
           </div>
         </ModalPortal>
       )}
+
+      {showBulkSlipPrint && currentPeriod && (
+        <ModalPortal onClose={() => setShowBulkSlipPrint(false)} className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
+          <div className="max-h-[92dvh] w-full max-w-5xl space-y-4 overflow-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="no-print flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">پیش‌نمایش چاپ گروهی فیش‌های حقوقی</h3>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={selectedSlipsForPrint.length === 0}
+                  onClick={() => printElementInPortal('payroll-bulk-slip-print', ['habino-payroll-slip-print'])}
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  <Printer className="h-4 w-4" /> چاپ {toPersianDigits(selectedSlipsForPrint.length)} فیش
+                </button>
+                <button type="button" onClick={() => setShowBulkSlipPrint(false)} aria-label="بستن" className="rounded-lg border px-3 py-2 text-sm">بستن</button>
+              </div>
+            </div>
+            <div id="payroll-bulk-slip-print" className="space-y-5">
+              {selectedSlipsForPrint.map(slip => (
+                <PayrollSlipPrintPage
+                  key={slip.id}
+                  slip={slip}
+                  period={currentPeriod}
+                  companyName={settings.legalName || settings.name}
+                  workshopCode={ssoConfig.workshopCode}
+                />
+              ))}
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {contractEmployee && contractDraft && (
+        <ModalPortal onClose={() => { setContractEmployee(null); setContractDraft(null); }} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-5">
+          <div className="max-h-[94dvh] w-full max-w-4xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="no-print flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">قرارداد کار — {contractEmployee.firstName} {contractEmployee.lastName}</h3>
+              <button type="button" onClick={() => { setContractEmployee(null); setContractDraft(null); }} aria-label="بستن" className="rounded-lg border px-3 py-2 text-sm">بستن</button>
+            </div>
+            <div className="no-print grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold">نام کارفرما
+                <input value={contractDraft.employerName} onChange={event => setContractDraft({ ...contractDraft, employerName: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">شناسه/کد ملی کارفرما
+                <input value={contractDraft.employerNationalId} onChange={event => setContractDraft({ ...contractDraft, employerNationalId: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">عنوان شغل
+                <input value={contractDraft.jobTitle} onChange={event => setContractDraft({ ...contractDraft, jobTitle: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">محل کار
+                <input value={contractDraft.workplace} onChange={event => setContractDraft({ ...contractDraft, workplace: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">تاریخ شروع
+                <CalendarJalaliDateInput value={contractDraft.startDate} onChange={value => setContractDraft({ ...contractDraft, startDate: value })} />
+              </label>
+              <label className="text-xs font-semibold">تاریخ پایان (اختیاری)
+                <CalendarJalaliDateInput value={contractDraft.endDate} onChange={value => setContractDraft({ ...contractDraft, endDate: value })} />
+              </label>
+              <label className="text-xs font-semibold">ساعات کار ماهانه
+                <input type="number" min="1" value={contractDraft.workHours} onChange={event => setContractDraft({ ...contractDraft, workHours: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">حقوق پایه ماهانه (ریال)
+                <input type="number" min="0" value={contractDraft.baseSalary} onChange={event => setContractDraft({ ...contractDraft, baseSalary: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">حق مسکن مصوب (ریال)
+                <input type="number" min="0" value={contractDraft.housingAllowance} onChange={event => setContractDraft({ ...contractDraft, housingAllowance: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">بن و مزایای مصرفی (ریال)
+                <input type="number" min="0" value={contractDraft.groceryAllowance} onChange={event => setContractDraft({ ...contractDraft, groceryAllowance: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold">سایر مزایای مصوب (ریال)
+                <input type="number" min="0" value={contractDraft.positionAllowance} onChange={event => setContractDraft({ ...contractDraft, positionAllowance: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold sm:col-span-2">شرایط فسخ قرارداد
+                <textarea rows={2} value={contractDraft.terminationConditions} onChange={event => setContractDraft({ ...contractDraft, terminationConditions: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <label className="text-xs font-semibold sm:col-span-2">مفاد و توضیحات تکمیلی
+                <textarea rows={3} value={contractDraft.provisions} onChange={event => setContractDraft({ ...contractDraft, provisions: event.target.value })} className="mt-1 w-full rounded-lg border p-2" />
+              </label>
+              <div className="flex flex-wrap gap-2 sm:col-span-2">
+                <button type="button" onClick={() => setContractSignatureRole('employer')} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">
+                  {contractDraft.employerSignature ? 'به‌روزرسانی امضای کارفرما' : 'ثبت امضای کارفرما'}
+                </button>
+                <button type="button" onClick={() => setContractSignatureRole('employee')} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">
+                  {contractDraft.employeeSignature ? 'به‌روزرسانی امضای کارمند' : 'ثبت امضای کارمند'}
+                </button>
+                <button type="button" onClick={persistEmploymentContract} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">ذخیره در پرونده پرسنل</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!contractDraft.employerSignature || !contractDraft.employeeSignature) {
+                      showToast('برای چاپ رسمی، امضای کارفرما و کارمند را ثبت کنید.', 'error');
+                      return;
+                    }
+                    if (persistEmploymentContract()) {
+                      printElementInPortal('employment-contract-print', ['habino-employment-contract-print']);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
+                >
+                  <Printer className="h-4 w-4" /> چاپ رسمی A4 قرارداد
+                </button>
+              </div>
+            </div>
+            <article id="employment-contract-print" className="space-y-4 border border-slate-300 bg-white p-6 text-slate-900">
+              <header className="border-b border-slate-300 pb-3 text-center">
+                <h1 className="text-xl font-bold">قرارداد کار</h1>
+                <p className="mt-1 text-sm">{contractDraft.employerName} و {contractEmployee.firstName} {contractEmployee.lastName}</p>
+              </header>
+              <section className="grid grid-cols-2 gap-3 text-sm">
+                <p>کارفرما: <strong>{contractDraft.employerName}</strong></p><p>شناسه کارفرما: <strong>{contractDraft.employerNationalId || '—'}</strong></p>
+                <p>کارمند: <strong>{contractEmployee.firstName} {contractEmployee.lastName}</strong></p><p>کد ملی کارمند: <strong>{contractEmployee.nationalId}</strong></p>
+                <p>عنوان شغل: <strong>{contractDraft.jobTitle}</strong></p><p>محل کار: <strong>{contractDraft.workplace}</strong></p>
+                <p>مدت: <strong>{contractDraft.startDate} تا {contractDraft.endDate || 'نامحدود/طبق قانون'}</strong></p><p>ساعات کار ماهانه: <strong>{toPersianDigits(contractDraft.workHours)}</strong></p>
+              </section>
+              <section className="space-y-2 border-y border-slate-200 py-3 text-sm">
+                <h2 className="font-bold">حقوق و مزایای مصوب</h2>
+                <p>حقوق پایه: {formatCurrency(contractDraft.baseSalary, 'IRR')} · مسکن: {formatCurrency(contractDraft.housingAllowance, 'IRR')} · بن: {formatCurrency(contractDraft.groceryAllowance, 'IRR')} · سایر مزایا: {formatCurrency(contractDraft.positionAllowance, 'IRR')}</p>
+                <p><strong>شرایط فسخ:</strong> {contractDraft.terminationConditions}</p>
+                <p><strong>مفاد تکمیلی:</strong> {contractDraft.provisions}</p>
+                <p className="text-xs">این قرارداد تابع قانون کار و مقررات لازم‌الاجرای تأمین اجتماعی است.</p>
+              </section>
+              <section className="grid grid-cols-2 gap-8 pt-3 text-center text-xs">
+                <div>
+                  <p className="font-bold">امضای کارفرما — {contractDraft.employerSignature?.signerName || contractDraft.employerName}</p>
+                  {contractDraft.employerSignature && <img src={contractDraft.employerSignature.dataUrl} alt="امضای کارفرما" className="mx-auto mt-2 h-20 max-w-full object-contain" />}
+                  <p className="mt-2">تاریخ: {contractDraft.employerSignature?.signedAt ? new Date(contractDraft.employerSignature.signedAt).toLocaleDateString('fa-IR') : '—'}</p>
+                </div>
+                <div>
+                  <p className="font-bold">امضای کارمند — {contractDraft.employeeSignature?.signerName || `${contractEmployee.firstName} ${contractEmployee.lastName}`}</p>
+                  {contractDraft.employeeSignature && <img src={contractDraft.employeeSignature.dataUrl} alt="امضای کارمند" className="mx-auto mt-2 h-20 max-w-full object-contain" />}
+                  <p className="mt-2">تاریخ: {contractDraft.employeeSignature?.signedAt ? new Date(contractDraft.employeeSignature.signedAt).toLocaleDateString('fa-IR') : '—'}</p>
+                </div>
+              </section>
+            </article>
+          </div>
+        </ModalPortal>
+      )}
+
+      {contractSignatureRole && contractEmployee && (
+        <PhysicalSignatureCanvas
+          invoiceNumber={`contract-${contractEmployee.id}`}
+          defaultSignerName={contractSignatureRole === 'employer' ? contractDraft?.employerName : `${contractEmployee.firstName} ${contractEmployee.lastName}`}
+          defaultSignerRole={contractSignatureRole === 'employer' ? 'vendor' : 'client'}
+          title={contractSignatureRole === 'employer' ? 'امضای کارفرما برای قرارداد کار' : 'امضای کارمند برای قرارداد کار'}
+          onSave={handleContractSignatureSave}
+          onCancel={() => setContractSignatureRole(null)}
+        />
+      )}
     </div>
   );
 };
+
+const PayrollSlipPrintPage: React.FC<{
+  slip: PayrollSlip;
+  period: PayrollPeriod;
+  companyName: string;
+  workshopCode: string;
+}> = ({ slip, period, companyName, workshopCode }) => (
+  <article className="min-h-[245mm] space-y-5 border-2 border-slate-400 bg-white p-8 text-slate-900" style={{ breakAfter: 'page', pageBreakAfter: 'always' }}>
+    <header className="flex items-start justify-between border-b-2 border-slate-800 pb-4">
+      <div>
+        <h1 className="text-xl font-bold">{companyName || 'سازمان'}</h1>
+        <p className="mt-1 text-sm">فیش حقوق و دستمزد ماهانه</p>
+      </div>
+      <div className="text-left text-xs">
+        <p>دوره: {period.monthName} {toPersianDigits(period.year)}</p>
+        <p>کد کارگاه: {workshopCode || '—'}</p>
+        <p>شماره فیش: {slip.id.slice(0, 16)}</p>
+      </div>
+    </header>
+    <section className="grid grid-cols-2 gap-3 rounded-lg border border-slate-300 p-4 text-sm">
+      <p>نام کارمند: <strong>{slip.employeeName}</strong></p><p>کد ملی: <strong>{slip.nationalId}</strong></p>
+      <p>عنوان شغل: <strong>{slip.jobTitle}</strong></p><p>شماره بیمه: <strong>{slip.ssoInsuranceNumber}</strong></p>
+      <p>روز کارکرد: <strong>{toPersianDigits(slip.daysWorked)}</strong></p><p>اضافه‌کاری: <strong>{toPersianDigits(slip.overtimeHours)} ساعت</strong></p>
+      <p>بانک: <strong>{slip.bankName}</strong></p><p>شماره شبا: <strong>{slip.shabaNumber}</strong></p>
+    </section>
+    <table className="w-full border-collapse text-right text-sm">
+      <thead><tr className="border-b bg-slate-100"><th className="p-3">شرح</th><th className="p-3">دریافتی</th><th className="p-3">کسورات</th></tr></thead>
+      <tbody className="divide-y divide-slate-200">
+        <tr><td className="p-3">حقوق پایه کارکرد</td><td className="p-3">{formatCurrency(slip.baseSalary, 'IRR')}</td><td className="p-3">—</td></tr>
+        <tr><td className="p-3">حق مسکن و بن</td><td className="p-3">{formatCurrency(slip.housingAllowance + slip.groceryAllowance, 'IRR')}</td><td className="p-3">—</td></tr>
+        <tr><td className="p-3">حق اولاد و مزایای شغلی</td><td className="p-3">{formatCurrency(slip.childAllowance + slip.positionAllowance + slip.bonuses, 'IRR')}</td><td className="p-3">—</td></tr>
+        <tr><td className="p-3">اضافه‌کاری</td><td className="p-3">{formatCurrency(slip.overtimePay, 'IRR')}</td><td className="p-3">—</td></tr>
+        <tr><td className="p-3">بیمه سهم کارمند</td><td className="p-3">—</td><td className="p-3">{formatCurrency(slip.employeeInsurance7Percent, 'IRR')}</td></tr>
+        <tr><td className="p-3">مالیات حقوق</td><td className="p-3">—</td><td className="p-3">{formatCurrency(slip.incomeTax, 'IRR')}</td></tr>
+        <tr><td className="p-3">مساعده و سایر کسورات</td><td className="p-3">—</td><td className="p-3">{formatCurrency(slip.advancePaymentDeduction + slip.otherDeductions, 'IRR')}</td></tr>
+      </tbody>
+      <tfoot className="border-t-2 border-slate-700 font-bold">
+        <tr><td className="p-3">جمع ناخالص</td><td className="p-3">{formatCurrency(slip.grossSalary, 'IRR')}</td><td className="p-3">جمع کسورات: {formatCurrency(slip.totalDeductions, 'IRR')}</td></tr>
+        <tr><td colSpan={3} className="p-4 text-center text-lg">خالص پرداختی: {formatCurrency(slip.netPayable, 'IRR')}</td></tr>
+      </tfoot>
+    </table>
+    <footer className="grid grid-cols-2 gap-10 pt-10 text-center text-xs">
+      <p>امضای کارفرما و مهر سازمان: ____________________</p>
+      <p>امضای کارمند: ____________________</p>
+    </footer>
+  </article>
+);
 
 export default PayrollStudio;

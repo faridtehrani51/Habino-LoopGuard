@@ -1123,7 +1123,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       }`}>
         <div className="flex items-center gap-2 sm:gap-4">
           <div className={`flex items-center gap-2 font-bold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
-            <HabinoBrandLogo className="h-8 w-8 rounded-lg shadow-sm" />
+            <HabinoBrandLogo className="h-12 w-12 rounded-lg shadow-sm" />
             <span className="hidden xs:inline">میزکار هابینو</span>
             <span className="text-[10px] text-[#927832] font-medium px-1.5 py-0.5 bg-[#fff9e8] border border-[#eadcae] rounded-md">هابینو</span>
           </div>
@@ -1779,7 +1779,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
               startMenuOpen ? 'bg-blue-700 text-white ring-2 ring-blue-200' : 'bg-blue-600 hover:bg-blue-700 text-white'
             }`}
           >
-            <HabinoBrandLogo className="h-4 w-4" />
+            <HabinoBrandLogo className="h-6 w-6" />
             <span>هابینو</span>
           </button>
 

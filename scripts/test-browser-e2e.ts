@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
 import { execSync, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
+
+const resolveChromiumExecutablePath = (): string | undefined => {
+  const defaultPath = chromium.executablePath();
+  if (defaultPath && fs.existsSync(defaultPath)) return undefined;
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+    '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell'
+  ].filter(Boolean) as string[];
+  return candidates.find(candidate => fs.existsSync(candidate));
+};
 
 const ROOT = process.cwd();
 const DIST_SERVER = path.join(ROOT, 'dist', 'server.cjs');
@@ -21,7 +33,11 @@ const getFreePort = async (): Promise<number> =>
 
 const buildProductionArtifacts = () => {
   console.log('[E2E] Building fresh production client and server...');
-  execSync('npm run build', { cwd: ROOT, stdio: 'inherit' });
+  execSync('npm run build', {
+    cwd: ROOT,
+    env: { ...process.env, NODE_ENV: 'production' },
+    stdio: 'inherit'
+  });
 };
 
 const startTestServer = async (port: number): Promise<ChildProcess> => {
@@ -233,8 +249,10 @@ async function run() {
   let browser: Browser | null = null;
 
   try {
+    const executablePath = resolveChromiumExecutablePath();
     browser = await chromium.launch({
       headless: true,
+      ...(executablePath ? { executablePath } : {}),
       args: ['--no-sandbox', '--disable-dev-shm-usage']
     });
 
@@ -267,10 +285,40 @@ async function run() {
 
       await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
       assert.equal(await page.locator('#admin-sidebar-navigation').count(), 0, 'Tenant workspace must not expose platform admin navigation');
+      assert.equal(await page.locator('[aria-label="صفحه معرفی و تعرفه‌ها"]').count(), 0, 'Signed-in tenant must not get a landing/pricing link in the header');
+      assert.equal(await page.locator('#accounting-sidebar-nav').getByText('صفحه معرفی و تعرفه‌ها').count(), 0, 'Signed-in tenant sidebar must not link to the landing/pricing page');
+      const tenantNavigationText = await page.locator('#accounting-sidebar-nav').innerText();
+      assert.doesNotMatch(tenantNavigationText, /ممیزی ۱۰۰ سناریو|آزمون آمادگی انتشار|تست استرس|ایزولاسیون RLS|عیب‌یاب زنده|رودمپ و تصمیمات|پروتکل هویت دیجیتال DID|وب‌سرویس و وب‌هوک/);
+      assert.equal(await page.locator('#accounting-sidebar-nav [data-studios-toggle]').count(), 0, 'Studios navigation must not use a downward accordion');
 
-      // Single desktop scrollbar invariant: <main> should overflow-visible (no trapped desktop scroll)
-      const mainOverflow = await page.locator('main').evaluate(el => getComputedStyle(el).overflowY);
-      assert.equal(mainOverflow, 'visible', 'Desktop <main> must use visible overflow for single page scroll');
+      const desktopScrollStyles = await page.evaluate(() => ({
+        htmlDirection: getComputedStyle(document.documentElement).direction,
+        bodyDirection: getComputedStyle(document.body).direction,
+        mainOverflowY: getComputedStyle(document.querySelector('main')!).overflowY,
+        asideOverflowY: getComputedStyle(document.querySelector('aside')!).overflowY,
+        navOverflowY: getComputedStyle(document.querySelector('#accounting-sidebar-nav')!).overflowY
+      }));
+      assert.deepEqual(desktopScrollStyles, {
+        htmlDirection: 'ltr',
+        bodyDirection: 'rtl',
+        mainOverflowY: 'visible',
+        asideOverflowY: 'visible',
+        navOverflowY: 'visible'
+      }, `Desktop workspace must use one document scroll with RTL content and a right-side browser scrollbar: ${JSON.stringify(desktopScrollStyles)}`);
+
+      const logoImage = page.locator('img[src="/assets/habino-logo.png"]').first();
+      await logoImage.waitFor();
+      assert.ok(await logoImage.evaluate(img => (img as HTMLImageElement).naturalWidth > 0), 'Habino logo image must load in the production build');
+      const logoResponse = await page.request.get(`${baseUrl}/assets/habino-logo.png`);
+      assert.ok(logoResponse.ok(), `Habino logo public asset must not return 404 (status ${logoResponse.status()})`);
+      const darkLogoImage = page.locator('img[src="/assets/habino-logo-dark.png"]').first();
+      await darkLogoImage.waitFor({ state: 'attached' });
+      await darkLogoImage.evaluate(img => (img as HTMLImageElement).decode());
+      assert.ok(await darkLogoImage.evaluate(img => (img as HTMLImageElement).naturalWidth > 0), 'Dark-theme Habino logo image must load in the production build');
+      const darkLogoResponse = await page.request.get(`${baseUrl}/assets/habino-logo-dark.png`);
+      assert.ok(darkLogoResponse.ok(), `Dark-theme Habino logo public asset must not return 404 (status ${darkLogoResponse.status()})`);
+      assert.equal(await logoImage.isVisible(), true, 'Light logo must be visible in the light theme');
+      assert.equal(await darkLogoImage.isVisible(), false, 'Dark logo must be hidden in the light theme');
 
       // Verify "ابزارهای پرکاربرد من" bar & zero "گلچین"
       const bodyText = await page.locator('body').innerText();
@@ -310,22 +358,54 @@ async function run() {
         'Frequent tools must remain exclusive to the Dashboard after reload'
       );
 
-      // Welcome Guide day contrast check
+      // Welcome guide must fit without its own vertical scroll at standard desktop resolution.
+      await page.setViewportSize({ width: 1366, height: 768 });
       await page.click('#workflow-guide-btn');
       const welcomeDialog = page.locator('[role="dialog"]').last();
       await welcomeDialog.waitFor();
       const welcomeCard = welcomeDialog.locator('> div').first();
+      const welcomeFit = await welcomeCard.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          top: rect.top,
+          bottom: rect.bottom,
+          height: rect.height,
+          clientHeight: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+          overflowY: style.overflowY
+        };
+      });
+      assert.ok(
+        welcomeFit.top >= 0 && welcomeFit.bottom <= 768 &&
+          welcomeFit.scrollHeight <= welcomeFit.clientHeight + 1 &&
+          !['auto', 'scroll'].includes(welcomeFit.overflowY),
+        `Welcome guide must fit the 1366×768 viewport without vertical scrolling: ${JSON.stringify(welcomeFit)}`
+      );
       const welcomeColors = await welcomeCard.evaluate(el => {
         const s = getComputedStyle(el);
         return { bg: s.backgroundColor, fg: s.color };
       });
       assert.ok(luminance(parseRgb(welcomeColors.bg)) > 190, `Welcome modal light bg too dark: ${welcomeColors.bg}`);
       assert.ok(luminance(parseRgb(welcomeColors.fg)) < 90, `Welcome modal light text too faint: ${welcomeColors.fg}`);
-      await page.keyboard.press('Escape');
+      await welcomeDialog.locator('button[aria-label="بستن"]').click();
+      await page.setViewportSize({ width: 1440, height: 900 });
 
-      // Test Alt+1 launches tool 1 ("صدور فاکتور جدید" -> opens Invoice form modal!)
-      await page.keyboard.press('Alt+1');
+      const invoiceNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'فاکتورها و اسناد' });
+      await invoiceNavItem.click();
+      await page.waitForSelector('#invoices-module');
+      const invoiceFilterSize = await page.locator('[data-invoice-type-filters="true"]').evaluate(element => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        overflowX: getComputedStyle(element).overflowX
+      }));
+      assert.ok(invoiceFilterSize.scrollWidth <= invoiceFilterSize.clientWidth + 1, `Invoice filter tabs must fit without horizontal scrolling: ${JSON.stringify(invoiceFilterSize)}`);
+      assert.notEqual(invoiceFilterSize.overflowX, 'auto', 'Invoice filter tabs must not use horizontal overflow');
+
+      // Alt+N is the dedicated shortcut for opening the new invoice form.
+      await page.keyboard.press('Alt+n');
       await page.waitForSelector('form[data-enter-nav="true"] [data-invoice-row-desc="0"]', { timeout: 10_000 });
+      assert.equal(await page.getByText('الگوی صنف').count(), 0, 'Invoice form must not expose a manual guild selector');
 
       // Test Space key preserves typing spaces in Persian text & Enter navigates forward + adds row
       const row0Desc = page.locator('[data-invoice-row-desc="0"]');
@@ -380,6 +460,8 @@ async function run() {
         window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'dark' }));
       });
       await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+      assert.equal(await logoImage.isVisible(), false, 'Light logo must be hidden in the dark theme');
+      assert.equal(await darkLogoImage.isVisible(), true, 'Dark logo must be visible in the dark theme');
       await workspaceNavItem.hover();
       const darkHoverColors = await workspaceNavItem.evaluate(element => {
         const style = getComputedStyle(element);
@@ -472,8 +554,17 @@ async function run() {
         window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'light' }));
       });
       const reportsFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]');
-      await reportsFlyoutBtn.click();
+      await reportsFlyoutBtn.hover();
       const reportsFlyout = page.locator('[data-sidebar-flyout="reports"]');
+      await reportsFlyout.waitFor();
+      await reportsFlyout.hover();
+      await page.waitForTimeout(180);
+      assert.equal(await reportsFlyout.count(), 1, 'Moving from the parent into its flyout must cancel hover-intent closing');
+      await page.locator('main').hover({ position: { x: 30, y: 30 } });
+      await page.waitForTimeout(180);
+      assert.equal(await page.locator('[data-sidebar-flyout="reports"]').count(), 0, 'Leaving both the parent and flyout must auto-close the pane');
+
+      await reportsFlyoutBtn.click();
       await reportsFlyout.waitFor();
       const reportsFlyoutPlacement = await Promise.all([
         reportsFlyout.boundingBox(),
@@ -484,8 +575,7 @@ async function run() {
           reportsFlyoutPlacement[0].x + reportsFlyoutPlacement[0].width <= reportsFlyoutPlacement[1].x,
         'Reports flyout must open forward into the workspace to the left of the RTL sidebar'
       );
-      await reportsFlyout.locator('[data-sidebar-flyout-back]').click();
-      assert.equal(await page.locator('[data-sidebar-flyout="reports"]').count(), 0, 'Reports flyout back control must collapse the pane');
+      assert.equal(await reportsFlyout.locator('[data-sidebar-flyout-back]').count(), 0, 'Flyouts must not expose a back button');
 
       await reportsFlyoutBtn.click();
       await page.waitForSelector('[data-sidebar-flyout="reports"]');
@@ -503,6 +593,18 @@ async function run() {
       assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting a report must collapse the flyout');
       assert.equal(await page.locator('main #tab-btn-pnl').count(), 0, 'Reports inner tab strip must stay hidden when driven from the sidebar flyout');
 
+      const studiosFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="studios"]');
+      if (await studiosFlyoutBtn.count()) {
+        await studiosFlyoutBtn.hover();
+        const studiosFlyout = page.locator('[data-sidebar-flyout="studios"]');
+        await studiosFlyout.waitFor();
+        assert.equal(await studiosFlyout.locator('[data-sidebar-flyout-back]').count(), 0, 'Studios flyout must not expose a back button');
+        assert.doesNotMatch(await studiosFlyout.innerText(), /ممیزی|آمادگی انتشار|تست استرس|ایزولاسیون|عیب‌یاب|رودمپ|پروتکل DID|وب‌سرویس/);
+        await page.locator('main').hover({ position: { x: 30, y: 30 } });
+        await page.waitForTimeout(180);
+        assert.equal(await page.locator('[data-sidebar-flyout="studios"]').count(), 0, 'Leaving the studios flyout must close it');
+      }
+
       const settingsFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="settings"]');
       await settingsFlyoutBtn.click();
       await page.waitForSelector('[data-sidebar-flyout="settings"]');
@@ -516,6 +618,32 @@ async function run() {
       await page.waitForSelector('#habino-theme-mode-select');
       assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting a settings item must collapse the flyout');
       assert.equal(await page.locator('main [role="tablist"]').count(), 0, 'Settings inner horizontal tablist must stay hidden when driven from the sidebar flyout');
+
+      await reportsFlyoutBtn.click();
+      await page.waitForSelector('[data-sidebar-flyout="reports"]');
+      await page.locator('[data-sidebar-flyout="reports"] button').filter({ hasText: 'گزارش تفصیلی اقساط' }).click();
+      await page.waitForSelector('[aria-label="گزارش تفصیلی اقساط"]');
+      assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting the installment report must close the report flyout');
+
+      const transactionsNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'تراکنش‌ها' });
+      await transactionsNavItem.click();
+      await page.waitForSelector('#transactions-module');
+      await page.evaluate(() => {
+        (window as any).__e2ePrintInvocations = 0;
+        window.print = () => { (window as any).__e2ePrintInvocations += 1; };
+      });
+      await page.getByRole('button', { name: 'چاپ گزارش تراکنش‌ها' }).click();
+      await page.waitForSelector('#transactions-report-print');
+      await page.getByRole('button', { name: 'چاپ A4' }).click();
+      await page.waitForSelector('#habino-print-portal');
+      const transactionPrintResult = await page.evaluate(() => ({
+        printCalls: (window as any).__e2ePrintInvocations,
+        report: document.querySelector('#habino-print-portal #transactions-report-print')?.textContent || ''
+      }));
+      assert.equal(transactionPrintResult.printCalls, 1, 'Transaction report must invoke the shared print workflow');
+      assert.match(transactionPrintResult.report, /گزارش تراکنش‌ها/);
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+      await page.locator('[data-modal-portal="true"] button[aria-label="بستن"]').last().click();
 
       await page.evaluate(() => {
         document.body.style.minHeight = '250vh';
@@ -621,27 +749,56 @@ async function run() {
 
     // 3. Mobile (390x844): Installment Persian Digits + (N/2)+1 Formula, Transaction Simplification
     {
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true
+      });
       const page = await context.newPage();
       page.on('pageerror', err => pageErrors.push(`mobile: ${err.message}`));
+      await page.addInitScript(`
+        (() => {
+          const nativeMatchMedia = window.matchMedia.bind(window);
+          window.matchMedia = query => {
+            const result = nativeMatchMedia(query);
+            if (query !== '(hover: hover) and (pointer: fine)') return result;
+            return {
+              matches: false,
+              media: result.media,
+              onchange: result.onchange,
+              addListener: result.addListener.bind(result),
+              removeListener: result.removeListener.bind(result),
+              addEventListener: result.addEventListener.bind(result),
+              removeEventListener: result.removeEventListener.bind(result),
+              dispatchEvent: result.dispatchEvent.bind(result)
+            };
+          };
+        })();
+      `);
       await seedTenantWorkspaceStorage(page);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
 
-      // Mobile drawer replaces its main list with a back-navigable flyout panel.
-      await page.click('button[aria-label="باز کردن منوی ناوبری"]');
-      await page.click('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]');
+      // Touch viewport uses the mobile drawer and no-hover flyout behavior.
+      await page.locator('button[aria-label="باز کردن منوی ناوبری"]').tap();
+      await page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]').tap();
       await page.waitForSelector('[data-sidebar-mobile-flyout="reports"]');
-      await page.click('[data-sidebar-mobile-flyout="reports"] [data-sidebar-flyout-back]');
-      assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Mobile back control must return to the main navigation list');
-      await page.click('#accounting-sidebar-nav [data-sidebar-flyout-trigger="settings"]');
+      assert.equal(await page.locator('[data-sidebar-flyout-back]').count(), 0, 'Mobile flyouts must not expose a back button');
+      await page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]').tap();
+      assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Tapping the active mobile parent must close its flyout');
+
+      await page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]').tap();
+      await page.waitForSelector('[data-sidebar-mobile-flyout="reports"]');
+      await page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'داشبورد' }).first().tap();
+      assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Tapping outside the mobile flyout must close it');
+      await page.locator('button[aria-label="باز کردن منوی ناوبری"]').tap();
+      await page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="settings"]').tap();
       await page.waitForSelector('[data-sidebar-mobile-flyout="settings"]');
-      await page.click('[data-sidebar-mobile-flyout="settings"] [data-settings-subtab="business"]');
+      await page.locator('[data-sidebar-mobile-flyout="settings"] [data-settings-subtab="business"]').tap();
       assert.equal(await page.locator('[data-sidebar-mobile-flyout]').count(), 0, 'Selecting a mobile settings item must collapse the drawer submenu');
 
       // Navigate via mobile drawer to Installments
-      await page.click('button[aria-label="باز کردن منوی ناوبری"]');
-      await page.click('[data-accounting-nav]:has-text("اقساط")');
+      await page.locator('button[aria-label="باز کردن منوی ناوبری"]').tap();
+      await page.locator('[data-accounting-nav]:has-text("اقساط")').tap();
       await page.waitForSelector('button:has-text("ایجاد برنامه تقسیط")');
       await page.click('button:has-text("ایجاد برنامه تقسیط")');
       await page.waitForSelector('form[data-enter-nav="true"] select');
@@ -770,7 +927,7 @@ async function run() {
       const licenseText = await page.locator('#license-manager-module').innerText();
       assert.doesNotMatch(licenseText, /فروشگاه افزونه‌ها|خرید و ارتقای اشتراک|خرید و تمدید اشتراک/, 'Admin License view must not display tenant-facing upsell store buttons');
 
-      // Test V1.0-only Roadmap Studio
+      // Test V1.0-only Roadmap Studio + Future Accounting Roadmap tab
       await page.click('#admin-sidebar-navigation [data-admin-nav]:has-text("نقشهٔ راه V1.0 و ایجنت‌ها")');
       await page.waitForSelector('#roadmap-studio', { timeout: 10_000 });
       const roadmapText = await page.locator('#roadmap-studio').innerText();
@@ -779,6 +936,11 @@ async function run() {
         /SQLite|Electron|Tauri|Hybrid LAN|W3C DID|تسویه همتابه‌همتا|چندکشوری خاورمیانه/,
         'Roadmap Studio must hide Desktop OS, Landing, MENA, P2P, and future-version noise by default'
       );
+      await page.click('#roadmap-studio button:has-text("نقشه راه آینده هابینو حسابداری")');
+      await page.waitForSelector('#future-accounting-roadmap-view', { timeout: 5_000 });
+      const futureRoadmapText = await page.locator('#future-accounting-roadmap-view').innerText();
+      assert.match(futureRoadmapText, /OCR|چندانباره|متریال تولید/, 'Future Accounting Roadmap must show future Habino Accounting modules');
+      assert.doesNotMatch(futureRoadmapText, /مناقصه کور|W3C DID|تسویه همتابه‌همتا/, 'Future Accounting Roadmap must remain strictly focused on Habino Accounting');
 
       await context.close();
       console.log('✓ 4. Admin console E2E: themes, role-gated guild strategy, responsive tables, Support directory, License, and V1.0 Roadmap passed');

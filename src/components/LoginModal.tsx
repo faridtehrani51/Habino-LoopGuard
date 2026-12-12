@@ -463,7 +463,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <HabinoBrandLogo className="h-9 w-9" />
+            <HabinoBrandLogo className="h-14 w-14" />
             <div>
               <h2 className="text-sm font-bold text-white leading-tight">پرتال حسابداری هابینو</h2>
               <p className="text-[11px] text-slate-300">سامانه چندمستأجری و امنیت داده‌ها</p>

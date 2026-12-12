@@ -2,8 +2,8 @@ import { Milestone } from './roadmapEngine';
 
 /**
  * Generates an engineered, production-ready prompt for a coding agent
- * adhering strictly to Habino OS architectural mandates, Persian UX,
- * TypeScript typing, multi-tenancy, and accounting principles.
+ * adhering strictly to Habino Accounting architectural mandates, Persian UX,
+ * TypeScript typing, multi-tenancy, 9 accounting rules, and ledger updates.
  */
 export function generateEngineeringCodePrompt(milestone: Milestone, options?: {
   taskContext?: string;
@@ -13,11 +13,11 @@ export function generateEngineeringCodePrompt(milestone: Milestone, options?: {
   const techStackList = milestone.techStack.join(', ');
   const adrNotice = milestone.adrRef ? `\n- **سند معماری مرتبط (ADR):** ${milestone.adrRef}` : '';
 
-  return `### دستورکار مهندسی و اجرای فنی (Engineering Implementation Prompt)
+  return `### دستورکار مهندسی و اجرای فنی هابینو حسابداری (Engineering Implementation Prompt)
 
 **عنوان مایلستون:** ${milestone.title}
 **شناسه وظیفه:** \`${milestone.id}\`
-**فاز نقشه راه:** ${milestone.phaseTitle} (روز ${milestone.day} | چارک: ${milestone.targetQuarter})
+**فاز نقشه راه:** ${milestone.phaseTitle} (روز ${milestone.day} | محدوده: ${milestone.targetQuarter})
 **اولویت اجرایی:** ${milestone.priority} | **پیچیدگی فنی:** ${milestone.complexity} | **سطح ریسک:** ${milestone.riskLevel}
 **نقش مسئول:** ${milestone.assigneeRole}
 **پشته فناوری:** ${techStackList}${adrNotice}
@@ -38,27 +38,28 @@ ${milestone.technicalRationale}
 ---
 
 ### ۳. الزامات معماری و استانداردهای اجباری کد (Strict Engineering Constraints)
-۱. **ایزولاسیون چندمستأجری (Multi-Tenancy & RLS):** کلیه کوئری‌ها، ایندکس‌ها و متادیتاها باید متصل به \`tenant_id\` باشند.
-۲. **مدل‌سازی دقیق تایپ‌اسکریپت:** استفاده از اینترفیس‌ها، عدم استفاده از \`any\` یا کست‌های پرخطر، تفکیک تایپ‌ها در فایل‌های ماژولار.
-۳. **استاندارد فرم‌ها و JSONB:** ساختارهای درختی با Composite Pattern و ذخیره‌سازی انعطاف‌پذیر با نگاشت مستقیم به UI.
-۴. **اصول ۹‌گانه دفتر کل و لجر دوبل:**
-   - هیچ سندی بدون طرف‌حساب (مخاطب) معتبر ثبت نشود.
-   - ثبت همزمان در دفتر روزنامه و دفتر کل (ACID Transaction).
-   - حذف یا ویرایش زنجیره‌ای با حفظ شناسه UUID و جلوگیری از تراکنش‌های یتیم (Orphan Records).
-   - حفظ اصل تراز ابدی: \`(Total Incomes - Total Expenses) == Current Balance\`.
-۵. **رعایت تجربه کاربری اصناف ایرانی (Persian RTL & CafeBazaar):**
-   - سازگاری کامل با تقویم جلالی/شمسی، پشتیبانی از ارز ریال و تومان.
-   - بهینه‌سازی برای رندرینگ موبایلی، آفلاین-فرست (PWA/TWA) و پرینترهای حرارتی ESC/POS در صورت لزوم.
+۱. **ایزولاسیون چندمستأجری و انضباط ۳ نقش (Multi-Tenancy & 3-Role Isolation):**
+   - کلیه کوئری‌ها و سیاست‌های RLS متصل به \`tenant_id\` باشند و فضای کار مستأجر عاری از ابزارهای زیرساختی \`/admin\` و داده‌های تستی بماند.
+   - نقش سوپرادمین، پشتیبان فقط‌خواندنی (بدون صف نوشتن/همگام‌سازی) و کاربر مستأجر به‌صورت کامل رعایت شوند.
+۲. **مدل‌سازی دقیق تایپ‌اسکریپت:** استفاده از تایپ‌های صریح، پرهیز از \`any\` و تفکیک منطق در فایل‌های ماژولار.
+۳. **اصول ۹‌گانه دفتر کل و ثبت اتمیک اسناد مالی:**
+   - مخاطب (طرف حساب) در تمام اسناد مالی اجباری است.
+   - ثبت همزمان در جدول اسناد، دفتر کل و حساب اشخاص به‌صورت اتمیک انجام شود.
+   - پروژه صرفاً برچسب است و حساب دفتر کل ندارد؛ ویرایش و حذف به‌صورت آبشاری و بدون رکورد یتیم انجام شود.
+۴. **رعایت تجربه کاربری اصناف ایرانی (Persian RTL & CafeBazaar):**
+   - سازگاری کامل با تقویم جلالی، ارقام فارسی/عربی، کلیدهای استاندارد پرش \`Enter\` در فرم‌ها و چاپ تمیز A4/حرارتی.
+۵. **قید الزامی به‌روزرسانی دفترچه باگ‌ها (\`RESOLVED_ISSUES_LEDGER.md\`):**
+   - هر تغییر، رفع خطا یا افزودن قابلیت پس از ثبت تست رگرسیون خودکار و پاس‌شدن کامل \`npm run verify:release\` **باید** در فایل \`/RESOLVED_ISSUES_LEDGER.md\` در قالب فشرده ۴ تا ۵ خطی (شامل ریشه دقیق، فایل‌ها و قید ممنوعه، و نام تست رگرسیون) ثبت و به‌روزرسانی شود.
 
 ---
 
 ### ۴. مراحل گام‌به‌گام پیاده‌سازی (Step-by-Step Execution Plan)
 ${options?.taskContext ? `**زمینه تکمیلی:** ${options.taskContext}\n` : ''}
-- **گام ۱:** بازبینی تایپ‌ها و امضاهای توابع در مسیرهای مرتبط.
-- **گام ۲:** پیاده‌سازی متدها یا کامپوننت‌های لازم منطبق بر الگوهای Strategy / Composite.
-- **گام ۳:** ایجاد هندلرهای رویداد، پایداری در کش محلی / سرور، و اتصال به ارکستراتور سایرافلو.
-- **گام ۴:** اجرای تست صحت‌سنجی (Lint & Build) و بررسی عدم بروز رگرسیون در سایر ماژول‌ها.
+- **گام ۱:** بازبینی فایل‌های هدف، تایپ‌ها و مطالعه \`/RESOLVED_ISSUES_LEDGER.md\` پیش از تغییر بخش‌های حساس.
+- **گام ۲:** پیاده‌سازی تغییرات تمیز بدون ایجاد کدهای تکراری یا شکستن هسته دوبل حسابداری.
+- **گام ۳:** افزودن تست رگرسیون متناظر و اجرای کامل \`npm run verify:release\` (بیلد، لینت، تست هسته، امنیت و E2E).
+- **گام ۴:** **به‌روزرسانی اجباری \`/RESOLVED_ISSUES_LEDGER.md\`** پس از پاس‌شدن \`npm run verify:release\` با ذکر ریشه، قید ممنوعه و نام تست رگرسیون.
 
 ${options?.filesToTouch && options.filesToTouch.length > 0 ? `\n**فایل‌های هدف:**\n${options.filesToTouch.map(f => `- \`${f}\``).join('\n')}\n` : ''}
-لطفاً این وظیفه را به صورت تمیز، بدون ایجاد کدهای تکراری، و با در نظر گرفتن سناریوهای خطا (Graceful Failure) پیاده‌سازی و نهایی کن.`;
+لطفاً این وظیفه را بدون تغییر غیرمجاز در هسته حسابداری، با تست رگرسیون کامل و **ثبت نهایی در \`RESOLVED_ISSUES_LEDGER.md\`** تحویل دهید.`;
 }

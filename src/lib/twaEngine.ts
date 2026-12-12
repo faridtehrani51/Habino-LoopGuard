@@ -265,8 +265,8 @@ dependencies {
         backgroundColor: config.backgroundColor,
         enableNotifications: config.features.notificationDelegation,
         startUrl: config.startUrl,
-        iconUrl: `${config.host}/icon.svg`,
-        maskableIconUrl: `${config.host}/icon.svg`,
+        iconUrl: `${config.host}/assets/habino-logo.png`,
+        maskableIconUrl: `${config.host}/assets/habino-logo.png`,
         appVersionName: config.versionName,
         appVersionCode: config.versionCode,
         shortcuts: [
@@ -274,13 +274,13 @@ dependencies {
             name: 'ثبت فاکتور سریع',
             short_name: 'فاکتور',
             url: `${config.host}/?action=new-invoice`,
-            icon: `${config.host}/icon.svg`
+            icon: `${config.host}/assets/habino-logo.png`
           },
           {
             name: 'بارکدخوان و صیاد',
             short_name: 'اسکنر',
             url: `${config.host}/?action=scanner`,
-            icon: `${config.host}/icon.svg`
+            icon: `${config.host}/assets/habino-logo.png`
           }
         ],
         generatorApp: 'habino-cli-v2',

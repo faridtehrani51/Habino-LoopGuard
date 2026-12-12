@@ -102,8 +102,8 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
       aria-label='راهنمای گردش عملیات مالی'
       className='fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-md animate-in fade-in duration-200'
     >
-      <div className='bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden text-right font-sans'>
-        <div className='relative bg-[var(--habino-surface)] p-6 border-b border-[var(--habino-border)]'>
+      <div className='bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl max-w-4xl max-h-[calc(100dvh-2rem)] w-full shadow-2xl overflow-hidden text-right font-sans flex flex-col'>
+        <div className='relative bg-[var(--habino-surface)] p-4 border-b border-[var(--habino-border)] shrink-0'>
           <div className='flex items-center justify-between'>
             {(!isPostReset || openingPeriodStatus !== undefined) && (
               <button
@@ -134,8 +134,8 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
         </div>
 
         {/* محتوای گام‌های ۳ گانه گردش کار هابینو */}
-        <div className='p-6 space-y-4 max-h-[70vh] overflow-y-auto'>
-          <div className='bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl p-3.5 text-xs text-[var(--habino-ink-muted)] leading-relaxed'>
+        <div className='min-h-0 p-4 space-y-3 overflow-hidden'>
+          <div className='bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl p-2.5 text-[11px] text-[var(--habino-ink-muted)] leading-relaxed'>
             {isPostReset ? (
               <p>
                 ریست کارخانه انجام شد. بسته به روش انتخاب‌شده، اطلاعات پایهٔ اشخاص یا کالاها ممکن است حفظ شده باشد؛ مانده‌ها و موجودی باقی‌مانده را بررسی کنید و سپس عملیات اول دوره را ببندید:
@@ -148,11 +148,11 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
           </div>
 
           {isSuperAdminContext && (
-            <div className='p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink-muted)] flex items-start gap-2'>
+            <div className='p-2.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl text-[11px] text-[var(--habino-ink-muted)] flex items-start gap-2'>
               <AlertTriangle className='w-4 h-4 shrink-0 mt-0.5' />
               <div>
                 <p className='font-bold text-[var(--habino-ink-muted)]'>محدودیت دسترسی سوپرادمین</p>
-                <p className='text-[var(--habino-ink-muted)] mt-0.5'>
+                <p className='text-[var(--habino-ink-muted)] mt-0.5 leading-4'>
                   این بخش فقط برای مدیریت پلتفرم است، دسترسی به داده‌های مالی مستأجر از طریق این پنل ممکن نیست.
                   دکمه‌های هدایت به دفتر کل، فاکتورها، بانک‌ها و چک‌ها در حالت سوپرادمین غیرفعال شده‌اند.
                 </p>
@@ -160,29 +160,29 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
             </div>
           )}
 
-          <div className='space-y-3'>
+          <div className='grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3'>
             {/* گام ۱: مخاطب اجباری (قانون ۱) */}
-            <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] hover:bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl transition'>
-              <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                <Users className='w-5 h-5' />
+            <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
+              <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                <Users className='w-4 h-4' />
               </div>
               <div className='flex-1'>
                 <div className='flex items-center justify-between'>
-                  <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
-                    گام اول • قانون ۱ هابینو
+                  <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
+                    گام ۱ • قانون ۱
                   </span>
-                  <h4 className='text-sm font-bold text-[var(--habino-ink)]'>ثبت طرف‌حساب و مخاطب</h4>
+                  <h4 className='text-xs font-bold text-[var(--habino-ink)]'>ثبت طرف‌حساب</h4>
                 </div>
-                <p className='text-xs text-[var(--habino-ink-muted)] mt-1.5 leading-relaxed'>
-                  طرف‌حساب‌های مشتری و تأمین‌کننده را همراه با مانده بدهکار یا بستانکار ابتدای دوره ثبت کنید. پس از پایان این عملیات، مانده جدید اشخاص فقط از طریق فاکتور، دریافت، پرداخت یا سند اصلاحی تغییر می‌کند.
+                <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
+                  مخاطب هر سند اجباری است. ماندهٔ آغاز دورهٔ مشتری و تأمین‌کننده را فقط یک‌بار ثبت کنید؛ پس از بستن دوره، تغییر مانده فقط با فاکتور، دریافت، پرداخت یا سند اصلاحی انجام شود.
                 </p>
-                <div className='mt-2.5 p-2.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl text-[var(--habino-ink-muted)] text-xs leading-relaxed'>
-                  <span className='font-bold text-[var(--habino-ink-muted)]'>مانده افتتاحیه:</span> مانده قبلی هر شخص را فقط در همین مرحله وارد کنید؛ گردش‌های بعدی نباید دوباره به‌عنوان افتتاحیه ثبت شوند.
+                <div className='mt-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-2 py-1 text-[10px] leading-4 text-[var(--habino-ink-muted)]'>
+                  ماندهٔ افتتاحیه را با گردش‌های بعدی دوباره ثبت نکنید.
                 </div>
                 {onNavigateToClients && (
                   <button
                     onClick={() => startAndNavigate(onNavigateToClients, 'clients')}
-                    className='mt-2.5 text-xs text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium transition'
+                    className='mt-1.5 text-[10px] text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium'
                   >
                     <span>ورود به بخش مخاطبین و ثبت مانده اولیه</span>
                     <ArrowLeft className='w-3.5 h-3.5' />
@@ -192,24 +192,24 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
             </div>
 
             {/* گام ۲: تعریف کالا و انبار */}
-            <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] hover:bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl transition'>
-              <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                <Package className='w-5 h-5' />
+            <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
+              <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                <Package className='w-4 h-4' />
               </div>
               <div className='flex-1'>
                 <div className='flex items-center justify-between'>
-                  <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
-                    گام دوم • انبار پایه
+                  <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
+                    گام ۲ • انبار
                   </span>
-                  <h4 className='text-sm font-bold text-[var(--habino-ink)]'>تعریف کالاها و خدمات</h4>
+                  <h4 className='text-xs font-bold text-[var(--habino-ink)]'>کالاها و خدمات</h4>
                 </div>
-                <p className='text-xs text-[var(--habino-ink-muted)] mt-1 leading-relaxed'>
-                  کالاها و خدمات را تعریف کنید و موجودی واقعی اول دوره را همین حالا ثبت کنید. پس از بستن دوره اول، افزایش موجودی فقط با ثبت فاکتور خرید انجام می‌شود؛ رسید بارکدی جایگزین فاکتور خرید نیست.
+                <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
+                  موجودی واقعی را در شروع ثبت کنید. پس از بستن دوره، افزایش موجودی فقط با فاکتور خرید است؛ رسید بارکدی جایگزین فاکتور خرید نیست.
                 </p>
                 {onNavigateToInventory && (
                   <button
                     onClick={() => startAndNavigate(onNavigateToInventory, 'inventory')}
-                    className='mt-2 text-xs text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium transition'
+                    className='mt-1.5 text-[10px] text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium'
                   >
                     <span>ورود به انبار کالاها</span>
                     <ArrowLeft className='w-3.5 h-3.5' />
@@ -220,24 +220,24 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
 
             {!isSuperAdminContext && (
               <>
-                <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] hover:bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl transition'>
-                  <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                    <CreditCard className='w-5 h-5' />
+                <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
+                  <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                    <CreditCard className='w-4 h-4' />
                   </div>
                   <div className='flex-1'>
                     <div className='flex items-center justify-between'>
-                      <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
-                        مانده نقد و بانک
+                      <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
+                        گام ۳
                       </span>
-                      <h4 className='text-sm font-bold text-[var(--habino-ink)]'>ثبت حساب‌های بانکی و صندوق</h4>
+                      <h4 className='text-xs font-bold text-[var(--habino-ink)]'>بانک‌ها و صندوق</h4>
                     </div>
-                    <p className='text-xs text-[var(--habino-ink-muted)] mt-1 leading-relaxed'>
-                      موجودی واقعی هر حساب را در تاریخ شروع ثبت کنید. حساب ۳۰۱۰۳ فقط حساب موقت تراز افتتاحیه است و به‌تنهایی آورده واقعی شریک نیست.
+                    <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
+                      ماندهٔ واقعی هر حساب را در تاریخ شروع ثبت کنید. حساب ۳۰۱۰۳ موقت است و به‌تنهایی آوردهٔ شریک محسوب نمی‌شود.
                     </p>
                     {onNavigateToBanks && (
                       <button
                         onClick={() => startAndNavigate(onNavigateToBanks, 'banks')}
-                        className='mt-2 text-xs text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium transition'
+                        className='mt-1.5 text-[10px] text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium'
                       >
                         <span>ثبت مانده بانک‌ها و صندوق</span>
                         <ArrowLeft className='w-3.5 h-3.5' />
@@ -246,24 +246,24 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
                   </div>
                 </div>
 
-                <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
-                  <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                    <Users className='w-5 h-5' />
+                <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
+                  <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                    <Users className='w-4 h-4' />
                   </div>
                   <div className='flex-1'>
                     <div className='flex items-center justify-between'>
-                      <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
-                        گام چهارم • حقوق صاحبان سرمایه
+                      <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
+                        گام ۴ • سرمایه
                       </span>
-                      <h4 className='text-sm font-bold text-[var(--habino-ink)]'>ثبت آورده مستند شرکا</h4>
+                      <h4 className='text-xs font-bold text-[var(--habino-ink)]'>آوردهٔ مستند شرکا</h4>
                     </div>
-                    <p className='text-xs text-[var(--habino-ink-muted)] mt-1.5 leading-relaxed'>
-                      شریک را در تفصیلی‌های شناور تعریف کنید. آورده نقدی‌ای که قبلاً در صندوق یا بانک ثبت شده، با سند افتتاحیه از ۳۰۱۰۳ به ۳۰۱۰۱ و با تفصیلی همان شریک طبقه‌بندی شود؛ وجه را دوباره به صندوق یا بانک اضافه نکنید. آورده غیرنقدی باید در همان سند با دارایی تحویلی و ارزش مستند آن ثبت شود. سود یا زیان انباشته فقط با مدرک و در حساب ۳۰۲۰۱ ثبت می‌شود.
+                    <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
+                      آوردهٔ نقدی ثبت‌شده در بانک را از ۳۰۱۰۳ به ۳۰۱۰۱ با تفصیلی شریک طبقه‌بندی کنید؛ وجه را دوباره به بانک نیفزایید. آوردهٔ غیرنقدی با دارایی و ارزش مستند ثبت شود؛ سود/زیان انباشتهٔ مستند در ۳۰۲۰۱.
                     </p>
                     {onNavigateToLedger && (
                       <button
                         onClick={() => startAndNavigate(onNavigateToLedger, 'ledger')}
-                        className='mt-2 text-xs text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium transition'
+                        className='mt-1.5 text-[10px] text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium'
                       >
                         <span>ورود به تفصیلی شرکا و دفتر روزنامه</span>
                         <ArrowLeft className='w-3.5 h-3.5' />
@@ -272,24 +272,27 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
                   </div>
                 </div>
 
-                <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
-                  <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                    <Building2 className='w-5 h-5' />
+                <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl'>
+                  <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                    <Building2 className='w-4 h-4' />
                   </div>
                   <div className='flex-1'>
                     <div className='flex items-center justify-between'>
-                      <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
-                        گام پنجم • دارایی‌های ثابت
+                      <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
+                        گام ۵ • دارایی ثابت
                       </span>
-                      <h4 className='text-sm font-bold text-[var(--habino-ink)]'>ثبت اموال منقول و غیرمنقول</h4>
+                      <h4 className='text-xs font-bold text-[var(--habino-ink)]'>اموال کسب‌وکار</h4>
                     </div>
-                    <p className='text-xs text-[var(--habino-ink-muted)] mt-1.5 leading-relaxed'>
-                      برای هر قلم تحت کنترل کسب‌وکار یک سند جدا با شماره DOC-OPN- ثبت کنید: بهای ناخالص در حساب مناسب ۲۰۶۰۱ تا ۲۰۶۰۵ بدهکار و استهلاک انباشته تا تاریخ شروع در ۲۱۱۰۱ بستانکار شود. شرح باید هویت قلم و مبنای مبلغ را مشخص کند؛ زمین و ساختمان جدا هستند و زمین معمولاً مستهلک نمی‌شود. طرف بستانکار با مدرک تعیین شود؛ دارایی آورده‌شده توسط شریک به ۳۰۱۰۱ با تفصیلی شریک، بدهی خرید به ۲۰۱۰۱ با طرف‌حساب، و مانده موقت فقط به ۳۰۱۰۳ ثبت می‌شود. حساب ۳۰۱۰۳ باید پیش از بستن تعیین تکلیف و صفر شود.
+                    <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
+                      برای هر دارایی سند جدا با پیشوند DOC-OPN- ثبت کنید: بهای ناخالص ۲۰۶۰۱ تا ۲۰۶۰۵ بدهکار و استهلاک تا تاریخ شروع در ۲۱۱۰۱ بستانکار. شرح، هویت قلم و مبنای مبلغ را مشخص کند.
+                    </p>
+                    <p className='mt-1 border-t border-[var(--habino-border)] pt-1 text-[10px] leading-4 text-[var(--habino-ink-muted)]'>
+                      طرف بستانکار مستند باشد: آوردهٔ شریک ۳۰۱۰۱ با تفصیلی، بدهی خرید ۲۰۱۰۱ با طرف‌حساب، یا موقتاً ۳۰۱۰۳ که پیش از بستن صفر می‌شود. زمین از ساختمان جدا و معمولاً غیرمستهلاک است.
                     </p>
                     {onNavigateToLedger && (
                       <button
                         onClick={() => startAndNavigate(onNavigateToLedger, 'ledger')}
-                        className='mt-2 text-xs text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium transition'
+                        className='mt-1.5 text-[10px] text-[var(--habino-ink-muted)] flex items-center gap-1 font-medium'
                       >
                         <span>ثبت سند افتتاحیه دارایی ثابت</span>
                         <ArrowLeft className='w-3.5 h-3.5' />
@@ -301,18 +304,18 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
             )}
 
             {isSuperAdminContext && (
-              <div className='flex items-start gap-3.5 p-3.5 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl opacity-50'>
-                <div className='p-2.5 bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] rounded-lg shrink-0 mt-0.5'>
-                  <Building2 className='w-5 h-5' />
+              <div className='flex items-start gap-2.5 p-3 bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] rounded-xl opacity-50'>
+                <div className='p-2 bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] rounded-lg shrink-0'>
+                  <Building2 className='w-4 h-4' />
                 </div>
                 <div className='flex-1'>
                   <div className='flex items-center justify-between'>
-                    <span className='text-[11px] font-bold text-[var(--habino-ink-muted)] px-2 py-0.5 bg-[var(--habino-surface-secondary)] rounded-md'>
+                    <span className='text-[9px] font-bold text-[var(--habino-ink-muted)] px-1.5 py-0.5 bg-[var(--habino-surface)] rounded-md'>
                       نما • دارایی‌های ثابت (فقط‌خواندنی)
                     </span>
-                    <h4 className='text-sm font-bold text-[var(--habino-ink-muted)]'>ثبت اموال منقول و غیرمنقول</h4>
+                    <h4 className='text-xs font-bold text-[var(--habino-ink-muted)]'>اموال کسب‌وکار</h4>
                   </div>
-                  <p className='text-xs text-[var(--habino-ink-muted)] mt-1.5 leading-relaxed'>
+                  <p className='text-[11px] text-[var(--habino-ink-muted)] mt-1 leading-4'>
                     این بخش در حالت سوپeradمین فقط برای مطالعه راهنما قابل مشاهده است. ثبت سند افتتاحیه دارایی ثابت و مدیریت تفصیلی شرکا از طریق داشبورد مستأجر انجام می‌شود.
                   </p>
                 </div>
@@ -338,7 +341,7 @@ export const TenantWorkflowWelcomeModal: React.FC<TenantWorkflowWelcomeModalProp
         </div>
 
         {/* دکمه‌های اقدام نهایی */}
-        <div className='p-4 bg-[var(--habino-surface)] border-t border-[var(--habino-border)] flex items-center justify-between gap-3'>
+        <div className='shrink-0 p-3 bg-[var(--habino-surface)] border-t border-[var(--habino-border)] flex items-center justify-between gap-3'>
           <button
             onClick={() => {
               onClose();

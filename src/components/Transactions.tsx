@@ -11,7 +11,8 @@ import {
   TrendingUp,
   TrendingDown,
   Wallet,
-  X
+  X,
+  Printer
 } from 'lucide-react';
 import { SearchableClientSelect } from './SearchableClientSelect';
 import { ModalPortal } from './common/ModalPortal';
@@ -19,6 +20,7 @@ import { BankLogo } from './common/BankLogo';
 import { formatDocumentTime } from '../lib/documentTime';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
+import { printElementInPortal } from '../lib/printPortal';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
 import { getUnifiedFloatingTafsiliList } from '../lib/floatingTafsiliEngine';
 import {
@@ -47,6 +49,8 @@ export const Transactions: React.FC<TransactionsProps> = ({
     .filter(account => account.type === 'partner' && account.isActive !== false && account.tenantId === tenantId),
   [clients, tenantId]);
   const [showModal, setShowModal] = useState(false);
+  const [showTransactionReport, setShowTransactionReport] = useState(false);
+  const [receiptTransaction, setReceiptTransaction] = useState<Transaction | null>(null);
   const handledNewTransactionRequestRef = useRef<number | null>(null);
   useEffect(() => {
     if (newTransactionRequest === undefined || newTransactionRequest === null) return;
@@ -123,6 +127,15 @@ export const Transactions: React.FC<TransactionsProps> = ({
       return true;
     });
   }, [transactions, typeFilter, searchQuery]);
+  const filteredCashTotals = useMemo(() => {
+    const income = filteredTransactions
+      .filter(transaction => transaction.type === 'income')
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    const expense = filteredTransactions
+      .filter(transaction => transaction.type === 'expense')
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    return { income, expense, net: income - expense };
+  }, [filteredTransactions]);
 
   // Statistics
   const stats = useMemo(() => {
@@ -260,17 +273,23 @@ export const Transactions: React.FC<TransactionsProps> = ({
             ثبت دریافت‌ها و پرداخت‌های روزانه و گزارش تراز نقدی
           </p>
         </div>
-        <button
-          onClick={() => {
-            setFormError(null);
-            setDate(getCurrentJalaliDate());
-            setShowModal(true);
-          }}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          ثبت تراکنش جدید
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setShowTransactionReport(true)} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            <Printer className="h-4 w-4" />
+            چاپ گزارش تراکنش‌ها
+          </button>
+          <button
+            onClick={() => {
+              setFormError(null);
+              setDate(getCurrentJalaliDate());
+              setShowModal(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            ثبت تراکنش جدید
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards */}
@@ -446,6 +465,15 @@ export const Transactions: React.FC<TransactionsProps> = ({
                   </td>
                   <td className="p-4 text-center">
                     <button
+                      type="button"
+                      onClick={() => setReceiptTransaction(tx)}
+                      className="mr-1 rounded-lg p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                      title="چاپ رسید"
+                      aria-label={`چاپ رسید ${tx.description}`}
+                    >
+                      <Printer className="h-4 w-4" />
+                    </button>
+                    <button
                       onClick={() => {
                         setDeleteError(null);
                         setTransactionToDelete(tx);
@@ -463,6 +491,79 @@ export const Transactions: React.FC<TransactionsProps> = ({
           </tbody>
         </table>
       </div>
+
+      {showTransactionReport && (
+        <ModalPortal onClose={() => setShowTransactionReport(false)} className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
+          <div className="max-h-[92dvh] w-full max-w-5xl space-y-4 overflow-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="no-print flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">گزارش رسمی تراکنش‌ها</h3>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => printElementInPortal('transactions-report-print', ['habino-transaction-report-print'])} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">
+                  <Printer className="h-4 w-4" /> چاپ A4
+                </button>
+                <button type="button" onClick={() => setShowTransactionReport(false)} aria-label="بستن" className="rounded-lg border px-3 py-2 text-sm">بستن</button>
+              </div>
+            </div>
+            <div id="transactions-report-print" className="space-y-4 text-slate-900">
+              <header className="border-b border-slate-300 pb-3 text-center">
+                <h1 className="text-xl font-bold">{settings.name || 'هابینو'} — گزارش تراکنش‌ها</h1>
+                <p className="mt-1 text-xs">گزارش بر اساس فیلترهای فعال · تاریخ تهیه: {new Date().toLocaleDateString('fa-IR')}</p>
+              </header>
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                <p>جمع دریافت‌ها: <strong>{formatCurrency(filteredCashTotals.income, settings.currency)}</strong></p>
+                <p>جمع پرداخت‌ها: <strong>{formatCurrency(filteredCashTotals.expense, settings.currency)}</strong></p>
+                <p>خالص جریان وجه: <strong>{formatCurrency(filteredCashTotals.net, settings.currency)}</strong></p>
+              </div>
+              <table className="w-full border-collapse text-right text-xs">
+                <thead><tr className="border-b bg-slate-100"><th className="p-2">نوع</th><th className="p-2">تاریخ</th><th className="p-2">شرح</th><th className="p-2">طرف‌حساب</th><th className="p-2">حساب</th><th className="p-2">مبلغ</th></tr></thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredTransactions.map(tx => (
+                    <tr key={tx.id}>
+                      <td className="p-2">{tx.type === 'income' ? 'دریافت' : tx.type === 'expense' ? 'پرداخت' : 'انتقال'}</td>
+                      <td className="p-2">{tx.date}</td>
+                      <td className="p-2">{tx.description}</td>
+                      <td className="p-2">{tx.clientName || '—'}</td>
+                      <td className="p-2">{bankAccounts.find(account => account.id === tx.cashAccountId)?.bankName || '—'}</td>
+                      <td className="p-2">{formatCurrency(tx.amount, settings.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {receiptTransaction && (
+        <ModalPortal onClose={() => setReceiptTransaction(null)} className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
+          <div className="w-full max-w-xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="no-print flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">رسید تراکنش</h3>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => printElementInPortal('transaction-receipt-print', ['habino-transaction-receipt-print'])} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">
+                  <Printer className="h-4 w-4" /> چاپ رسید
+                </button>
+                <button type="button" onClick={() => setReceiptTransaction(null)} aria-label="بستن" className="rounded-lg border px-3 py-2 text-sm">بستن</button>
+              </div>
+            </div>
+            <div id="transaction-receipt-print" className="space-y-4 border border-slate-300 p-6 text-slate-900">
+              <header className="border-b border-slate-300 pb-3 text-center">
+                <h1 className="text-xl font-bold">{settings.name || 'هابینو'}</h1>
+                <p className="mt-1 text-sm font-semibold">{receiptTransaction.type === 'income' ? 'رسید دریافت وجه' : receiptTransaction.type === 'expense' ? 'رسید پرداخت وجه' : 'رسید انتقال وجه'}</p>
+              </header>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <dt>طرف‌حساب</dt><dd className="font-semibold">{receiptTransaction.clientName || '—'}</dd>
+                <dt>حساب صندوق/بانک</dt><dd>{bankAccounts.find(account => account.id === receiptTransaction.cashAccountId)?.bankName || '—'}</dd>
+                {receiptTransaction.type === 'transfer' && <><dt>حساب مقصد</dt><dd>{bankAccounts.find(account => account.id === receiptTransaction.destinationAccountId)?.bankName || '—'}</dd></>}
+                <dt>تاریخ</dt><dd>{receiptTransaction.date}</dd>
+                <dt>شرح</dt><dd>{receiptTransaction.description}</dd>
+                <dt>مبلغ</dt><dd className="font-bold">{formatCurrency(receiptTransaction.amount, settings.currency)}</dd>
+              </dl>
+              <footer className="border-t border-slate-300 pt-3 text-xs text-slate-600">مهر و امضای دریافت‌کننده: __________________</footer>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
 
       {/* Modal for New Transaction */}
       {showModal && (

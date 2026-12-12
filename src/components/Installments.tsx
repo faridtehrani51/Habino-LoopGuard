@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, CheckCircle2, Clock3, Plus, Search, X } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Clock3, Plus, Printer, Search, X } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
@@ -9,6 +9,7 @@ import { ModalPortal } from './common/ModalPortal';
 import { normalizeLocalizedNumericInput } from '../lib/currencyUtils';
 import { calculateInstallmentPlanAmounts } from '../lib/installmentCalculations';
 import { BankLogo } from './common/BankLogo';
+import { printElementInPortal } from '../lib/printPortal';
 
 export const Installments: React.FC = () => {
   const {
@@ -41,6 +42,7 @@ export const Installments: React.FC = () => {
   const [bankAccountId, setBankAccountId] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [isSavingPayment, setIsSavingPayment] = useState(false);
+  const [selectedContractInvoiceId, setSelectedContractInvoiceId] = useState<string | null>(null);
 
   const invoiceById = useMemo(() => new Map(invoices.map(invoice => [invoice.id, invoice])), [invoices]);
   const eligibleInvoices = useMemo(() => invoices.filter(invoice =>
@@ -65,18 +67,44 @@ export const Installments: React.FC = () => {
         operationCost: parsedOperationCost
       })
     : null;
-  const filteredInstallments = installments.filter(installment => {
-    const invoice = invoiceById.get(installment.invoiceId);
+  const installmentContracts = useMemo(() => {
+    const contracts = new Map<string, Installment[]>();
+    installments.forEach(installment => {
+      const contract = contracts.get(installment.invoiceId) || [];
+      contract.push(installment);
+      contracts.set(installment.invoiceId, contract);
+    });
     const query = searchQuery.trim().toLowerCase();
-    return !query || [
-      installment.clientName,
-      installment.dueDate,
-      invoice?.invoiceNumber,
-      String(installment.installmentNumber),
-      String(installment.totalInstallments),
-      String(installment.amount)
-    ].some(value => String(value || '').toLowerCase().includes(query));
-  });
+    return Array.from(contracts, ([invoiceId, contractInstallments]) => {
+      const invoice = invoiceById.get(invoiceId);
+      const sorted = [...contractInstallments].sort((a, b) => a.installmentNumber - b.installmentNumber);
+      const unpaid = sorted.filter(item => item.amount > item.paidAmount);
+      const totalAmount = sorted.reduce((sum, item) => sum + item.amount, 0);
+      const remainingAmount = sorted.reduce((sum, item) => sum + Math.max(0, item.amount - item.paidAmount), 0);
+      const clientName = invoice?.clientName || sorted[0]?.clientName || 'طرف‌حساب';
+      const nextDueDate = unpaid.map(item => item.dueDate).sort((a, b) => a.localeCompare(b))[0] || '—';
+      const matches = !query || [
+        clientName,
+        invoice?.invoiceNumber,
+        nextDueDate,
+        String(totalAmount),
+        String(remainingAmount)
+      ].some(value => String(value || '').toLowerCase().includes(query));
+      return {
+        invoiceId,
+        invoice,
+        installments: sorted,
+        clientName,
+        totalAmount,
+        remainingAmount,
+        paidCount: sorted.length - unpaid.length,
+        nextDueDate,
+        isOverdue: unpaid.some(item => item.status === 'overdue'),
+        matches
+      };
+    }).filter(contract => contract.matches);
+  }, [installments, invoiceById, searchQuery]);
+  const selectedContract = installmentContracts.find(contract => contract.invoiceId === selectedContractInvoiceId);
 
   const openPlanModal = () => {
     setSelectedInvoiceId('');
@@ -209,6 +237,64 @@ export const Installments: React.FC = () => {
         </p>
       )}
 
+      {selectedContract ? (
+        <section className="space-y-4" aria-label="ریز اقساط فاکتور">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3">
+            <button type="button" onClick={() => setSelectedContractInvoiceId(null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
+              بازگشت به فهرست قراردادها
+            </button>
+            <button
+              type="button"
+              onClick={() => printElementInPortal('installment-detail-print', ['habino-installment-print'])}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
+            >
+              <Printer className="h-4 w-4" />
+              چاپ برنامه و سوابق اقساط
+            </button>
+          </div>
+          <div id="installment-detail-print" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+            <header className="border-b border-slate-200 pb-3 text-center">
+              <h3 className="text-lg font-bold text-slate-900">{settings.name || 'هابینو'} — برنامه و سوابق پرداخت اقساط</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                خریدار: {selectedContract.clientName} · فاکتور: {selectedContract.invoice?.invoiceNumber || '—'}
+              </p>
+            </header>
+            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <p>مبلغ کل: <strong>{formatCurrency(selectedContract.totalAmount, settings.currency)}</strong></p>
+              <p>مانده: <strong>{formatCurrency(selectedContract.remainingAmount, settings.currency)}</strong></p>
+              <p>اقساط: <strong>{selectedContract.paidCount} از {selectedContract.installments.length} پرداخت‌شده</strong></p>
+              <p>سررسید بعدی: <strong>{selectedContract.nextDueDate}</strong></p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-right text-sm">
+                <thead><tr className="border-b bg-slate-50 text-slate-700">
+                  <th className="p-3">شماره قسط</th><th className="p-3">سررسید</th><th className="p-3">مبلغ</th><th className="p-3">وصول‌شده</th><th className="p-3">مانده</th><th className="p-3">وضعیت</th>
+                </tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {selectedContract.installments.map(installment => (
+                    <tr key={installment.id}>
+                      <td className="p-3">{installment.installmentNumber} از {installment.totalInstallments}</td>
+                      <td className="p-3">{installment.dueDate}</td>
+                      <td className="p-3">{formatCurrency(installment.amount, settings.currency)}</td>
+                      <td className="p-3">{formatCurrency(installment.paidAmount, settings.currency)}</td>
+                      <td className="p-3">{formatCurrency(Math.max(0, installment.amount - installment.paidAmount), settings.currency)}</td>
+                      <td className="p-3">{installment.status === 'paid' ? `تسویه ${installment.paidDate || ''}` : installment.status === 'overdue' ? 'معوق' : 'در انتظار'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="no-print flex flex-wrap gap-2">
+            {canManageInstallments && selectedContract.installments.filter(item => item.amount > item.paidAmount).map(installment => (
+              <button key={installment.id} type="button" onClick={() => openPaymentModal(installment)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">
+                دریافت قسط {installment.installmentNumber}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+      <>
       <div className="relative w-full sm:max-w-sm">
         <input
           type="text"
@@ -230,45 +316,36 @@ export const Installments: React.FC = () => {
         <table className="w-full min-w-[880px] text-right border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-600 text-xs font-semibold border-b border-slate-200">
-              <th className="p-4">قسط / فاکتور</th>
-              <th className="p-4">طرف‌حساب</th>
-              <th className="p-4">سررسید</th>
-              <th className="p-4">مبلغ قسط</th>
-              <th className="p-4">وصول‌شده</th>
+              <th className="p-4">فاکتور</th>
+              <th className="p-4">خریدار</th>
+              <th className="p-4">مبلغ کل / مانده</th>
+              <th className="p-4">اقساط پرداخت‌شده</th>
+              <th className="p-4">سررسید بعدی</th>
               <th className="p-4">وضعیت</th>
-              <th className="p-4 text-center">عملیات</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filteredInstallments.length === 0 ? (
-              <tr><td colSpan={7} className="p-8 text-center text-slate-400">برنامه یا قسطی برای نمایش وجود ندارد.</td></tr>
-            ) : filteredInstallments.map(installment => {
-              const remaining = Math.max(0, installment.amount - installment.paidAmount);
-              const invoice = invoiceById.get(installment.invoiceId);
+            {installmentContracts.length === 0 ? (
+              <tr><td colSpan={6} className="p-8 text-center text-slate-400">برنامه یا قسطی برای نمایش وجود ندارد.</td></tr>
+            ) : installmentContracts.map(contract => {
               return (
-                <tr key={installment.id} className="hover:bg-slate-50/70 transition-colors">
+                <tr key={contract.invoiceId} className="cursor-pointer hover:bg-slate-50/70 transition-colors" onClick={() => setSelectedContractInvoiceId(contract.invoiceId)}>
                   <td className="p-4 font-medium text-slate-700">
-                    قسط {installment.installmentNumber} از {installment.totalInstallments}
-                    <span className="block text-xs text-slate-400">{invoice ? `فاکتور ${invoice.invoiceNumber}` : 'فاکتور مرتبط یافت نشد'}</span>
+                    <button type="button" className="text-left font-semibold text-[#60417f] underline-offset-2 hover:underline" onClick={() => setSelectedContractInvoiceId(contract.invoiceId)}>
+                      {contract.invoice?.invoiceNumber || 'فاکتور مرتبط یافت نشد'}
+                    </button>
                   </td>
-                  <td className="p-4 font-bold text-slate-800">{installment.clientName}</td>
-                  <td className="p-4 text-xs font-mono text-slate-600">{installment.dueDate}</td>
-                  <td className="p-4 font-bold text-slate-900">{formatCurrency(installment.amount, settings.currency)}</td>
-                  <td className="p-4 text-slate-700">{formatCurrency(installment.paidAmount, settings.currency)}</td>
+                  <td className="p-4 font-bold text-slate-800">{contract.clientName}</td>
+                  <td className="p-4 text-xs">کل {formatCurrency(contract.totalAmount, settings.currency)}<span className="block font-semibold text-rose-700">مانده {formatCurrency(contract.remainingAmount, settings.currency)}</span></td>
+                  <td className="p-4">{contract.paidCount} از {contract.installments.length}</td>
+                  <td className="p-4 text-xs font-mono text-slate-600">{contract.nextDueDate}</td>
                   <td className="p-4">
                     <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${
-                      installment.status === 'paid' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      contract.remainingAmount === 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : contract.isOverdue ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                     }`}>
-                      {installment.status === 'paid' ? <CheckCircle2 className="w-3 h-3" /> : <Clock3 className="w-3 h-3 text-amber-500" />}
-                      {installment.status === 'paid' ? `تسویه (${installment.paidDate || ''})` : `مانده ${formatCurrency(remaining, settings.currency)}`}
+                      {contract.remainingAmount === 0 ? <CheckCircle2 className="w-3 h-3" /> : <Clock3 className="w-3 h-3" />}
+                      {contract.remainingAmount === 0 ? 'تسویه‌شده' : contract.isOverdue ? 'معوق' : 'در جریان'}
                     </span>
-                  </td>
-                  <td className="p-4 text-center">
-                    {canManageInstallments && remaining > 0 && (
-                      <button type="button" onClick={() => openPaymentModal(installment)} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold">
-                        ثبت دریافت
-                      </button>
-                    )}
                   </td>
                 </tr>
               );
@@ -276,6 +353,8 @@ export const Installments: React.FC = () => {
           </tbody>
         </table>
       </div>
+      </>
+      )}
 
       {showPlanModal && (
         <Modal title="تأیید و ایجاد برنامه اقساط" onClose={() => setShowPlanModal(false)}>

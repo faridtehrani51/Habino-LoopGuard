@@ -5567,6 +5567,14 @@ await (async () => {
     console.log('✔ Phase 13 tenant-scoped partner codes and quick-add regression verified');
   })();
 
+  const invoiceGuildUiRegressionSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'),
+    'utf8'
+  );
+  assert.match(invoiceGuildUiRegressionSource, /required=\{!isProformaType\}/, 'standard invoices must still require a counterparty');
+  assert.match(invoiceGuildUiRegressionSource, /settings\.guild \|\| settings\.guildType/, 'invoice specialty fields must derive from business settings');
+  assert.doesNotMatch(invoiceGuildUiRegressionSource, /الگوی صنف|guildStrategyKey/, 'invoice form must not allow per-document guild overrides');
+
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {
   console.error(err);

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAccounting } from '../lib/store';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
 import { GUILD_STRATEGIES } from '../lib/authEngine';
 import { AdminTier, Tenant, GuildType } from '../types';
 import { toPersianDigits } from '../lib/currencyUtils';
@@ -27,6 +28,12 @@ const EngineeringRoadmap = lazyWithRetry(() =>
 );
 const EngineeringAgentsStudio = lazyWithRetry(() =>
   import('./LiveAgentDiagnosticStudio').then(module => ({ default: module.LiveAgentDiagnosticStudio }))
+);
+const EngineeringDidProtocol = lazyWithRetry(() =>
+  import('./DecentralizedIdStudio').then(module => ({ default: module.DecentralizedIdStudio }))
+);
+const EngineeringOpenCommerce = lazyWithRetry(() =>
+  import('./OpenCommerceStudio').then(module => ({ default: module.OpenCommerceStudio }))
 );
 const AdminLicenseManager = lazyWithRetry(() =>
   import('./LicenseManager').then(module => ({ default: module.LicenseManager }))
@@ -209,7 +216,7 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
   const [revokeTargetTenantId, setRevokeTargetTenantId] = useState<string>('');
   const [newOperatorRoleSelection, setNewOperatorRoleSelection] = useState<AdminTier | 'tenant_owner'>('support');
   const [newOperatorTenantId, setNewOperatorTenantId] = useState<string>('');
-  const [rndLabView, setRndLabView] = useState<'roadmap' | 'agents'>('roadmap');
+  const [rndLabView, setRndLabView] = useState<'roadmap' | 'agents' | 'did_protocol' | 'open_commerce'>('roadmap');
   const [hasLiveCloudSession, setHasLiveCloudSession] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -797,13 +804,16 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
         }`}
       >
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--habino-border)] px-4">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-black">
-              {adminTier === 'support' ? 'میز کار پشتیبانی' : 'کنسول مدیریت هابینو'}
-            </p>
-            <span className="text-[10px] font-semibold text-[var(--habino-accent)]">
-              {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[adminTier]}
-            </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <HabinoBrandLogo className="h-12 w-12 shrink-0" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-black">
+                {adminTier === 'support' ? 'میز کار پشتیبانی' : 'کنسول مدیریت هابینو'}
+              </p>
+              <span className="text-[10px] font-semibold text-[var(--habino-accent)]">
+                {{ founder: 'بنیان‌گذار', support: 'پشتیبان مستأجران', billing: 'مالی و لایسنس', sre: 'زیرساخت و SRE' }[adminTier]}
+              </span>
+            </div>
           </div>
           <button
             type="button"
@@ -1095,7 +1105,11 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3">
             <div>
               <h2 className="text-sm font-black text-[var(--habino-ink)]">
-                {rndLabView === 'roadmap' ? 'نقشهٔ راه هسته حسابداری V1.0 و تصمیمات معماری' : 'استودیو ۵ ایجنت هابینو'}
+                {rndLabView === 'roadmap'
+                  ? 'نقشهٔ راه هسته حسابداری V1.0 و تصمیمات معماری'
+                  : rndLabView === 'agents'
+                    ? 'استودیو ۵ ایجنت هابینو'
+                    : rndLabView === 'did_protocol' ? 'پروتکل هویت دیجیتال DID' : 'وب‌سرویس و وب‌هوک تجارت'}
               </h2>
               <p className="mt-0.5 text-[11px] text-[var(--habino-ink-muted)]">
                 ابزارهای مهندسی بنیان‌گذار — متمرکز بر پایداری نسخه V1.0 حسابداری
@@ -1126,10 +1140,37 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
               >
                 استودیو ایجنت‌ها
               </button>
+              <button
+                type="button"
+                onClick={() => setRndLabView('did_protocol')}
+                aria-pressed={rndLabView === 'did_protocol'}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  rndLabView === 'did_protocol'
+                    ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                }`}
+              >
+                پروتکل DID
+              </button>
+              <button
+                type="button"
+                onClick={() => setRndLabView('open_commerce')}
+                aria-pressed={rndLabView === 'open_commerce'}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  rndLabView === 'open_commerce'
+                    ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
+                    : 'text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)]'
+                }`}
+              >
+                وب‌سرویس تجارت
+              </button>
             </div>
           </div>
           <React.Suspense fallback={<p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری...</p>}>
-            {rndLabView === 'roadmap' ? <EngineeringRoadmap /> : <EngineeringAgentsStudio />}
+            {rndLabView === 'roadmap' && <EngineeringRoadmap />}
+            {rndLabView === 'agents' && <EngineeringAgentsStudio />}
+            {rndLabView === 'did_protocol' && <EngineeringDidProtocol />}
+            {rndLabView === 'open_commerce' && <EngineeringOpenCommerce />}
           </React.Suspense>
         </section>
       )}

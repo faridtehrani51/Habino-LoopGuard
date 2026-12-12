@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
 import {
   ArrowLeft,
   BookOpen,
@@ -295,11 +296,9 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
           <button
             type="button"
             onClick={() => scrollToSection('hero')}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="w-9 h-9 rounded-xl bg-[#1e877d] text-white font-black text-lg flex items-center justify-center">
-              {siteConfig.brandMark}
-            </span>
+            <HabinoBrandLogo className="h-14 w-14" />
             <span className={`text-lg font-black tracking-tight ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
               {siteConfig.brandName}
             </span>
@@ -1047,6 +1046,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#1e877d]" />
+            <HabinoBrandLogo className="h-10 w-10" />
             <span className={`font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>{siteConfig.brandName}</span>
             <span aria-hidden="true" className="text-slate-400">·</span>
             <span className={isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}>

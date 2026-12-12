@@ -185,3 +185,23 @@
 - **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/Dashboard.tsx`، `src/components/Banks.tsx`، `src/index.css`، `src/hooks/useAccountingShortcuts.ts` — گیت‌های سه نقش و منطق اتمیک/دوبل دفتر کل، به‌ویژه `accountingKernel.ts`، دست‌نخورده بمانند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts`؛ `npm run verify:release` با بیلد تولیدی، E2E و ممیزی عرضی موفق اجرا شد.
 
+### `BUG-UI-SCROLL-FLYOUT-01` — اسکرول دوگانه دسکتاپ، جهت اسکرول RTL و فلای‌اوت بدون دکمه برگشت
+- **ریشه دقیق:** `overflow-y-auto` روی کانتینرهای داخلی دو نوار اسکرول می‌ساخت، جهت `rtl` سند اسکرول مرورگر را به سمت چپ می‌برد و تغییر بخش صفحه موقعیت اسکرول را صفر نمی‌کرد.
+- **فایل‌ها و قید ممنوعه:** `src/index.css` (`html { direction: ltr }` و `body { direction: rtl }`)، `src/App.tsx` — در دسکتاپ (`lg:`) `<main>` و سایدبار `overflow-visible` بمانند، هنگام تغییر تب `window.scrollTo({ top: 0, left: 0, behavior: 'auto' })` اجرا شود و Flyoutهای گزارش/تنظیمات/استودیو بدون دکمه بازگشت با تاخیر ۱۳۵ms خروج ماوس (و تپ بیرون/والد در لمسی) بسته شوند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (سناریوی دسکتاپ و لمسی موبایل — `npm run verify:release`).
+
+### `BUG-UI-TENANT-CLEANUP-01` — نشت ابزارهای مهندسی/لندینگ در فضای مستأجر، اسکرول راهنما و لوگوی متنی `هـ`
+- **ریشه دقیق:** آیتم‌های زیرساختی/تست/DID و لینک «صفحه معرفی و تعرفه‌ها» در منو/هدر مستأجر دیده می‌شدند، دکمه شخصی‌سازی داشبورد متن ثابت داشت، مودال راهنما در `1366×768` اسکرول می‌خورد و حرف `هـ` جای لوگوی رسمی بود.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/HabinoAdminPanel.tsx`، `src/components/Dashboard.tsx`، `src/components/TenantWorkflowWelcomeModal.tsx`، `src/components/common/HabinoBrandLogo.tsx`، `index.html`، `public/manifest.json` — ماژول‌های `did_protocol`/`open_commerce`/تست/لندینگ منحصراً در `/admin` بمانند، ابزارهای پرکاربرد فقط در داشبورد با Tooltip هاور باشد، مودال راهنما در `max-w-4xl` بدون `overflow-y-auto` (با حفظ کدهای `30101`/`30103`/`30201`/`20601..20605`/`DOC-OPN-`) جا بگیرد و لوگو از `/assets/habino-logo*.png` خوانده شود.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (`npm run verify:release`).
+
+### `BUG-UI-INVOICE-MINIMAL-01` — شلوغی دکمه‌های همگام‌سازی ابر، اسکرول تب‌ها و انتخاب‌گر «الگوی صنف» در فاکتور
+- **ریشه دقیق:** دکمه‌های دستی همگام‌سازی ابری در هدر فاکتور/انبار/اشخاص و ستون «قالب سند» ظاهر را شلوغ می‌کردند، هم‌ردیفی جستجو با تب‌ها اسکرول افقی می‌ساخت و انتخاب‌گر `الگوی صنف` در فرم هر سند تکرار می‌شد.
+- **فایل‌ها و قید ممنوعه:** `src/components/Invoices.tsx`، `src/components/Clients.tsx`، `src/components/Inventory.tsx` — دکمه‌های دستی همگام‌سازی، ستون `<th ...>قالب سند</th>` و انتخاب‌گر `الگوی صنف` برنگردند (صنف فقط از `settings.guild || settings.guildType` مشتق شود)، نوار تب‌های فاکتور `overflow-x-auto` نداشته باشد و پیام `نیازمند ورود مجدد برای همگام‌سازی ابری` حفظ گردد.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts`، `scripts/test-core-accounting-regressions.ts` و `scripts/test-browser-e2e.ts` (`npm run verify:release`).
+
+### `BUG-UI-INST-TX-PAYROLL-PRINT-01` — جدول تخت اقساط، نبود گزارش اقساط، چاپ تراکنش، قرارداد با امضا و فیش حقوقی مستقل
+- **ریشه دقیق:** اقساط فاقد لیست قراردادمحور و گزارش تفصیلی بود، تراکنش‌ها قابلیت چاپ نداشتند و ماژول حقوق از `window.print()` خام، پیش‌نمایش غیرمستقل فیش و نبود فرم قرارداد امضادار رنج می‌برد.
+- **فایل‌ها و قید ممنوعه:** `src/components/Installments.tsx`، `src/components/Reports.tsx`، `src/components/Transactions.tsx`، `src/components/PayrollStudio.tsx`، `src/App.tsx` — اقساط بر پایه `installmentContracts` دوسطحی و تب `installments` در گزارش‌ها حفظ شوند، چاپ اقساط، گزارش/رسید تراکنش‌ها، قرارداد کار با `PhysicalSignatureCanvas` و فیش تکی/گروهی (`breakAfter: 'page'`) منحصراً از `printElementInPortal` استفاده کنند و `window.print()` مستقیم برنگردد.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (`npm run verify:release`).
+

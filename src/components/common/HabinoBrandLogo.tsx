@@ -6,14 +6,21 @@ interface HabinoBrandLogoProps {
 }
 
 export const HabinoBrandLogo: React.FC<HabinoBrandLogoProps> = ({
-  className = 'h-9 w-9',
+  className = 'h-12 w-12',
   alt = 'لوگوی هابینو'
 }) => (
-  <img
-    src="/habino-desktop-logo-transparent.png"
-    alt={alt}
-    className={`object-contain ${className}`}
-  />
+  <>
+    <img
+      src="/assets/habino-logo.png"
+      alt={alt}
+      className={`object-contain dark:hidden ${className}`}
+    />
+    <img
+      src="/assets/habino-logo-dark.png"
+      alt={alt}
+      className={`hidden object-contain dark:block ${className}`}
+    />
+  </>
 );
 
 export default HabinoBrandLogo;

@@ -6,6 +6,10 @@ import {
   MilestoneCategory,
   ArchitectureDecisionRecord,
   ROADMAP_PHASES,
+  V1_RELEASE_PHASE_IDS,
+  FUTURE_ACCOUNTING_PHASE_IDS,
+  ROADMAP_STORAGE_KEY,
+  ADR_STORAGE_KEY,
   getStoredRoadmapMilestones,
   saveStoredRoadmapMilestones,
   getStoredADRs,
@@ -29,31 +33,36 @@ import {
   Check,
   Search,
   BookOpen,
-  ShoppingBag
+  ShoppingBag,
+  Sparkles
 } from 'lucide-react';
 import { BazaarLaunchFastTrackView } from './BazaarLaunchFastTrackView';
 import { VisualRoadmapTimeline } from './VisualRoadmapTimeline';
 import { ConfirmDialog } from './common/ConfirmDialog';
 
-const V1_EXCLUDED_RE = /سیستم‌عامل|دسکتاپ|SQLite|ویندوز|Electron|Tauri|Hybrid LAN|لندینگ|سایت‌ساز|Landing|W3C DID|همتابه‌همتا|P2P|CRDT|چندکشوری|MENA|مناقصه کور|Open Commerce|فرمول ساخت|BOM|۱۰۰ هزار مستأجر/i;
+const V1_CORE_PHASES = ROADMAP_PHASES.filter(p =>
+  (V1_RELEASE_PHASE_IDS as readonly string[]).includes(p.id)
+);
 
-const V1_CORE_PHASES = ROADMAP_PHASES.filter(p => p.id === 'phase-1' || p.id === 'phase-bazaar');
+const FUTURE_ACCOUNTING_PHASES = ROADMAP_PHASES.filter(p =>
+  (FUTURE_ACCOUNTING_PHASE_IDS as readonly string[]).includes(p.id)
+);
 
 const isV1CoreMilestone = (m: Milestone) =>
-  (m.phaseId === 'phase-1' || m.phaseId === 'phase-bazaar') &&
-  !V1_EXCLUDED_RE.test(`${m.title} ${m.description}`);
+  (V1_RELEASE_PHASE_IDS as readonly string[]).includes(m.phaseId);
 
-const isV1CoreAdr = (a: ArchitectureDecisionRecord) =>
-  !V1_EXCLUDED_RE.test(`${a.title} ${a.context} ${a.decision}`);
+const isFutureAccountingMilestone = (m: Milestone) =>
+  (FUTURE_ACCOUNTING_PHASE_IDS as readonly string[]).includes(m.phaseId);
 
 export const RoadmapStudio: React.FC = () => {
   const [milestones, setMilestones] = useState<Milestone[]>(() => getStoredRoadmapMilestones());
   const [adrs, setAdrs] = useState<ArchitectureDecisionRecord[]>(() => getStoredADRs());
 
-  // Active Tab View (streamlined to Accounting Core V1.0 views)
+  // Active Tab View (defaults to V1.0; future accounting roadmap in dedicated tab)
   const [activeTab, setActiveTab] = useState<
-    'visual_timeline' | 'timeline' | 'bazaar_launch' | 'adrs' | 'risk_matrix'
+    'visual_timeline' | 'timeline' | 'future_accounting' | 'bazaar_launch' | 'adrs' | 'risk_matrix'
   >('visual_timeline');
+  const [selectedFuturePhase, setSelectedFuturePhase] = useState<string>('all');
 
   // Filters State
   const [selectedPhase, setSelectedPhase] = useState<string>('all');
@@ -89,7 +98,8 @@ export const RoadmapStudio: React.FC = () => {
   const [newAdrOwner, setNewAdrOwner] = useState('معمار ارشد هسته حسابداری هابینو');
 
   const v1Milestones = useMemo(() => milestones.filter(isV1CoreMilestone), [milestones]);
-  const v1Adrs = useMemo(() => adrs.filter(isV1CoreAdr), [adrs]);
+  const futureMilestones = useMemo(() => milestones.filter(isFutureAccountingMilestone), [milestones]);
+  const v1Adrs = adrs;
 
   // KPI Calculations (scoped strictly to V1.0 Accounting Core)
   const stats = useMemo(() => {
@@ -241,8 +251,16 @@ export const RoadmapStudio: React.FC = () => {
   };
 
   const executeResetToDefaults = () => {
-    localStorage.removeItem('habino_engineering_roadmap_v2');
-    localStorage.removeItem('habino_engineering_adrs_v2');
+    for (const key of [
+      ROADMAP_STORAGE_KEY,
+      ADR_STORAGE_KEY,
+      'habino_engineering_roadmap_v6',
+      'habino_engineering_adrs_v6',
+      'habino_engineering_roadmap_v2',
+      'habino_engineering_adrs_v2'
+    ]) {
+      localStorage.removeItem(key);
+    }
     setShowResetDefaultsConfirm(false);
     window.location.reload();
   };
@@ -251,7 +269,7 @@ export const RoadmapStudio: React.FC = () => {
   const handleExportJSON = () => {
     const data = {
       exportedAt: new Date().toISOString(),
-      platform: 'Habino OS & SiraFlow Architecture Decision Matrix',
+      platform: 'Habino Accounting V1.0 & Future Roadmap',
       overallProgress: `${stats.overallProgress}%`,
       milestones,
       adrs
@@ -260,7 +278,7 @@ export const RoadmapStudio: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `habino-architecture-roadmap-${Date.now()}.json`;
+    a.download = `habino-accounting-roadmap-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -356,14 +374,14 @@ export const RoadmapStudio: React.FC = () => {
               <Compass className="w-5 h-5" />
             </span>
             <h2 className="text-lg font-black text-[var(--habino-ink)]">
-              نقشهٔ راه و تصمیمات معماری هسته حسابداری V1.0
+              نقشهٔ راه هابینو حسابداری (عرضه اول V1.0 و نقشه راه آینده)
             </h2>
             <span className="text-[11px] px-2.5 py-0.5 rounded-lg bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] border border-[var(--habino-border)] font-mono font-bold">
-              Habino Core V1.0
+              Habino Accounting V1.0
             </span>
           </div>
           <p className="text-xs text-[var(--habino-ink-muted)] max-w-3xl leading-relaxed">
-            پایش پیشرفت پایداری هسته حسابداری دوبل، ترازنامه، چک صیادی، انبار پایه و آمادگی انتشار نسخه V1.0 (بخش‌های نسخه‌های بعدی به‌صورت پیش‌فرض مخفی هستند).
+            پایش پیشرفت اولین نسخه عرضه به بازار هابینو حسابداری (هسته دوبل، چک صیادی، اقساط، حقوق، مودیان و چاپ) و نقشه راه آینده ماژول‌های تخصصی حسابداری.
           </p>
         </div>
 
@@ -470,7 +488,8 @@ export const RoadmapStudio: React.FC = () => {
         <div className="flex items-center gap-1.5 bg-[var(--habino-surface)] border border-[var(--habino-border)] p-1 rounded-xl flex-wrap">
           {[
             { id: 'visual_timeline' as const, label: 'مسیر پیشرفت V1.0', icon: Compass },
-            { id: 'timeline' as const, label: `فازها و مایلستون‌ها (${filteredMilestones.length})`, icon: Layers },
+            { id: 'timeline' as const, label: `فازها و مایلستون‌های V1.0 (${filteredMilestones.length})`, icon: Layers },
+            { id: 'future_accounting' as const, label: `نقشه راه آینده هابینو حسابداری (${futureMilestones.length})`, icon: Sparkles },
             { id: 'adrs' as const, label: `تصمیمات معماری (${v1Adrs.length})`, icon: BookOpen },
             { id: 'risk_matrix' as const, label: 'ماتریس ریسک V1.0', icon: ShieldCheck },
             { id: 'bazaar_launch' as const, label: 'آمادگی عرضه V1.0', icon: ShoppingBag }
@@ -517,6 +536,115 @@ export const RoadmapStudio: React.FC = () => {
           onMilestonesChange={setMilestones}
           onNavigateToBazaar={() => setActiveTab('bazaar_launch')}
         />
+      )}
+
+      {/* TAB: FUTURE HABINO ACCOUNTING ROADMAP */}
+      {activeTab === 'future_accounting' && (
+        <div className="space-y-5" id="future-accounting-roadmap-view">
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Sparkles className="w-5 h-5 text-[var(--habino-accent)] shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs">
+                <h4 className="font-bold text-[var(--habino-ink)]">
+                  نقشه راه آینده هابینو حسابداری (عرضه‌های پس از V1.0)
+                </h4>
+                <p className="text-[var(--habino-ink-muted)] leading-relaxed">
+                  افزونه‌ها و ماژول‌های تخصصی آینده منحصراً در امتداد هابینو حسابداری: پارسر OCR اسناد، دستیار فروش SMB، انبارداری چندانباره، محاسبه حرفه‌ای متریال تولید (BOM)، بسته‌های تخصصی اصناف و حسابداری چندارزی/شبکه داخلی دفتر.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedFuturePhase('all')}
+              className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                selectedFuturePhase === 'all'
+                  ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] border-[var(--habino-accent)]'
+                  : 'bg-[var(--habino-canvas)] text-[var(--habino-ink)] border-[var(--habino-border)]'
+              }`}
+            >
+              نمایش همه ({futureMilestones.length})
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {FUTURE_ACCOUNTING_PHASES.map(phase => {
+              const phaseItems = futureMilestones.filter(m => m.phaseId === phase.id);
+              const isSelected = selectedFuturePhase === phase.id;
+              return (
+                <div
+                  key={phase.id}
+                  onClick={() => setSelectedFuturePhase(isSelected ? 'all' : phase.id)}
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-2 flex flex-col justify-between ${
+                    isSelected
+                      ? 'bg-[var(--habino-accent-soft)] border-[var(--habino-accent)] ring-1 ring-[var(--habino-accent)]/30 shadow-xs'
+                      : 'bg-[var(--habino-surface)] border-[var(--habino-border)] hover:bg-[var(--habino-surface-secondary)]'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-[var(--habino-canvas)] text-[var(--habino-ink)] border border-[var(--habino-border)]">
+                        فاز {phase.number}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--habino-accent-soft)] text-[var(--habino-accent)]">
+                        {phase.badge}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-[var(--habino-ink)] text-xs leading-snug">{phase.title}</h4>
+                    <p className="text-[11px] text-[var(--habino-ink-muted)] leading-relaxed">{phase.tagline}</p>
+                  </div>
+                  <div className="pt-2 border-t border-[var(--habino-border)] flex items-center justify-between text-[10px] text-[var(--habino-ink-muted)] font-mono">
+                    <span>{phase.targetTimeline}</span>
+                    <span className="font-bold text-[var(--habino-ink)]">{phaseItems.length} مایلستون</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {futureMilestones
+              .filter(m => selectedFuturePhase === 'all' || m.phaseId === selectedFuturePhase)
+              .map(m => (
+                <div
+                  key={m.id}
+                  className="bg-[var(--habino-surface)] rounded-2xl border border-[var(--habino-border)] p-5 space-y-3 shadow-xs flex flex-col justify-between"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-ink)] border border-[var(--habino-border)]">
+                          {m.targetQuarter}
+                        </span>
+                        {getPriorityBadge(m.priority)}
+                      </div>
+                      {getStatusBadge(m.status)}
+                    </div>
+                    <span className="text-[10px] font-semibold text-[var(--habino-accent)] block">{m.phaseTitle}</span>
+                    <h3 className="font-bold text-[var(--habino-ink)] text-sm leading-snug">{m.title}</h3>
+                    <p className="text-xs text-[var(--habino-ink-muted)] leading-relaxed">{m.description}</p>
+                    <div className="bg-[var(--habino-canvas)] p-2.5 rounded-xl border border-[var(--habino-border)] space-y-1">
+                      <span className="text-[10px] text-[var(--habino-ink-muted)] font-bold block">معیار پذیرش فنی:</span>
+                      <p className="text-[11px] font-medium text-[var(--habino-ink)] leading-snug">{m.kpiMetric}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {m.techStack.map((tech, tIdx) => (
+                        <span
+                          key={tIdx}
+                          className="text-[10px] font-mono px-2 py-0.5 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-ink-muted)] border border-[var(--habino-border)]"
+                        >
+                          {tech}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="pt-3 border-t border-[var(--habino-border)] flex items-center justify-between text-[11px] text-[var(--habino-ink-muted)]">
+                    <span>مسئول: <strong className="text-[var(--habino-ink)]">{m.assigneeRole}</strong></span>
+                    {getRiskBadge(m.riskLevel)}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
       )}
 
       {/* TAB 1: TIMELINE & MILESTONES */}
@@ -961,13 +1089,13 @@ export const RoadmapStudio: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-[var(--habino-ink)] block mb-1">فاز پروژه V1.0 *</label>
+                  <label className="font-bold text-[var(--habino-ink)] block mb-1">فاز نقشه راه *</label>
                   <select
                     value={newPhaseId}
                     onChange={e => setNewPhaseId(e.target.value)}
                     className="w-full p-2.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl"
                   >
-                    {V1_CORE_PHASES.map(p => (
+                    {ROADMAP_PHASES.map(p => (
                       <option key={p.id} value={p.id}>{p.title}</option>
                     ))}
                   </select>

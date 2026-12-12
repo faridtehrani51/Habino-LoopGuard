@@ -175,9 +175,9 @@ const MainLayout: React.FC = () => {
     return stored === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : stored;
   });
   const [activeTab, setActiveTab] = useState<string>('dashboard');
-  const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios'>('pnl');
+  const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios' | 'installments'>('pnl');
   const [settingsSubTab, setSettingsSubTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
-  const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | null>(null);
+  const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | 'studios' | null>(null);
   const [flyoutPosition, setFlyoutPosition] = useState<{ left: number; top: number } | null>(null);
   const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const flyoutPanelRef = useRef<HTMLDivElement | null>(null);
@@ -185,6 +185,7 @@ const MainLayout: React.FC = () => {
   const suppressFlyoutFocusRef = useRef(false);
   const flyoutCloseTimeoutRef = useRef<number | null>(null);
   const flyoutFocusRequestedRef = useRef(false);
+  const flyoutPointerActivationRef = useRef(false);
   const [rovingNavId, setRovingNavId] = useState('dashboard');
   const [pendingNewInvoiceRequest, setPendingNewInvoiceRequest] = useState<number | null>(null);
   const [pendingNewCheckRequest, setPendingNewCheckRequest] = useState<number | null>(null);
@@ -194,9 +195,6 @@ const MainLayout: React.FC = () => {
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [loginModalInitialMode, setLoginModalInitialMode] = useState<'login' | 'profile' | undefined>(undefined);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
-  const [showAdvancedStudios, setShowAdvancedStudios] = useState<boolean>(() => {
-    return localStorage.getItem('habino_show_advanced_studios') === 'true';
-  });
   const { currentUser, activeTenant, license, impersonationSession, logout, updateSettings } = useAccounting();
   const isPlatformAdmin = currentUser?.role === 'super_admin';
   const isPlatformOperator = currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
@@ -312,8 +310,8 @@ const MainLayout: React.FC = () => {
   };
 
   const openStudiosFromKeyboard = () => {
-    setShowAdvancedStudios(true);
-    localStorage.setItem('habino_show_advanced_studios', 'true');
+    const trigger = document.querySelector<HTMLButtonElement>('[data-sidebar-flyout-trigger="studios"]');
+    if (trigger) openSidebarFlyout('studios', trigger, true);
   };
 
   const canUseWorkspaceShortcuts =
@@ -442,7 +440,7 @@ const MainLayout: React.FC = () => {
   };
 
   const openSidebarFlyout = (
-    menu: 'reports' | 'settings',
+    menu: 'reports' | 'settings' | 'studios',
     trigger: HTMLButtonElement,
     moveFocus = false
   ) => {
@@ -732,14 +730,6 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  const toggleAdvancedStudios = () => {
-    setShowAdvancedStudios(prev => {
-      const next = !prev;
-      localStorage.setItem('habino_show_advanced_studios', String(next));
-      return next;
-    });
-  };
-
   // ۱. هسته اصلی عملیات مالی و حسابداری هابینو (Core Operations V1.0)
   const coreNavItems = [
     { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
@@ -778,44 +768,25 @@ const MainLayout: React.FC = () => {
   const advancedStudioItems = [
     { id: 'barcode_scanner', label: 'استودیو بارکدخوان و POS', icon: ScanLine, tag: 'افزونه' },
     { id: 'synapse', label: 'هوش صوتی سیناپس', icon: Bot, tag: 'افزونه' },
-    { id: 'analytics', label: 'داشبورد تحلیلی نقدینگی', icon: BarChart3, tag: 'تحلیلی' },
-    { id: 'did_protocol', label: 'پروتکل هویت دیجیتال DID', icon: Fingerprint, tag: 'W3C' },
-    { id: 'open_commerce', label: 'وب‌سرویس و وب‌هوک کافه‌بازار', icon: Globe, tag: 'API' },
-    { id: 'admin_panel', label: 'کنسول مدیریت و پشتیبانی', icon: Headphones, tag: 'ادمین' },
-    { id: 'accounting_verification', label: 'ممیزی ۱۰۰ سناریوی طلایی', icon: Scale, tag: 'تست' },
-    { id: 'pre_launch_qa', label: 'آزمون آمادگی انتشار (QA)', icon: ShieldCheck, tag: 'تست' },
-    { id: 'stress_test', label: 'تست استرس ۱۰۰۰ سند', icon: Zap, tag: 'تست' },
-    { id: 'tenant_isolation', label: 'آزمون ایزولاسیون RLS', icon: ShieldAlert, tag: 'تست' },
-    { id: 'diagnostics', label: 'عیب‌یاب زنده سوپابیس', icon: Activity, tag: 'تست' },
-    { id: 'agents_studio', label: 'استودیو ۵ ایجنت هابینو', icon: Cpu, tag: 'ایجنت' },
-    { id: 'roadmap', label: 'رودمپ و تصمیمات مهندسی', icon: Sparkles, tag: 'سند' },
+    { id: 'analytics', label: 'داشبورد تحلیلی نقدینگی', icon: BarChart3, tag: 'تحلیلی' }
   ];
-  const visibleAdvancedStudioItems = advancedStudioItems.filter(item => {
-    const infrastructureToolIds = new Set([
-      'accounting_verification',
-      'pre_launch_qa',
-      'stress_test',
-      'tenant_isolation',
-      'diagnostics'
-    ]);
-    if (infrastructureToolIds.has(item.id) && !import.meta.env.DEV) return false;
-    if (ISOLATED_ENGINEERING_MODULES.has(item.id)) return false;
-    if (item.id === 'admin_panel') return isPlatformOperator;
-    if (PLATFORM_ONLY_MODULES.has(item.id) || FUTURE_RELEASE_MODULES.has(item.id)) {
-      return false;
-    }
-    return canShowNavModule(item.id);
-  });
+  const visibleAdvancedStudioItems = advancedStudioItems.filter(item =>
+    !PLATFORM_ONLY_MODULES.has(item.id) &&
+    !FUTURE_RELEASE_MODULES.has(item.id) &&
+    !ISOLATED_ENGINEERING_MODULES.has(item.id) &&
+    canShowNavModule(item.id)
+  );
 
   const reportAccordionSubItems: Array<{
-    id: 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios';
-    domId: string;
+    id: 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios' | 'installments';
+    domId?: string;
     label: string;
   }> = [
     { id: 'pnl', domId: 'tab-btn-pnl', label: 'صورت سود و زیان (P&L)' },
     { id: 'trial_balance', domId: 'tab-btn-trial-balance', label: 'تراز آزمایشی ۴ ستونی' },
     { id: 'balance_sheet', domId: 'tab-btn-balance-sheet', label: 'ترازنامه استاندارد' },
-    { id: 'ratios', domId: 'tab-btn-ratios', label: 'نسبت‌های مالی و تحلیل' }
+    { id: 'ratios', domId: 'tab-btn-ratios', label: 'نسبت‌های مالی و تحلیل' },
+    { id: 'installments', label: 'گزارش تفصیلی اقساط' }
   ];
 
   const settingsAccordionSubItems: Array<{
@@ -834,29 +805,41 @@ const MainLayout: React.FC = () => {
     { id: 'audit', label: 'لاگ‌های امنیتی و فعالیت' }
   ];
 
-  const selectFlyoutSubItem = (menu: 'reports' | 'settings', subId: string) => {
+  const selectFlyoutSubItem = (menu: 'reports' | 'settings' | 'studios', subId: string) => {
     if (menu === 'reports') {
       const report = reportAccordionSubItems.find(sub => sub.id === subId);
       if (!report) return;
       setReportsSubTab(report.id);
-    } else {
+    } else if (menu === 'settings') {
       const setting = settingsAccordionSubItems.find(sub => sub.id === subId);
       if (!setting) return;
       setSettingsSubTab(setting.id);
+    } else {
+      if (!visibleAdvancedStudioItems.some(item => item.id === subId)) return;
     }
-    setActiveTab(menu);
+    setActiveTab(menu === 'studios' ? subId : menu);
     setActiveFlyout(null);
     setMobileMenuOpen(false);
   };
 
-  const studiosExpanded = showAdvancedStudios || visibleAdvancedStudioItems.some(i => i.id === activeTab);
+  const activeFlyoutSubItems: Array<{ id: string; label: string; domId?: string }> =
+    activeFlyout === 'reports'
+      ? reportAccordionSubItems
+      : activeFlyout === 'settings'
+        ? settingsAccordionSubItems
+        : visibleAdvancedStudioItems;
+  const activeFlyoutTitle = activeFlyout === 'reports'
+    ? 'صورت‌های مالی و تراز'
+    : activeFlyout === 'settings'
+      ? 'تنظیمات سیستم'
+      : 'استودیوها و افزونه‌ها';
+
   const visibleNavIds = [
-    ...(!isPlatformOperator ? ['landing_link'] : []),
     ...visibleCoreNavItems.map(item => item.id),
     ...visibleModularHubItems.map(item => item.id),
     ...visibleSettingsNavItems.map(item => item.id),
     'studios-toggle',
-    ...(studiosExpanded ? visibleAdvancedStudioItems.map(item => item.id) : [])
+    ...(activeFlyout === 'studios' ? visibleAdvancedStudioItems.map(item => item.id) : [])
   ];
   const effectiveRovingNavId = visibleNavIds.includes(rovingNavId)
     ? rovingNavId
@@ -878,7 +861,7 @@ const MainLayout: React.FC = () => {
         isDarkMode ? 'bg-[#122329] border-[#23454c]' : 'bg-white border-[#dce8e7]'
       }`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -888,10 +871,10 @@ const MainLayout: React.FC = () => {
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
-            <div className="flex items-center gap-2.5">
-              <HabinoBrandLogo className="h-9 w-9" />
-              <div>
-                <h1 className="text-base font-bold text-[#172b33] dark:text-white leading-tight">هابینو حسابداری</h1>
+            <div className="flex min-w-0 items-center gap-4">
+              <HabinoBrandLogo className="h-14 w-14 shrink-0" />
+              <div className="hidden min-w-0 sm:block">
+                <h1 className="truncate text-base font-bold leading-tight text-[#172b33] dark:text-white">هابینو حسابداری</h1>
                 <p className="text-[10px] text-[#5a727a] dark:text-[#8fb0ae]">نرم‌افزار جامع حسابداری ابری</p>
               </div>
             </div>
@@ -911,18 +894,6 @@ const MainLayout: React.FC = () => {
             )}
             {!(impersonationSession?.isActive && impersonationSession.readOnly) && (
               <OutboxSyncBadge compact />
-            )}
-            {!isPlatformOperator && (
-              <button
-                type="button"
-                onClick={() => handleToggleViewMode('landing')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#dce8e7] bg-white px-2.5 text-xs font-semibold text-[#172b33] transition-colors hover:border-[#1e877d] hover:bg-[#e8f6f4] hover:text-[#1e877d] dark:border-[#23454c] dark:bg-[#122329] dark:text-[#d0e4e2] dark:hover:bg-[#163338] dark:hover:text-[#5fd3c6]"
-                aria-label="صفحه معرفی و تعرفه‌ها"
-                title="صفحه معرفی و تعرفه‌ها"
-              >
-                <Globe className="h-4 w-4 text-[#1e877d] dark:text-[#5fd3c6]" />
-                <span className="hidden xl:inline">صفحه معرفی و تعرفه‌ها</span>
-              </button>
             )}
             <button
               type="button"
@@ -958,7 +929,7 @@ const MainLayout: React.FC = () => {
               {currentUser ? (
                 <>
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e8f6f4] dark:bg-[#1e877d]/25 text-[11px] font-bold text-[#1e877d] dark:text-[#5fd3c6]">
-                    {currentUser.fullName?.[0] || 'هـ'}
+                    {currentUser.fullName?.[0] || <HabinoBrandLogo className="h-7 w-7" />}
                   </div>
                   <div className="hidden min-w-0 text-right sm:block">
                     <span className="block truncate text-[11px] font-bold leading-tight">{currentUser.fullName}</span>
@@ -1046,19 +1017,17 @@ const MainLayout: React.FC = () => {
                 ref={mobileFlyoutRef}
                 dir="rtl"
                 data-sidebar-mobile-flyout={activeFlyout}
-                aria-label={activeFlyout === 'reports' ? 'زیرمنوی گزارش‌ها' : 'زیرمنوی تنظیمات'}
+                aria-label={`زیرمنوی ${activeFlyoutTitle}`}
                 className="space-y-2"
               >
                 <h3 className="px-2 pt-2 text-xs font-bold text-[var(--habino-ink-muted)]">
-                  {activeFlyout === 'reports' ? 'صورت‌های مالی و تراز' : 'تنظیمات سیستم'}
+                  {activeFlyoutTitle}
                 </h3>
-                {(activeFlyout === 'reports' ? reportAccordionSubItems : settingsAccordionSubItems).map(sub => (
+                {activeFlyoutSubItems.map(sub => (
                   <button
                     key={sub.id}
                     type="button"
-                    id={activeFlyout === 'reports'
-                      ? reportAccordionSubItems.find(report => report.id === sub.id)?.domId
-                      : undefined}
+                    id={sub.domId}
                     data-settings-subtab={activeFlyout === 'settings' ? sub.id : undefined}
                     onClick={() => {
                       selectFlyoutSubItem(activeFlyout, sub.id);
@@ -1071,26 +1040,6 @@ const MainLayout: React.FC = () => {
               </section>
             )}
             <div dir="rtl">
-            {!isPlatformOperator && (
-              <div>
-                <button
-                  type="button"
-                  onClick={event => {
-                    shortcuts.engageMenuNavigation(event.currentTarget);
-                    setMobileMenuOpen(false);
-                    handleToggleViewMode('landing');
-                  }}
-                  onKeyDown={shortcuts.handleNavigationKeyDown}
-                  data-accounting-nav
-                  onFocus={() => setRovingNavId('landing_link')}
-                  tabIndex={effectiveRovingNavId === 'landing_link' ? 0 : -1}
-                  className="w-full flex items-center gap-2 rounded-xl border border-[#dce8e7] bg-white px-3 py-2 text-xs font-semibold text-[#172b33] transition-colors hover:border-[#1e877d] hover:bg-[#e8f6f4] hover:text-[#1e877d] dark:border-[#23454c] dark:bg-[#122329] dark:text-[#d0e4e2] dark:hover:bg-[#163338] dark:hover:text-[#5fd3c6] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none cursor-pointer"
-                >
-                  <Globe className="h-4 w-4 text-[#1e877d] dark:text-[#5fd3c6]" />
-                  <span>صفحه معرفی و تعرفه‌ها</span>
-                </button>
-              </div>
-            )}
             {/* ۱. عملیات حسابداری */}
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
@@ -1105,10 +1054,16 @@ const MainLayout: React.FC = () => {
                     <button
                       type="button"
                       onClick={event => {
+                        flyoutPointerActivationRef.current = false;
                         shortcuts.engageMenuNavigation(event.currentTarget);
                         if (isReportsItem) {
-                          if (activeFlyout === 'reports') closeSidebarFlyout();
-                          else openSidebarFlyout('reports', event.currentTarget);
+                          if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                            openSidebarFlyout('reports', event.currentTarget);
+                          } else if (activeFlyout === 'reports') {
+                            closeSidebarFlyout();
+                          } else {
+                            openSidebarFlyout('reports', event.currentTarget);
+                          }
                           setActiveTab('reports');
                           return;
                         }
@@ -1121,6 +1076,12 @@ const MainLayout: React.FC = () => {
                       data-sidebar-flyout-trigger={isReportsItem ? 'reports' : undefined}
                       aria-haspopup={isReportsItem ? 'menu' : undefined}
                       aria-expanded={isReportsItem ? activeFlyout === 'reports' : undefined}
+                      onPointerDown={() => {
+                        flyoutPointerActivationRef.current = true;
+                      }}
+                      onPointerCancel={() => {
+                        flyoutPointerActivationRef.current = false;
+                      }}
                       onMouseEnter={event => {
                         if (isReportsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                           openSidebarFlyout('reports', event.currentTarget);
@@ -1133,7 +1094,12 @@ const MainLayout: React.FC = () => {
                       }}
                       onFocus={event => {
                         setRovingNavId(item.id);
-                        if (isReportsItem && !suppressFlyoutFocusRef.current && event.currentTarget.matches(':focus-visible')) {
+                        if (
+                          isReportsItem &&
+                          !suppressFlyoutFocusRef.current &&
+                          !flyoutPointerActivationRef.current &&
+                          event.currentTarget.matches(':focus-visible')
+                        ) {
                           openSidebarFlyout('reports', event.currentTarget, true);
                         }
                       }}
@@ -1219,10 +1185,16 @@ const MainLayout: React.FC = () => {
                       <button
                         type="button"
                         onClick={event => {
+                          flyoutPointerActivationRef.current = false;
                           shortcuts.engageMenuNavigation(event.currentTarget);
                           if (isSettingsItem) {
-                            if (activeFlyout === 'settings') closeSidebarFlyout();
-                            else openSidebarFlyout('settings', event.currentTarget);
+                            if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                              openSidebarFlyout('settings', event.currentTarget);
+                            } else if (activeFlyout === 'settings') {
+                              closeSidebarFlyout();
+                            } else {
+                              openSidebarFlyout('settings', event.currentTarget);
+                            }
                             setActiveTab('settings');
                             return;
                           }
@@ -1235,6 +1207,12 @@ const MainLayout: React.FC = () => {
                         data-sidebar-flyout-trigger={isSettingsItem ? 'settings' : undefined}
                         aria-haspopup={isSettingsItem ? 'menu' : undefined}
                         aria-expanded={isSettingsItem ? activeFlyout === 'settings' : undefined}
+                        onPointerDown={() => {
+                          flyoutPointerActivationRef.current = true;
+                        }}
+                        onPointerCancel={() => {
+                          flyoutPointerActivationRef.current = false;
+                        }}
                         onMouseEnter={event => {
                           if (isSettingsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                             openSidebarFlyout('settings', event.currentTarget);
@@ -1247,7 +1225,12 @@ const MainLayout: React.FC = () => {
                         }}
                         onFocus={event => {
                           setRovingNavId(item.id);
-                          if (isSettingsItem && !suppressFlyoutFocusRef.current && event.currentTarget.matches(':focus-visible')) {
+                          if (
+                            isSettingsItem &&
+                            !suppressFlyoutFocusRef.current &&
+                            !flyoutPointerActivationRef.current &&
+                            event.currentTarget.matches(':focus-visible')
+                          ) {
                             openSidebarFlyout('settings', event.currentTarget, true);
                           }
                         }}
@@ -1273,79 +1256,60 @@ const MainLayout: React.FC = () => {
               </div>
             )}
 
-            {/* ۴. افزونه‌ها و استودیوهای پیشرفته (Collapsible Accordion) */}
-            <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
-              <button
-                onClick={event => {
-                  shortcuts.engageMenuNavigation(event.currentTarget);
-                  toggleAdvancedStudios();
-                }}
-                type="button"
-                data-accounting-nav
-                data-studios-toggle="true"
-                onFocus={() => setRovingNavId('studios-toggle')}
-                onKeyDown={shortcuts.handleNavigationKeyDown}
-                tabIndex={effectiveRovingNavId === 'studios-toggle' ? 0 : -1}
-                className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-[#71858a] hover:text-[#238e83] hover:bg-[#e8f7f5] rounded-lg transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#b79a4a]" />
-                  <span>استودیوها و افزونه‌ها ({visibleAdvancedStudioItems.length})</span>
-                </div>
-                {studiosExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                )}
-              </button>
-
-              {studiosExpanded && (
-                <div className="space-y-0.5 pr-1 animate-fadeIn">
-                  {visibleAdvancedStudioItems.map(item => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={event => {
-                          shortcuts.engageMenuNavigation(event.currentTarget);
-                          if (item.id === 'admin_panel') {
-                            setMobileMenuOpen(false);
-                            navigateToAdminRoute();
-                            return;
-                          }
-                          setActiveTab(item.id);
-                          setMobileMenuOpen(false);
-                        }}
-                        onKeyDown={shortcuts.handleNavigationKeyDown}
-                        data-accounting-nav
-                        onFocus={() => setRovingNavId(item.id)}
-                        tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
-                          isActive
-                            ? 'bg-[#1e877d] text-white font-bold shadow-xs'
-                            : 'text-[#71858a] hover:bg-[#e8f7f5] hover:text-[#238e83]'
-                        } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-[#7e9a9d]'}`} />
-                          <span className="truncate">{item.label}</span>
-                        </div>
-                        {item.tag && (
-                          <span className={`text-[9px] px-1 py-0.2 rounded shrink-0 ${
-                            isActive ? 'bg-white/25 text-white' : 'bg-[#edf6f5] text-[#71858a]'
-                          }`}>
-                            {item.tag}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {/* ۴. افزونه‌های واقعی فضای مستأجر */}
+            {visibleAdvancedStudioItems.length > 0 && (
+              <div className="space-y-1 pt-2 border-t border-[#dcebea]/70">
+                <button
+                  type="button"
+                  onClick={event => {
+                    flyoutPointerActivationRef.current = false;
+                    shortcuts.engageMenuNavigation(event.currentTarget);
+                    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                      openSidebarFlyout('studios', event.currentTarget);
+                    } else if (activeFlyout === 'studios') {
+                      closeSidebarFlyout();
+                    } else {
+                      openSidebarFlyout('studios', event.currentTarget);
+                    }
+                  }}
+                  onKeyDown={shortcuts.handleNavigationKeyDown}
+                  data-accounting-nav
+                  data-sidebar-flyout-trigger="studios"
+                  aria-haspopup="menu"
+                  aria-expanded={activeFlyout === 'studios'}
+                  onPointerDown={() => { flyoutPointerActivationRef.current = true; }}
+                  onPointerCancel={() => { flyoutPointerActivationRef.current = false; }}
+                  onMouseEnter={event => {
+                    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                      openSidebarFlyout('studios', event.currentTarget);
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                      scheduleSidebarFlyoutClose();
+                    }
+                  }}
+                  onFocus={event => {
+                    setRovingNavId('studios-toggle');
+                    if (
+                      !suppressFlyoutFocusRef.current &&
+                      !flyoutPointerActivationRef.current &&
+                      event.currentTarget.matches(':focus-visible')
+                    ) {
+                      openSidebarFlyout('studios', event.currentTarget, true);
+                    }
+                  }}
+                  tabIndex={effectiveRovingNavId === 'studios-toggle' ? 0 : -1}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Sparkles className="w-4 h-4 shrink-0 text-[#b79a4a]" />
+                    <span className="truncate">استودیوها و افزونه‌ها</span>
+                  </span>
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-[#78909a]" />
+                </button>
+              </div>
+            )}
             </div>
           </nav>
         </aside>
@@ -1355,7 +1319,7 @@ const MainLayout: React.FC = () => {
             ref={flyoutPanelRef}
             dir="rtl"
             role="menu"
-            aria-label={activeFlyout === 'reports' ? 'زیرمنوی گزارش‌ها' : 'زیرمنوی تنظیمات'}
+            aria-label={`زیرمنوی ${activeFlyoutTitle}`}
             data-sidebar-flyout={activeFlyout}
             className="fixed z-[60] flex max-h-[calc(100dvh-1rem)] w-72 flex-col overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl"
             style={{ left: flyoutPosition.left, top: flyoutPosition.top }}
@@ -1373,22 +1337,22 @@ const MainLayout: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-3 border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3">
               <span className="text-xs font-bold">
-                {activeFlyout === 'reports' ? 'صورت‌های مالی و تراز' : 'تنظیمات سیستم'}
+                {activeFlyoutTitle}
               </span>
             </div>
             <div className="space-y-1 p-2">
-              {(activeFlyout === 'reports' ? reportAccordionSubItems : settingsAccordionSubItems).map(sub => (
+              {activeFlyoutSubItems.map(sub => (
                 <button
                   key={sub.id}
                   type="button"
                   role="menuitem"
-                  id={activeFlyout === 'reports'
-                    ? reportAccordionSubItems.find(report => report.id === sub.id)?.domId
-                    : undefined}
+                  id={sub.domId}
                   data-settings-subtab={activeFlyout === 'settings' ? sub.id : undefined}
                   aria-current={activeFlyout === 'reports'
                     ? activeTab === 'reports' && reportsSubTab === sub.id ? 'page' : undefined
-                    : activeTab === 'settings' && settingsSubTab === sub.id ? 'page' : undefined}
+                    : activeFlyout === 'settings'
+                      ? activeTab === 'settings' && settingsSubTab === sub.id ? 'page' : undefined
+                      : activeTab === sub.id ? 'page' : undefined}
                   onClick={() => selectFlyoutSubItem(activeFlyout, sub.id)}
                   className="w-full rounded-xl px-3 py-2 text-right text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:bg-[var(--habino-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
                 >

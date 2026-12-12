@@ -17,15 +17,15 @@
   ],
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/assets/habino-logo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
+      "src": "/assets/habino-logo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "maskable"
     }
   ],
@@ -35,21 +35,21 @@
       "short_name": "فاکتور",
       "description": "صدور و چاپ آنی فاکتور فروش یا خدمات",
       "url": "/?action=new-invoice",
-      "icons": [{ "src": "/icon.svg", "sizes": "96x96" }]
+      "icons": [{ "src": "/assets/habino-logo.png", "sizes": "1024x1024", "type": "image/png" }]
     },
     {
       "name": "اسکنر بارکد و صیاد",
       "short_name": "اسکنر",
       "description": "اسکن بارکد کالا یا QR کد چک صیادی",
       "url": "/?action=scanner",
-      "icons": [{ "src": "/icon.svg", "sizes": "96x96" }]
+      "icons": [{ "src": "/assets/habino-logo.png", "sizes": "1024x1024", "type": "image/png" }]
     },
     {
       "name": "دفتر کل و تراز مالی",
       "short_name": "دفتر کل",
       "description": "مشاهده وضعیت دفاتر دوبل و ترازنامه سیستم",
       "url": "/?action=ledger",
-      "icons": [{ "src": "/icon.svg", "sizes": "96x96" }]
+      "icons": [{ "src": "/assets/habino-logo.png", "sizes": "1024x1024", "type": "image/png" }]
     }
   ],
   "related_applications": [

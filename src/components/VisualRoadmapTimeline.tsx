@@ -248,7 +248,7 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
                 <span>گام بعدی مشخص و اولویت صفر (P0)</span>
               </span>
               <span className="text-[10px] font-bold text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-lg font-mono">
-                توصیه قطعی هوش سایرافلو
+                توصیه اولویت هابینو حسابداری
               </span>
             </div>
 
@@ -463,7 +463,7 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
                 className="text-amber-700 hover:text-amber-800 font-bold flex items-center gap-1 cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
-                <span>بررسی نیازمندی‌های کافه‌بازار</span>
+                <span>بررسی آمادگی عرضه V1.0</span>
               </button>
             )}
           </div>

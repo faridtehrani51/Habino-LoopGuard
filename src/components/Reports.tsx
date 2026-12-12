@@ -27,7 +27,7 @@ import {
   Percent
 } from 'lucide-react';
 
-export type ReportSubTab = 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios';
+export type ReportSubTab = 'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios' | 'installments';
 
 export interface ReportsProps {
   activeTab?: ReportSubTab;
@@ -60,11 +60,15 @@ export const Reports: React.FC<ReportsProps> = ({
     onTabChange?.(tab);
   };
   const [period, setPeriod] = useState<'all' | 'year' | 'quarter'>('all');
+  const [installmentStatusFilter, setInstallmentStatusFilter] = useState<'all' | 'open' | 'paid' | 'overdue'>('all');
+  const [installmentFromDate, setInstallmentFromDate] = useState('');
+  const [installmentToDate, setInstallmentToDate] = useState('');
   const activeReportTitle = {
     pnl: 'صورت سود و زیان رسمی',
     trial_balance: 'تراز آزمایشی ۴ ستونی',
     balance_sheet: 'ترازنامه استاندارد',
-    ratios: 'نسبت‌های مالی'
+    ratios: 'نسبت‌های مالی',
+    installments: 'گزارش تفصیلی اقساط'
   }[activeTab];
 
   const handlePrintReport = () => {
@@ -305,6 +309,25 @@ export const Reports: React.FC<ReportsProps> = ({
 
   const workingCapital = balanceSheetData.totalCurrentAssets - balanceSheetData.totalCurrentLiabilities;
 
+  const installmentReportRows = useMemo(() => {
+    return installments.filter(installment => {
+      if (installmentStatusFilter === 'paid' && installment.status !== 'paid') return false;
+      if (installmentStatusFilter === 'open' && installment.status === 'paid') return false;
+      if (installmentStatusFilter === 'overdue' && installment.status !== 'overdue') return false;
+      if (installmentFromDate && installment.dueDate < installmentFromDate) return false;
+      if (installmentToDate && installment.dueDate > installmentToDate) return false;
+      return true;
+    });
+  }, [installments, installmentStatusFilter, installmentFromDate, installmentToDate]);
+  const installmentReportTotals = useMemo(() => ({
+    receivables: installmentReportRows.reduce((sum, item) => sum + item.amount, 0),
+    collected: installmentReportRows.reduce((sum, item) => sum + item.paidAmount, 0),
+    outstanding: installmentReportRows.reduce((sum, item) => sum + Math.max(0, item.amount - item.paidAmount), 0),
+    overdue: installmentReportRows
+      .filter(item => item.status === 'overdue')
+      .reduce((sum, item) => sum + Math.max(0, item.amount - item.paidAmount), 0)
+  }), [installmentReportRows]);
+
   // ----------------------------------------------------
   // Export CSV Report
   // ----------------------------------------------------
@@ -312,6 +335,26 @@ export const Reports: React.FC<ReportsProps> = ({
     const tenantName = settings.name || 'مجموعه اقتصادی';
     const currencyLabel = settings.currency === 'IRR' ? 'ریال' : 'تومان';
     let csv = '\uFEFF'; // UTF-8 BOM for Excel Persian support
+    if (activeTab === 'installments') {
+      csv += `گزارش تفصیلی اقساط - ${tenantName}\n`;
+      csv += 'خریدار,شماره فاکتور,شماره قسط,سررسید,مبلغ قسط,وصولی,مانده,وضعیت\n';
+      installmentReportRows.forEach(item => {
+        const invoice = invoices.find(candidate => candidate.id === item.invoiceId);
+        const status = item.status === 'paid' ? 'پرداخت‌شده' : item.status === 'overdue' ? 'معوق' : 'در جریان';
+        csv += `"${item.clientName || ''}","${invoice?.invoiceNumber || ''}",${item.installmentNumber},"${item.dueDate}",${item.amount},${item.paidAmount},${Math.max(0, item.amount - item.paidAmount)},"${status}"\n`;
+      });
+      csv += `جمع مطالبات:,${installmentReportTotals.receivables}\nوصولی:,${installmentReportTotals.collected}\nمانده:,${installmentReportTotals.outstanding}\nمعوق:,${installmentReportTotals.overdue}\nواحد پولی:,${currencyLabel}\n`;
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${tenantName.replace(/[/\\?%*:|"<> ]/g, '_')}_Installments_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return;
+    }
     csv += `صورت‌های مالی رسمی و گزارش ترازنامه - ${tenantName}\n`;
     csv += `نام شرکت / مجموعه:,${tenantName}\n`;
     csv += `تاریخ تهیه گزارش:,${new Date().toLocaleDateString('fa-IR')}\n`;
@@ -383,10 +426,10 @@ export const Reports: React.FC<ReportsProps> = ({
             onClick={handlePrintReport}
             id="btn-print-reports"
             className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
-            title="چاپ رسمی صورت مالی"
+            title={activeTab === 'installments' ? 'چاپ رسمی گزارش تفصیلی اقساط' : 'چاپ رسمی صورت مالی'}
           >
             <Printer className="w-4 h-4 text-blue-300" />
-            <span>چاپ رسمی</span>
+            <span>{activeTab === 'installments' ? 'چاپ گزارش اقساط' : 'چاپ رسمی'}</span>
           </button>
         </div>
       </div>
@@ -465,6 +508,65 @@ export const Reports: React.FC<ReportsProps> = ({
       {/* ==================================================== */}
       {/* TAB 1: PROFIT & LOSS STATEMENT (صورت سود و زیان)     */}
       {/* ==================================================== */}
+      {activeTab === 'installments' && (
+        <section className="space-y-4" aria-label="گزارش تفصیلی اقساط">
+          <div className="no-print flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <label className="text-xs font-semibold text-slate-700">
+              وضعیت
+              <select value={installmentStatusFilter} onChange={event => setInstallmentStatusFilter(event.target.value as typeof installmentStatusFilter)} className="mt-1 block rounded-lg border border-slate-200 bg-white p-2">
+                <option value="all">همه وضعیت‌ها</option>
+                <option value="open">در جریان</option>
+                <option value="paid">پرداخت‌شده</option>
+                <option value="overdue">معوق</option>
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-slate-700">
+              سررسید از
+              <input type="text" inputMode="numeric" placeholder="۱۴۰۳/۰۱/۰۱" value={installmentFromDate} onChange={event => setInstallmentFromDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-200 p-2" />
+            </label>
+            <label className="text-xs font-semibold text-slate-700">
+              سررسید تا
+              <input type="text" inputMode="numeric" placeholder="۱۴۰۳/۱۲/۲۹" value={installmentToDate} onChange={event => setInstallmentToDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-200 p-2" />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ['جمع مطالبات اقساطی', installmentReportTotals.receivables],
+              ['کل وصولی', installmentReportTotals.collected],
+              ['مانده اقساط', installmentReportTotals.outstanding],
+              ['اقساط معوق', installmentReportTotals.overdue]
+            ].map(([label, amount]) => (
+              <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs text-slate-500">{label}</p>
+                <p className="mt-2 font-bold text-slate-900">{formatCurrency(Number(amount), settings.currency)}</p>
+              </div>
+            ))}
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full border-collapse text-right text-xs">
+              <thead className="bg-slate-50 text-slate-600"><tr>
+                <th className="p-3">خریدار</th><th className="p-3">فاکتور</th><th className="p-3">قسط</th><th className="p-3">سررسید</th><th className="p-3">مبلغ</th><th className="p-3">وصولی</th><th className="p-3">مانده</th><th className="p-3">وضعیت</th>
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {installmentReportRows.map(item => (
+                  <tr key={item.id}>
+                    <td className="p-3">{item.clientName || '—'}</td>
+                    <td className="p-3">{invoices.find(invoice => invoice.id === item.invoiceId)?.invoiceNumber || '—'}</td>
+                    <td className="p-3">{item.installmentNumber} از {item.totalInstallments}</td>
+                    <td className="p-3">{item.dueDate}</td>
+                    <td className="p-3">{formatCurrency(item.amount, settings.currency)}</td>
+                    <td className="p-3">{formatCurrency(item.paidAmount, settings.currency)}</td>
+                    <td className="p-3">{formatCurrency(Math.max(0, item.amount - item.paidAmount), settings.currency)}</td>
+                    <td className="p-3">{item.status === 'paid' ? 'پرداخت‌شده' : item.status === 'overdue' ? 'معوق' : 'در جریان'}</td>
+                  </tr>
+                ))}
+                {installmentReportRows.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-slate-500">قسطی با این فیلترها یافت نشد.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {activeTab === 'pnl' && (
         <div className="space-y-6" id="pnl-statement-view">
           {/* Quick Metrics */}

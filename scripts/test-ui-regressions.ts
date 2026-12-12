@@ -18,10 +18,19 @@ const portal = read('src/components/common/ModalPortal.tsx');
 const invoicePreview = read('src/components/InvoicePreview.tsx');
 const checks = read('src/components/Checks.tsx');
 const installments = read('src/components/Installments.tsx');
+const reports = read('src/components/Reports.tsx');
 const transactions = read('src/components/Transactions.tsx');
+const payroll = read('src/components/PayrollStudio.tsx');
+const adminPanel = read('src/components/HabinoAdminPanel.tsx');
 const clients = read('src/components/Clients.tsx');
 const clientProfile = read('src/components/ClientProfilePrintModal.tsx');
 const dashboard = read('src/components/Dashboard.tsx');
+const welcomeModal = read('src/components/TenantWorkflowWelcomeModal.tsx');
+const invoices = read('src/components/Invoices.tsx');
+const inventory = read('src/components/Inventory.tsx');
+const habinoLogo = read('src/components/common/HabinoBrandLogo.tsx');
+const indexHtml = read('index.html');
+const webManifest = JSON.parse(read('public/manifest.json')) as { icons?: Array<{ src?: string }> };
 const banks = read('src/components/Banks.tsx');
 const bankLogo = read('src/components/common/BankLogo.tsx');
 const css = read('src/index.css');
@@ -36,6 +45,9 @@ assert.match(dashboard, /id="dashboard-recent-invoices"/);
 assert.match(dashboard, /id="dashboard-expense-widget"/);
 assert.match(dashboard, /id="frequent-tools-bar"/);
 assert.match(dashboard, /id="customize-frequent-tools-btn"/);
+assert.match(dashboard, /aria-label=\{showFrequentCustomizer \? 'بستن شخصی‌سازی' : 'شخصی‌سازی ابزارهای پرکاربرد'\}/);
+assert.match(dashboard, /role="tooltip"[\s\S]*group-hover:opacity-100 group-focus-visible:opacity-100/);
+assert.doesNotMatch(dashboard, /<span>\{showFrequentCustomizer \? 'بستن شخصی‌سازی' : 'شخصی‌سازی'\}<\/span>/);
 assert.match(dashboard, /handleFrequentToolShortcut/);
 assert.match(dashboard, /event\.altKey/);
 assert.match(dashboard, /\/\^\[1-6\]\$\//);
@@ -43,15 +55,47 @@ assert.doesNotMatch(shortcutHook, /quickLaunchers|Digit\(\[1-9\]\)/);
 assert.doesNotMatch(app, /frequent-tools-bar|frequent-tools-title|data-frequent-tool-btn/);
 assert.doesNotMatch(app, /sidebar-frequent-tools|data-sidebar-frequent-tool|data-sidebar-pin/);
 assert.match(app, /data-sidebar-flyout-trigger/);
+assert.match(app, /data-sidebar-flyout-trigger="studios"/);
 assert.match(app, /data-sidebar-flyout=\{activeFlyout\}/);
 assert.match(app, /data-sidebar-mobile-flyout/);
-assert.match(app, /data-sidebar-flyout-back/);
+assert.doesNotMatch(app, /landing_link|صفحه معرفی و تعرفه‌ها/);
+assert.doesNotMatch(app, /data-sidebar-flyout-back|بازگشت به منوی اصلی/);
+assert.match(app, /scheduleSidebarFlyoutClose/);
+assert.match(app, /\}, 135\)/);
 assert.match(app, /event\.key !== 'ArrowRight'/);
 assert.match(app, /window\.scrollTo\(\{ top: 0, left: 0, behavior: 'auto' \}\)/);
 assert.match(app, /main\.scrollTop = 0/);
 assert.match(app, /id="accounting-sidebar-nav" dir="ltr"/);
-assert.match(app, /<div dir="rtl" className=\{mobileMenuOpen && activeFlyout \? 'hidden' : undefined\}>/);
+assert.match(app, /lg:h-auto lg:max-h-none lg:overflow-visible/);
+assert.doesNotMatch(app, /lg:sticky lg:top-20|lg:max-h-\[calc\(100dvh/);
+assert.doesNotMatch(app, /<div dir="rtl" className=\{mobileMenuOpen && activeFlyout \? 'hidden' : undefined\}>/);
 assert.doesNotMatch(app, /data-accordion-trigger/);
+assert.doesNotMatch(app, /data-studios-toggle|studiosExpanded|showAdvancedStudios/);
+const tenantStudioNavigation = app.slice(
+  app.indexOf('const advancedStudioItems ='),
+  app.indexOf('const reportAccordionSubItems')
+);
+assert.doesNotMatch(tenantStudioNavigation, /accounting_verification|pre_launch_qa|stress_test|tenant_isolation|diagnostics|roadmap|open_commerce|did_protocol|agents_studio/);
+assert.match(adminPanel, /<AdminInfrastructureTab \/>/);
+assert.match(adminPanel, /EngineeringDidProtocol/);
+assert.match(adminPanel, /EngineeringOpenCommerce/);
+assert.match(css, /html\s*\{\s*direction:\s*ltr/);
+assert.match(css, /body\s*\{\s*direction:\s*rtl/);
+assert.match(welcomeModal, /max-w-4xl/);
+assert.doesNotMatch(welcomeModal, /overflow-y-auto|max-h-\[70vh\]/);
+for (const detail of ['۳۰۱۰۱', '۳۰۱۰۳', '۳۰۲۰۱', '۲۰۶۰۱', '۲۰۶۰۵', 'DOC-OPN-']) {
+  assert.ok(welcomeModal.includes(detail), `Welcome guide must preserve ${detail}`);
+}
+assert.match(habinoLogo, /src="\/assets\/habino-logo\.png"/);
+assert.match(habinoLogo, /src="\/assets\/habino-logo-dark\.png"/);
+assert.match(habinoLogo, /object-contain/);
+assert.match(indexHtml, /rel="icon" type="image\/png" href="\/assets\/habino-logo\.png"/);
+assert.ok(webManifest.icons?.length && webManifest.icons.every(icon => icon.src === '/assets/habino-logo.png'));
+assert.doesNotMatch(invoices, /<span>\s*همگام‌سازی ابری|<span>ارسال به ابری/);
+assert.doesNotMatch(invoices, /<th[^>]*>قالب سند<\/th>/);
+assert.match(invoices, /نیازمند ورود مجدد برای همگام‌سازی ابری/);
+assert.doesNotMatch(inventory, /همگام‌سازی سوپابیس|sync-inventory-from-supabase-btn|push-inventory-to-supabase-btn/);
+assert.doesNotMatch(clients, /بروزرسانی از ابر|cloud-sync-clients-btn/);
 assert.match(dashboard, /xl:grid-cols-12/);
 assert.match(dashboard, /grid-cols-1 sm:grid-cols-2 lg:grid-cols-4/);
 assert.match(dashboard, /dark:bg-emerald-950\/40|dark:text-emerald-200/);
@@ -112,6 +156,37 @@ assert.match(installments, /type="text" inputMode="decimal"[^>]*value=\{paymentA
 assert.match(installments, /محاسبه بر اساس بهره رأس/);
 assert.match(installments, /هزینه عملیات/);
 assert.doesNotMatch(installments, /type="number"|مالیات|بالابود/);
+assert.match(installments, /installmentContracts/);
+assert.match(installments, /selectedContract\.installments/);
+assert.match(installments, /printElementInPortal\('installment-detail-print'/);
+
+const invoiceFilterMarkup = invoices.slice(
+  invoices.indexOf('{/* Filter Tabs & Search */}'),
+  invoices.indexOf('{/* Invoice Table */}')
+);
+assert.doesNotMatch(invoiceFilterMarkup, /overflow-x-auto/);
+assert.match(invoices, /data-invoice-type-filters="true"/);
+assert.doesNotMatch(invoices, /الگوی صنف|guildStrategyKey/);
+assert.match(invoices, /const effectiveGuild = settings\.guild \|\| settings\.guildType/);
+assert.match(invoices, /guildStrategy\.guildKey !== 'general_standard'/);
+
+assert.match(app, /گزارش تفصیلی اقساط/);
+assert.match(reports, /activeTab === 'installments'/);
+assert.match(reports, /installmentReportTotals/);
+assert.match(reports, /btn-export-reports-csv/);
+assert.match(reports, /printElementInPortal\('reports-module'/);
+assert.match(transactions, /چاپ گزارش تراکنش‌ها/);
+assert.match(transactions, /transactions-report-print/);
+assert.match(transactions, /transaction-receipt-print/);
+assert.match(transactions, /printElementInPortal\('transactions-report-print'/);
+assert.match(transactions, /printElementInPortal\('transaction-receipt-print'/);
+assert.match(payroll, /PhysicalSignatureCanvas/);
+assert.match(payroll, /employment-contract-print/);
+assert.match(payroll, /selectedSlipIds/);
+assert.match(payroll, /payroll-bulk-slip-print/);
+assert.match(payroll, /printElementInPortal\('payroll-single-slip-print'/);
+assert.match(payroll, /breakAfter: 'page'/);
+assert.doesNotMatch(payroll, /window\.print\(/);
 
 assert.doesNotMatch(transactions, /setCategory|value=\{category\}[\s\S]{0,100}onChange/);
 assert.match(transactions, /دسته‌بندی حساب \/ ماهیت رویداد/);
