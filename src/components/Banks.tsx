@@ -10,6 +10,7 @@ import {
   getUnifiedFloatingTafsiliList,
   saveFloatingTafsili
 } from '../lib/floatingTafsiliEngine';
+import { buildBankAccountCardex } from '../lib/bankCardexEngine';
 import {
   Plus,
   Trash2,
@@ -26,19 +27,6 @@ import {
   UserPlus
 } from 'lucide-react';
 import { BankLogo } from './common/BankLogo';
-
-interface BankCardexRow {
-  id: string;
-  date: string;
-  sortKey: string;
-  documentNumber: string;
-  eventType: string;
-  description: string;
-  partyName: string;
-  debit: number;
-  credit: number;
-  runningBalance: number;
-}
 
 export const Banks: React.FC = () => {
   const {
@@ -272,226 +260,24 @@ export const Banks: React.FC = () => {
     }
   };
 
-  const clientNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of clients) {
-      if (c.id) map.set(c.id, c.name);
-    }
-    return map;
-  }, [clients]);
-
   const cardexData = useMemo(() => {
     if (!selectedCardexAccount) {
       return {
-        rows: [] as BankCardexRow[],
+        rows: [],
         totalDebit: 0,
         totalCredit: 0,
         computedBalance: 0,
         openingDiff: 0
       };
     }
-
-    const account = selectedCardexAccount;
-    const rawMovements: Omit<BankCardexRow, 'runningBalance'>[] = [];
-    const expectedCode = account.accountCode || (account.accountType === 'cash' ? '10101' : '10102');
-    const coveredInvoiceTxIds = new Set<string>();
-
-    // 1. Opening balance entries linked to this bank/cash account
-    for (const entry of accountingEntries) {
-      if (
-        entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
-        entry.referenceId === account.id &&
-        entry.accountCode === expectedCode
-      ) {
-        rawMovements.push({
-          id: `opn-${entry.id}`,
-          date: entry.date,
-          sortKey: `0000-${entry.created_at || entry.date}`,
-          documentNumber: entry.documentNumber,
-          eventType: 'افتتاحیه اول دوره',
-          description: entry.description,
-          partyName: account.holderName || 'تراز افتتاحیه',
-          debit: Number(entry.debit) || 0,
-          credit: Number(entry.credit) || 0
-        });
-      }
-    }
-
-    // 2. Transactions affecting this cash/bank account (including transfers in/out, receipts, payments, invoice cash, installments)
-    for (const tx of transactions) {
-      const isSource = tx.cashAccountId === account.id;
-      const isDestination = tx.type === 'transfer' && tx.destinationAccountId === account.id;
-      if (!isSource && !isDestination) continue;
-
-      if (tx.relatedInvoiceId) {
-        coveredInvoiceTxIds.add(tx.relatedInvoiceId);
-      }
-
-      const partyName =
-        tx.clientName ||
-        (tx.clientId ? clientNameMap.get(tx.clientId) : undefined) ||
-        tx.partnerTafsiliTitle ||
-        '—';
-
-      if (isSource) {
-        const debit = tx.type === 'income' ? Number(tx.amount) || 0 : 0;
-        const credit = tx.type !== 'income' ? Number(tx.amount) || 0 : 0;
-        const eventType =
-          tx.type === 'transfer'
-            ? 'انتقال خروجی به حساب دیگر'
-            : tx.relatedInvoiceId
-            ? tx.type === 'income'
-              ? 'دریافت نقدی فاکتور'
-              : 'پرداخت نقدی فاکتور'
-            : tx.metadata?.installmentId
-            ? 'وصول قسط'
-            : tx.type === 'income'
-            ? 'دریافت وجه'
-            : 'پرداخت وجه';
-
-        rawMovements.push({
-          id: `tx-src-${tx.id}`,
-          date: tx.date,
-          sortKey: `1000-${tx.created_at || tx.date}-${tx.id}`,
-          documentNumber: `DOC-TX-${tx.id.slice(0, 8)}`,
-          eventType,
-          description: tx.description || tx.category || eventType,
-          partyName,
-          debit,
-          credit
-        });
-      }
-
-      if (isDestination) {
-        const sourceAcc = bankAccounts.find(b => b.id === tx.cashAccountId);
-        rawMovements.push({
-          id: `tx-dst-${tx.id}`,
-          date: tx.date,
-          sortKey: `1000-${tx.created_at || tx.date}-${tx.id}-dst`,
-          documentNumber: `DOC-TX-${tx.id.slice(0, 8)}`,
-          eventType: 'انتقال ورودی از حساب دیگر',
-          description: sourceAcc
-            ? `انتقال از ${sourceAcc.bankName}: ${tx.description || ''}`.trim()
-            : tx.description || 'انتقال وجه ورودی',
-          partyName,
-          debit: Number(tx.amount) || 0,
-          credit: 0
-        });
-      }
-    }
-
-    // 3. Check clearing and post-clearing bounce entries tied to this bank/cash account
-    for (const chk of checks) {
-      const targetBankId = chk.bankAccountId || chk.metadata?.bankAccountId;
-      if (targetBankId !== account.id) continue;
-
-      const checkRef = chk.checkNumber || chk.id.slice(0, 8);
-      const clrEntries = accountingEntries.filter(
-        entry =>
-          entry.referenceId === chk.id &&
-          entry.documentNumber?.startsWith('DOC-CHK-CLR-') &&
-          entry.accountCode?.startsWith('101')
-      );
-
-      if (clrEntries.length > 0) {
-        for (const entry of clrEntries) {
-          rawMovements.push({
-            id: `chk-clr-${entry.id}`,
-            date: entry.date,
-            sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
-            documentNumber: entry.documentNumber,
-            eventType: chk.type === 'receivable' ? 'وصول چک دریافتی' : 'پاس شدن چک پرداختی',
-            description: entry.description,
-            partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
-            debit: Number(entry.debit) || 0,
-            credit: Number(entry.credit) || 0
-          });
-        }
-      } else if (chk.status === 'cleared') {
-        rawMovements.push({
-          id: `chk-clr-fallback-${chk.id}`,
-          date: chk.dueDate || chk.issueDate,
-          sortKey: `1000-${chk.dueDate || chk.issueDate}-${chk.id}`,
-          documentNumber: `DOC-CHK-CLR-${checkRef}`,
-          eventType: chk.type === 'receivable' ? 'وصول چک دریافتی' : 'پاس شدن چک پرداختی',
-          description: `چک شماره ${chk.checkNumber} (${chk.bankName})`,
-          partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
-          debit: chk.type === 'receivable' ? Number(chk.amount) || 0 : 0,
-          credit: chk.type === 'payable' ? Number(chk.amount) || 0 : 0
-        });
-      }
-
-      const bounceAfterClrEntries = accountingEntries.filter(
-        entry =>
-          entry.referenceId === chk.id &&
-          entry.documentNumber?.startsWith('DOC-CHK-RETURN-CLR-') &&
-          entry.accountCode?.startsWith('101')
-      );
-      for (const entry of bounceAfterClrEntries) {
-        rawMovements.push({
-          id: `chk-ret-${entry.id}`,
-          date: entry.date,
-          sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
-          documentNumber: entry.documentNumber,
-          eventType: 'برگشت چک پس از وصول',
-          description: entry.description,
-          partyName: chk.clientName || (chk.clientId ? clientNameMap.get(chk.clientId) : undefined) || '—',
-          debit: Number(entry.debit) || 0,
-          credit: Number(entry.credit) || 0
-        });
-      }
-    }
-
-    // 4. Direct tafsili ledger entries tagged to this bank/fund not already covered by transactions/opening/checks
-    for (const entry of accountingEntries) {
-      if (
-        entry.tafsiliCode === account.id &&
-        entry.tafsiliType === 'bank_fund' &&
-        !entry.documentNumber?.startsWith('DOC-OPN-BNK-') &&
-        !entry.documentNumber?.startsWith('DOC-TX-') &&
-        !entry.documentNumber?.startsWith('DOC-CHK-') &&
-        !(entry.documentNumber?.startsWith('DOC-INV-') && entry.referenceId && coveredInvoiceTxIds.has(entry.referenceId))
-      ) {
-        rawMovements.push({
-          id: `gl-${entry.id}`,
-          date: entry.date,
-          sortKey: `1000-${entry.created_at || entry.date}-${entry.id}`,
-          documentNumber: entry.documentNumber,
-          eventType: 'سند حسابداری تفصیلی',
-          description: entry.description,
-          partyName: entry.clientName || (entry.clientId ? clientNameMap.get(entry.clientId) : undefined) || '—',
-          debit: Number(entry.debit) || 0,
-          credit: Number(entry.credit) || 0
-        });
-      }
-    }
-
-    rawMovements.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-
-    let running = 0;
-    let totalDebit = 0;
-    let totalCredit = 0;
-    const rows: BankCardexRow[] = rawMovements.map(item => {
-      totalDebit += item.debit;
-      totalCredit += item.credit;
-      running += item.debit - item.credit;
-      return {
-        ...item,
-        runningBalance: running
-      };
+    return buildBankAccountCardex(selectedCardexAccount, {
+      transactions,
+      accountingEntries,
+      checks,
+      bankAccounts,
+      clients
     });
-
-    const recordedBalance = Number(account.balance) || 0;
-    const openingDiff = recordedBalance - running;
-
-    return {
-      rows,
-      totalDebit,
-      totalCredit,
-      computedBalance: running,
-      openingDiff
-    };
-  }, [selectedCardexAccount, accountingEntries, transactions, checks, bankAccounts, clientNameMap]);
+  }, [selectedCardexAccount, accountingEntries, transactions, checks, bankAccounts, clients]);
 
   const filteredCardexRows = useMemo(() => {
     const query = cardexSearch.trim().toLowerCase();

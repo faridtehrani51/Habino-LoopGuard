@@ -40,9 +40,13 @@ import {
 import { validateOpeningPeriodJournalEntries } from '../src/lib/openingPeriodValidation';
 import {
   adaptiveUpsert,
+  buildSupabaseTransactionRow,
+  normalizeSupabaseInvoiceRow,
+  normalizeSupabaseTransactionRow,
   resolveSupabaseInvoiceFinancialSummary,
   SupabaseSyncEngine
 } from '../src/lib/supabaseSyncEngine';
+import { HabinoConflictResolutionEngine } from '../src/lib/conflictResolutionEngine';
 import { getInvoiceBalanceDelta } from '../src/lib/invoiceBalance';
 import {
   ensureUuidOrNull,
@@ -65,12 +69,19 @@ import {
   mergeCloudInventoryWithLocal,
   mergeCloudInvoicesWithLocal,
   mergeCloudRowsWithLocal,
+  mergeCloudTransactionsWithLocal,
   recoverLocalRowsFromSnapshot
 } from '../src/lib/invoiceSync';
+import {
+  buildBankAccountCardex,
+  repairLegacyInstallmentBankTafsilis
+} from '../src/lib/bankCardexEngine';
+import { runCrossModuleReconciliation } from '../src/lib/crossModuleReconciliationEngine';
 import { recordInventoryTombstones } from '../src/lib/inventoryLifecycle';
 import {
   AccountingEntry,
   AppUser,
+  BankAccount,
   FixedAssetRecord,
   Invoice,
   InvoiceItem,
@@ -2847,6 +2858,281 @@ await (async () => {
   assert.equal(bankStmt.totalDebit, 350_000, 'destination bank_fund cardex must capture transfer debit leg');
   assert.equal(bankStmt.totalCredit, 0);
   console.log('✔ bank and cash accounts expose unified bank_fund tafsili cardex statements');
+
+  // Regression: installment payment must survive FK fallback and appear once in the bank cardex.
+  const installmentTenant = 'tenant-installment-bank-cardex-regression';
+  const installmentClient: Client = {
+    id: HabinoAccountingKernel.generateUUID(),
+    tenantId: installmentTenant,
+    name: 'مشتری آزمون کارتکس قسط',
+    type: 'individual',
+    balance: 0
+  };
+  const installmentBank: BankAccount = {
+    id: 'legacy-bank-installment-regression',
+    tenantId: installmentTenant,
+    accountType: 'bank',
+    accountCode: '10102',
+    accountTitle: 'بانک آزمون وصول قسط',
+    bankName: 'بانک آزمون وصول قسط',
+    accountNumber: '7788',
+    holderName: 'آزمون',
+    balance: 0
+  };
+  const installmentInitialState = {
+    ...createEmptyState(),
+    clients: [installmentClient],
+    bankAccounts: [installmentBank]
+  };
+  const installmentInvoiceResult = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+    installmentInitialState,
+    {
+      ...createInvoice(
+        installmentClient.id,
+        'sale',
+        'CARDX-INST-001',
+        createItem('installment-cardex-line', 1)
+      ),
+      tenantId: installmentTenant
+    },
+    installmentTenant
+  );
+  const installmentPlanResult = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+    installmentInvoiceResult.nextState,
+    {
+      invoiceId: installmentInvoiceResult.invoice.id,
+      totalInstallments: 2,
+      firstDueDate: '1405/03/15',
+      totalInterest: 0,
+      totalServiceFee: 0,
+      approvedBy: 'core-regression'
+    },
+    installmentTenant
+  );
+  const installmentPaymentResult = HabinoAtomicTransactionWrapper.atomicRecordInstallmentPayment(
+    installmentPlanResult.nextState,
+    {
+      installmentId: installmentPlanResult.installments[0].id,
+      amount: installmentPlanResult.installments[0].amount,
+      paymentMethod: 'bank',
+      bankAccountId: installmentBank.id,
+      date: '1405/03/15',
+      idempotencyKey: 'core-cardex-payment-001'
+    },
+    installmentTenant
+  );
+  const treasuryPaymentEntry = installmentPaymentResult.accountingEntries.find(entry =>
+    entry.documentNumber === 'INST-PAY-core-cardex-payment-001' && entry.accountCode === '10102'
+  );
+  assert.equal(treasuryPaymentEntry?.tafsiliCode, installmentBank.id);
+  assert.equal(treasuryPaymentEntry?.tafsiliTitle, installmentBank.accountTitle);
+  assert.equal(treasuryPaymentEntry?.tafsiliType, 'bank_fund');
+  assert.equal(treasuryPaymentEntry?.groupCode, '1');
+  assert.equal(treasuryPaymentEntry?.kolCode, '10');
+  assert.equal(treasuryPaymentEntry?.moeinCode, '10102');
+  assert.equal(installmentPaymentResult.transaction.metadata?.cashAccountId, installmentBank.id);
+  assert.equal(installmentPaymentResult.transaction.metadata?.paymentMethod, 'bank');
+  assert.equal(installmentPaymentResult.transaction.metadata?.cashAccountCode, '10102');
+
+  const transactionRow = buildSupabaseTransactionRow(installmentPaymentResult.transaction, installmentTenant);
+  assert.equal(
+    transactionRow.destination_account_id,
+    null,
+    'GL counter-account code (10201) on income installment payment must never be mapped to destination_account_id'
+  );
+  assert.equal(
+    transactionRow.metadata.toAccount,
+    '10201',
+    'GL counter-account code must still be preserved inside metadata.toAccount'
+  );
+  const transferRow = buildSupabaseTransactionRow(
+    {
+      ...installmentPaymentResult.transaction,
+      id: 'transfer-bank-to-bank-reg',
+      type: 'transfer',
+      fromAccount: installmentBank.id,
+      toAccount: 'legacy-bank-dest-02',
+      cashAccountId: installmentBank.id,
+      destinationAccountId: 'legacy-bank-dest-02',
+      relatedCheckId: 'legacy-check-fk-01'
+    },
+    installmentTenant
+  );
+  assert.equal(transferRow.destination_account_id, ensureValidUuid('legacy-bank-dest-02', 'bank'));
+  const fkFallbackPayloads: Record<string, any>[][] = [];
+  const mockTransactionSupabase = {
+    from: () => ({
+      upsert: async (rows: Record<string, any>[]) => {
+        fkFallbackPayloads.push(rows.map(row => ({ ...row, metadata: { ...row.metadata } })));
+        return fkFallbackPayloads.length === 1
+          ? { data: null, error: { code: '23503', message: 'foreign key constraint' } }
+          : { data: rows, error: null };
+      }
+    })
+  };
+  const transactionFallbackResult = await adaptiveUpsert(
+    mockTransactionSupabase,
+    'transactions',
+    [transactionRow]
+  );
+  assert.equal(transactionFallbackResult.error, null);
+  assert.equal(fkFallbackPayloads[1][0].account_id, null);
+  assert.equal(fkFallbackPayloads[1][0].metadata.cashAccountId, installmentBank.id);
+  assert.equal(fkFallbackPayloads[1][0].metadata.account_id, installmentBank.id);
+
+  // Verify adaptiveUpsert specifically clears destination_account_id & check_id on 23503
+  const destFkPayloads: Record<string, any>[][] = [];
+  const mockDestFkSupabase = {
+    from: () => ({
+      upsert: async (rows: Record<string, any>[]) => {
+        destFkPayloads.push(rows.map(row => ({ ...row, metadata: { ...row.metadata } })));
+        if (rows[0].destination_account_id !== null) {
+          return {
+            data: null,
+            error: {
+              code: '23503',
+              message: 'insert or update on table "transactions" violates foreign key constraint "transactions_destination_account_id_fkey"'
+            }
+          };
+        }
+        return { data: rows, error: null };
+      }
+    })
+  };
+  const destFkRes = await adaptiveUpsert(mockDestFkSupabase, 'transactions', [transferRow]);
+  assert.equal(destFkRes.error, null, 'adaptiveUpsert must recover from transactions_destination_account_id_fkey 23503');
+  assert.equal(destFkPayloads[1][0].destination_account_id, null);
+  assert.equal(destFkPayloads[1][0].check_id, null);
+  assert.equal(destFkPayloads[1][0].metadata.relatedCheckId, 'legacy-check-fk-01');
+  assert.equal(destFkPayloads[1][0].metadata.check_id, ensureValidUuid('legacy-check-fk-01', 'check'));
+
+  const hydratedPayment = normalizeSupabaseTransactionRow(fkFallbackPayloads[1][0], installmentTenant);
+  const mergedPaymentTransactions = mergeCloudTransactionsWithLocal(
+    [installmentPaymentResult.transaction],
+    [hydratedPayment],
+    installmentTenant
+  );
+  assert.equal(mergedPaymentTransactions.length, 1);
+  assert.equal(mergedPaymentTransactions[0].cashAccountId, installmentBank.id);
+  const cardex = buildBankAccountCardex(installmentPaymentResult.bankAccount!, {
+    transactions: mergedPaymentTransactions,
+    accountingEntries: installmentPaymentResult.nextState.accountingEntries,
+    checks: installmentPaymentResult.nextState.checks,
+    bankAccounts: [installmentPaymentResult.bankAccount!],
+    clients: installmentPaymentResult.nextState.clients
+  });
+  const installmentCardexRows = cardex.rows.filter(row => row.eventType === 'وصول قسط');
+  assert.equal(installmentCardexRows.length, 1, 'transaction and INST-PAY ledger must create one cardex row');
+  assert.equal(installmentCardexRows[0].documentNumber, 'INST-PAY-core-cardex-payment-001');
+  assert.equal(cardex.openingDiff, 0);
+  const installmentAudit = runCrossModuleReconciliation({
+    tenantId: installmentTenant,
+    ...installmentPaymentResult.nextState,
+    transactions: mergedPaymentTransactions,
+    bankAccounts: [installmentPaymentResult.bankAccount!]
+  });
+  assert.equal(installmentAudit.checks.find(check => check.id === 'bank_cardex_parity')?.status, 'pass');
+  assert.equal(installmentAudit.criticalCount, 0);
+
+  // Regression: OCC invoice conflict merge after partial installment payment must never emit 'partially_paid'
+  const rawRemoteInvoiceRow = {
+    id: installmentInvoiceResult.invoice.id,
+    tenant_id: installmentTenant,
+    invoice_number: installmentInvoiceResult.invoice.invoiceNumber,
+    type: 'sale',
+    status: 'pending',
+    client_id: installmentClient.id,
+    client_name: installmentClient.name,
+    items: installmentInvoiceResult.invoice.items,
+    subtotal: installmentInvoiceResult.invoice.subtotal,
+    total_discount: installmentInvoiceResult.invoice.totalDiscount,
+    total_tax: installmentInvoiceResult.invoice.totalTax,
+    grand_total: installmentInvoiceResult.invoice.grandTotal,
+    amount_paid: 0,
+    remaining_amount: installmentInvoiceResult.invoice.grandTotal,
+    sync_version: 2,
+    created_at: new Date().toISOString()
+  };
+  const normalizedRemoteInv = normalizeSupabaseInvoiceRow(rawRemoteInvoiceRow, installmentTenant);
+  assert.equal(normalizedRemoteInv.sync_version, 2);
+  const occPartialConflict = HabinoConflictResolutionEngine.detectConflict(
+    installmentPaymentResult.invoice,
+    normalizedRemoteInv
+  );
+  assert.equal(occPartialConflict.hasConflict, true);
+  const occPartialResolution = HabinoConflictResolutionEngine.resolveConflict(
+    'invoice',
+    installmentPaymentResult.invoice,
+    normalizedRemoteInv,
+    'SMART_FINANCIAL_MERGE',
+    installmentTenant
+  );
+  assert.equal(
+    occPartialResolution.resolvedRecord.status,
+    'pending',
+    'partial installment payment merge must resolve to pending, never partially_paid'
+  );
+  assert.equal(
+    occPartialResolution.resolvedRecord.amountPaid,
+    installmentPaymentResult.invoice.amountPaid
+  );
+  assert.equal(
+    occPartialResolution.resolvedRecord.remainingAmount,
+    installmentPaymentResult.invoice.remainingAmount
+  );
+
+  const stalePartiallyPaidMerge = HabinoConflictResolutionEngine.resolveConflict(
+    'invoice',
+    { ...installmentPaymentResult.invoice, status: 'partially_paid' as any },
+    { ...rawRemoteInvoiceRow, status: 'partially_paid' as any },
+    'SMART_FINANCIAL_MERGE',
+    installmentTenant
+  );
+  assert.equal(stalePartiallyPaidMerge.resolvedRecord.status, 'pending');
+  const fullPaidMerge = HabinoConflictResolutionEngine.resolveConflict(
+    'invoice',
+    {
+      ...installmentPaymentResult.invoice,
+      amountPaid: installmentPaymentResult.invoice.grandTotal,
+      remainingAmount: 0,
+      status: 'paid'
+    },
+    normalizedRemoteInv,
+    'SMART_FINANCIAL_MERGE',
+    installmentTenant
+  );
+  assert.equal(fullPaidMerge.resolvedRecord.status, 'paid');
+  const cancelledServerMerge = HabinoConflictResolutionEngine.resolveConflict(
+    'invoice',
+    installmentPaymentResult.invoice,
+    { ...normalizedRemoteInv, status: 'cancelled' },
+    'SMART_FINANCIAL_MERGE',
+    installmentTenant
+  );
+  assert.equal(cancelledServerMerge.resolvedRecord.status, 'cancelled');
+
+  const installmentPlanMigration = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261213_allow_installment_plan_sync_on_posted_invoices.sql'),
+    'utf8'
+  );
+  assert.ok(installmentPlanMigration.includes('prevent_posted_invoice_financial_edits'));
+  assert.ok(installmentPlanMigration.includes("v_new_plan->>'interestAmount'"));
+
+  const legacyTreasuryEntries = installmentPaymentResult.accountingEntries.map(entry =>
+    entry.id === treasuryPaymentEntry?.id
+      ? { ...entry, tafsiliCode: undefined, tafsiliType: undefined }
+      : entry
+  );
+  const repairedLegacyEntries = repairLegacyInstallmentBankTafsilis(
+    [installmentPaymentResult.transaction],
+    legacyTreasuryEntries,
+    [installmentPaymentResult.bankAccount!]
+  );
+  const repairedEntry = repairedLegacyEntries.find(entry => entry.id === treasuryPaymentEntry?.id);
+  assert.equal(repairedEntry?.tafsiliCode, installmentBank.id);
+  assert.equal(repairedEntry?.tafsiliType, 'bank_fund');
+  assert.equal(repairedEntry?.debit, treasuryPaymentEntry?.debit, 'self-heal must not change balances');
+  console.log('✔ installment bank receipt survives FK fallback, cloud hydration, dedupe, OCC merge, and legacy tafsili repair');
 
   // Regression: ownerName, legalName & SSO employerName persistence & sync
   const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');

@@ -59,6 +59,27 @@ const server = read('server.ts');
 const migration = read('supabase/migrations/20261210_cloud_appearance_and_landing_config.sql');
 const landingBuilder = read('src/components/admin/LandingSiteBuilder.tsx');
 const tutorials = read('src/components/admin/TutorialsTab.tsx');
+const brandLogo = read('src/components/common/HabinoBrandLogo.tsx');
+
+const themedLogoAssets = [
+  ['midnight-amber', 'day', 'amberOrangeDayLogo', 'APP_ICON_Orange Day.jpeg'],
+  ['midnight-amber', 'night', 'amberOrangeNightLogo', 'APP_ICON_Amber orange night.jpeg'],
+  ['turquoise-gold', 'day', 'turquoiseGoldDayLogo', 'APP_ICON_Golden turquoise day.jpeg'],
+  ['turquoise-gold', 'night', 'turquoiseGoldNightLogo', 'AOO_ICON_Golden turquoise night.jpeg'],
+  ['royal-navy', 'day', 'royalNavyDayLogo', 'APP_ICON_Surmeh_Day.jpeg'],
+  ['royal-navy', 'night', 'royalNavyNightLogo', 'APP_ICON_Surmeh Bank Night.jpeg'],
+  ['monochrome-slate', 'day', 'monochromeSlateDayLogo', 'APP_ICON_Minimal charcoal day.jpeg'],
+  ['monochrome-slate', 'night', 'monochromeSlateNightLogo', 'APP_ICON_Minimal charcoal.jpeg']
+] as const;
+
+for (const [preset, mode, variable, filename] of themedLogoAssets) {
+  assert.ok(fs.existsSync(path.join(root, 'src/assets/images', filename)), `Missing theme logo: ${filename}`);
+  assert.match(brandLogo, new RegExp(`import ${variable} from '../../assets/images/${filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`));
+  assert.match(brandLogo, new RegExp(`'${preset}': \\{[^}]*${mode}: ${variable}`));
+}
+assert.match(brandLogo, /data-theme-preset/);
+assert.match(brandLogo, /habino-theme-change/);
+assert.match(brandLogo, /habino-theme-preset-change/);
 
 // BUG-APP-THEME-01: theme palette selection belongs in Settings, not the dashboard header.
 assert.doesNotMatch(app, /انتخاب سریع پالت رنگ|THEME_PRESETS/);

@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
+import { HabinoAccountingKernel } from '../src/lib/accountingKernel';
+import {
+  FinancialStateSnapshot,
+  HabinoAtomicTransactionWrapper
+} from '../src/lib/atomicTransactionWrapper';
+import { BankAccount, Client } from '../src/types';
 
 const resolveChromiumExecutablePath = (): string | undefined => {
   const defaultPath = chromium.executablePath();
@@ -84,7 +90,98 @@ const startTestServer = async (port: number): Promise<ChildProcess> => {
 };
 
 const seedTenantWorkspaceStorage = async (page: Page) => {
-  await page.addInitScript(() => {
+  const tenantId = 'tenant-main';
+  const client: Client = {
+    id: HabinoAccountingKernel.generateUUID(),
+    tenantId,
+    name: 'مشتری آزمون کارتکس E2E',
+    type: 'individual',
+    balance: 0
+  };
+  const bank: BankAccount = {
+    id: HabinoAccountingKernel.generateUUID(),
+    tenantId,
+    accountType: 'bank',
+    accountCode: '10102',
+    accountTitle: 'بانک کارتکس اقساط E2E',
+    bankName: 'بانک کارتکس اقساط E2E',
+    accountNumber: 'E2E-001',
+    holderName: 'آزمون E2E',
+    balance: 0
+  };
+  const initialState: FinancialStateSnapshot = {
+    invoices: [],
+    accountingEntries: [],
+    clients: [client],
+    transactions: [],
+    installments: [],
+    checks: [],
+    projects: [],
+    bankAccounts: [bank]
+  };
+  const invoiceResult = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+    initialState,
+    {
+      tenantId,
+      invoiceNumber: 'E2E-INSTALLMENT-CARDEX',
+      type: 'service',
+      status: 'pending',
+      template: 'professional',
+      date: '1405/03/01',
+      clientId: client.id,
+      clientName: client.name,
+      items: [{
+        id: 'e2e-installment-line',
+        description: 'خدمات آزمون کارتکس اقساط',
+        quantity: 1,
+        unitPrice: 1_000_000,
+        discount: 0,
+        taxRate: 0,
+        total: 1_000_000
+      }],
+      subtotal: 1_000_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 1_000_000,
+      amountPaid: 0,
+      remainingAmount: 1_000_000
+    },
+    tenantId
+  );
+  const planResult = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+    invoiceResult.nextState,
+    {
+      invoiceId: invoiceResult.invoice.id,
+      totalInstallments: 2,
+      firstDueDate: '1405/03/15',
+      totalInterest: 0,
+      totalServiceFee: 0,
+      approvedBy: 'browser-e2e'
+    },
+    tenantId
+  );
+  const paymentResult = HabinoAtomicTransactionWrapper.atomicRecordInstallmentPayment(
+    planResult.nextState,
+    {
+      installmentId: planResult.installments[0].id,
+      amount: planResult.installments[0].amount,
+      paymentMethod: 'bank',
+      bankAccountId: bank.id,
+      date: '1405/03/15',
+      idempotencyKey: 'browser-e2e-cardex-payment'
+    },
+    tenantId
+  );
+  const installmentScenario = {
+    bank: paymentResult.bankAccount || bank,
+    client,
+    invoices: paymentResult.nextState.invoices,
+    transactions: paymentResult.nextState.transactions,
+    installments: paymentResult.nextState.installments,
+    entries: paymentResult.nextState.accountingEntries
+  };
+
+  await page.addInitScript((scenario) => {
     if (window.sessionStorage.getItem('habino_e2e_seeded')) return;
     window.sessionStorage.setItem('habino_e2e_seeded', '1');
 
@@ -217,7 +314,45 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
         created_at: nowIso
       }
     ]));
-  });
+    const currentBanks = JSON.parse(localStorage.getItem('habino_banks') || '[]');
+    const currentClients = JSON.parse(localStorage.getItem('habino_clients') || '[]');
+    const currentInvoices = JSON.parse(localStorage.getItem('habino_invoices') || '[]');
+    const currentTransactions = JSON.parse(localStorage.getItem('habino_transactions') || '[]');
+    const currentInstallments = JSON.parse(localStorage.getItem('habino_installments') || '[]');
+    const currentEntries = JSON.parse(localStorage.getItem('habino_entries') || '[]');
+    const scenarioCollections: Array<[string, { id?: string }[]]> = [
+      ['habino_banks', [scenario.bank]],
+      ['habino_clients', [scenario.client]],
+      ['habino_invoices', scenario.invoices],
+      ['habino_transactions', scenario.transactions],
+      ['habino_installments', scenario.installments],
+      ['habino_entries', scenario.entries]
+    ];
+    const currentCollections = [
+      currentBanks,
+      currentClients,
+      currentInvoices,
+      currentTransactions,
+      currentInstallments,
+      currentEntries
+    ];
+    for (let index = 0; index < scenarioCollections.length; index += 1) {
+      const [key, rows] = scenarioCollections[index];
+      const current = currentCollections[index];
+      for (const row of rows) {
+        let alreadyPresent = false;
+        for (const existing of current) {
+          if (existing.id === row.id) {
+            alreadyPresent = true;
+            break;
+          }
+        }
+        if (!alreadyPresent) current.push(row);
+      }
+      localStorage.setItem(key, JSON.stringify(current));
+    }
+  }, installmentScenario);
+  return installmentScenario;
 };
 
 const parseRgb = (color: string): [number, number, number] => {
@@ -280,10 +415,21 @@ async function run() {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await context.newPage();
       page.on('pageerror', err => pageErrors.push(`desktop: ${err.message}`));
-      await seedTenantWorkspaceStorage(page);
+      page.on('console', message => {
+        if (message.type() === 'error') console.error(`[E2E desktop console] ${message.text()}`);
+      });
+      const installmentScenario = await seedTenantWorkspaceStorage(page);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
 
-      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 }).catch(async error => {
+        const diagnostics = await page.evaluate(() => ({
+          bodyText: document.body.innerText.slice(0, 1000),
+          seeded: window.sessionStorage.getItem('habino_e2e_seeded'),
+          tenant: window.localStorage.getItem('habino_current_user'),
+          banks: window.localStorage.getItem('habino_banks')
+        }));
+        throw new Error(`Tenant dashboard did not load: ${JSON.stringify(diagnostics)}; ${String(error)}`);
+      });
       assert.equal(await page.locator('#admin-sidebar-navigation').count(), 0, 'Tenant workspace must not expose platform admin navigation');
       assert.equal(await page.locator('[aria-label="صفحه معرفی و تعرفه‌ها"]').count(), 0, 'Signed-in tenant must not get a landing/pricing link in the header');
       assert.equal(await page.locator('#accounting-sidebar-nav').getByText('صفحه معرفی و تعرفه‌ها').count(), 0, 'Signed-in tenant sidebar must not link to the landing/pricing page');
@@ -306,19 +452,14 @@ async function run() {
         navOverflowY: 'visible'
       }, `Desktop workspace must use one document scroll with RTL content and a right-side browser scrollbar: ${JSON.stringify(desktopScrollStyles)}`);
 
-      const logoImage = page.locator('img[src="/assets/habino-logo.png"]').first();
+      const logoImage = page.locator('img[alt="لوگوی هابینو"]').first();
       await logoImage.waitFor();
       assert.ok(await logoImage.evaluate(img => (img as HTMLImageElement).naturalWidth > 0), 'Habino logo image must load in the production build');
-      const logoResponse = await page.request.get(`${baseUrl}/assets/habino-logo.png`);
-      assert.ok(logoResponse.ok(), `Habino logo public asset must not return 404 (status ${logoResponse.status()})`);
-      const darkLogoImage = page.locator('img[src="/assets/habino-logo-dark.png"]').first();
-      await darkLogoImage.waitFor({ state: 'attached' });
-      await darkLogoImage.evaluate(img => (img as HTMLImageElement).decode());
-      assert.ok(await darkLogoImage.evaluate(img => (img as HTMLImageElement).naturalWidth > 0), 'Dark-theme Habino logo image must load in the production build');
-      const darkLogoResponse = await page.request.get(`${baseUrl}/assets/habino-logo-dark.png`);
-      assert.ok(darkLogoResponse.ok(), `Dark-theme Habino logo public asset must not return 404 (status ${darkLogoResponse.status()})`);
+      const lightLogoSrc = await logoImage.getAttribute('src');
+      assert.ok(lightLogoSrc, 'Habino logo must have a production asset source');
+      const logoResponse = await page.request.get(new URL(lightLogoSrc, baseUrl).toString());
+      assert.ok(logoResponse.ok(), `Habino logo asset must not return 404 (status ${logoResponse.status()})`);
       assert.equal(await logoImage.isVisible(), true, 'Light logo must be visible in the light theme');
-      assert.equal(await darkLogoImage.isVisible(), false, 'Dark logo must be hidden in the light theme');
 
       // Verify "ابزارهای پرکاربرد من" bar & zero "گلچین"
       const bodyText = await page.locator('body').innerText();
@@ -345,6 +486,16 @@ async function run() {
       await page.waitForSelector('#frequent-tools-customizer [role="status"]');
       await page.click('[data-frequent-toggle="ledger"]'); // unpin 1
       await page.click('[data-frequent-toggle="inventory"]'); // pin inventory
+      const scenarioBankPersistedBeforeReload = await page.evaluate(
+        bankId => JSON.parse(window.localStorage.getItem('habino_banks') || '[]')
+          .some((bank: { id?: string }) => bank.id === bankId),
+        installmentScenario.bank.id
+      );
+      assert.ok(
+        scenarioBankPersistedBeforeReload,
+        `Installment test bank must be seeded before reload; browser errors: ${pageErrors.join(' | ')}`
+      );
+      await page.evaluate(() => window.sessionStorage.removeItem('habino_e2e_seeded'));
       await page.reload({ waitUntil: 'networkidle' });
       await page.waitForSelector('#frequent-tools-bar');
       assert.equal(
@@ -460,8 +611,12 @@ async function run() {
         window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'dark' }));
       });
       await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
-      assert.equal(await logoImage.isVisible(), false, 'Light logo must be hidden in the dark theme');
-      assert.equal(await darkLogoImage.isVisible(), true, 'Dark logo must be visible in the dark theme');
+      await page.waitForFunction((previousSrc) => {
+        const currentLogo = document.querySelector<HTMLImageElement>('img[alt="لوگوی هابینو"]');
+        return Boolean(currentLogo?.src && currentLogo.src !== previousSrc && currentLogo.naturalWidth > 0);
+      }, lightLogoSrc);
+      const darkLogoSrc = await logoImage.getAttribute('src');
+      assert.notEqual(darkLogoSrc, lightLogoSrc, 'Dark theme must select its matching Habino logo asset');
       await workspaceNavItem.hover();
       const darkHoverColors = await workspaceNavItem.evaluate(element => {
         const style = getComputedStyle(element);
@@ -676,6 +831,31 @@ async function run() {
       };
       await assertOpaqueBankCardex('light');
       await assertOpaqueBankCardex('dark');
+      const bankCardTexts = await page.locator('#banks-module .habino-bank-card').allTextContents();
+      const savedBankNames = await page.evaluate(() => (
+        JSON.parse(window.localStorage.getItem('habino_banks') || '[]')
+          .map((bank: { bankName?: string; id?: string }) => ({ id: bank.id, bankName: bank.bankName }))
+      ));
+      assert.ok(
+        bankCardTexts.some(text => text.includes('بانک کارتکس اقساط E2E')),
+        `Installment test bank must be visible in the tenant workspace: ${JSON.stringify({ bankCardTexts, savedBankNames })}`
+      );
+      const installmentBankCard = page.locator('.habino-bank-card')
+        .filter({ hasText: 'بانک کارتکس اقساط E2E' });
+      await installmentBankCard.locator('.bank-card-action').click();
+      const installmentCardexDialog = page.locator('[role="dialog"][aria-labelledby="banks-cardex-title"]');
+      await installmentCardexDialog.waitFor();
+      const installmentCardexText = await installmentCardexDialog.innerText();
+      assert.match(installmentCardexText, /وصول قسط/);
+      assert.match(installmentCardexText, /INST-PAY-browser-e2e-cardex-payment/);
+      assert.doesNotMatch(installmentCardexText, /اختلاف مانده پایه ثبت‌نشده در ردیف‌ها/);
+      assert.equal(
+        await installmentCardexDialog.locator('tbody tr')
+          .filter({ hasText: 'INST-PAY-browser-e2e-cardex-payment' }).count(),
+        1,
+        'The installment receipt must render exactly once after atomic invoice/plan/payment setup'
+      );
+      await page.click('button[aria-label="بستن کارتکس"]');
       await page.evaluate(() => {
         localStorage.setItem('habino_desktop_theme', 'light');
         window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: 'light' }));

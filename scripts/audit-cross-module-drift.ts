@@ -158,13 +158,28 @@ function runCleanCrossModuleVerification() {
     {
       id: 'e-opn-1',
       tenantId: TENANT_ID,
-      documentNumber: 'DOC-OPN-BASE',
+      documentNumber: `DOC-OPN-BNK-${cashAccount.id}`,
       date: '1404/01/01',
       description: 'مانده افتتاحیه صندوق مرکزی',
       accountCode: '10101',
       accountTitle: 'صندوق ریالی و وجوه نقد',
       debit: 2_000_000,
-      credit: 0
+      credit: 0,
+      referenceId: cashAccount.id,
+      tafsiliCode: cashAccount.id,
+      tafsiliTitle: cashAccount.bankName,
+      tafsiliType: 'bank_fund'
+    },
+    {
+      id: 'e-opn-1b',
+      tenantId: TENANT_ID,
+      documentNumber: `DOC-OPN-BNK-${cashAccount.id}`,
+      date: '1404/01/01',
+      description: 'حساب تراز افتتاحیه صندوق مرکزی',
+      accountCode: '30103',
+      accountTitle: 'حساب تراز افتتاحیه',
+      debit: 0,
+      credit: 2_000_000
     },
     {
       id: 'e-opn-2',
@@ -182,11 +197,11 @@ function runCleanCrossModuleVerification() {
       tenantId: TENANT_ID,
       documentNumber: 'DOC-OPN-BASE',
       date: '1404/01/01',
-      description: 'حساب تراز افتتاحیه (مقابل صندوق و انبار)',
+      description: 'حساب تراز افتتاحیه (مقابل انبار)',
       accountCode: '30103',
       accountTitle: 'حساب تراز افتتاحیه',
       debit: 0,
-      credit: 102_000_000
+      credit: 100_000_000
     },
     {
       id: 'e-opn-cli-1',
@@ -455,7 +470,7 @@ function runCleanCrossModuleVerification() {
     }
   }
 
-  assert.equal(cleanReport.checks.length, 20, 'موتور ممیزی باید دقیقاً ۲۰ بررسی عرضی انجام دهد');
+  assert.equal(cleanReport.checks.length, 21, 'موتور ممیزی باید دقیقاً ۲۱ بررسی عرضی انجام دهد');
   for (const chk of cleanReport.checks) {
     assert(
       chk.status === 'pass',
@@ -608,10 +623,10 @@ function runCleanCrossModuleVerification() {
     tenantId: TENANT_ID,
     ...wmaPurchase2.nextState
   });
-  assert.equal(wmaReport.checks.length, 20);
+  assert.equal(wmaReport.checks.length, 21);
   assert.equal(wmaReport.criticalCount, 0, `سناریوی میانگین موزون باید بدون خطای بحرانی باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
   assert.equal(wmaReport.warningCount, 0, `سناریوی میانگین موزون باید بدون هشدار باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
-  console.log('  [VERIFIED] فرمول میانگین موزون متحرک چندخریده، تثبیت COGS تاریخی فروش، تراز ۱۰۳۰۱ و معادله اساسی ترازنامه ۲۰/۲۰ PASS شد.');
+  console.log('  [VERIFIED] فرمول میانگین موزون متحرک چندخریده، تثبیت COGS تاریخی فروش، تراز ۱۰۳۰۱ و معادله اساسی ترازنامه ۲۱/۲۱ PASS شد.');
 }
 
 function runBugDetectionProbeVerification() {

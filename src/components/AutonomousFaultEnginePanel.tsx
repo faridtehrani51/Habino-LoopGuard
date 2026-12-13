@@ -270,7 +270,7 @@ export const AutonomousFaultEnginePanel: React.FC<AutonomousFaultEnginePanelProp
               {report.liveCrossModuleReport.passedCount} / {report.liveCrossModuleReport.totalChecks}
             </div>
             <p className={`text-[11px] mt-1 ${mutedTextCls}`}>
-              تطبیق ۲۰ شاخص دفتر کل، فاکتور و انبار
+              تطبیق شاخص‌های دفتر کل، فاکتور، خزانه و انبار
             </p>
           </div>
 

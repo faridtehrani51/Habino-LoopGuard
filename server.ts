@@ -1721,7 +1721,13 @@ async function createApp() {
       tenant_id: requestedTenantId,
       invoice_number: String(inv.invoiceNumber || inv.invoice_number || `INV-${Date.now()}`),
       type: inv.type || 'sale',
-      status: inv.status || 'pending',
+      status: inv.status === 'cancelled' || inv.status === 'draft'
+        ? inv.status
+        : financialSummary.amountPaid >= financialSummary.grandTotal && financialSummary.grandTotal > 0
+          ? 'paid'
+          : inv.status === 'overdue'
+            ? 'overdue'
+            : 'pending',
       date: toPostgresDate(inv.date) || nowIso.split('T')[0],
       due_date: inv.dueDate ? toPostgresDate(inv.dueDate) : null,
       client_id: ensureUuidOrNull(inv.clientId, 'client'),

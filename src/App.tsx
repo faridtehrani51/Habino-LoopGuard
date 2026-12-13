@@ -860,8 +860,8 @@ const MainLayout: React.FC = () => {
       <header className={`border-b sticky top-0 z-40 no-print ${
         isDarkMode ? 'bg-[#122329] border-[#23454c]' : 'bg-white border-[#dce8e7]'
       }`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+          <div className="flex min-w-0 items-center gap-3 justify-self-start">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -871,16 +871,15 @@ const MainLayout: React.FC = () => {
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
-            <div className="flex min-w-0 items-center gap-4">
-              <HabinoBrandLogo className="h-14 w-14 shrink-0" />
-              <div className="hidden min-w-0 sm:block">
-                <h1 className="truncate text-base font-bold leading-tight text-[#172b33] dark:text-white">هابینو حسابداری</h1>
-                <p className="text-[10px] text-[#5a727a] dark:text-[#8fb0ae]">نرم‌افزار جامع حسابداری ابری</p>
-              </div>
-            </div>
+            <HabinoBrandLogo className="h-15 w-15 shrink-0" />
           </div>
 
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="hidden min-w-0 max-w-[30vw] text-center sm:block">
+            <h1 className="truncate text-base font-bold leading-tight text-[#172b33] dark:text-white">هابینو حسابداری</h1>
+            <p className="truncate text-[10px] text-[#5a727a] dark:text-[#8fb0ae]">نرم‌افزار جامع حسابداری ابری</p>
+          </div>
+
+          <div className="flex min-w-0 items-center justify-self-end gap-2">
             {isPlatformOperator && (
               <button
                 type="button"

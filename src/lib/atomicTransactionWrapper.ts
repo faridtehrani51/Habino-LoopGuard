@@ -19,6 +19,7 @@ import {
   BankOpeningSource
 } from '../types';
 import { HabinoAccountingKernel } from './accountingKernel';
+import { ensureValidUuid } from './accountingEntryNormalization';
 import { HabinoDistributedLockManager, LockAcquisitionResult } from './distributedLockEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
 import { habinoFinancialAuditLogger } from './errorLogger';
@@ -425,6 +426,10 @@ export class HabinoAtomicTransactionWrapper {
       const invoice = installment && snapshot.invoices.find(item => item.id === installment.invoiceId);
       const client = installment && snapshot.clients.find(item => item.id === installment.clientId);
       if (!installment || !invoice || !client) throw new Error('پرداخت تکراری ثبت شده، اما اسناد مرتبط یافت نشدند.');
+      const duplicateCashAccountId =
+        duplicate.cashAccountId ||
+        duplicate.metadata?.cashAccountId ||
+        duplicate.metadata?.account_id;
       return {
         nextState: snapshot,
         installment,
@@ -432,7 +437,13 @@ export class HabinoAtomicTransactionWrapper {
         client,
         transaction: duplicate,
         accountingEntries: snapshot.accountingEntries.filter(entry => entry.referenceId === installment.id),
-        bankAccount: duplicate.cashAccountId ? snapshot.bankAccounts?.find(bank => bank.id === duplicate.cashAccountId) : undefined
+        bankAccount: duplicateCashAccountId
+          ? snapshot.bankAccounts?.find(bank =>
+              bank.id === duplicateCashAccountId ||
+                ensureValidUuid(bank.id, 'bank') ===
+                  ensureValidUuid(String(duplicateCashAccountId), 'bank')
+            )
+          : undefined
       };
     }
 
@@ -461,17 +472,30 @@ export class HabinoAtomicTransactionWrapper {
       }
 
       let bankAccount: BankAccount | undefined;
+      let cashAccount: BankAccount | undefined;
       let cashAccountCode = '10101';
       let cashAccountTitle = 'صندوق ریالی و وجوه نقد';
+      if (input.paymentMethod !== 'bank' && input.paymentMethod !== 'cash') {
+        throw new Error('روش دریافت قسط پشتیبانی نمی‌شود.');
+      }
       if (input.paymentMethod === 'bank') {
         bankAccount = snapshot.bankAccounts?.find(item =>
           item.id === input.bankAccountId && (!item.tenantId || item.tenantId === tenantId)
         );
         if (!bankAccount) throw new Error('برای دریافت بانکی، حساب بانکی معتبر انتخاب کنید.');
         cashAccountCode = bankAccount.accountCode || '10102';
-        cashAccountTitle = bankAccount.accountTitle || `بانک ${bankAccount.bankName}`;
-      } else if (input.paymentMethod !== 'cash') {
-        throw new Error('روش دریافت قسط پشتیبانی نمی‌شود.');
+        cashAccountTitle = bankAccount.accountTitle || bankAccount.bankName;
+      } else {
+        const matchingCashAccounts = (snapshot.bankAccounts || []).filter(item =>
+          (item.accountType === 'cash' || (!item.accountType && (item.accountCode || '10101').startsWith('10101'))) &&
+          (item.tenantId === undefined || item.tenantId === tenantId) &&
+          (item.accountCode || '10101').startsWith('10101')
+        );
+        if (matchingCashAccounts.length === 1) {
+          cashAccount = matchingCashAccounts[0];
+          cashAccountCode = cashAccount.accountCode || '10101';
+          cashAccountTitle = cashAccount.accountTitle || cashAccount.bankName;
+        }
       }
 
       const allocation = this.allocateInstallmentPayment(installment, amount);
@@ -483,7 +507,18 @@ export class HabinoAtomicTransactionWrapper {
       const documentNumber = `INST-PAY-${input.idempotencyKey}`;
       const entryDate = input.date;
       const entries: AccountingEntry[] = [
-        this.installmentEntry(tenantId, documentNumber, entryDate, cashAccountCode, cashAccountTitle, amount, 0, invoice, installment.id),
+        this.installmentEntry(
+          tenantId,
+          documentNumber,
+          entryDate,
+          cashAccountCode,
+          cashAccountTitle,
+          amount,
+          0,
+          invoice,
+          installment.id,
+          bankAccount || cashAccount
+        ),
         this.installmentEntry(tenantId, documentNumber, entryDate, '10201', 'حساب‌ها و اسناد دریافتنی تجاری', 0, amount, invoice, installment.id)
       ];
 
@@ -540,11 +575,14 @@ export class HabinoAtomicTransactionWrapper {
         toAccount: '10201',
         clientId: client.id,
         clientName: client.name,
-        cashAccountId: bankAccount?.id,
+        cashAccountId: bankAccount?.id || cashAccount?.id,
         relatedInvoiceId: invoice.id,
         metadata: {
           installmentId: installment.id,
           installmentPaymentId: input.idempotencyKey,
+          cashAccountId: bankAccount?.id || cashAccount?.id,
+          paymentMethod: input.paymentMethod,
+          cashAccountCode,
           principalAmount: principalPaid,
           interestAmount: interestPaid,
           serviceFeeAmount: serviceFeePaid
@@ -589,8 +627,10 @@ export class HabinoAtomicTransactionWrapper {
     debit: number,
     credit: number,
     invoice: Invoice,
-    referenceId: string
+    referenceId: string,
+    treasuryAccount?: BankAccount
   ): AccountingEntry {
+    const isTreasuryDebit = debit > 0 && (accountCode.startsWith('10101') || accountCode.startsWith('10102'));
     return {
       id: HabinoAccountingKernel.generateUUID(),
       tenantId,
@@ -599,6 +639,14 @@ export class HabinoAtomicTransactionWrapper {
       description: `تقسیط/وصول فاکتور ${invoice.invoiceNumber}`,
       accountCode,
       accountTitle,
+      ...(isTreasuryDebit && treasuryAccount ? {
+        tafsiliCode: treasuryAccount.id,
+        tafsiliTitle: treasuryAccount.accountTitle || treasuryAccount.bankName,
+        tafsiliType: 'bank_fund' as const,
+        groupCode: '1',
+        kolCode: '10',
+        moeinCode: accountCode
+      } : {}),
       debit,
       credit,
       clientId: invoice.clientId,

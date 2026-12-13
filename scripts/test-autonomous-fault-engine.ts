@@ -97,7 +97,19 @@ function main() {
   }
   assert.equal(cleanAudit.criticalProbes, 0, 'اجرای تمیز موتور عیب‌یابی نباید هیچ خطای بحرانی داشته باشد');
   assert.equal(cleanAudit.warningProbes, 0, 'اجرای تمیز موتور عیب‌یابی نباید هیچ هشدار غیرمنتظره‌ای داشته باشد');
-  assert.equal(cleanAudit.liveCrossModuleReport.totalChecks, 20, 'ممیزی عرضی باید ۲۰ کنترل فعال داشته باشد');
+  assert.equal(cleanAudit.liveCrossModuleReport.totalChecks, 21, 'ممیزی عرضی باید ۲۱ کنترل فعال داشته باشد');
+  const installmentRoundTrip = cleanAudit.layers
+    .find(layer => layer.id === 'layer1_sync_roundtrip')
+    ?.probes.find(probe => probe.id === 'l1_installment_bank_payment_cardex_sync_roundtrip');
+  assert.equal(installmentRoundTrip?.status, 'pass', 'قسط بانکی باید از fallback تا کارتکس بدون خطا عبور کند');
+  const fuzzInstallmentProbe = cleanAudit.layers
+    .find(layer => layer.id === 'layer2_formula_fuzz')
+    ?.probes.find(probe => probe.id === 'l2_fuzz_stateful_wma_gl_invariants');
+  assert.match(fuzzInstallmentProbe?.summaryFa || '', /\(\d+ وصول قسط بانکی\)/);
+  assert.ok(
+    Number(fuzzInstallmentProbe?.summaryFa.match(/\((\d+) وصول قسط بانکی\)/)?.[1]) > 0,
+    'فازی مرحله‌ای باید حداقل یک وصول قسط بانکی را اجرا کند'
+  );
 
   // ۲. آزمون تزریق خطا: صفرشدن مبلغ نهایی فاکتور + تکرار شماره فاکتور + ردیف گسسته از SKU
   const brokenInvoices: Invoice[] = [

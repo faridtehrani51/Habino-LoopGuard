@@ -92,6 +92,7 @@ import { loadEquityRecords, saveEquityRecord, getLatestOwnershipPositions, clear
 import { getCurrentJalaliDate } from './dateUtils';
 import { getSupabaseAuthStatus, type SupabaseAuthStatus } from './supabaseAuth';
 import { isValidUuid } from './accountingEntryNormalization';
+import { repairLegacyInstallmentBankTafsilis } from './bankCardexEngine';
 
 export interface ImpersonationSession {
   isActive: boolean;
@@ -114,6 +115,7 @@ import {
   mergeCloudInventoryWithLocal,
   mergeCloudInvoicesWithLocal,
   mergeCloudRowsWithLocal,
+  mergeCloudTransactionsWithLocal,
   recoverLocalInventoryFromSnapshot,
   recoverLocalRowsFromSnapshot,
   resolveInvoiceTenantId,
@@ -859,6 +861,55 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       bankAccounts
     };
   }, [invoices, accountingEntries, clients, transactions, installments, checks, projects, inventory, bankAccounts]);
+
+  useEffect(() => {
+    if (
+      !isLocalHydrationComplete ||
+      (impersonationSession?.isActive && impersonationSession.readOnly)
+    ) return;
+    const tenant = resolveTenantId();
+    if (!tenant || tenant === 'all') return;
+
+    const tenantTransactions = transactions.filter(row => !row.tenantId || row.tenantId === tenant);
+    const tenantEntries = accountingEntries.filter(row => !row.tenantId || row.tenantId === tenant);
+    const tenantBanks = bankAccounts.filter(row => !row.tenantId || row.tenantId === tenant);
+    const repairedTenantEntries = repairLegacyInstallmentBankTafsilis(
+      tenantTransactions,
+      tenantEntries,
+      tenantBanks
+    );
+    if (repairedTenantEntries === tenantEntries) return;
+
+    const repairedById = new Map(repairedTenantEntries.map(entry => [entry.id, entry]));
+    const nextEntries = accountingEntries.map(entry => repairedById.get(entry.id) || entry);
+    financialStateRef.current = { ...financialStateRef.current, accountingEntries: nextEntries };
+    setAccountingEntries(nextEntries);
+    try {
+      localStorage.setItem('habino_entries', JSON.stringify(nextEntries));
+    } catch (error) {
+      console.error('[InstallmentCardexRepair] Failed to persist repaired entries:', error);
+    }
+
+    if (getIsSupabaseConfigured()) {
+      const repairedIds = new Set(
+        repairedTenantEntries
+          .filter(entry => tenantEntries.find(previous => previous.id === entry.id) !== entry)
+          .map(entry => entry.id)
+      );
+      const changedEntries = repairedTenantEntries.filter(entry => repairedIds.has(entry.id));
+      void SupabaseSyncEngine.syncAccountingEntries(changedEntries, tenant).catch(error => {
+        console.error('[InstallmentCardexRepair] Failed to sync repaired entries:', error);
+        offlineOutbox.enqueue('entries', changedEntries, tenant);
+      });
+    }
+  }, [
+    isLocalHydrationComplete,
+    impersonationSession?.isActive,
+    impersonationSession?.readOnly,
+    transactions,
+    accountingEntries,
+    bankAccounts
+  ]);
 
   // IndexedDB Dual-Write & High-Capacity Storage
   useEffect(() => {
@@ -3697,6 +3748,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     setTransactions(nextState.transactions);
     setClients(nextState.clients);
     if (nextState.bankAccounts) setBankAccounts(nextState.bankAccounts);
+    try {
+      localStorage.setItem('habino_transactions', JSON.stringify(nextState.transactions));
+      localStorage.setItem('habino_banks', JSON.stringify(nextState.bankAccounts || []));
+      localStorage.setItem('habino_installments', JSON.stringify(nextState.installments));
+      localStorage.setItem('habino_invoices', JSON.stringify(nextState.invoices));
+      localStorage.setItem('habino_entries', JSON.stringify(nextState.accountingEntries));
+      localStorage.setItem('habino_clients', JSON.stringify(nextState.clients));
+    } catch (error) {
+      console.error('[InstallmentPayment] Failed to persist the atomic local snapshot:', error);
+    }
 
     if (getIsSupabaseConfigured()) {
       offlineOutbox.enqueue('invoice', {
@@ -5270,7 +5331,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       }
 
       if (result.data.transactions) {
-        const syncedTransactions = mergeCloudRowsWithLocal(
+        const syncedTransactions = mergeCloudTransactionsWithLocal(
           financialStateRef.current.transactions,
           result.data.transactions,
           tenant
@@ -5438,10 +5499,15 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       } else if (result.data.accountingEntries && result.data.accountingEntries.length > 0) {
         clearSyncWarningKey(tenant, 'accountingEntries');
       }
-      const syncedAccountingEntries = mergeCloudAccountingEntriesWithLocal(
+      const mergedAccountingEntries = mergeCloudAccountingEntriesWithLocal(
         localAccountingEntries,
         result.data.accountingEntries,
         tenant
+      );
+      const syncedAccountingEntries = repairLegacyInstallmentBankTafsilis(
+        financialStateRef.current.transactions,
+        mergedAccountingEntries,
+        financialStateRef.current.bankAccounts
       );
       if (syncedAccountingEntries !== financialStateRef.current.accountingEntries) {
         if (syncedAccountingEntries.length > 0) {
@@ -5454,6 +5520,20 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           ...financialStateRef.current,
           accountingEntries: syncedAccountingEntries
         };
+      }
+      if (syncedAccountingEntries !== mergedAccountingEntries) {
+        const repairedEntries = syncedAccountingEntries.filter(entry =>
+          mergedAccountingEntries.find(previous => previous.id === entry.id) !== entry
+        );
+        try {
+          localStorage.setItem('habino_entries', JSON.stringify(syncedAccountingEntries));
+        } catch (error) {
+          console.error('[SupabaseSync] Failed to persist repaired installment bank tafsili entries:', error);
+        }
+        void SupabaseSyncEngine.syncAccountingEntries(repairedEntries, tenant).catch(error => {
+          console.error('[SupabaseSync] Failed to sync repaired installment bank tafsili entries:', error);
+          offlineOutbox.enqueue('entries', repairedEntries, tenant);
+        });
       }
 
       let hasPendingSettings = false;

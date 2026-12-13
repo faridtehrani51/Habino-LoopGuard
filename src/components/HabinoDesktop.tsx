@@ -1113,7 +1113,8 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
       <div className="absolute inset-0 hidden md:flex items-center justify-center pointer-events-none overflow-hidden" aria-hidden="true">
         <HabinoBrandLogo
           alt=""
-          className={`w-[min(38vw,520px)] h-auto translate-y-10 drop-shadow-[0_8px_18px_rgba(80,65,35,0.18)] ${isDarkMode ? 'opacity-[0.58]' : 'opacity-[0.72]'}`}
+          variant="lockup"
+          className={`w-[min(34vw,460px)] h-auto translate-y-8 drop-shadow-[0_10px_22px_rgba(15,23,42,0.14)] ${isDarkMode ? 'opacity-[0.55]' : 'opacity-[0.68]'}`}
         />
       </div>
 

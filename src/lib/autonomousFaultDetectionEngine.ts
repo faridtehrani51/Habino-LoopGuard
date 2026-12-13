@@ -34,9 +34,18 @@ import {
   mergeCloudAccountingEntriesWithLocal,
   mergeCloudInventoryWithLocal,
   mergeCloudInvoicesWithLocal,
+  mergeCloudTransactionsWithLocal,
   resolveInvoiceTenantId
 } from './invoiceSync';
-import { resolveSupabaseInvoiceFinancialSummary } from './supabaseSyncEngine';
+import {
+  buildTransactionForeignKeyFallbackRow,
+  buildSupabaseTransactionRow,
+  normalizeSupabaseInvoiceRow,
+  normalizeSupabaseTransactionRow,
+  resolveSupabaseInvoiceFinancialSummary
+} from './supabaseSyncEngine';
+import { HabinoConflictResolutionEngine } from './conflictResolutionEngine';
+import { buildBankAccountCardex } from './bankCardexEngine';
 
 export type FaultLayerId =
   | 'layer1_sync_roundtrip'
@@ -392,6 +401,192 @@ export function runLayer1SyncRoundTripProbes(): FaultLayerSummary {
     });
   }
 
+  const t4Start = nowHighRes();
+  try {
+    const client: Client = {
+      id: HabinoAccountingKernel.generateUUID(),
+      tenantId: simTenant,
+      name: 'مشتری آزمون وصول قسط',
+      type: 'individual',
+      balance: 0
+    };
+    const bank: BankAccount = {
+      id: HabinoAccountingKernel.generateUUID(),
+      tenantId: simTenant,
+      accountType: 'bank',
+      accountCode: '10102',
+      accountTitle: 'بانک آزمون کارتکس',
+      bankName: 'بانک آزمون کارتکس',
+      accountNumber: '1001',
+      holderName: 'آزمون',
+      balance: 0
+    };
+    const openingState: FinancialStateSnapshot = {
+      invoices: [],
+      accountingEntries: [],
+      clients: [client],
+      transactions: [],
+      installments: [],
+      checks: [],
+      projects: [],
+      bankAccounts: [bank]
+    };
+    const invoiceResult = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+      openingState,
+      {
+        tenantId: simTenant,
+        invoiceNumber: 'INV-INSTALLMENT-CARDEX',
+        type: 'service',
+        status: 'pending',
+        template: 'professional',
+        date: '1405/03/01',
+        clientId: client.id,
+        clientName: client.name,
+        items: [{
+          id: 'installment-service-line',
+          description: 'خدمات آزمون وصول قسط',
+          quantity: 1,
+          unitPrice: 1_200_000,
+          discount: 0,
+          taxRate: 0,
+          total: 1_200_000
+        }],
+        subtotal: 1_200_000,
+        totalDiscount: 0,
+        totalTax: 0,
+        grandTotal: 1_200_000,
+        amountPaid: 0,
+        remainingAmount: 1_200_000
+      },
+      simTenant
+    );
+    const planResult = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
+      invoiceResult.nextState,
+      {
+        invoiceId: invoiceResult.invoice.id,
+        totalInstallments: 2,
+        firstDueDate: '1405/03/15',
+        totalInterest: 0,
+        totalServiceFee: 0,
+        approvedBy: 'autonomous-fault-probe'
+      },
+      simTenant
+    );
+    const installment = planResult.installments[0];
+    const paymentResult = HabinoAtomicTransactionWrapper.atomicRecordInstallmentPayment(
+      planResult.nextState,
+      {
+        installmentId: installment.id,
+        amount: installment.amount,
+        paymentMethod: 'bank',
+        bankAccountId: bank.id,
+        date: '1405/03/15',
+        idempotencyKey: 'fault-probe-installment-payment'
+      },
+      simTenant
+    );
+    const treasuryEntry = paymentResult.accountingEntries.find(entry =>
+      entry.documentNumber === 'INST-PAY-fault-probe-installment-payment' &&
+      entry.accountCode === '10102'
+    );
+    const originalRow = buildSupabaseTransactionRow(paymentResult.transaction, simTenant);
+    const simulatedFallbackRow = buildTransactionForeignKeyFallbackRow(originalRow);
+    const hydratedTransaction = normalizeSupabaseTransactionRow(simulatedFallbackRow, simTenant);
+    const mergedTransactions = mergeCloudTransactionsWithLocal(
+      [paymentResult.transaction],
+      [hydratedTransaction],
+      simTenant
+    );
+    const simulatedRemoteInvoice = normalizeSupabaseInvoiceRow({
+      id: invoiceResult.invoice.id,
+      tenant_id: simTenant,
+      invoice_number: invoiceResult.invoice.invoiceNumber,
+      type: 'sale',
+      status: 'pending',
+      client_id: client.id,
+      client_name: client.name,
+      items: invoiceResult.invoice.items,
+      subtotal: invoiceResult.invoice.subtotal,
+      total_discount: invoiceResult.invoice.totalDiscount,
+      total_tax: invoiceResult.invoice.totalTax,
+      grand_total: invoiceResult.invoice.grandTotal,
+      amount_paid: 0,
+      remaining_amount: invoiceResult.invoice.grandTotal,
+      sync_version: 2
+    }, simTenant);
+    const occMerge = HabinoConflictResolutionEngine.resolveConflict(
+      'invoice',
+      paymentResult.invoice,
+      simulatedRemoteInvoice,
+      'SMART_FINANCIAL_MERGE',
+      simTenant
+    );
+    const cardex = buildBankAccountCardex(paymentResult.bankAccount || bank, {
+      transactions: mergedTransactions,
+      accountingEntries: paymentResult.nextState.accountingEntries,
+      checks: paymentResult.nextState.checks,
+      bankAccounts: [paymentResult.bankAccount || bank],
+      clients: paymentResult.nextState.clients
+    });
+    const audit = runCrossModuleReconciliation({
+      tenantId: simTenant,
+      ...paymentResult.nextState,
+      transactions: mergedTransactions,
+      bankAccounts: [paymentResult.bankAccount || bank]
+    });
+    const paymentRows = cardex.rows.filter(row => row.eventType === 'وصول قسط');
+    const ok =
+      originalRow.destination_account_id === null &&
+      simulatedFallbackRow.account_id === null &&
+      simulatedFallbackRow.destination_account_id === null &&
+      simulatedFallbackRow.metadata.cashAccountId === bank.id &&
+      occMerge.resolvedRecord.status === 'pending' &&
+      treasuryEntry?.tafsiliCode === bank.id &&
+      treasuryEntry.tafsiliType === 'bank_fund' &&
+      mergedTransactions[0]?.cashAccountId === bank.id &&
+      paymentRows.length === 1 &&
+      paymentRows[0].documentNumber === 'INST-PAY-fault-probe-installment-payment' &&
+      Math.abs(cardex.openingDiff) <= 0.001 &&
+      audit.criticalCount === 0;
+    probes.push({
+      id: 'l1_installment_bank_payment_cardex_sync_roundtrip',
+      layer: 'layer1_sync_roundtrip',
+      titleFa: 'فاکتور قطعی، تقسیط، وصول بانکی، fallback ابری و کارتکس بدون تکرار',
+      status: ok ? 'pass' : 'critical',
+      durationMs: round2(nowHighRes() - t4Start),
+      summaryFa: ok
+        ? 'سند وصول تفصیلی بانک‌دار، FK fallback با شناسه پشتیبان و کارتکس/ممیزی عرضی بدون اختلاف تأیید شد.'
+        : 'مسیر وصول قسط از دفتر کل تا کارتکس پس از fallback ابری با مغایرت مواجه شد.',
+      details: ok ? [] : [
+        `treasuryTafsili=${treasuryEntry?.tafsiliCode || 'missing'}/${treasuryEntry?.tafsiliType || 'missing'}`,
+        `fallbackAccount=${simulatedFallbackRow.account_id}, metadataCash=${simulatedFallbackRow.metadata.cashAccountId}`,
+        `mergedCashAccount=${mergedTransactions[0]?.cashAccountId || 'missing'}, cardexRows=${paymentRows.length}, openingDiff=${cardex.openingDiff}`,
+        ...audit.checks.filter(check => check.status === 'critical').flatMap(check => [`${check.id}: ${check.details.join('; ')}`])
+      ],
+      ...(!ok ? {
+        reproductionBundle: {
+          paymentDocument: treasuryEntry?.documentNumber,
+          fallbackAccountId: simulatedFallbackRow.account_id,
+          metadataCashAccountId: simulatedFallbackRow.metadata.cashAccountId,
+          mergedCashAccountId: mergedTransactions[0]?.cashAccountId,
+          cardexPaymentRows: paymentRows.length,
+          openingDiff: cardex.openingDiff,
+          criticalChecks: audit.checks.filter(check => check.status === 'critical').map(check => check.id)
+        }
+      } : {})
+    });
+  } catch (err) {
+    probes.push({
+      id: 'l1_installment_bank_payment_cardex_sync_roundtrip',
+      layer: 'layer1_sync_roundtrip',
+      titleFa: 'فاکتور قطعی، تقسیط، وصول بانکی، fallback ابری و کارتکس بدون تکرار',
+      status: 'critical',
+      durationMs: round2(nowHighRes() - t4Start),
+      summaryFa: 'اجرای رفت‌وبرگشت وصول قسط بانکی با خطا متوقف شد.',
+      details: [err instanceof Error ? err.message : String(err)]
+    });
+  }
+
   return {
     id: 'layer1_sync_roundtrip',
     titleFa: 'لایه ۱: تست چسبانندگی State تا همگام‌سازی ابری (موبایل + دسکتاپ)',
@@ -489,10 +684,11 @@ export function runLayer2FormulaFuzzEngine(options?: {
     ...(formulaDriftExample ? { reproductionBundle: formulaDriftExample } : {})
   });
 
-  // ۲.۲ آزمون فازی زنجیره تراکنش‌های اتمیک (افتتاحیه، خرید میانگین موزون، فروش، مرجوعی جزئی، خزانه و تراز ۲۰گانه)
+  // ۲.۲ آزمون فازی زنجیره تراکنش‌های اتمیک و تراز خزانه/کارتکس
   const f2Start = nowHighRes();
   let statefulFailure: Record<string, unknown> | null = null;
   let totalStepsExecuted = 0;
+  let installmentStepsExecuted = 0;
 
   try {
     const client: Client = {
@@ -567,8 +763,16 @@ export function runLayer2FormulaFuzzEngine(options?: {
       const saleCandidate = state.invoices.find(
         inv => inv.type === 'sale' && inv.status !== 'cancelled' && inv.items.some(it => it.quantity >= 2)
       );
+      const installmentCandidate = state.invoices.find(inv =>
+        ['sale', 'service'].includes(inv.type) &&
+        inv.status !== 'cancelled' &&
+        Number(inv.remainingAmount) > 0 &&
+        !inv.metadata?.installmentPlan &&
+        !state.installments.some(installment => installment.invoiceId === inv.id)
+      );
+      const forceInstallmentStep = step % 5 === 4 && Boolean(installmentCandidate);
 
-      if (actionRoll < 0.38 || currentSku.stock < 4) {
+      if (!forceInstallmentStep && (actionRoll < 0.38 || currentSku.stock < 4)) {
         // خرید کالا با قیمت متغیر جهت آزمودن میانگین موزون متحرک
         const qty = 2 + Math.floor(rng() * 8);
         const unitPrice = 1_500_000 + Math.floor(rng() * 15) * 100_000;
@@ -611,7 +815,7 @@ export function runLayer2FormulaFuzzEngine(options?: {
           simTenant
         );
         state = res.nextState;
-      } else if (actionRoll < 0.8 || !saleCandidate) {
+      } else if (!forceInstallmentStep && (actionRoll < 0.8 || !saleCandidate)) {
         // فروش کالا با تخفیف و مالیات
         const qty = Math.min(currentSku.stock - 1, 1 + Math.floor(rng() * 4));
         const unitPrice = Math.max(Math.round(currentSku.buyPrice * 1.4), 3_000_000);
@@ -657,47 +861,77 @@ export function runLayer2FormulaFuzzEngine(options?: {
         );
         state = res.nextState;
       } else {
-        // مرجوعی جزئی روی یک فاکتور فروش قبلی
-        const sourceLine = saleCandidate.items[0];
-        const alreadyReturned = state.invoices
-          .filter(inv => inv.type === 'sale_return' && inv.metadata?.originalInvoiceId === saleCandidate.id)
-          .reduce((sum, inv) => sum + inv.items.reduce((s, it) => s + Number(it.quantity || 0), 0), 0);
-        const available = Math.floor(Number(sourceLine.quantity) - alreadyReturned);
-        if (available >= 1) {
-          const retQty = 1;
-          const retItems = buildReturnInvoiceItems(saleCandidate, { [sourceLine.id]: retQty });
-          const retTotals = getReturnTotals(retItems);
-          const res = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+        if (installmentCandidate) {
+          const plan = HabinoAtomicTransactionWrapper.atomicCreateInstallmentPlan(
             state,
             {
-              tenantId: simTenant,
-              invoiceNumber: `FZ-RET-${step + 1}`,
-              type: 'sale_return',
-              status: 'paid',
-              template: 'professional',
-              date: '1405/02/08',
-              clientId: client.id,
-              clientName: client.name,
-              items: retItems,
-              subtotal: retTotals.subtotal,
-              totalDiscount: retTotals.totalDiscount,
-              totalTax: retTotals.totalTax,
-              grandTotal: retTotals.grandTotal,
-              amountPaid: 0,
-              remainingAmount: retTotals.grandTotal,
-              metadata: {
-                originalInvoiceId: saleCandidate.id,
-                originalInvoiceNumber: saleCandidate.invoiceNumber,
-                returnSettlementMethod: 'account'
-              }
+              invoiceId: installmentCandidate.id,
+              totalInstallments: 2,
+              firstDueDate: '1405/02/12',
+              totalInterest: 0,
+              totalServiceFee: 0,
+              approvedBy: 'layer2-fuzz'
             },
             simTenant
           );
-          state = res.nextState;
+          const installment = plan.installments[0];
+          const payment = HabinoAtomicTransactionWrapper.atomicRecordInstallmentPayment(
+            plan.nextState,
+            {
+              installmentId: installment.id,
+              amount: installment.amount,
+              paymentMethod: 'bank',
+              bankAccountId: bank.id,
+              date: '1405/02/12',
+              idempotencyKey: `fuzz-installment-${step}`
+            },
+            simTenant
+          );
+          state = payment.nextState;
+          installmentStepsExecuted += 1;
+        } else if (saleCandidate) {
+          // مرجوعی جزئی روی یک فاکتور فروش قبلی
+          const sourceLine = saleCandidate.items[0];
+          const alreadyReturned = state.invoices
+            .filter(inv => inv.type === 'sale_return' && inv.metadata?.originalInvoiceId === saleCandidate.id)
+            .reduce((sum, inv) => sum + inv.items.reduce((s, it) => s + Number(it.quantity || 0), 0), 0);
+          const available = Math.floor(Number(sourceLine.quantity) - alreadyReturned);
+          if (available >= 1) {
+            const retQty = 1;
+            const retItems = buildReturnInvoiceItems(saleCandidate, { [sourceLine.id]: retQty });
+            const retTotals = getReturnTotals(retItems);
+            const res = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+              state,
+              {
+                tenantId: simTenant,
+                invoiceNumber: `FZ-RET-${step + 1}`,
+                type: 'sale_return',
+                status: 'paid',
+                template: 'professional',
+                date: '1405/02/08',
+                clientId: client.id,
+                clientName: client.name,
+                items: retItems,
+                subtotal: retTotals.subtotal,
+                totalDiscount: retTotals.totalDiscount,
+                totalTax: retTotals.totalTax,
+                grandTotal: retTotals.grandTotal,
+                amountPaid: 0,
+                remainingAmount: retTotals.grandTotal,
+                metadata: {
+                  originalInvoiceId: saleCandidate.id,
+                  originalInvoiceNumber: saleCandidate.invoiceNumber,
+                  returnSettlementMethod: 'account'
+                }
+              },
+              simTenant
+            );
+            state = res.nextState;
+          }
         }
       }
 
-      // راستی‌آزمایی تمام ۲۰ شاخص پس از هر تک‌گام
+      // راستی‌آزمایی تمامی شاخص‌ها از جمله برابری کارتکس پس از هر تک‌گام
       const stepReport = runCrossModuleReconciliation({
         tenantId: simTenant,
         ...state
@@ -729,7 +963,7 @@ export function runLayer2FormulaFuzzEngine(options?: {
     durationMs: round2(nowHighRes() - f2Start),
     summaryFa: statefulFailure
       ? `نقض نامتغیر در گام ${statefulFailure.step} (Seed=${seed}) شناسایی شد.`
-      : `در تمام ${totalStepsExecuted} گام زنجیره‌ای، تراز ۲۰گانه، میانگین موزون، موجودی انبار و دفتر کل با اختلاف صفر پایدار ماند.`,
+      : `در ${totalStepsExecuted} گام زنجیره‌ای (${installmentStepsExecuted} وصول قسط بانکی)، تراز دفتر کل، کارتکس خزانه، میانگین موزون و موجودی پایدار ماند.`,
     details: statefulFailure ? [JSON.stringify(statefulFailure)] : [],
     ...(statefulFailure ? { reproductionBundle: statefulFailure } : {})
   });
@@ -748,7 +982,7 @@ export function runLayer2FormulaFuzzEngine(options?: {
 }
 
 /**
- * لایه ۳: پایشگر زنده ۲۰ شاخصه عرضی و تله‌متری بدون PII
+ * لایه ۳: پایشگر زنده شاخص‌های عرضی و تله‌متری بدون PII
  */
 export function runLayer3CrossModuleAndWatchdog(
   liveInput: CrossModuleAuditInput

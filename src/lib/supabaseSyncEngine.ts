@@ -103,6 +103,156 @@ const firstNonZeroFiniteNumber = (...values: unknown[]): number | undefined => {
   return parsed.find(value => value !== 0) ?? parsed[0];
 };
 
+const isGlAccountCode = (value?: unknown): boolean =>
+  typeof value === 'string' && /^\d{3,6}$/.test(value.trim());
+
+const normalizeValidInvoiceStatus = (
+  rawStatus: unknown,
+  amountPaid: number,
+  grandTotal: number
+): Invoice['status'] => {
+  if (rawStatus === 'cancelled' || rawStatus === 'draft') return rawStatus;
+  if (amountPaid >= grandTotal && grandTotal > 0) return 'paid';
+  if (rawStatus === 'overdue') return 'overdue';
+  return 'pending';
+};
+
+const transactionMetadataForSync = (tx: Transaction): Record<string, unknown> => {
+  const metadata: Record<string, unknown> = { ...(tx.metadata || {}) };
+  const resolvedAccountId =
+    tx.cashAccountId && !isGlAccountCode(tx.cashAccountId)
+      ? tx.cashAccountId
+      : !isGlAccountCode(tx.fromAccount)
+        ? tx.fromAccount
+        : undefined;
+  const values: Record<string, unknown> = {
+    cashAccountId: tx.cashAccountId,
+    account_id: resolvedAccountId,
+    destinationAccountId: tx.destinationAccountId,
+    fromAccount: tx.fromAccount,
+    toAccount: tx.toAccount,
+    relatedCheckId: tx.relatedCheckId,
+    clientId: tx.clientId,
+    relatedInvoiceId: tx.relatedInvoiceId,
+    installmentId: tx.metadata?.installmentId
+  };
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && value !== null && value !== '') metadata[key] = value;
+  }
+  if (tx.purpose) metadata.purpose = tx.purpose;
+  if (tx.counterAccountCode) metadata.counterAccountCode = tx.counterAccountCode;
+  if (tx.partnerTafsiliCode) metadata.partnerTafsiliCode = tx.partnerTafsiliCode;
+  if (tx.partnerTafsiliTitle) metadata.partnerTafsiliTitle = tx.partnerTafsiliTitle;
+  if (tx.expenseAccountCode) metadata.expenseAccountCode = tx.expenseAccountCode;
+  return metadata;
+};
+
+export function buildSupabaseTransactionRow(tx: Transaction, tenantId?: string): Record<string, any> {
+  const tId = tenantId || tx.tenantId || 'tenant-main';
+  const rawAccountId =
+    tx.cashAccountId && !isGlAccountCode(tx.cashAccountId)
+      ? tx.cashAccountId
+      : !isGlAccountCode(tx.fromAccount)
+        ? tx.fromAccount
+        : undefined;
+  const rawDestinationAccountId =
+    tx.destinationAccountId && !isGlAccountCode(tx.destinationAccountId)
+      ? tx.destinationAccountId
+      : tx.type === 'transfer' && !isGlAccountCode(tx.toAccount)
+        ? tx.toAccount
+        : undefined;
+
+  return {
+    id: ensureValidUuid(tx.id, 'tx'),
+    tenant_id: tId,
+    type: tx.type || 'income',
+    amount: Number(tx.amount) || 0,
+    date: toPostgresDate(tx.date) || new Date().toISOString().split('T')[0],
+    category: tx.category || 'عمومی',
+    description: tx.description || null,
+    account_id: rawAccountId ? ensureUuidOrNull(rawAccountId, 'bank') : null,
+    destination_account_id: rawDestinationAccountId
+      ? ensureUuidOrNull(rawDestinationAccountId, 'bank')
+      : null,
+    client_id: tx.clientId ? ensureUuidOrNull(tx.clientId, 'client') : null,
+    client_name: tx.clientName || null,
+    project_id: tx.projectId ? ensureUuidOrNull(tx.projectId, 'project') : null,
+    invoice_id: tx.relatedInvoiceId ? ensureUuidOrNull(tx.relatedInvoiceId, 'invoice') : null,
+    check_id: tx.relatedCheckId ? ensureUuidOrNull(tx.relatedCheckId, 'check') : null,
+    metadata: transactionMetadataForSync(tx),
+    created_at: tx.created_at || new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+}
+
+export function normalizeSupabaseTransactionRow(row: Record<string, any>, tenantId: string): Transaction {
+  const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
+  return {
+    id: row.id,
+    tenantId: row.tenant_id || tenantId,
+    date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
+    created_at: row.created_at || undefined,
+    amount: Number(row.amount || 0),
+    type: row.type === 'expense' || row.type === 'transfer' ? row.type : 'income',
+    purpose: metadata.purpose,
+    counterAccountCode: metadata.counterAccountCode,
+    partnerTafsiliCode: metadata.partnerTafsiliCode,
+    partnerTafsiliTitle: metadata.partnerTafsiliTitle,
+    expenseAccountCode: metadata.expenseAccountCode || undefined,
+    category: row.category || 'عمومی',
+    description: row.description || '',
+    cashAccountId: row.account_id || row.cash_account_id ||
+      metadata.cashAccountId || metadata.account_id || undefined,
+    destinationAccountId: row.destination_account_id || row.destinationAccountId ||
+      metadata.destination_account_id || metadata.destinationAccountId || undefined,
+    fromAccount: row.from_account || row.account_id || row.bank_account || metadata.fromAccount,
+    toAccount: row.to_account || row.destination_account_id || metadata.toAccount,
+    clientId: row.client_id || row.clientId || metadata.clientId,
+    clientName: row.client_name || row.clientName,
+    relatedInvoiceId: row.invoice_id || row.related_invoice_id ||
+      row.relatedInvoiceId || metadata.relatedInvoiceId,
+    relatedCheckId: row.check_id || row.related_check_id || row.relatedCheckId || metadata.relatedCheckId || undefined,
+    metadata: Object.keys(metadata).length > 0 ? metadata : undefined
+  };
+}
+
+const preserveForeignKeyInMetadata = (row: Record<string, any>, fkColumn: string): void => {
+  const value = row[fkColumn];
+  if (value === undefined || value === null || value === '') return;
+  const metadata = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+    ? { ...row.metadata }
+    : {};
+  const metadataKeyByColumn: Record<string, string> = {
+    account_id: 'cashAccountId',
+    client_id: 'clientId',
+    invoice_id: 'relatedInvoiceId',
+    project_id: 'projectId',
+    installment_id: 'installmentId',
+    destination_account_id: 'destinationAccountId',
+    check_id: 'relatedCheckId'
+  };
+  const fallbackKey = metadataKeyByColumn[fkColumn];
+  if (fallbackKey && metadata[fallbackKey] === undefined) metadata[fallbackKey] = value;
+  if (metadata[fkColumn] === undefined) metadata[fkColumn] = value;
+  row.metadata = metadata;
+};
+
+export function buildTransactionForeignKeyFallbackRow(row: Record<string, any>): Record<string, any> {
+  const fallback = { ...row, metadata: { ...(row.metadata || {}) } };
+  for (const fkColumn of [
+    'account_id',
+    'destination_account_id',
+    'client_id',
+    'invoice_id',
+    'project_id',
+    'check_id'
+  ]) {
+    preserveForeignKeyInMetadata(fallback, fkColumn);
+    fallback[fkColumn] = null;
+  }
+  return fallback;
+}
+
 export function resolveSupabaseInvoiceFinancialSummary(
   row: Record<string, unknown>,
   items: InvoiceItem[] = []
@@ -133,6 +283,79 @@ export function resolveSupabaseInvoiceFinancialSummary(
     status: row.status === 'paid' ? 'paid' : undefined,
     items
   });
+}
+
+export function normalizeSupabaseInvoiceRow(
+  row: Record<string, any>,
+  tenantId: string
+): Invoice & { sync_version?: number; updated_at?: string } {
+  let items: any[] = [];
+  try {
+    items = typeof row.items === 'string' ? JSON.parse(row.items) : (row.items || []);
+  } catch {
+    items = [];
+  }
+  const meta = typeof row.metadata === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(row.metadata);
+        } catch {
+          return {};
+        }
+      })()
+    : (row.metadata || {});
+  const financialSummary = resolveSupabaseInvoiceFinancialSummary(row, items);
+  const previousBalance = firstNonZeroFiniteNumber(
+    row.previous_balance,
+    row.previousBalance,
+    meta.previousBalance
+  ) ?? 0;
+  const invoiceType = row.type || 'sale';
+  const totalDebt = previousBalance + getInvoiceBalanceDelta(
+    invoiceType,
+    financialSummary.remainingAmount
+  );
+
+  return {
+    id: row.id,
+    tenantId: row.tenant_id || tenantId,
+    invoiceNumber: row.invoice_number || row.number || row.tracking_number || String(row.id),
+    clientId: row.client_id || row.clientId || '',
+    clientName: row.client_name || row.customer_name || row.clientName || 'مشتری نامشخص',
+    items,
+    ...financialSummary,
+    previousBalance,
+    totalDebt,
+    date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
+    created_at: row.created_at || meta.created_at || undefined,
+    updated_at: row.updated_at || meta.updated_at || undefined,
+    sync_version: Number(row.sync_version ?? row.version ?? 1),
+    dueDate: row.due_date ? fromPostgresDate(row.due_date) : (row.dueDate ? fromPostgresDate(row.dueDate) : undefined),
+    status: normalizeValidInvoiceStatus(
+      row.status,
+      financialSummary.amountPaid,
+      financialSummary.grandTotal
+    ),
+    type: invoiceType,
+    notes: row.notes || row.note || meta.notes || '',
+    terms: row.terms || meta.terms || '',
+    template: row.template || row.template_type || meta.template || 'professional',
+    designConfig: meta.designConfig || undefined,
+    projectId: row.project_id || row.projectId,
+    signatureUrl: row.signature_url || meta.signatureUrl || undefined,
+    isSigned: row.is_signed === true || meta.isSigned === true || Boolean(row.signature_url || meta.signatureUrl),
+    signedAt: row.signed_at || meta.signedAt || undefined,
+    shareToken: row.share_token || meta.shareToken || undefined,
+    signatureMetadata: row.signature_metadata || meta.signatureMetadata || undefined,
+    metadata: {
+      ...meta,
+      ...(meta.originalId || row.original_id
+        ? { originalId: meta.originalId || row.original_id }
+        : {})
+    },
+    is_deleted: row.is_deleted === true || meta.is_deleted === true,
+    deleted_at: row.deleted_at || meta.deleted_at
+  };
 }
 
 export const isClientOutboxUpdateStale = (remoteMetadata: unknown, queuedAt: number): boolean => {
@@ -462,6 +685,7 @@ export async function adaptiveUpsert(
         currentRows = currentRows.map(row => {
           const nextRow = { ...row };
           if (missingCol in nextRow) {
+            preserveForeignKeyInMetadata(nextRow, missingCol);
             if (nextRow.metadata && typeof nextRow.metadata === 'object' && !Array.isArray(nextRow.metadata)) {
               nextRow.metadata = { ...nextRow.metadata, [missingCol]: nextRow[missingCol] };
             }
@@ -475,12 +699,21 @@ export async function adaptiveUpsert(
 
     // ۲. بررسی خطای قید کلید خارجی (Foreign Key Violation - 23503) — فقط ستون‌های کلید خارجی موجود روی رکورد تهی می‌شوند
     if (error?.code === '23503' || errMsg.includes('23503') || errMsg.toLowerCase().includes('foreign key constraint')) {
-      const nullableFkCols = ['client_id', 'project_id', 'invoice_id', 'installment_id', 'account_id'];
+      const nullableFkCols = [
+        'client_id',
+        'project_id',
+        'invoice_id',
+        'installment_id',
+        'account_id',
+        'destination_account_id',
+        'check_id'
+      ];
       let changed = false;
       currentRows = currentRows.map(row => {
         const nextRow = { ...row };
         for (const fkCol of nullableFkCols) {
           if (fkCol in nextRow && nextRow[fkCol] !== null) {
+            preserveForeignKeyInMetadata(nextRow, fkCol);
             nextRow[fkCol] = null;
             changed = true;
           }
@@ -492,6 +725,7 @@ export async function adaptiveUpsert(
 
     // ۳. بررسی خطای ستون متادیتا (اگر خود ستون metadata وجود نداشته باشد)
     if (errMsg.includes('metadata') && currentRows.some(r => 'metadata' in r)) {
+      if (tableName === 'transactions') return res;
       if (tableName === 'clients' && currentRows.some(row =>
         row.metadata && (
           'habino_credit_limit' in row.metadata ||
@@ -1133,89 +1367,13 @@ export class SupabaseSyncEngine {
       }
 
       // Map rows to application domain objects
-      const normalizedInvoices: Invoice[] = (invRows || []).map((row: any) => {
-        let items: any[] = [];
-        try {
-          items = typeof row.items === 'string' ? JSON.parse(row.items) : (row.items || []);
-        } catch {
-          items = [];
-        }
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        const financialSummary = resolveSupabaseInvoiceFinancialSummary(row, items);
-        const previousBalance = firstNonZeroFiniteNumber(
-          row.previous_balance,
-          row.previousBalance,
-          meta.previousBalance
-        ) ?? 0;
-        const invoiceType = row.type || 'sale';
-        const totalDebt = previousBalance + getInvoiceBalanceDelta(
-          invoiceType,
-          financialSummary.remainingAmount
-        );
+      const normalizedInvoices: Invoice[] = (invRows || []).map((row: any) =>
+        normalizeSupabaseInvoiceRow(row, tenantId)
+      );
 
-        return {
-          id: row.id,
-          tenantId: row.tenant_id || tenantId,
-          invoiceNumber: row.invoice_number || row.number || row.tracking_number || String(row.id),
-          clientId: row.client_id || row.clientId || '',
-          clientName: row.client_name || row.customer_name || row.clientName || 'مشتری نامشخص',
-          items,
-          ...financialSummary,
-          previousBalance,
-          totalDebt,
-          date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
-          created_at: row.created_at || meta.created_at || undefined,
-          dueDate: row.due_date ? fromPostgresDate(row.due_date) : (row.dueDate ? fromPostgresDate(row.dueDate) : undefined),
-          status: row.status || 'pending',
-          type: row.type || 'sale',
-          notes: row.notes || row.note || meta.notes || '',
-          terms: row.terms || meta.terms || '',
-          template: row.template || row.template_type || meta.template || 'professional',
-          designConfig: meta.designConfig || undefined,
-          projectId: row.project_id || row.projectId,
-          signatureUrl: row.signature_url || meta.signatureUrl || undefined,
-          isSigned: row.is_signed === true || meta.isSigned === true || Boolean(row.signature_url || meta.signatureUrl),
-          signedAt: row.signed_at || meta.signedAt || undefined,
-          shareToken: row.share_token || meta.shareToken || undefined,
-          signatureMetadata: row.signature_metadata || meta.signatureMetadata || undefined,
-          metadata: {
-            ...meta,
-            ...(meta.originalId || row.original_id
-              ? { originalId: meta.originalId || row.original_id }
-              : {})
-          },
-          is_deleted: row.is_deleted === true || meta.is_deleted === true,
-          deleted_at: row.deleted_at || meta.deleted_at
-        };
-      });
-
-      const normalizedTransactions: Transaction[] = (txRows || []).map((row: any) => {
-        const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
-        return {
-          id: row.id,
-          tenantId: row.tenant_id || tenantId,
-          date: fromPostgresDate(row.date || row.created_at) || '1405/01/01',
-          created_at: row.created_at || undefined,
-          amount: Number(row.amount || 0),
-          type: row.type === 'expense' || row.type === 'transfer' ? row.type : 'income',
-          purpose: metadata.purpose,
-          counterAccountCode: metadata.counterAccountCode,
-          partnerTafsiliCode: metadata.partnerTafsiliCode,
-          partnerTafsiliTitle: metadata.partnerTafsiliTitle,
-          expenseAccountCode: metadata.expenseAccountCode || undefined,
-          category: row.category || 'عمومی',
-          description: row.description || '',
-          cashAccountId: row.account_id || row.cash_account_id || undefined,
-          destinationAccountId: row.destination_account_id || row.destinationAccountId ||
-            metadata.destination_account_id || metadata.destinationAccountId || undefined,
-          fromAccount: row.from_account || row.account_id || row.bank_account,
-          toAccount: row.to_account || row.destination_account_id || metadata.destination_account_id,
-          clientId: row.client_id || row.clientId,
-          clientName: row.client_name || row.clientName,
-          relatedInvoiceId: row.invoice_id || row.related_invoice_id || row.relatedInvoiceId,
-          metadata: Object.keys(metadata).length > 0 ? metadata : undefined
-        };
-      });
+      let normalizedTransactions: Transaction[] = (txRows || []).map((row: any) =>
+        normalizeSupabaseTransactionRow(row, tenantId)
+      );
 
       const normalizedClients: Client[] = (clRows || [])
         .filter((row: any) => row.is_deleted !== true && !row.name?.startsWith('__DELETED_'))
@@ -1320,6 +1478,15 @@ export class SupabaseSyncEngine {
           branch: row.branch || row.branch_name,
           holderName: row.holder_name || row.holderName || ''
         };
+      });
+      normalizedTransactions = normalizedTransactions.map(transaction => {
+        const cashAccountId = transaction.cashAccountId;
+        if (!cashAccountId) return transaction;
+        const bankAccount = normalizedBanks.find(bank =>
+          bank.id === cashAccountId ||
+          ensureValidUuid(bank.id, 'bank') === ensureValidUuid(cashAccountId, 'bank')
+        );
+        return bankAccount ? { ...transaction, cashAccountId: bankAccount.id } : transaction;
       });
 
       const normalizedInstallments: Installment[] = (instRows || []).map((row: any) => ({
@@ -1649,7 +1816,7 @@ export class SupabaseSyncEngine {
             number: invNum,
             invoice_number: invNum,
             type: i.type || 'sale',
-            status: i.status || 'pending',
+            status: normalizeValidInvoiceStatus(i.status, amountPaid, grand),
             client_id: ensureUuidOrNull(i.clientId, 'client'),
             project_id: ensureUuidOrNull(i.projectId, 'project'),
             client_name: clientName,
@@ -1768,32 +1935,12 @@ export class SupabaseSyncEngine {
 
       // Step 7: Transactions (Depends on Accounts, Clients, Invoices, Checks)
       if (data.transactions.length > 0) {
-        const rows = data.transactions.map(t => ({
-          id: ensureValidUuid(t.id, 'tx'),
-          tenant_id: resolveTenant(t.tenantId),
-          date: toPostgresDate(t.date) || new Date().toISOString().split('T')[0],
-          created_at: t.created_at || new Date().toISOString(),
-          amount: Number(t.amount) || 0,
-          type: t.type || 'income',
-          category: t.category || 'عمومی',
-          description: t.description || null,
-          metadata: {
-            ...t.metadata,
-            ...(t.purpose ? { purpose: t.purpose } : {}),
-            ...(t.counterAccountCode ? { counterAccountCode: t.counterAccountCode } : {}),
-            ...(t.expenseAccountCode ? { expenseAccountCode: t.expenseAccountCode } : {})
-          },
-          account_id: ensureUuidOrNull(t.cashAccountId || t.fromAccount, 'bank'),
-          destination_account_id: ensureUuidOrNull(t.destinationAccountId, 'bank'),
-          client_id: ensureUuidOrNull(t.clientId, 'client'),
-          client_name: t.clientName || null,
-          invoice_id: ensureUuidOrNull(t.relatedInvoiceId, 'invoice')
-        }));
+        const rows = data.transactions.map(t => buildSupabaseTransactionRow(t, resolveTenant(t.tenantId)));
         const res1 = await client.from('transactions').upsert(rows);
         if (!res1.error) {
           upserted.transactions = rows.length;
         } else {
-          const fallbackRows = rows.map(r => ({ ...r, account_id: null, client_id: null, invoice_id: null }));
+          const fallbackRows = rows.map(buildTransactionForeignKeyFallbackRow);
           const res2 = await client.from('transactions').upsert(fallbackRows);
           if (!res2.error) upserted.transactions = fallbackRows.length;
           else errors.transactions = res1.error.message;
@@ -2938,37 +3085,7 @@ export class SupabaseSyncEngine {
       if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
       return false;
     }
-    const tId = tenantId || tx.tenantId || 'tenant-main';
-    const safeId = ensureValidUuid(tx.id, 'tx');
-
-    const row = {
-      id: safeId,
-      tenant_id: tId,
-      type: tx.type || 'income',
-      amount: Number(tx.amount) || 0,
-      date: toPostgresDate(tx.date) || new Date().toISOString().split('T')[0],
-      category: tx.category || 'عمومی',
-      description: tx.description || null,
-      account_id: tx.cashAccountId || tx.fromAccount ? ensureUuidOrNull(tx.cashAccountId || tx.fromAccount, 'bank') : null,
-      destination_account_id: tx.destinationAccountId
-        ? ensureUuidOrNull(tx.destinationAccountId, 'bank')
-        : tx.toAccount ? ensureUuidOrNull(tx.toAccount, 'bank') : null,
-      client_id: tx.clientId ? ensureUuidOrNull(tx.clientId, 'client') : null,
-      client_name: tx.clientName || null,
-      project_id: tx.projectId ? ensureUuidOrNull(tx.projectId, 'project') : null,
-      invoice_id: tx.relatedInvoiceId ? ensureUuidOrNull(tx.relatedInvoiceId, 'invoice') : null,
-      check_id: tx.relatedCheckId ? ensureUuidOrNull(tx.relatedCheckId, 'check') : null,
-      metadata: {
-        ...tx.metadata,
-        ...(tx.purpose ? { purpose: tx.purpose } : {}),
-        ...(tx.counterAccountCode ? { counterAccountCode: tx.counterAccountCode } : {}),
-        ...(tx.partnerTafsiliCode ? { partnerTafsiliCode: tx.partnerTafsiliCode } : {}),
-        ...(tx.partnerTafsiliTitle ? { partnerTafsiliTitle: tx.partnerTafsiliTitle } : {}),
-        ...(tx.expenseAccountCode ? { expenseAccountCode: tx.expenseAccountCode } : {})
-      },
-      created_at: tx.created_at || new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    };
+    const row = buildSupabaseTransactionRow(tx, tenantId || tx.tenantId || 'tenant-main');
 
     const res = await adaptiveUpsert(client, 'transactions', [row]);
     if (res.error && throwOnError) {
@@ -3716,7 +3833,7 @@ export class SupabaseSyncEngine {
         .maybeSingle();
 
       if (existingRow) {
-        const remoteInvoice = existingRow as unknown as Invoice;
+        const remoteInvoice = normalizeSupabaseInvoiceRow(existingRow, tId);
         const conflictCheck = HabinoConflictResolutionEngine.detectConflict(invoiceForSync, remoteInvoice);
         if (conflictCheck.hasConflict) {
           const resolution = HabinoConflictResolutionEngine.resolveConflict(
@@ -3732,9 +3849,15 @@ export class SupabaseSyncEngine {
     } catch (e) {
       console.warn('[SyncInvoice] OCC check bypassed due to network:', e);
     }
+    const postMergeSummary = resolveInvoiceFinancialSummary(effectiveInvoice);
     effectiveInvoice = {
       ...effectiveInvoice,
-      ...resolveInvoiceFinancialSummary(effectiveInvoice)
+      ...postMergeSummary,
+      status: normalizeValidInvoiceStatus(
+        effectiveInvoice.status,
+        postMergeSummary.amountPaid,
+        postMergeSummary.grandTotal
+      )
     };
 
     // ۲. اعتبارسنجی و پالایش اسکیمای JSONB
@@ -3814,7 +3937,11 @@ export class SupabaseSyncEngine {
         id: safeId,
         invoiceNumber: invNum,
         type: effectiveInvoice.type || 'sale',
-        status: effectiveInvoice.status || 'pending',
+        status: normalizeValidInvoiceStatus(
+          effectiveInvoice.status,
+          financialSummary.amountPaid,
+          financialSummary.grandTotal
+        ),
         template: effectiveInvoice.template || 'professional',
         date: toPostgresDate(effectiveInvoice.date) || new Date().toISOString().split('T')[0],
         dueDate: toPostgresDate(effectiveInvoice.dueDate),

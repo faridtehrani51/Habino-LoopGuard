@@ -28,6 +28,7 @@ import { affectsProfitAndLoss } from './transactionAccounting';
 import { getAllAccountMoeins } from './chartOfAccountsData';
 import { resolveInvoiceFinancialSummary } from './calculations';
 import { ensureValidUuid } from './accountingEntryNormalization';
+import { buildBankAccountCardex } from './bankCardexEngine';
 
 export type ReconciliationSeverity = 'pass' | 'warning' | 'critical';
 
@@ -104,6 +105,9 @@ const sumGlNetDebit = (entries: AccountingEntry[], predicate: (entry: Accounting
 
 const sumGlNetCredit = (entries: AccountingEntry[], predicate: (entry: AccountingEntry) => boolean): number =>
   -sumGlNetDebit(entries, predicate);
+
+const isTreasuryAccountCode = (code: string | undefined): boolean =>
+  Boolean(code && (code.startsWith('10101') || code.startsWith('10102')));
 
 export function runCrossModuleReconciliation(input: CrossModuleAuditInput): CrossModuleAuditReport {
   const tenantId = input.tenantId || 'tenant-main';
@@ -223,6 +227,47 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
         ? 'مانده صندوق‌ها و کارت‌های بانکی با حساب‌های ۱۰۱۰۱ و ۱۰۱۰۲ دفتر کل ۱۰۰٪ منطبق است.'
         : 'مغایرت بین موجودی کارت‌های خزانه و مانده دفتر کل شناسایی شد.',
     details: treasuryDetails
+  });
+
+  // Unstamped treasury entries are treated as legacy; all newly-created treasury lines must identify their bank/fund.
+  const bankCardexDetails: string[] = [];
+  let maxBankCardexDiff = 0;
+  for (const account of bankAccounts) {
+    const cardex = buildBankAccountCardex(account, {
+      transactions,
+      accountingEntries: entries,
+      checks,
+      bankAccounts,
+      clients
+    });
+    const difference = round2(Math.abs(cardex.openingDiff));
+    if (difference > EPSILON) {
+      maxBankCardexDiff = Math.max(maxBankCardexDiff, difference);
+      bankCardexDetails.push(
+        `${account.bankName}: مانده کارت ${round2(Number(account.balance) || 0).toLocaleString('fa-IR')}، جمع کارتکس ${round2(cardex.computedBalance).toLocaleString('fa-IR')}، اختلاف ${round2(cardex.openingDiff).toLocaleString('fa-IR')}.`
+      );
+    }
+  }
+  const missingNewTreasuryTafsilis = entries.filter(entry =>
+    isTreasuryAccountCode(entry.accountCode) &&
+    Boolean(entry.created_at) &&
+    (!entry.tafsiliCode || entry.tafsiliType !== 'bank_fund')
+  );
+  missingNewTreasuryTafsilis.forEach(entry => {
+    bankCardexDetails.push(
+      `سند جدید ${entry.documentNumber}: آرتیکل ${entry.accountCode} فاقد تفصیلی معتبر صندوق/بانک است.`
+    );
+  });
+  results.push({
+    id: 'bank_cardex_parity',
+    domain: 'treasury',
+    titleFa: 'برابری کارتکس تفصیلی تک‌تک حساب‌های بانک و صندوق',
+    status: bankCardexDetails.length === 0 ? 'pass' : 'critical',
+    discrepancy: maxBankCardexDiff || bankCardexDetails.length,
+    summaryFa: bankCardexDetails.length === 0
+      ? `کارتکس هر ${bankAccounts.length} حساب بانکی/صندوق با مانده ثبت‌شده برابر است و آرتیکل‌های جدید تفصیلی معتبر دارند.`
+      : `${bankCardexDetails.length} مغایرت کارتکس بانک/صندوق یا تفصیلی خزانه شناسایی شد.`,
+    details: bankCardexDetails.slice(0, 20)
   });
 
   // 4. تطبیق کاردکس طرف‌حساب‌ها با client.balance و تراز معین‌های کنترل

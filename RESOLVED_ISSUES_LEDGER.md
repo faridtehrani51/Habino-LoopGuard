@@ -205,3 +205,12 @@
 - **فایل‌ها و قید ممنوعه:** `src/components/Installments.tsx`، `src/components/Reports.tsx`، `src/components/Transactions.tsx`، `src/components/PayrollStudio.tsx`، `src/App.tsx` — اقساط بر پایه `installmentContracts` دوسطحی و تب `installments` در گزارش‌ها حفظ شوند، چاپ اقساط، گزارش/رسید تراکنش‌ها، قرارداد کار با `PhysicalSignatureCanvas` و فیش تکی/گروهی (`breakAfter: 'page'`) منحصراً از `printElementInPortal` استفاده کنند و `window.print()` مستقیم برنگردد.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (`npm run verify:release`).
 
+### `BUG-FIN-CARDEX-INST-01` — اختلاف مانده پایه در کارتکس بانک پس از وصول قسط و ردیابی ۲۱گانه عیب‌یاب
+- **ریشه دقیق:** پرداخت قسط بانکی در کلید تفصیلی/فراداده (`tafsiliCode`/`cashAccountId`) و fallback ستون `account_id` ناقص بازخوانی می‌شد و عیب‌یاب عرضی چک `bank_cardex_parity` را پوشش نمی‌داد.
+- **فایل‌ها و قید ممنوعه:** `src/lib/bankCardexEngine.ts`، `src/lib/atomicTransactionWrapper.ts`، `src/lib/crossModuleReconciliationEngine.ts`، `src/lib/autonomousFaultDetectionEngine.ts`، `scripts/audit-cross-module-drift.ts` — آرتیکل وصول قسط بانکی همواره `tafsiliType: 'bank_fund'` بگیرد و ۲۱ کنترل عرضی بدون تکرار ردیف کارتکس برقرار بماند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts`، `scripts/test-autonomous-fault-engine.ts` (`l1_installment_bank_payment_cardex_sync_roundtrip`) و `scripts/audit-cross-module-drift.ts` (`npm run verify:release`).
+
+### `BUG-SYNC-INST-OUTBOX-01` — خطای FK `destination_account_id` و رد وضعیت `'partially_paid'` در همگام‌سازی فاکتور اقساطی
+- **ریشه دقیق:** `buildSupabaseTransactionRow` کد کل `'10201'` (`toAccount`) را به UUID جعلی در `destination_account_id` می‌نگاشت، `adaptiveUpsert` ستون `destination_account_id` را تهی نمی‌کرد، و `HabinoConflictResolutionEngine` هنگام تعارض OCC با ردیف خام Supabase وضعیت غیرمجاز `'partially_paid'` (مسدودشده در تریگر `prevent_posted_invoice_financial_edits`) می‌ساخت.
+- **فایل‌ها و قید ممنوعه:** `src/lib/supabaseSyncEngine.ts`، `src/lib/conflictResolutionEngine.ts`، `server.ts`، `supabase/migrations/20261213_allow_installment_plan_sync_on_posted_invoices.sql` — کد حساب ۳تا۶رقمی هرگز به `account_id`/`destination_account_id` نگاشت نشود (`destination_account_id` فقط برای `transfer` با شناسه غیرکد)، ادغام OCC فاکتور هرگز `'partially_paid'` تولید نکند و پیش از تشخیص تعارض `normalizeSupabaseInvoiceRow` اجرا شود.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` و `scripts/test-autonomous-fault-engine.ts` (`npm run verify:release`).

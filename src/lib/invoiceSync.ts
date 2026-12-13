@@ -1,4 +1,4 @@
-import { AccountingEntry, Client, Invoice, InventoryItem } from '../types';
+import { AccountingEntry, Client, Invoice, InventoryItem, Transaction } from '../types';
 import { cleanDateStr, toPostgresDate } from './dateUtils';
 import { ensureDeterministicClientUuid } from './clientLifecycle';
 import { getPendingDeletedInventoryIds, isInventoryTombstoneRow } from './inventoryLifecycle';
@@ -256,6 +256,61 @@ export const mergeCloudRowsWithLocal = <T extends TenantScopedRow>(
     ...localForTenant.filter(row => !remoteIds.has(row.id))
   ];
   return [...otherTenantRows, ...mergedTenantRows] as T[];
+};
+
+export const mergeCloudTransactionsWithLocal = (
+  localRows: Transaction[],
+  remoteRows?: Transaction[],
+  tenantId: string = 'tenant-main'
+): Transaction[] => {
+  if (remoteRows === undefined) return localRows;
+  if (remoteRows.length === 0 && !getTenantResetAt(tenantId)) return localRows;
+
+  const isInScope = (row: Transaction) => tenantId === 'all' || getRowTenantId(row) === tenantId;
+  const localForTenant = localRows.filter(row => isInScope(row) && isNewerThanTenantReset(row, tenantId));
+  const otherTenantRows = tenantId === 'all'
+    ? []
+    : localRows.filter(row => getRowTenantId(row) !== tenantId);
+  const localByCanonicalId = new Map(
+    localForTenant.map(row => [
+      `${getRowTenantId(row)}:${ensureValidUuid(row.id, 'tx')}`,
+      row
+    ])
+  );
+  const remoteForTenant = remoteRows.filter(isInScope);
+  const remoteCanonicalIds = new Set(
+    remoteForTenant.map(row => `${getRowTenantId(row)}:${ensureValidUuid(row.id, 'tx')}`)
+  );
+  const mergedRemoteRows = remoteForTenant.map(remote => {
+    const local = localByCanonicalId.get(`${getRowTenantId(remote)}:${ensureValidUuid(remote.id, 'tx')}`);
+    const localCashAccountId =
+      local?.cashAccountId ||
+      local?.metadata?.cashAccountId ||
+      local?.metadata?.account_id;
+    const remoteCashAccountId =
+      remote.cashAccountId ||
+      remote.metadata?.cashAccountId ||
+      remote.metadata?.account_id;
+    return {
+      ...local,
+      ...remote,
+      ...(remoteCashAccountId || !localCashAccountId ? {} : { cashAccountId: localCashAccountId }),
+      metadata: {
+        ...(local?.metadata || {}),
+        ...(remote.metadata || {}),
+        ...(remoteCashAccountId || !localCashAccountId
+          ? {}
+          : {
+              cashAccountId: localCashAccountId,
+              account_id: local?.metadata?.account_id || localCashAccountId
+            })
+      }
+    };
+  });
+  const unsyncedLocalRows = localForTenant.filter(row =>
+    !remoteCanonicalIds.has(`${getRowTenantId(row)}:${ensureValidUuid(row.id, 'tx')}`)
+  );
+  return [...otherTenantRows, ...mergedRemoteRows, ...unsyncedLocalRows];
 };
 
 export const mergeCloudClientsWithLocal = (

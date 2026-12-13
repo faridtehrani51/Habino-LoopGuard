@@ -10,7 +10,16 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: [
+        'favicon.ico',
+        'icon.svg',
+        'assets/habino-logo.png',
+        'assets/habino-logo-192.png',
+        'assets/habino-logo-256.png',
+        'assets/habino-logo-512.png',
+        'assets/habino-logo-maskable-512.png',
+        'assets/habino-apple-touch-icon.png'
+      ],
       workbox: {
         cleanupOutdatedCaches: true,
         skipWaiting: true,
@@ -29,10 +38,34 @@ export default defineConfig({
         lang: 'fa',
         icons: [
           {
-            src: 'icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any maskable'
+            src: '/assets/habino-logo-192.png?v=3',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/assets/habino-logo-256.png?v=3',
+            sizes: '256x256',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/assets/habino-logo-512.png?v=3',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/assets/habino-logo-maskable-512.png?v=3',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          },
+          {
+            src: '/assets/habino-logo.png?v=3',
+            sizes: '1024x1024',
+            type: 'image/png',
+            purpose: 'any'
           }
         ]
       }

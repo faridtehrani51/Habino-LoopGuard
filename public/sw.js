@@ -1,12 +1,19 @@
-// Habino Accounting - High Performance Service Worker v5 (TWA, Fonts/Icons Cache & Offline-First)
-const CACHE_NAME = 'habino-twa-cache-v5';
-const FONTS_ICONS_CACHE = 'habino-fonts-icons-v2';
+// Habino Accounting - High Performance Service Worker v8 (TWA, Fonts/Icons Cache & Offline-First)
+const CACHE_NAME = 'habino-twa-cache-v8';
+const FONTS_ICONS_CACHE = 'habino-fonts-icons-v5';
 
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
+  '/favicon.ico',
   '/icon.svg',
+  '/assets/habino-logo.png',
+  '/assets/habino-logo-192.png',
+  '/assets/habino-logo-256.png',
+  '/assets/habino-logo-512.png',
+  '/assets/habino-logo-maskable-512.png',
+  '/assets/habino-apple-touch-icon.png',
   '/.well-known/assetlinks.json'
 ];
 

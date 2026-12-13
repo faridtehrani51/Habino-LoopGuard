@@ -169,13 +169,17 @@ function testCrossModuleReconciliationTenantIsolation() {
     {
       id: 'beta-e-2',
       tenantId: TENANT_BETA,
-      documentNumber: `DOC-OPN-${betaClient.id}`,
+      documentNumber: `DOC-OPN-BNK-${betaBank.id.substring(0, 8).toUpperCase()}`,
       date: '1404/01/01',
       description: 'مانده افتتاحیه بانک بتا',
       accountCode: '10102',
       accountTitle: 'بانک',
       debit: 25_000_000,
-      credit: 0
+      credit: 0,
+      tafsiliCode: betaBank.id,
+      tafsiliTitle: betaBank.accountTitle,
+      tafsiliType: 'bank_fund',
+      referenceId: betaBank.id
     },
     {
       id: 'beta-e-3',
@@ -197,7 +201,18 @@ function testCrossModuleReconciliationTenantIsolation() {
       accountCode: '30103',
       accountTitle: 'حساب تراز افتتاحیه',
       debit: 0,
-      credit: 55_000_000
+      credit: 30_000_000
+    },
+    {
+      id: 'beta-e-5',
+      tenantId: TENANT_BETA,
+      documentNumber: `DOC-OPN-BNK-${betaBank.id.substring(0, 8).toUpperCase()}`,
+      date: '1404/01/01',
+      description: 'حساب مقابل افتتاحیه بانک بتا',
+      accountCode: '30103',
+      accountTitle: 'حساب تراز افتتاحیه',
+      debit: 0,
+      credit: 25_000_000
     }
   ];
 
@@ -212,7 +227,7 @@ function testCrossModuleReconciliationTenantIsolation() {
   };
 
   const betaReport = runCrossModuleReconciliation({ ...mixedPayload, tenantId: TENANT_BETA });
-  assert.equal(betaReport.totalChecks, 20);
+  assert.equal(betaReport.totalChecks, 21);
   assert.equal(
     betaReport.criticalCount,
     0,

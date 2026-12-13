@@ -30,13 +30,18 @@ const invoices = read('src/components/Invoices.tsx');
 const inventory = read('src/components/Inventory.tsx');
 const habinoLogo = read('src/components/common/HabinoBrandLogo.tsx');
 const indexHtml = read('index.html');
-const webManifest = JSON.parse(read('public/manifest.json')) as { icons?: Array<{ src?: string }> };
+const webManifest = JSON.parse(read('public/manifest.json')) as {
+  icons?: Array<{ src?: string; sizes?: string; purpose?: string }>;
+};
 const banks = read('src/components/Banks.tsx');
 const bankLogo = read('src/components/common/BankLogo.tsx');
 const css = read('src/index.css');
 const printPortal = read('src/lib/printPortal.ts');
 
 assert.doesNotMatch(app, /<main[^>]*\bz-10\b/);
+assert.match(app, /grid-cols-\[minmax\(0,1fr\)_auto_minmax\(0,1fr\)\]/);
+assert.match(app, /<HabinoBrandLogo className="h-15 w-15 shrink-0" \/>/);
+assert.match(app, /text-center sm:block[\s\S]*هابینو حسابداری/);
 assert.match(dashboard, /id="dashboard-metrics-grid"/);
 assert.match(dashboard, /id="dashboard-main-grid"/);
 assert.match(dashboard, /xl:col-span-8/);
@@ -86,11 +91,35 @@ assert.doesNotMatch(welcomeModal, /overflow-y-auto|max-h-\[70vh\]/);
 for (const detail of ['۳۰۱۰۱', '۳۰۱۰۳', '۳۰۲۰۱', '۲۰۶۰۱', '۲۰۶۰۵', 'DOC-OPN-']) {
   assert.ok(welcomeModal.includes(detail), `Welcome guide must preserve ${detail}`);
 }
-assert.match(habinoLogo, /src="\/assets\/habino-logo\.png"/);
-assert.match(habinoLogo, /src="\/assets\/habino-logo-dark\.png"/);
+assert.match(habinoLogo, /const THEME_LOGOS: Record<ThemePresetId/);
+assert.match(habinoLogo, /THEME_LOGOS\[themeState\.preset\]\[themeState\.isDark \? 'night' : 'day'\]/);
+assert.doesNotMatch(habinoLogo, /src="\/assets\/habino-logo(?:-dark)?\.png"/);
 assert.match(habinoLogo, /object-contain/);
 assert.match(indexHtml, /rel="icon" type="image\/png" href="\/assets\/habino-logo\.png"/);
-assert.ok(webManifest.icons?.length && webManifest.icons.every(icon => icon.src === '/assets/habino-logo.png'));
+assert.match(indexHtml, /rel="apple-touch-icon" sizes="180x180" type="image\/png" href="\/assets\/habino-apple-touch-icon\.png"/);
+assert.ok(fs.existsSync(path.join(root, 'public/assets/habino-apple-touch-icon.png')));
+assert.ok(fs.existsSync(path.join(root, 'public/favicon.ico')));
+assert.ok(
+  webManifest.icons?.length &&
+    webManifest.icons.every((icon) => {
+      const cleanSrc = icon.src?.split('?')[0] ?? '';
+      return (
+        cleanSrc.startsWith('/assets/habino-logo') &&
+        fs.existsSync(path.join(root, 'public', cleanSrc.replace(/^\//, '')))
+      );
+    })
+);
+assert.ok(webManifest.icons.some((icon) => icon.sizes === '192x192' && icon.src?.split('?')[0] === '/assets/habino-logo-192.png'));
+assert.ok(webManifest.icons.some((icon) => icon.sizes === '256x256' && icon.src?.split('?')[0] === '/assets/habino-logo-256.png'));
+assert.ok(webManifest.icons.some((icon) => icon.sizes === '512x512' && icon.src?.split('?')[0] === '/assets/habino-logo-512.png'));
+assert.ok(
+  webManifest.icons.some(
+    (icon) =>
+      icon.sizes === '512x512' &&
+      icon.purpose === 'maskable' &&
+      icon.src?.split('?')[0] === '/assets/habino-logo-maskable-512.png'
+  )
+);
 assert.doesNotMatch(invoices, /<span>\s*همگام‌سازی ابری|<span>ارسال به ابری/);
 assert.doesNotMatch(invoices, /<th[^>]*>قالب سند<\/th>/);
 assert.match(invoices, /نیازمند ورود مجدد برای همگام‌سازی ابری/);
@@ -315,5 +344,14 @@ const ExpenseChartRegression = {
 };
 
 ExpenseChartRegression.test();
+
+// Transparent vector brand mark & unified SVG icon regression check
+assert.match(habinoLogo, /variant\?: 'mark' \| 'lockup' \| 'raster'/);
+assert.match(habinoLogo, /variant = 'mark'/);
+assert.match(habinoLogo, /VECTOR_PALETTES/);
+assert.match(habinoLogo, /CLOUD_PATH/);
+assert.match(read('src/components/HabinoDesktop.tsx'), /variant="lockup"/);
+assert.match(read('public/icon.svg'), /habinoSvgClipH/);
+assert.match(read('public/habino-desktop-logo.svg'), /habinoDeskClipH/);
 
 console.log('UI, BankLogoRegression.test, and ExpenseChartRegression.test passed.');

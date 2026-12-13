@@ -121,29 +121,62 @@ export class HabinoConflictResolutionEngine {
       default:
         // ۱. قاعده حفظ مبالغ پرداختی بیشینه (Non-Destructive Financial Retention)
         if (entityType === 'invoice') {
-          const clientPaid = Number(clientRecord.amountPaid || 0);
-          const serverPaid = Number(serverRecord.amountPaid || 0);
+          const clientPaid = Number(clientRecord.amountPaid ?? clientRecord.amount_paid ?? 0);
+          const serverPaid = Number(serverRecord.amountPaid ?? serverRecord.amount_paid ?? 0);
           const effectivePaid = Math.max(clientPaid, serverPaid);
-          const grandTotal = Number(serverRecord.grandTotal || clientRecord.grandTotal || 0);
+          const grandTotal = Number(
+            clientRecord.grandTotal ??
+            clientRecord.grand_total ??
+            serverRecord.grandTotal ??
+            serverRecord.grand_total ??
+            0
+          );
           const remaining = Math.max(0, grandTotal - effectivePaid);
+          const normalizeStatus = (raw: unknown): string =>
+            raw === 'partially_paid'
+              ? 'pending'
+              : typeof raw === 'string' && raw.trim()
+                ? raw.trim()
+                : 'pending';
+          const serverStatus = normalizeStatus(serverRecord.status);
+          const clientStatus = normalizeStatus(clientRecord.status);
 
-          // تعیین وضعیت نهایی
-          let status = serverRecord.status || clientRecord.status || 'pending';
-          if (effectivePaid >= grandTotal && grandTotal > 0) {
+          // تعیین وضعیت نهایی منطبق بر InvoiceStatus و قید پایگاه‌داده (بدون 'partially_paid')
+          let status = serverStatus || clientStatus || 'pending';
+          if (serverStatus === 'cancelled') {
+            status = 'cancelled';
+          } else if (serverStatus === 'draft' && clientStatus === 'draft') {
+            status = 'draft';
+          } else if (effectivePaid >= grandTotal && grandTotal > 0) {
             status = 'paid';
-          } else if (effectivePaid > 0) {
-            status = 'partially_paid';
+          } else if (serverStatus === 'overdue' || clientStatus === 'overdue') {
+            status = 'overdue';
+          } else {
+            status = 'pending';
           }
 
+          const {
+            grand_total: _gt,
+            amount_paid: _ap,
+            remaining_amount: _ra,
+            total_discount: _td,
+            total_tax: _tt,
+            client_id: _cid,
+            client_name: _cn,
+            invoice_number: _inum,
+            ...cleanServerRecord
+          } = serverRecord as Record<string, any>;
+
           merged = {
-            ...serverRecord,
+            ...cleanServerRecord,
             ...clientRecord,
+            grandTotal,
             amountPaid: effectivePaid,
             remainingAmount: remaining,
             status,
             sync_version: newVersion,
             updated_at: nowIso
-          };
+          } as T;
           conflictedFields.push('amountPaid', 'remainingAmount', 'status');
         } else if (entityType === 'client') {
           // در مورد مشتری، بیشترین مانده یا به‌روزترین تلفن/آدرس ادغام می‌شود
