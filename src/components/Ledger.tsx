@@ -8,6 +8,7 @@ import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { validateDocumentEntries } from '../lib/accountingEngine';
 import { exportContactsLedgerToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
 import { BankLogo } from './common/BankLogo';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import {
   Plus,
   BookOpen,
@@ -97,10 +98,11 @@ export const STANDARD_CHART_OF_ACCOUNTS = [
 ];
 
 export interface LedgerProps {
-  initialSubTab?: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification';
+  initialSubTab?: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification';
+  openJournalModalNonce?: number;
 }
 
-export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
+export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalNonce }) => {
   const {
     accountingEntries,
     clients,
@@ -110,6 +112,9 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
     bankAccounts,
     settings,
     postAccountingEntriesWithTreasurySync,
+    closeFiscalYear,
+    hasPermission,
+    impersonationSession,
     activeTenant,
     currentUser
   } = useAccounting();
@@ -123,21 +128,27 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
   const isPlatformAdmin = currentUser?.role === 'super_admin';
 
   // Mode: 'chart' (سرفصل‌های ۳ سطحی), 'journal' (دفتر روزنامه ترتیبی), 'ledger' (دفتر کل حساب‌ها), 'tafsili' (تفصیلی شناور), 'trial' (تراز آزمایشی ۲، ۴، ۶ ستونی), 'contacts' (مرور مخاطبین), 'ocr' (اتوماسیون و OCR اسناد), 'verification' (آزمون خودکار تراز و دفتر کل)
-  const [activeTab, setActiveTabState] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification'>(() => {
+  const [activeTab, setActiveTabState] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification'>(() => {
     if (initialSubTab && (!['ocr', 'verification'].includes(initialSubTab) || isPlatformAdmin)) return initialSubTab;
     const saved = localStorage.getItem('habino_ledger_subtab');
-    if (saved && ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'ocr', 'verification'].includes(saved)) {
+    if (saved && ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'closing', 'ocr', 'verification'].includes(saved)) {
       if (['ocr', 'verification'].includes(saved) && !isPlatformAdmin) return 'chart';
       return saved as any;
     }
     return 'chart';
   });
 
-  const setActiveTab = (tab: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'ocr' | 'verification') => {
+  const setActiveTab = (tab: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification') => {
     if (['ocr', 'verification'].includes(tab) && !isPlatformAdmin) return;
     setActiveTabState(tab);
     localStorage.setItem('habino_ledger_subtab', tab);
   };
+
+  React.useEffect(() => {
+    if (!initialSubTab || (['ocr', 'verification'].includes(initialSubTab) && !isPlatformAdmin)) return;
+    setActiveTabState(initialSubTab);
+    localStorage.setItem('habino_ledger_subtab', initialSubTab);
+  }, [initialSubTab, isPlatformAdmin]);
 
   React.useEffect(() => {
     if (['ocr', 'verification'].includes(activeTab) && !isPlatformAdmin) {
@@ -150,7 +161,79 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
   };
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [showModal, setShowModal] = useState<boolean>(false);
+  const [isManualJournalPageOpen, setManualJournalPageOpen] = useState<boolean>(false);
+  const [showFiscalClosingModal, setShowFiscalClosingModal] = useState<boolean>(false);
+  const [fiscalYear, setFiscalYear] = useState<number>(() => {
+    const current = getCurrentJalaliDate().match(/^(\d{4})/);
+    return current ? Number(current[1]) : 1405;
+  });
+  const [closingDate, setClosingDate] = useState<string>(() => getCurrentJalaliDate());
+  const [retainedEarningsAccountCode, setRetainedEarningsAccountCode] = useState<string>('30201');
+  const [closingCounterpartyId, setClosingCounterpartyId] = useState<string>('');
+  const [closingConfirmed, setClosingConfirmed] = useState<boolean>(false);
+  const [closingError, setClosingError] = useState<string | null>(null);
+  const [closingBusy, setClosingBusy] = useState<boolean>(false);
+  const [closingResult, setClosingResult] = useState<{ fiscalYear: number; netProfitOrLoss: number; closingEntriesCount: number; openingEntriesCount: number } | null>(null);
+
+  React.useEffect(() => {
+    if (openJournalModalNonce === undefined || openJournalModalNonce < 1) return;
+    setActiveTab('journal');
+    setManualJournalPageOpen(true);
+  }, [openJournalModalNonce]);
+
+  const fiscalClosingPreview = useMemo(() => {
+    const totalRevenue = accountingEntries
+      .filter(entry => entry.accountCode?.startsWith('4'))
+      .reduce((sum, entry) => sum + ((Number(entry.credit) || 0) - (Number(entry.debit) || 0)), 0);
+    const totalExpense = accountingEntries
+      .filter(entry => entry.accountCode?.startsWith('5') || entry.accountCode?.startsWith('6'))
+      .reduce((sum, entry) => sum + ((Number(entry.debit) || 0) - (Number(entry.credit) || 0)), 0);
+    return {
+      totalRevenue: Math.max(0, totalRevenue),
+      totalExpense: Math.max(0, totalExpense),
+      netProfitOrLoss: totalRevenue - totalExpense
+    };
+  }, [accountingEntries]);
+
+  const canCloseFiscalYear = (
+    (hasPermission('accounting:access_ledger') ||
+      currentUser?.role === 'tenant_owner' ||
+    currentUser?.role === 'tenant_accountant') &&
+    impersonationSession?.isActive !== true &&
+    !impersonationSession?.readOnly
+  );
+
+  const handleCloseFiscalYear = async () => {
+    setClosingError(null);
+    setClosingResult(null);
+    if (!canCloseFiscalYear) {
+      setClosingError('این عملیات فقط برای مالک یا حسابدار مجاز و خارج از نشست فقط‌خواندنی پشتیبان است.');
+      return;
+    }
+    if (!closingCounterpartyId) {
+      setClosingError('انتخاب طرف‌حساب سیستمی/مالک برای سندهای اختتامیه و افتتاحیه الزامی است.');
+      return;
+    }
+    if (!closingConfirmed) {
+      setClosingError('برای ادامه، تأیید غیرقابل بازگشت بودن سند اختتامیه/افتتاحیه الزامی است.');
+      return;
+    }
+    setClosingBusy(true);
+    try {
+      const result = await closeFiscalYear({
+        fiscalYear,
+        closingDate,
+        retainedEarningsAccountCode,
+        counterpartyClientId: closingCounterpartyId
+      });
+      setClosingResult(result);
+      setClosingConfirmed(false);
+    } catch (error: any) {
+      setClosingError(error?.message || 'بستن سال مالی با خطا مواجه شد.');
+    } finally {
+      setClosingBusy(false);
+    }
+  };
 
   // State for Contacts Account Review (مرور حساب اشخاص و طرف‌حساب‌ها)
   const [contactSearchQuery, setContactSearchQuery] = useState<string>('');
@@ -716,7 +799,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       return;
     }
 
-    setShowModal(false);
+    setManualJournalPageOpen(false);
     setJournalError(null);
     setEntryMode('guided');
     setClientId('');
@@ -747,7 +830,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
             onClick={() => {
               setJournalError(null);
               setDate(getCurrentJalaliDate());
-              setShowModal(true);
+              setManualJournalPageOpen(true);
             }}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             id="create-journal-entry-btn"
@@ -928,6 +1011,18 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
             <UserCheck className="w-3.5 h-3.5" />
             مرور مخاطبین و مشتریان
           </button>
+          <button
+            onClick={() => setActiveTab('closing')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'closing'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+            id="ledger-tab-closing"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            بستن حساب‌ها و سال مالی
+          </button>
           {isPlatformAdmin && <button
             onClick={() => setActiveTab('ocr')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
@@ -1025,6 +1120,102 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
             setActiveTab('journal');
           }}
         />
+      )}
+
+      {/* Fiscal year closing */}
+      {activeTab === 'closing' && (
+        <div className="space-y-4" id="fiscal-year-closing">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-black text-amber-900">بستن حساب‌ها و سال مالی</h2>
+                <p className="mt-1 text-xs leading-6 text-amber-800">صدور سند اختتامیه دوره و سند افتتاحیه سال بعد با استفاده از موتور اتمیک هابینو.</p>
+              </div>
+              <ShieldAlert className="h-5 w-5 shrink-0 text-amber-700" />
+            </div>
+          </div>
+
+          <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-4 lg:grid-cols-2">
+            <label className="space-y-1 text-xs font-bold text-slate-700">
+              سال مالی
+              <input
+                type="text"
+                inputMode="numeric"
+                value={fiscalYear}
+                onChange={event => setFiscalYear(Number(event.target.value.replace(/\D/g,'')) || fiscalYear)}
+                className="block w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="space-y-1 text-xs font-bold text-slate-700">
+              تاریخ بستن حساب
+              <CalendarJalaliDateInput value={closingDate} onChange={setClosingDate} className="block w-full" />
+            </label>
+            <label className="space-y-1 text-xs font-bold text-slate-700">
+              حساب سود/زیان انباشته
+              <select
+                value={retainedEarningsAccountCode}
+                onChange={event => setRetainedEarningsAccountCode(event.target.value)}
+                className="block w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              >
+                <option value="30201">30201 - سود (زیان) انباشته</option>
+                <option value="30301">30301 - مازاد تجدید ارزیابی</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-bold text-slate-700">
+              طرف‌حساب سیستمی/مالک *
+              <select
+                value={closingCounterpartyId}
+                onChange={event => setClosingCounterpartyId(event.target.value)}
+                className="block w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              >
+                <option value="">انتخاب طرف‌حساب الزامی است</option>
+                {clients.map(client => (
+                  <option key={client.id} value={client.id}>{client.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid gap-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-100">
+              جمع درآمدها: <strong className="text-emerald-800 dark:text-emerald-200">{formatCurrency(fiscalClosingPreview.totalRevenue, settings.currency)}</strong>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-950 dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-100">
+              جمع هزینه‌ها: <strong className="text-rose-800 dark:text-rose-200">{formatCurrency(fiscalClosingPreview.totalExpense, settings.currency)}</strong>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-bold text-slate-950 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-100">
+              سود/زیان خالص: <strong className="text-slate-900 dark:text-white">{formatCurrency(fiscalClosingPreview.netProfitOrLoss, settings.currency)}</strong>
+            </div>
+          </div>
+
+          {closingError && (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">{closingError}</div>
+          )}
+          {closingResult && (
+            <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-700">
+              بستن سال {closingResult.fiscalYear} انجام شد؛ سود/زیان {formatCurrency(closingResult.netProfitOrLoss, settings.currency)}، {closingResult.closingEntriesCount} آرتیکل اختتامیه و {closingResult.openingEntriesCount} آرتیکل افتتاحیه ثبت شد.
+            </div>
+          )}
+
+          <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-white p-3 text-xs leading-6">
+            <input
+              type="checkbox"
+              checked={closingConfirmed}
+              onChange={event => setClosingConfirmed(event.target.checked)}
+              className="mt-1"
+              disabled={!canCloseFiscalYear}
+            />
+            می‌دانم سند اختتامیه و افتتاحیه این عملیات قابل بازگشت نیست و فقط با تأیید نهایی صادر می‌شود.
+          </label>
+          <button
+            type="button"
+            onClick={handleCloseFiscalYear}
+            disabled={!canCloseFiscalYear || closingBusy}
+            className="rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {closingBusy ? 'در حال بستن سال مالی...' : 'تأیید و بستن حساب‌ها'}
+          </button>
+        </div>
       )}
 
       {/* VIEW: Intelligent Document OCR & Automation Studio (اتوماسیون و اسکن اسناد مالی) */}
@@ -1310,6 +1501,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   <BookOpen className="w-4 h-4 text-indigo-600" />
                   جدول کارنامه و مرور مانده حساب‌های معین و تفصیلی اشخاص
+                  <FieldHelpTooltip content="این نمایه مانده‌ها را مستقیماً از دفاتر کل، فاکتورها، چک‌ها و تراکنش‌ها استخراج می‌کند." />
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   ارتباط مستقیم دفاتر کل، فاکتورهای فروش و خرید، اسناد دریافتنی/پرداختنی و ریز تراکنش‌ها
@@ -1649,12 +1841,18 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
       )}
       </div>
 
-      {/* Manual Journal Entry Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 space-y-4 shadow-2xl border border-slate-100 max-h-[92vh] overflow-y-auto">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+      {/* Manual Journal Entry Page */}
+      {isManualJournalPageOpen && (
+        <section
+          aria-labelledby="manual-journal-title"
+          className="absolute inset-0 z-10 flex min-h-0 items-center justify-center overflow-hidden bg-slate-50 p-2 sm:p-3"
+        >
+          <div
+            dir="rtl"
+            className="flex h-full max-h-[56rem] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-xl sm:p-4"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 pb-2">
+              <h3 id="manual-journal-title" className="flex items-center gap-2 text-base font-bold text-slate-900">
                 <Scale className="w-5 h-5 text-blue-600" />
                 ثبت سند دوبل حسابداری (دفتر روزنامه و کل)
               </h3>
@@ -1669,22 +1867,23 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                   type="button"
                   onClick={() => {
                     setJournalError(null);
-                    setShowModal(false);
+                    setManualJournalPageOpen(false);
                   }}
-                  aria-label="بستن"
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  aria-label="بازگشت به دفتر کل"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
                 >
+                  <span>بازگشت به دفتر</span>
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex shrink-0 flex-col justify-between gap-2 border-b border-slate-100 py-2 sm:flex-row sm:items-center">
               <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit">
                 <button
                   type="button"
                   onClick={() => switchEntryMode('guided')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                     entryMode === 'guided' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1693,41 +1892,44 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 <button
                   type="button"
                   onClick={() => switchEntryMode('compound')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                     entryMode === 'compound' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   سند مرکب چندردیفه
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[10px] text-slate-500">
                 برای آورده نقدی شرکا می‌توانید مستقیم از «دریافت و پرداخت» یا «سرمایه و حقوق صاحبان سهام» استفاده کنید.
               </p>
             </div>
 
             {journalError && (
-              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              <div role="alert" className="shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-medium text-rose-800">
                 {journalError}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <form
+              onSubmit={handleSubmit}
+              className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto text-xs"
+            >
+              <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3">
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">شماره سند مالی</label>
+                  <label className="mb-1 block text-[10px] font-semibold text-slate-600">شماره سند مالی</label>
                   <input
                     type="text"
                     value={documentNumber}
                     onChange={e => setDocumentNumber(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">تاریخ ثبت</label>
+                  <label className="mb-1 block text-[10px] font-semibold text-slate-600">تاریخ ثبت</label>
                   <CalendarJalaliDateInput value={date} onChange={setDate} />
                 </div>
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="mb-1 block text-[10px] font-semibold text-slate-600">
                     {rows.some(r => r.accountCode?.startsWith('102') || r.accountCode?.startsWith('201'))
                       ? 'طرف‌حساب معین (الزامی برای ۱۰۲/۲۰۱) *'
                       : 'طرف‌حساب معین (اختیاری)'}
@@ -1735,7 +1937,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                   <select
                     value={clientId}
                     onChange={e => setClientId(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
                   >
                     <option value="">انتخاب طرف‌حساب...</option>
                     {clients.map(c => (
@@ -1746,50 +1948,49 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
               </div>
 
               {settings.openingPeriodStatus === 'in_progress' && (
-                <p className="text-[11px] text-slate-500">
+                <p className="shrink-0 text-[10px] text-slate-500">
                   برای سرمایه و دارایی ثابت در اول دوره، شماره سند را با DOC-OPN- آغاز کنید؛ سرمایه ۳۰۱۰۱ باید تفصیلی شریک داشته باشد.
                 </p>
               )}
 
               {entryMode === 'guided' ? (
-                <div className="space-y-4">
+                <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-2 overflow-hidden sm:grid-cols-12">
                   {/* Quick Operation Templates */}
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1 sm:col-span-12">
                     <span className="text-[11px] font-semibold text-slate-500 me-1">الگوی سریع:</span>
                     <button
                       type="button"
                       onClick={() => applyGuidedPreset('10102', '10101', 'انتقال وجه بین صندوق و بانک')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:bg-slate-200 cursor-pointer"
                     >
                       انتقال صندوق / بانک
                     </button>
                     <button
                       type="button"
                       onClick={() => applyGuidedPreset('60102', '10102', 'پرداخت هزینه عملیاتی از بانک')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:bg-slate-200 cursor-pointer"
                     >
                       ثبت هزینه بانکی
                     </button>
                     <button
                       type="button"
                       onClick={() => applyGuidedPreset('10102', '40102', 'دریافت درآمد خدمات به حساب بانکی')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:bg-slate-200 cursor-pointer"
                     >
                       دریافت درآمد
                     </button>
                     <button
                       type="button"
                       onClick={() => applyGuidedPreset('20101', '10102', 'تسویه و تعدیل حساب')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:bg-slate-200 cursor-pointer"
                     >
                       تسویه حساب
                     </button>
                   </div>
 
-                  {/* Shared Amount & Description */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="grid content-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 sm:col-span-4">
                     <div>
-                      <label className="font-semibold text-slate-700 block mb-1">
+                      <label className="mb-1 block text-[10px] font-semibold text-slate-700">
                         مبلغ سند ({settings.currency}) — اعمال خودکار در هر دو طرف *
                       </label>
                       <input
@@ -1799,11 +2000,11 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                         placeholder="مبلغ را یک‌بار وارد کنید..."
                         value={guidedAmount || ''}
                         onChange={e => updateGuidedAmount(Number(e.target.value))}
-                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono tabular-nums text-sm font-bold text-slate-900"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-bold font-mono tabular-nums text-slate-900"
                       />
                     </div>
                     <div>
-                      <label className="font-semibold text-slate-700 block mb-1">
+                      <label className="mb-1 block text-[10px] font-semibold text-slate-700">
                         شرح مشترک سند (اعمال در بدهکار و بستانکار)
                       </label>
                       <input
@@ -1811,37 +2012,32 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                         placeholder="شرح عملیات مالی..."
                         value={guidedDescription}
                         onChange={e => updateGuidedDescription(e.target.value)}
-                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                     </div>
-                  </div>
-
-                  {/* Two-sided Cards + Swap Control */}
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-700">تعیین دو طرف سند (بستانکار خودکار تراز می‌شود)</span>
                     <button
                       type="button"
                       onClick={swapGuidedSides}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 cursor-pointer"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
                       جابه‌جایی بدهکار و بستانکار
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="grid content-start grid-cols-1 gap-2 sm:col-span-8 md:grid-cols-2">
                     {/* Debit Card */}
-                    <div className="p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2.5">
+                    <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/40 p-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-emerald-800">طرف اول: بدهکار (دریافت‌کننده / افزایش دارایی یا هزینه)</span>
-                        <span className="font-mono tabular-nums font-bold text-emerald-700">
+                        <span className="text-[10px] font-bold text-emerald-800">طرف اول: بدهکار (دریافت‌کننده / افزایش دارایی یا هزینه)</span>
+                        <span className="shrink-0 font-mono tabular-nums text-[10px] font-bold text-emerald-700">
                           {formatCurrency(rows[0]?.debit || 0, settings.currency)}
                         </span>
                       </div>
                       <select
                         value={rows[0]?.accountCode || '10102'}
                         onChange={e => handleRowChange(0, 'accountCode', e.target.value)}
-                        className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-mono"
                       >
                         {STANDARD_CHART_OF_ACCOUNTS.map(a => (
                           <option key={a.code} value={a.code}>
@@ -1851,24 +2047,24 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                       </select>
                       {rows[0] && renderRowTafsiliControl(rows[0], 0)}
                       {rows[0] && getSoftNatureHint(rows[0].accountCode, 'debit') && (
-                        <p className="text-[11px] leading-5 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-4 text-amber-800">
                           {getSoftNatureHint(rows[0].accountCode, 'debit')}
                         </p>
                       )}
                     </div>
 
                     {/* Credit Card */}
-                    <div className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/40 space-y-2.5">
+                    <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/40 p-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-rose-800">طرف دوم: بستانکار (تأمین‌کننده / پرداخت یا درآمد)</span>
-                        <span className="font-mono tabular-nums font-bold text-rose-700">
+                        <span className="text-[10px] font-bold text-rose-800">طرف دوم: بستانکار (تأمین‌کننده / پرداخت یا درآمد)</span>
+                        <span className="shrink-0 font-mono tabular-nums text-[10px] font-bold text-rose-700">
                           {formatCurrency(rows[1]?.credit || 0, settings.currency)}
                         </span>
                       </div>
                       <select
                         value={rows[1]?.accountCode || '40102'}
                         onChange={e => handleRowChange(1, 'accountCode', e.target.value)}
-                        className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-mono"
                       >
                         {STANDARD_CHART_OF_ACCOUNTS.map(a => (
                           <option key={a.code} value={a.code}>
@@ -1878,7 +2074,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                       </select>
                       {rows[1] && renderRowTafsiliControl(rows[1], 1)}
                       {rows[1] && getSoftNatureHint(rows[1].accountCode, 'credit') && (
-                        <p className="text-[11px] leading-5 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-4 text-amber-800">
                           {getSoftNatureHint(rows[1].accountCode, 'credit')}
                         </p>
                       )}
@@ -1886,14 +2082,14 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                   </div>
 
                   {/* Auto-Generated Double-Entry Preview */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]">
-                    <div className="font-semibold text-slate-600">پیش‌نمایش خودکار آرتیکل‌های سند دوبل:</div>
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[10px] sm:col-span-12 sm:grid-cols-2">
+                    <div className="font-semibold text-slate-600 sm:col-span-2">پیش‌نمایش آرتیکل‌های سند دوبل</div>
                     <div className="flex items-center justify-between gap-2 text-slate-700">
                       <span>
                         بدهکار: <strong className="font-mono">{rows[0]?.accountCode}</strong> {rows[0]?.accountTitle}
                         {rows[0]?.tafsiliTitle ? ` (${rows[0].tafsiliTitle})` : ''}
                       </span>
-                      <span className="font-mono tabular-nums font-bold text-emerald-700">
+                      <span className="shrink-0 font-mono tabular-nums font-bold text-emerald-700">
                         {formatCurrency(rows[0]?.debit || 0, settings.currency)}
                       </span>
                     </div>
@@ -1902,7 +2098,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                         بستانکار: <strong className="font-mono">{rows[1]?.accountCode}</strong> {rows[1]?.accountTitle}
                         {rows[1]?.tafsiliTitle ? ` (${rows[1].tafsiliTitle})` : ''}
                       </span>
-                      <span className="font-mono tabular-nums font-bold text-rose-700">
+                      <span className="shrink-0 font-mono tabular-nums font-bold text-rose-700">
                         {formatCurrency(rows[1]?.credit || 0, settings.currency)}
                       </span>
                     </div>
@@ -2004,26 +2200,26 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
                 </div>
               )}
 
-              <div className="flex justify-between items-center p-3 bg-slate-100 rounded-xl font-bold font-mono tabular-nums">
+              <div className="flex shrink-0 items-center justify-between rounded-xl bg-slate-100 px-3 py-2 font-mono font-bold tabular-nums">
                 <span>جمع بدهکار: {formatCurrency(validation.totalDebit, settings.currency)}</span>
                 <span>جمع بستانکار: {formatCurrency(validation.totalCredit, settings.currency)}</span>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t">
+              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 pt-2">
                 <button
                   type="button"
                   onClick={() => {
                     setJournalError(null);
-                    setShowModal(false);
+                    setManualJournalPageOpen(false);
                   }}
-                  className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl cursor-pointer"
+                  className="rounded-xl px-3 py-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
                 >
                   انصراف
                 </button>
                 <button
                   type="submit"
                   disabled={!validation.isValid}
-                  className={`px-5 py-2 rounded-xl text-white font-medium cursor-pointer ${
+                  className={`rounded-xl px-4 py-1.5 font-semibold text-white cursor-pointer ${
                     validation.isValid ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-400 cursor-not-allowed'
                   }`}
                 >
@@ -2032,7 +2228,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab }) => {
               </div>
             </form>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Client Financial Statement & Account Card Modal (کارت حساب و ریز گردش تفصیلی مخاطب) */}

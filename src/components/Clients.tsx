@@ -38,6 +38,7 @@ import {
 } from '../lib/clientLifecycle';
 import { getStoredEmployees, PAYROLL_EDIT_EMPLOYEE_KEY } from '../lib/payrollEngine';
 import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { exportClientsDirectoryToCsv, ReportGenerationService } from '../lib/exportUtils';
 import {
   generateNextTafsiliCode,
@@ -1410,7 +1411,9 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
                   {editingClient ? 'ویرایش طرف‌حساب' : 'افزودن طرف‌حساب'}
                 </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">اطلاعات را در سه گام کوتاه تکمیل کنید.</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {editingClient ? 'اطلاعات اصلی، شناسه‌ها و اعتبار طرف‌حساب را تکمیل کنید.' : 'با نام کامل ثبت سریع کنید؛ اطلاعات تکمیلی اختیاری است.'}
+                </p>
               </div>
               <button
                 type="button"
@@ -1423,6 +1426,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
               </button>
             </div>
 
+            {editingClient && (
             <div className="grid grid-cols-3 gap-2 py-3 shrink-0" aria-label="مراحل فرم">
               {[
                 { step: 1 as const, label: 'اطلاعات اصلی' },
@@ -1446,6 +1450,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                 </button>
               ))}
             </div>
+            )}
 
             <div className="flex-1 min-h-0 flex flex-col" data-enter-nav="true">
               <div className="flex-1 min-h-0 overflow-y-auto py-2">
@@ -1472,54 +1477,96 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                           className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
                         />
                       </div>
-                      <div>
-                        <label className="font-semibold text-slate-700 block mb-1">نوع شخصیت</label>
-                        <select
-                          value={type}
-                          onChange={e => setType(e.target.value as 'individual' | 'corporate')}
-                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
-                        >
-                          <option value="individual">حقیقی (فردی / کارفرما)</option>
-                          <option value="corporate">حقوقی (شرکت / سازمان)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
-                        <input
-                          type="text"
-                          value={companyName}
-                          onChange={e => setCompanyName(e.target.value)}
-                          placeholder="در صورت وجود"
-                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="font-semibold text-slate-700 block mb-1">گروه / دسته‌بندی مخاطب</label>
-                        <input
-                          type="text"
-                          list="habino-client-group-options"
-                          value={clientGroup}
-                          onChange={e => setClientGroup(e.target.value)}
-                          placeholder="مثال: مشتریان VIP"
-                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                        />
-                        <datalist id="habino-client-group-options">
-                          {groupOptions.map(group => (
-                            <option key={group} value={group} />
-                          ))}
-                        </datalist>
-                      </div>
-                      <div>
-                        <label className="font-semibold text-slate-700 block mb-1">شماره تماس</label>
-                        <input
-                          type="tel"
-                          value={phone}
-                          onChange={e => setPhone(e.target.value)}
-                          placeholder="مثال: ۰۹۱۲۱۲۳۴۵۶۷"
-                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-                        />
-                      </div>
+                      {editingClient && (
+                        <>
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">نوع شخصیت</label>
+                            <select
+                              value={type}
+                              onChange={e => setType(e.target.value as 'individual' | 'corporate')}
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
+                            >
+                              <option value="individual">حقیقی (فردی / کارفرما)</option>
+                              <option value="corporate">حقوقی (شرکت / سازمان)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
+                            <input
+                              type="text"
+                              value={companyName}
+                              onChange={e => setCompanyName(e.target.value)}
+                              placeholder="در صورت وجود"
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">گروه / دسته‌بندی مخاطب</label>
+                            <input
+                              type="text"
+                              list="habino-client-group-options"
+                              value={clientGroup}
+                              onChange={e => setClientGroup(e.target.value)}
+                              placeholder="مثال: مشتریان VIP"
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                            />
+                            <datalist id="habino-client-group-options">
+                              {groupOptions.map(group => (
+                                <option key={group} value={group} />
+                              ))}
+                            </datalist>
+                          </div>
+                        </>
+                      )}
+                      {editingClient && (
+                        <div>
+                          <label className="font-semibold text-slate-700 block mb-1">شماره تماس</label>
+                          <input
+                            type="tel"
+                            value={phone}
+                            onChange={e => setPhone(e.target.value)}
+                            placeholder="مثال: ۰۹۱۲۱۲۳۴۵۶۷"
+                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                          />
+                        </div>
+                      )}
                     </div>
+                    {!editingClient && (
+                      <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                        <summary className="flex cursor-pointer select-none items-center gap-1.5 text-xs font-bold text-slate-700">
+                          <span>تکمیل اطلاعات تکمیلی و شناسه‌ها</span>
+                          <FieldHelpTooltip content="شناسه‌ها، نشانی، نقشه، مانده اول دوره و سقف اعتبار اختیاری‌اند و می‌توانند در ویرایش تکمیل شوند." />
+                        </summary>
+                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
+                            <input
+                              type="text"
+                              value={companyName}
+                              onChange={e => setCompanyName(e.target.value)}
+                              placeholder="در صورت وجود"
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">گروه / دسته‌بندی مخاطب</label>
+                            <input
+                              type="text"
+                              list="habino-client-group-options"
+                              value={clientGroup}
+                              onChange={e => setClientGroup(e.target.value)}
+                              placeholder="مثال: مشتریان VIP"
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                            />
+                            <datalist id="habino-client-group-options">
+                              {groupOptions.map(group => (
+                                <option key={group} value={group} />
+                              ))}
+                            </datalist>
+                          </div>
+                        </div>
+                      </details>
+                    )}
                   </section>
                 )}
 

@@ -1,40 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
   <defs>
-    <linearGradient id="habinoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#2563eb" />
-      <stop offset="100%" stop-color="#0f172a" />
+    <radialGradient id="habinoSvgBg" cx="50%" cy="34%" r="72%">
+      <stop offset="0%" stop-color="#112848" />
+      <stop offset="55%" stop-color="#0B1C34" />
+      <stop offset="100%" stop-color="#071222" />
+    </radialGradient>
+    <linearGradient id="habinoSvgRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.34" />
+      <stop offset="50%" stop-color="#3B82F6" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0.24" />
     </linearGradient>
-    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#10b981" />
-      <stop offset="100%" stop-color="#059669" />
+    <linearGradient id="habinoSvgH" x1="14%" y1="10%" x2="86%" y2="90%">
+      <stop offset="0%" stop-color="#1642B3" />
+      <stop offset="52%" stop-color="#1E54D7" />
+      <stop offset="100%" stop-color="#3170F8" />
     </linearGradient>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.25"/>
-    </filter>
+    <linearGradient id="habinoSvgArrow" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#7DD3FC" />
+    </linearGradient>
+    <clipPath id="habinoSvgClipH">
+      <rect x="16" y="14" width="26" height="92" rx="8.5" />
+      <rect x="78" y="14" width="26" height="92" rx="8.5" />
+      <rect x="34" y="49" width="52" height="22" />
+    </clipPath>
   </defs>
-  
-  <!-- Background with smooth rounded squircle -->
-  <rect width="512" height="512" rx="112" fill="url(#habinoGrad)" />
-  
-  <!-- Grid Accent Lines -->
-  <circle cx="256" cy="256" r="180" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="2" />
-  <circle cx="256" cy="256" r="120" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2" />
-
-  <!-- Stylized Geometric "H" + Financial Growth Chart -->
-  <g filter="url(#shadow)">
-    <!-- Left Column of H -->
-    <rect x="136" y="136" width="56" height="240" rx="24" fill="#ffffff" />
-    
-    <!-- Right Column of H (Elevated Bar) -->
-    <rect x="320" y="136" width="56" height="240" rx="24" fill="#ffffff" />
-    
-    <!-- Central Bridge Bar of H -->
-    <rect x="136" y="232" width="240" height="48" rx="20" fill="#ffffff" />
-    
-    <!-- Synapse AI / Financial Node (Emerald Dot & Pulse) -->
-    <circle cx="256" cy="256" r="28" fill="url(#accentGrad)" stroke="#ffffff" stroke-width="6" />
-    
-    <!-- Growth Arrow Accent -->
-    <path d="M 320 180 L 376 124 M 376 124 L 340 124 M 376 124 L 376 160" stroke="url(#accentGrad)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="1.2" y="1.2" width="117.6" height="117.6" rx="23.6" fill="url(#habinoSvgBg)" stroke="url(#habinoSvgRim)" stroke-width="1.4" />
+  <g transform="translate(7.2, 7.2) scale(0.88)">
+    <g clip-path="url(#habinoSvgClipH)">
+      <rect x="16" y="14" width="88" height="92" fill="url(#habinoSvgH)" />
+      <path d="M 76 14 L 104 14 L 104 54 C 89 49, 81 36, 76 14 Z" fill="#93C5FD" opacity="0.20" />
+      <path d="M 16 106 L 44 106 C 37 86, 28 76, 16 71 Z" fill="#050F2B" opacity="0.28" />
+    </g>
+    <path
+      d="M 42 74 C 31.5 74, 27 65, 29.5 56 C 31.5 48.5, 38.5 45, 45 46.8 C 47.5 35.5, 56.5 30.5, 65.5 32.8 C 73 34.7, 78 40.5, 79.2 47.5 C 87.2 48.5, 91.5 55.5, 90.2 63.5 C 89 70.2, 83.8 74, 76.5 74 Z"
+      fill="#0A192F"
+      stroke="#58C4FF"
+      stroke-width="3.6"
+      stroke-linejoin="round"
+    />
+    <path d="M 35 77 Q 53 71 63 53" fill="none" stroke="#0A192F" stroke-width="9.2" stroke-linecap="round" />
+    <path d="M 35 77 Q 53 71 63 53" fill="none" stroke="url(#habinoSvgArrow)" stroke-width="5.2" stroke-linecap="round" />
+    <path d="M 54.6 51.2 L 70.4 42.6 L 67.2 60.2 L 62.2 53.8 Z" fill="url(#habinoSvgArrow)" />
   </g>
 </svg>

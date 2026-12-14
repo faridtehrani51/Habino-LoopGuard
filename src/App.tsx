@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { AccountingProvider, useAccounting } from './lib/store';
 import { SiraFlowProvider } from './lib/siraflowStore';
@@ -19,6 +19,7 @@ import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
 import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
 import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
 import { HabinoBrandLogo } from './components/common/HabinoBrandLogo';
+import { NotificationBellPopover, SmartNotification } from './components/common/NotificationBellPopover';
 import {
   applyThemePreset,
   getStoredThemePreset,
@@ -107,7 +108,7 @@ import {
   Headphones,
   ArrowLeftRight,
   Users,
-  Wrench,
+  Warehouse,
   Landmark,
   FolderKanban,
   BookOpen,
@@ -127,7 +128,7 @@ import {
   Fingerprint,
   Globe,
   Compass,
-  Calculator,
+  HandCoins,
   ScanLine,
   Cpu,
   LogIn,
@@ -142,7 +143,8 @@ import {
   Moon,
   Keyboard,
   Search,
-  Command
+  Command,
+  Pin
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -177,7 +179,9 @@ const MainLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios' | 'installments'>('pnl');
   const [settingsSubTab, setSettingsSubTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
-  const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | 'studios' | null>(null);
+  const [ledgerSubTab, setLedgerSubTab] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification'>('ledger');
+  const [openJournalModalNonce, setOpenJournalModalNonce] = useState<number>(0);
+  const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | 'studios' | 'ledger' | null>(null);
   const [flyoutPosition, setFlyoutPosition] = useState<{ left: number; top: number } | null>(null);
   const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const flyoutPanelRef = useRef<HTMLDivElement | null>(null);
@@ -195,7 +199,26 @@ const MainLayout: React.FC = () => {
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [loginModalInitialMode, setLoginModalInitialMode] = useState<'login' | 'profile' | undefined>(undefined);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState<boolean>(false);
-  const { currentUser, activeTenant, license, impersonationSession, logout, updateSettings } = useAccounting();
+  const {
+    currentUser,
+    activeTenant,
+    license,
+    impersonationSession,
+    logout,
+    updateSettings,
+    checks,
+    installments,
+    inventory
+  } = useAccounting();
+  const [isSidebarLocked, setIsSidebarLocked] = useState<boolean>(() => {
+    const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;
+    const stored = localStorage.getItem(key);
+    return stored === null ? true : stored === 'true';
+  });
+  const [isSidebarHoverExpanded, setIsSidebarHoverExpanded] = useState(false);
+  const sidebarHoverCloseTimeoutRef = useRef<number | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const isDesktopSidebarExpanded = isSidebarLocked || isSidebarHoverExpanded || Boolean(activeFlyout);
   const isPlatformAdmin = currentUser?.role === 'super_admin';
   const isPlatformOperator = currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
   const isImpersonatingReadOnly = impersonationSession?.isActive === true && impersonationSession.readOnly;
@@ -206,6 +229,109 @@ const MainLayout: React.FC = () => {
     return HabinoAuthEngine.canAccessModule(currentUser, moduleId, activeTenant, {
       isImpersonatingReadOnly
     }).allowed;
+  };
+
+  const smartNotifications = useMemo<SmartNotification[]>(() => {
+    if (
+      !currentUser ||
+      !activeTenant ||
+      activeTenant.id === 'all' ||
+      currentUser.role === 'super_admin'
+    ) return [];
+
+    const tenantId = activeTenant.id;
+    const formatJalali = (date: Date) => new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      calendar: 'persian'
+    }).format(date).replace(/\u200e/g, '').replace(/-/g, '/');
+    const today = formatJalali(new Date());
+    const maxDate = formatJalali(new Date(Date.now() + 7 * 86_400_000));
+    const inRange = (dueDate: string) =>
+      typeof dueDate === 'string' && /^\d{4}\/\d{2}\/\d{2}$/.test(dueDate) &&
+      dueDate >= today && dueDate <= maxDate;
+    const overdue = (dueDate: string) =>
+      typeof dueDate === 'string' && /^\d{4}\/\d{2}\/\d{2}$/.test(dueDate) && dueDate < today;
+
+    const items: SmartNotification[] = [];
+    if (canShowNavModule('checks')) {
+      checks
+        .filter(check => (check.tenantId || 'tenant-main') === tenantId)
+        .filter(check => check.status === 'pending')
+        .filter(check => overdue(check.dueDate) || inRange(check.dueDate))
+        .forEach(check => items.push({
+          id: `check-${check.id}`,
+          kind: 'check',
+          title: overdue(check.dueDate) ? 'چک معوق' : 'چک در شرف سررسید',
+          detail: `${check.checkNumber} — ${check.dueDate}`,
+          overdue: overdue(check.dueDate),
+          moduleId: 'checks'
+        }));
+    }
+    if (canShowNavModule('installments')) {
+      installments
+        .filter(installment => (installment.tenantId || 'tenant-main') === tenantId)
+        .filter(installment => installment.status !== 'paid')
+        .filter(installment => overdue(installment.dueDate) || inRange(installment.dueDate))
+        .forEach(installment => items.push({
+          id: `installment-${installment.id}`,
+          kind: 'installment',
+          title: overdue(installment.dueDate) ? 'قسط معوق' : 'قسط در شرف سررسید',
+          detail: `قسط ${installment.installmentNumber}/${installment.totalInstallments} — ${installment.dueDate}`,
+          overdue: overdue(installment.dueDate),
+          moduleId: 'installments'
+        }));
+    }
+    if (canShowNavModule('inventory')) {
+      inventory
+        .filter(item => (item.tenantId || 'tenant-main') === tenantId)
+        .filter(item => (item.type || 'good') === 'good')
+        .filter(item => item.stock === 0 || ((item.minStock || 0) > 0 && item.stock <= (item.minStock || 0)))
+        .slice(0, 10)
+        .forEach(item => items.push({
+          id: `inventory-${item.id}`,
+          kind: 'inventory',
+          title: item.stock === 0 ? 'موجودی تمام شده' : 'موجودی زیر حداقل',
+          detail: `${item.name} — موجودی ${item.stock} ${item.unit}`,
+          overdue: item.stock === 0,
+          moduleId: 'inventory'
+        }));
+    }
+    return items;
+  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule]);
+
+  useEffect(() => {
+    const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;
+    const stored = localStorage.getItem(key);
+    setIsSidebarLocked(stored === null ? true : stored === 'true');
+  }, [currentUser?.id]);
+
+  const toggleDesktopSidebarLock = () => {
+    setIsSidebarLocked(current => {
+      const next = !current;
+      const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;
+      localStorage.setItem(key, String(next));
+      if (next) setIsSidebarHoverExpanded(false);
+      return next;
+    });
+  };
+
+  const scheduleSidebarHoverCollapse = (force = false) => {
+    if (sidebarHoverCloseTimeoutRef.current !== null) {
+      window.clearTimeout(sidebarHoverCloseTimeoutRef.current);
+    }
+    sidebarHoverCloseTimeoutRef.current = window.setTimeout(() => {
+      sidebarHoverCloseTimeoutRef.current = null;
+      if (force || !activeFlyout) setIsSidebarHoverExpanded(false);
+    }, 135);
+  };
+
+  const cancelSidebarHoverCollapse = () => {
+    if (sidebarHoverCloseTimeoutRef.current !== null) {
+      window.clearTimeout(sidebarHoverCloseTimeoutRef.current);
+      sidebarHoverCloseTimeoutRef.current = null;
+    }
   };
   const checkIsAdminUrl = () =>
     typeof window !== 'undefined' && (
@@ -440,7 +566,7 @@ const MainLayout: React.FC = () => {
   };
 
   const openSidebarFlyout = (
-    menu: 'reports' | 'settings' | 'studios',
+    menu: 'reports' | 'settings' | 'studios' | 'ledger',
     trigger: HTMLButtonElement,
     moveFocus = false
   ) => {
@@ -450,8 +576,12 @@ const MainLayout: React.FC = () => {
     }
     const rect = trigger.getBoundingClientRect();
     const maxTop = Math.max(8, window.innerHeight - 440);
+    const sidebarRect = sidebarRef.current?.getBoundingClientRect();
+    const expandedSidebarLeft = sidebarRect
+      ? sidebarRect.right - (isDesktopSidebarExpanded ? 224 : 72)
+      : rect.left - 224;
     setFlyoutPosition({
-      left: Math.max(8, rect.left - 296),
+      left: Math.max(8, expandedSidebarLeft - 288),
       top: Math.min(Math.max(8, rect.top), maxTop)
     });
     flyoutTriggerRef.current = trigger;
@@ -481,7 +611,7 @@ const MainLayout: React.FC = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     const main = document.querySelector<HTMLElement>('main');
     if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
-  }, [activeTab, reportsSubTab, settingsSubTab, viewMode]);
+  }, [activeTab, reportsSubTab, settingsSubTab, ledgerSubTab, viewMode]);
 
   useEffect(() => {
     if (!activeFlyout) return;
@@ -738,11 +868,11 @@ const MainLayout: React.FC = () => {
     { id: 'installments', label: 'اقساط', icon: Layers },
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight },
     { id: 'clients', label: 'طرف‌های حساب', icon: Users },
-    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: Calculator },
-    { id: 'inventory', label: 'انبار', icon: Wrench },
+    { id: 'payroll', label: 'حقوق و دستمزد و بیمه', icon: HandCoins },
+    { id: 'inventory', label: 'انبار', icon: Warehouse },
     { id: 'banks', label: 'بانک‌ها و صندوق', icon: Landmark },
     { id: 'projects', label: 'پروژه‌ها و مناقصات', icon: FolderKanban },
-    { id: 'ledger', label: 'دفتر کل و روزنامه', icon: BookOpen },
+    { id: 'ledger', label: 'مالی و حسابداری', icon: BookOpen },
     { id: 'equity', label: 'سرمایه و شرکا', icon: Scale },
     { id: 'reports', label: 'صورت‌های مالی و تراز', icon: BarChart3 },
   ];
@@ -805,7 +935,7 @@ const MainLayout: React.FC = () => {
     { id: 'audit', label: 'لاگ‌های امنیتی و فعالیت' }
   ];
 
-  const selectFlyoutSubItem = (menu: 'reports' | 'settings' | 'studios', subId: string) => {
+  const selectFlyoutSubItem = (menu: 'reports' | 'settings' | 'studios' | 'ledger', subId: string) => {
     if (menu === 'reports') {
       const report = reportAccordionSubItems.find(sub => sub.id === subId);
       if (!report) return;
@@ -814,25 +944,59 @@ const MainLayout: React.FC = () => {
       const setting = settingsAccordionSubItems.find(sub => sub.id === subId);
       if (!setting) return;
       setSettingsSubTab(setting.id);
+    } else if (menu === 'ledger') {
+      if (subId === 'manual') {
+        setLedgerSubTab('journal');
+        setActiveTab('ledger');
+        setOpenJournalModalNonce(current => current + 1);
+        setActiveFlyout(null);
+        setMobileMenuOpen(false);
+        return;
+      }
+      const validLedgerTabs = ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'closing', 'ocr', 'verification'];
+      if (!validLedgerTabs.includes(subId)) return;
+      if (['ocr', 'verification'].includes(subId) && !isPlatformAdmin) return;
+      setLedgerSubTab(subId as typeof ledgerSubTab);
     } else {
       if (!visibleAdvancedStudioItems.some(item => item.id === subId)) return;
     }
-    setActiveTab(menu === 'studios' ? subId : menu);
+    setActiveTab(menu === 'studios' ? subId : menu === 'ledger' ? 'ledger' : menu);
     setActiveFlyout(null);
     setMobileMenuOpen(false);
   };
+
+  const ledgerAccordionSubItems: Array<{ id: typeof ledgerSubTab | 'manual'; domId?: string; label: string }> = [
+    { id: 'manual', domId: 'create-journal-entry-btn', label: 'صدور سند حسابداری دستی' },
+    { id: 'journal', label: 'دفتر روزنامه ترتیبی' },
+    { id: 'ledger', label: 'دفتر کل حساب‌ها' },
+    { id: 'tafsili', label: 'تفصیلی شناور' },
+    { id: 'trial', label: 'تراز آزمایشی (۲، ۴، ۶ ستونی)' },
+    { id: 'contacts', label: 'مرور حساب اشخاص' },
+    { id: 'chart', label: 'کدینگ و سرفصل حساب‌ها' },
+    { id: 'closing', label: 'بستن حساب‌ها و سال مالی' },
+    ...(isPlatformAdmin
+      ? [
+          { id: 'ocr' as const, label: 'اتوماسیون و OCR اسناد' },
+          { id: 'verification' as const, label: 'آزمون خودکار تراز و دفتر کل' }
+        ]
+      : [])
+  ];
 
   const activeFlyoutSubItems: Array<{ id: string; label: string; domId?: string }> =
     activeFlyout === 'reports'
       ? reportAccordionSubItems
       : activeFlyout === 'settings'
         ? settingsAccordionSubItems
-        : visibleAdvancedStudioItems;
+        : activeFlyout === 'ledger'
+          ? ledgerAccordionSubItems
+          : visibleAdvancedStudioItems;
   const activeFlyoutTitle = activeFlyout === 'reports'
     ? 'صورت‌های مالی و تراز'
     : activeFlyout === 'settings'
       ? 'تنظیمات سیستم'
-      : 'استودیوها و افزونه‌ها';
+      : activeFlyout === 'ledger'
+        ? 'مالی و حسابداری'
+        : 'استودیوها و افزونه‌ها';
 
   const visibleNavIds = [
     ...visibleCoreNavItems.map(item => item.id),
@@ -871,7 +1035,7 @@ const MainLayout: React.FC = () => {
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
-            <HabinoBrandLogo className="h-15 w-15 shrink-0" />
+            <HabinoBrandLogo className="h-15 w-15 shrink-0" variant="raster" />
           </div>
 
           <div className="hidden min-w-0 max-w-[30vw] text-center sm:block">
@@ -893,6 +1057,15 @@ const MainLayout: React.FC = () => {
             )}
             {!(impersonationSession?.isActive && impersonationSession.readOnly) && (
               <OutboxSyncBadge compact />
+            )}
+            {activeTenant && activeTenant.id !== 'all' && currentUser?.role !== 'super_admin' && (
+              <NotificationBellPopover
+                notifications={smartNotifications}
+                onNavigate={moduleId => {
+                  if (canShowNavModule(moduleId)) setActiveTab(moduleId);
+                }}
+                seenKey={`habino_notifications_seen_${activeTenant?.id || 'none'}_${currentUser?.id || 'guest'}`}
+              />
             )}
             <button
               type="button"
@@ -980,9 +1153,21 @@ const MainLayout: React.FC = () => {
           />
         )}
         <aside
+          ref={sidebarRef}
           aria-label="منوی ناوبری حسابداری"
           data-menu-engaged={shortcuts.menuNavEngaged ? 'true' : 'false'}
-          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:inset-y-auto lg:top-auto lg:self-auto lg:z-20 lg:flex lg:h-auto lg:max-h-none lg:w-56 lg:shrink-0 lg:overflow-visible lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
+          data-sidebar-collapsed={!isDesktopSidebarExpanded ? 'true' : 'false'}
+          onMouseEnter={() => {
+            cancelSidebarHoverCollapse();
+            if (window.innerWidth >= 1024 && !isSidebarLocked) setIsSidebarHoverExpanded(true);
+          }}
+          onMouseLeave={() => {
+            if (window.innerWidth >= 1024 && !isSidebarLocked) scheduleSidebarHoverCollapse();
+          }}
+          onFocusCapture={() => {
+            if (window.innerWidth >= 1024 && !isSidebarLocked) setIsSidebarHoverExpanded(true);
+          }}
+          className={`fixed inset-y-0 right-0 z-50 flex h-dvh max-h-dvh w-64 flex-col overflow-hidden bg-white dark:bg-[#122329] border-l border-[#dce8e7] dark:border-[#23454c] p-4 transition-transform lg:static lg:inset-y-auto lg:top-auto lg:self-auto lg:z-20 lg:flex lg:h-auto lg:max-h-none ${isSidebarLocked ? 'lg:w-56' : 'lg:w-[4.5rem]'} lg:shrink-0 lg:overflow-visible lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-none ${
             mobileMenuOpen
               ? 'translate-x-0 pointer-events-auto'
               : 'translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
@@ -992,6 +1177,19 @@ const MainLayout: React.FC = () => {
             <span className="font-bold text-sm text-[#172b33] dark:text-white">منوی حسابداری</span>
             <button type="button" aria-label="بستن منو" onClick={() => setMobileMenuOpen(false)} className="p-1 text-[#5a727a]">
               <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="hidden lg:flex justify-center px-2 pb-2">
+            <button
+              type="button"
+              data-sidebar-lock-toggle
+              aria-label={isSidebarLocked ? 'آزادسازی و جمع‌شدن خودکار منو' : 'قفل‌کردن منو در حالت باز'}
+              title={isSidebarLocked ? 'آزادسازی و جمع‌شدن خودکار منو' : 'قفل‌کردن منو در حالت باز'}
+              onClick={toggleDesktopSidebarLock}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] transition-colors hover:border-[var(--habino-accent)] hover:text-[var(--habino-accent)]"
+            >
+              <Pin className={`h-4 w-4 ${isSidebarLocked ? 'rotate-45' : ''}`} />
             </button>
           </div>
 
@@ -1010,7 +1208,12 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          <nav id="accounting-sidebar-nav" dir="ltr" className="h-auto max-h-none flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:h-auto lg:max-h-none lg:overflow-visible lg:pb-2">
+          <nav id="accounting-sidebar-nav" dir="ltr" className={`h-auto max-h-none flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y-pinch-zoom space-y-4 pb-6 lg:h-auto lg:max-h-none lg:overflow-visible lg:pb-2 ${
+              !isSidebarLocked && isDesktopSidebarExpanded
+                ? 'lg:absolute lg:top-12 lg:right-0 lg:z-40 lg:w-56 lg:rounded-2xl lg:border lg:border-[var(--habino-border)] lg:bg-[var(--habino-surface)] lg:p-2 lg:shadow-xl'
+                : ''
+            }`}
+          >
             {mobileMenuOpen && activeFlyout && (
               <section
                 ref={mobileFlyoutRef}
@@ -1041,13 +1244,16 @@ const MainLayout: React.FC = () => {
             <div dir="rtl">
             {/* ۱. عملیات حسابداری */}
             <div className="space-y-1">
-              <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
-                عملیات حسابداری
-              </span>
+              {isDesktopSidebarExpanded && (
+                <span className="block px-3 mb-1 text-[10px] font-bold text-[#78909a]">
+                  عملیات حسابداری
+                </span>
+              )}
               {visibleCoreNavItems.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 const isReportsItem = item.id === 'reports';
+                const isLedgerItem = item.id === 'ledger';
                 return (
                   <div key={item.id}>
                     <button
@@ -1066,15 +1272,26 @@ const MainLayout: React.FC = () => {
                           setActiveTab('reports');
                           return;
                         }
+                        if (isLedgerItem) {
+                          if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                            openSidebarFlyout('ledger', event.currentTarget);
+                          } else if (activeFlyout === 'ledger') {
+                            closeSidebarFlyout();
+                          } else {
+                            openSidebarFlyout('ledger', event.currentTarget);
+                          }
+                          setActiveTab('ledger');
+                          return;
+                        }
                         setActiveTab(item.id);
                         closeSidebarFlyout();
                         setMobileMenuOpen(false);
                       }}
                       onKeyDown={shortcuts.handleNavigationKeyDown}
                       data-accounting-nav
-                      data-sidebar-flyout-trigger={isReportsItem ? 'reports' : undefined}
-                      aria-haspopup={isReportsItem ? 'menu' : undefined}
-                      aria-expanded={isReportsItem ? activeFlyout === 'reports' : undefined}
+                      data-sidebar-flyout-trigger={isReportsItem ? 'reports' : isLedgerItem ? 'ledger' : undefined}
+                      aria-haspopup={isReportsItem || isLedgerItem ? 'menu' : undefined}
+                      aria-expanded={isReportsItem ? activeFlyout === 'reports' : isLedgerItem ? activeFlyout === 'ledger' : undefined}
                       onPointerDown={() => {
                         flyoutPointerActivationRef.current = true;
                       }}
@@ -1085,26 +1302,29 @@ const MainLayout: React.FC = () => {
                         if (isReportsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                           openSidebarFlyout('reports', event.currentTarget);
                         }
+                        if (isLedgerItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                          openSidebarFlyout('ledger', event.currentTarget);
+                        }
                       }}
                       onMouseLeave={() => {
-                        if (isReportsItem && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                        if ((isReportsItem || isLedgerItem) && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                           scheduleSidebarFlyoutClose();
                         }
                       }}
                       onFocus={event => {
                         setRovingNavId(item.id);
                         if (
-                          isReportsItem &&
+                          (isReportsItem || isLedgerItem) &&
                           !suppressFlyoutFocusRef.current &&
                           !flyoutPointerActivationRef.current &&
                           event.currentTarget.matches(':focus-visible')
                         ) {
-                          openSidebarFlyout('reports', event.currentTarget, true);
+                          openSidebarFlyout(isReportsItem ? 'reports' : 'ledger', event.currentTarget, true);
                         }
                       }}
                       tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`w-full min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`w-full min-w-0 flex items-center ${isDesktopSidebarExpanded ? 'justify-between' : 'justify-center'} gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#1e877d] text-white'
                           : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
@@ -1112,9 +1332,11 @@ const MainLayout: React.FC = () => {
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
-                        <span className="truncate">{item.label}</span>
+                        {isDesktopSidebarExpanded
+                          ? <span className="truncate">{item.label}</span>
+                          : <span className="lg:hidden">{item.label}</span>}
                       </span>
-                      {isReportsItem && (
+                      {isDesktopSidebarExpanded && (isReportsItem || isLedgerItem) && (
                         <ChevronLeft className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
                       )}
                     </button>
@@ -1126,9 +1348,11 @@ const MainLayout: React.FC = () => {
             {/* ۲. افزونه‌ها و اشتراک */}
             {visibleModularHubItems.length > 0 && (
               <div className="space-y-1 pt-2 border-t border-[#dce8e7] dark:border-[#23454c]">
-                <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
-                  افزونه‌ها و اشتراک
-                </span>
+                {isDesktopSidebarExpanded && (
+                  <span className="block px-3 mb-1 text-[10px] font-bold text-[#78909a]">
+                    افزونه‌ها و اشتراک
+                  </span>
+                )}
                 {visibleModularHubItems.map(item => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
@@ -1146,7 +1370,7 @@ const MainLayout: React.FC = () => {
                       onFocus={() => setRovingNavId(item.id)}
                       tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`w-full flex items-center ${isDesktopSidebarExpanded ? 'justify-between' : 'justify-center'} px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#1e877d] text-white'
                           : item.id === 'hub'
@@ -1156,9 +1380,11 @@ const MainLayout: React.FC = () => {
                     >
                       <div className="flex items-center gap-3">
                         <Icon className={`w-4 h-4 ${isActive ? 'text-white' : item.id === 'hub' ? 'text-[#1e877d]' : 'text-[#78909a]'}`} />
-                        <span>{item.label}</span>
+                        {isDesktopSidebarExpanded
+                          ? <span>{item.label}</span>
+                          : <span className="lg:hidden">{item.label}</span>}
                       </div>
-                      {item.badge && (
+                      {isDesktopSidebarExpanded && item.badge && (
                         <span className="text-[10px] font-bold text-[#1e877d] dark:text-[#5fd3c6]">
                           {item.badge}
                         </span>
@@ -1172,9 +1398,11 @@ const MainLayout: React.FC = () => {
             {/* ۳. تنظیمات و نگهداری */}
             {visibleSettingsNavItems.length > 0 && (
               <div className="space-y-1 pt-2 border-t border-[#dce8e7] dark:border-[#23454c]">
-                <span className="text-[10px] font-bold text-[#78909a] px-3 block mb-1">
-                  تنظیمات و نگهداری
-                </span>
+                {isDesktopSidebarExpanded && (
+                  <span className="block px-3 mb-1 text-[10px] font-bold text-[#78909a]">
+                    تنظیمات و نگهداری
+                  </span>
+                )}
                 {visibleSettingsNavItems.map(item => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
@@ -1235,7 +1463,7 @@ const MainLayout: React.FC = () => {
                         }}
                         tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
                         aria-current={isActive ? 'page' : undefined}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`w-full flex items-center ${isDesktopSidebarExpanded ? 'justify-between' : 'justify-center'} gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           isActive
                             ? 'bg-[#1e877d] text-white'
                             : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
@@ -1243,9 +1471,11 @@ const MainLayout: React.FC = () => {
                       >
                         <span className="flex items-center gap-3 min-w-0">
                           <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
-                          <span className="truncate">{item.label}</span>
+                          {isDesktopSidebarExpanded
+                            ? <span className="truncate">{item.label}</span>
+                            : <span className="lg:hidden">{item.label}</span>}
                         </span>
-                        {isSettingsItem && (
+                        {isDesktopSidebarExpanded && isSettingsItem && (
                           <ChevronLeft className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#78909a]'}`} />
                         )}
                       </button>
@@ -1299,13 +1529,17 @@ const MainLayout: React.FC = () => {
                     }
                   }}
                   tabIndex={effectiveRovingNavId === 'studios-toggle' ? 0 : -1}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none"
+                  className={`w-full flex items-center ${isDesktopSidebarExpanded ? 'justify-between' : 'justify-center'} gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
                     <Sparkles className="w-4 h-4 shrink-0 text-[#b79a4a]" />
-                    <span className="truncate">استودیوها و افزونه‌ها</span>
+                    {isDesktopSidebarExpanded
+                      ? <span className="truncate">استودیوها و افزونه‌ها</span>
+                      : <span className="lg:hidden">استودیوها و افزونه‌ها</span>}
                   </span>
-                  <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-[#78909a]" />
+                  {isDesktopSidebarExpanded && (
+                    <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-[#78909a]" />
+                  )}
                 </button>
               </div>
             )}
@@ -1323,6 +1557,7 @@ const MainLayout: React.FC = () => {
             className="fixed z-[60] flex max-h-[calc(100dvh-1rem)] w-72 flex-col overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl"
             style={{ left: flyoutPosition.left, top: flyoutPosition.top }}
             onMouseEnter={() => {
+              cancelSidebarHoverCollapse();
               if (flyoutCloseTimeoutRef.current !== null) {
                 window.clearTimeout(flyoutCloseTimeoutRef.current);
                 flyoutCloseTimeoutRef.current = null;
@@ -1331,6 +1566,7 @@ const MainLayout: React.FC = () => {
             onMouseLeave={() => {
               if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                 scheduleSidebarFlyoutClose();
+                scheduleSidebarHoverCollapse(true);
               }
             }}
           >
@@ -1351,7 +1587,9 @@ const MainLayout: React.FC = () => {
                     ? activeTab === 'reports' && reportsSubTab === sub.id ? 'page' : undefined
                     : activeFlyout === 'settings'
                       ? activeTab === 'settings' && settingsSubTab === sub.id ? 'page' : undefined
-                      : activeTab === sub.id ? 'page' : undefined}
+                      : activeFlyout === 'ledger'
+                        ? activeTab === 'ledger' && ledgerSubTab === sub.id ? 'page' : undefined
+                        : activeTab === sub.id ? 'page' : undefined}
                   onClick={() => selectFlyoutSubItem(activeFlyout, sub.id)}
                   className="w-full rounded-xl px-3 py-2 text-right text-xs font-semibold text-[var(--habino-ink)] transition-colors hover:bg-[var(--habino-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
                 >
@@ -1364,7 +1602,17 @@ const MainLayout: React.FC = () => {
         )}
 
         {/* Content Area */}
-        <main className="relative min-h-0 flex-1 w-full min-w-0">
+        <main
+          className="relative min-h-0 flex-1 w-full min-w-0"
+          onMouseEnter={() => {
+            if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+            closeSidebarFlyout();
+            if (!isSidebarLocked) {
+              cancelSidebarHoverCollapse();
+              setIsSidebarHoverExpanded(false);
+            }
+          }}
+        >
           <SecurityGate
             moduleId={activeTab}
             moduleTitleFa={activeModuleTitleFa}
@@ -1431,7 +1679,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'did_protocol' && <DecentralizedIdStudio />}
               {activeTab === 'open_commerce' && <OpenCommerceStudio />}
               {activeTab === 'payroll' && <PayrollStudio />}
-              {activeTab === 'ledger' && <Ledger />}
+              {activeTab === 'ledger' && <Ledger initialSubTab={ledgerSubTab} openJournalModalNonce={openJournalModalNonce} />}
               {activeTab === 'equity' && <EquityCapitalManagement />}
               {activeTab === 'reports' && (
                 <Reports

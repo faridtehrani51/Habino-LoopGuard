@@ -191,8 +191,8 @@
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (سناریوی دسکتاپ و لمسی موبایل — `npm run verify:release`).
 
 ### `BUG-UI-TENANT-CLEANUP-01` — نشت ابزارهای مهندسی/لندینگ در فضای مستأجر، اسکرول راهنما و لوگوی متنی `هـ`
-- **ریشه دقیق:** آیتم‌های زیرساختی/تست/DID و لینک «صفحه معرفی و تعرفه‌ها» در منو/هدر مستأجر دیده می‌شدند، دکمه شخصی‌سازی داشبورد متن ثابت داشت، مودال راهنما در `1366×768` اسکرول می‌خورد و حرف `هـ` جای لوگوی رسمی بود.
-- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/HabinoAdminPanel.tsx`، `src/components/Dashboard.tsx`، `src/components/TenantWorkflowWelcomeModal.tsx`، `src/components/common/HabinoBrandLogo.tsx`، `index.html`، `public/manifest.json` — ماژول‌های `did_protocol`/`open_commerce`/تست/لندینگ منحصراً در `/admin` بمانند، ابزارهای پرکاربرد فقط در داشبورد با Tooltip هاور باشد، مودال راهنما در `max-w-4xl` بدون `overflow-y-auto` (با حفظ کدهای `30101`/`30103`/`30201`/`20601..20605`/`DOC-OPN-`) جا بگیرد و لوگو از `/assets/habino-logo*.png` خوانده شود.
+- **ریشه دقیق:** آیتم‌های زیرساختی/تست/DID و لینک «صفحه معرفی و تعرفه‌ها» در منو/هدر مستأجر دیده می‌شدند، دکمه شخصی‌سازی داشبورد متن ثابت داشت، مودال راهنما در `1366×768` اسکرول می‌خورد و حرف `هـ` جای لوگوی رسمی بود؛ لوگوی صفحه معرفی نیز باید ورودی تصویر معتبر داشته باشد.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/HabinoAdminPanel.tsx`، `src/components/Dashboard.tsx`، `src/components/HabinoLandingPage.tsx`، `src/components/TenantWorkflowWelcomeModal.tsx`، `src/components/common/HabinoBrandLogo.tsx`، `index.html`، `public/manifest.json` — ماژول‌های `did_protocol`/`open_commerce`/تست/لندینگ منحصراً در `/admin` بمانند، ابزارهای پرکاربرد فقط در داشبورد با Tooltip هاور باشد، مودال راهنما در `max-w-4xl` بدون `overflow-y-auto` (با حفظ کدهای `30101`/`30103`/`30201`/`20601..20605`/`DOC-OPN-`) جا بگیرد و لوگو از `/assets/habino-logo*.png` با `src` معتبر خوانده شود.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (`npm run verify:release`).
 
 ### `BUG-UI-INVOICE-MINIMAL-01` — شلوغی دکمه‌های همگام‌سازی ابر، اسکرول تب‌ها و انتخاب‌گر «الگوی صنف» در فاکتور
@@ -214,3 +214,43 @@
 - **ریشه دقیق:** `buildSupabaseTransactionRow` کد کل `'10201'` (`toAccount`) را به UUID جعلی در `destination_account_id` می‌نگاشت، `adaptiveUpsert` ستون `destination_account_id` را تهی نمی‌کرد، و `HabinoConflictResolutionEngine` هنگام تعارض OCC با ردیف خام Supabase وضعیت غیرمجاز `'partially_paid'` (مسدودشده در تریگر `prevent_posted_invoice_financial_edits`) می‌ساخت.
 - **فایل‌ها و قید ممنوعه:** `src/lib/supabaseSyncEngine.ts`، `src/lib/conflictResolutionEngine.ts`، `server.ts`، `supabase/migrations/20261213_allow_installment_plan_sync_on_posted_invoices.sql` — کد حساب ۳تا۶رقمی هرگز به `account_id`/`destination_account_id` نگاشت نشود (`destination_account_id` فقط برای `transfer` با شناسه غیرکد)، ادغام OCC فاکتور هرگز `'partially_paid'` تولید نکند و پیش از تشخیص تعارض `normalizeSupabaseInvoiceRow` اجرا شود.
 - **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` و `scripts/test-autonomous-fault-engine.ts` (`npm run verify:release`).
+
+### `BUG-UI-COLLAPSED-LABELS-01` — باقی‌ماندن عنوان گروه‌های منو در حالت جمع‌شده
+- **ریشه دقیق:** عنوان‌های «عملیات حسابداری»، «افزونه‌ها و اشتراک» و «تنظیمات و نگهداری» کنار آیکون‌ها در سایدبار جمع‌شده ظاهر می‌شدند.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx` — عنوان گروه‌ها فقط در حالت باز نمایش داده شوند و آیکون‌ها/دسترسی آیتم‌ها در حالت جمع‌شده حفظ شوند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (شرط نمایش هر سه عنوان) در `npm run verify:release`.
+
+### `BUG-UI-CLIENT-QUICK-CREATE-01` — الزام فیلدهای اضافی در ثبت سریع طرف‌حساب
+- **ریشه دقیق:** فرم ثبت سریع طرف‌حساب، شماره موبایل و نوع شخصیت را در کنار نام اجباری می‌کرد و رفتار آن با افزودن سریع طرف‌حساب از فاکتور هم‌راستا نبود.
+- **فایل‌ها و قید ممنوعه:** `src/components/Clients.tsx`، `src/components/Invoices.tsx` — نام/عنوان تنها فیلد اجباری ثبت سریع باشد، جزئیات تکمیلی در بخش اختیاری بمانند و فرم فاکتور فقط نام را ارسال کند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (فرم و payload ثبت سریع) در `npm run verify:release`.
+
+### `BUG-UI-DASHBOARD-DUPLICATE-ACTIONS-01` — تکرار اقدام‌های صدور فاکتور و ثبت چک در داشبورد
+- **ریشه دقیق:** دکمه‌های صدور فاکتور جدید و ثبت چک صیادی در کنار ویدجت «ابزارهای پرکاربرد من» اقدام‌های تکراری ایجاد می‌کردند.
+- **فایل‌ها و قید ممنوعه:** `src/components/Dashboard.tsx` — دو دکمهٔ تکراری حذف و ویدجت ابزارهای پرکاربرد حفظ شود.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (عدم بازگشت متن دو دکمه) در `npm run verify:release`.
+
+### `BUG-UI-CONTEXTUAL-HELP-01` — نبود راهنمای زمینه‌ای در فرم‌های اصلی
+- **ریشه دقیق:** کاربر در فرم‌های انبار، طرف‌حساب، دفتر کل و فاکتور راهنمای کوتاه و در دسترس برای فیلدها نداشت.
+- **فایل‌ها و قید ممنوعه:** `src/components/common/FieldHelpTooltip.tsx`، `src/components/Inventory.tsx`، `src/components/Clients.tsx`، `src/components/Ledger.tsx`، `src/components/Invoices.tsx` — راهنما باید hover/touch، کلید Escape و Portal را پشتیبانی کند و جای هشدارها و خطاهای حیاتی را نگیرد.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (تعاملات Tooltip و وجود پیام‌های راهنمای فرم) در `npm run verify:release`.
+
+### `BUG-UI-LEDGER-NAV-01` — اعمال‌نشدن انتخاب زیرتب دفتر کل از منوی مالی
+- **ریشه دقیق:** `Ledger` مقدار `initialSubTab` را فقط هنگام mount می‌خواند؛ انتخاب زیرتب بعدی از Flyout در رابط داخلی دفتر کل منعکس نمی‌شد.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/Ledger.tsx` — وضعیت منو و تب داخلی همگام بماند و گیت دسترسی OCR/تأیید سوپرادمین حفظ شود؛ منطق ثبت مالی تغییر نکند.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts` (انتخاب کدینگ و روزنامه از Flyout) در `npm run verify:release`.
+
+### `BUG-UI-MANUAL-JOURNAL-PAGE-01` — پوشاندن سایدبار و اسکرول فرم ثبت سند دستی
+- **ریشه دقیق:** فرم ثبت سند به‌شکل مودال تمام‌صفحه روی منو می‌افتاد و چیدمان بلند آن در اندازه‌های رایج به اسکرول عمودی نیاز داشت.
+- **فایل‌ها و قید ممنوعه:** `src/components/Ledger.tsx` — فرم در محدوده محتوای اصلی نمایش داده شود، منوی سراسری و بازگشت به دفتر کل در دسترس بماند و محاسبات/ثبت اتمیک سند دست‌نخورده باشد.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts` (عدم نیاز به اسکرول در 1366×768 و 390×844، بازگشت و ناوبری سایدبار) در `npm run verify:release`.
+
+### `BUG-UI-SIDEBAR-AUTO-COLLAPSE-01` — تأخیر جمع‌شدن سایدبار خودکار هنگام ورود به محتوا
+- **ریشه دقیق:** جمع‌شدن فقط با تایمر خروج از منو انجام می‌شد و ورود ماوس به محتوای اصلی تایمر را فوراً به جمع‌شدن تبدیل نمی‌کرد.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx` — حالت خودکار با ورود نشانگر به محتوای اصلی فوراً جمع شود؛ حالت قفل‌شده و مهلت عبور به Flyout حفظ شود.
+- **تست رگرسیون:** `scripts/test-browser-e2e.ts` (جمع‌شدن خودکار حداکثر در 100ms پس از ورود به محتوا) در `npm run verify:release`.
+
+### `BUG-UI-NAV-ICON-01` — نماد نامتناسب انبار و حقوق و دستمزد در سایدبار
+- **ریشه دقیق:** منوی انبار از آیکون آچار و منوی حقوق و دستمزد از آیکون ماشین‌حساب استفاده می‌کرد که با معنای ماژول‌ها تطبیق نداشت.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `scripts/test-ui-regressions.ts` — برای انبار `Warehouse` و برای حقوق و دستمزد `HandCoins` حفظ شود؛ شناسه و گیت دسترسی ماژول‌ها تغییر نکند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (آیکون‌های انبار و حقوق) در `npm run verify:release`.

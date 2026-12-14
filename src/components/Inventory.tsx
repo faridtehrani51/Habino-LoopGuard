@@ -33,6 +33,7 @@ import { BarcodeScannerStudio } from './BarcodeScannerStudio';
 import { StockInBarcodeModal } from './StockInBarcodeModal';
 import { QuickBarcodeScannerModal } from './QuickBarcodeScannerModal';
 import { offlineOutbox } from '../lib/offlineOutboxQueue';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 export const Inventory: React.FC = () => {
   const {
@@ -290,12 +291,12 @@ export const Inventory: React.FC = () => {
     setName('');
     setCode(`SKU-${Date.now().toString().slice(-4)}`);
     setBarcode('');
-    setUnit('ساعت / پروژه');
+    setUnit('عدد');
     setBuyPrice('0');
     setOpeningPriceMode('unit');
     setSellPrice('0');
     setStock('0');
-    setType('service');
+    setType('good');
     setOpeningSourceMode('opening_balance');
     setSelectedPartnerCode(tenantPartners[0]?.code || '');
     setNewPartnerName('');
@@ -783,6 +784,7 @@ export const Inventory: React.FC = () => {
                 <input
                   type="text"
                   required
+                  autoFocus
                   value={name}
                   onChange={e => setName(e.target.value)}
                   placeholder="مثال: خدمات طراحی و مدلسازی BIM یا سرور فیزیکی"
@@ -790,6 +792,16 @@ export const Inventory: React.FC = () => {
                 />
               </div>
 
+              <details
+                open={editingItem !== null || undefined}
+                className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2"
+              >
+                  <summary className="flex cursor-pointer select-none items-center gap-1.5 py-1 text-[11px] font-bold text-slate-700">
+                    <span>مشخصات تکمیلی، قیمت‌گذاری و موجودی اول دوره (اختیاری)</span>
+                    <FieldHelpTooltip content="کد، بارکد، واحد، قیمت‌ها و موجودی اول دوره را می‌توان بعداً نیز در ویرایش تکمیل کرد." />
+                  </summary>
+                  <div className="mt-2 space-y-3">
+                    {/* Advanced item fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">کد آیتم (SKU)</label>
@@ -1037,6 +1049,10 @@ export const Inventory: React.FC = () => {
                     )}
                   </div>
                 )}
+                    {/* End of advanced item fields */}
+                  </div>
+                </details>
+
               {type === 'good' && !isOpeningPeriod && (
                 <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
                   موجودی فعلی تغییر نمی‌کند؛ افزایش موجودی فقط با ثبت فاکتور خرید امکان‌پذیر است.
@@ -1058,7 +1074,7 @@ export const Inventory: React.FC = () => {
                   disabled={isSavingItem}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {isSavingItem ? 'در حال ذخیره…' : editingItem ? 'ذخیره تغییرات' : 'افزودن به انبار'}
+                  {isSavingItem ? 'در حال ذخیره…' : editingItem ? 'ذخیره تغییرات' : 'ثبت سریع کالا'}
                 </button>
               </div>
             </form>

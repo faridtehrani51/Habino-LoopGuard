@@ -32,7 +32,8 @@ import {
   Upload,
   Trash2,
   Image as ImageIcon,
-  Type
+  Type,
+  RotateCcw
 } from 'lucide-react';
 import { getRemainingDays, TIER_DETAILS } from '../lib/licenseEngine';
 import { downloadBackupJson } from '../lib/backupEngine';
@@ -88,8 +89,14 @@ export const Settings: React.FC<SettingsProps> = ({
     hasAuthenticatedSupabaseSession,
     activeTenant,
     activeTenantId,
-    currentUser
+    currentUser,
+    impersonationSession,
+    hasPermission,
+    executeFactoryReset
   } = useAccounting();
+  const isReadOnlyImpersonation = impersonationSession?.isActive === true && impersonationSession.readOnly;
+  const canManageWorkspace = currentUser?.role === 'super_admin' ||
+    hasPermission('tenant:manage_settings');
   const isCloudAuthenticated = isSupabaseLive && hasAuthenticatedSupabaseSession && isOnline;
   const needsCloudLogin = isSupabaseLive && !hasAuthenticatedSupabaseSession && isOnline;
   const isSuperAdmin = currentUser?.role === 'super_admin';
@@ -277,6 +284,13 @@ export const Settings: React.FC<SettingsProps> = ({
   const [themePreset, setThemePreset] = useState(() =>
     currentUser?.themePreset || settings.themePreset || getStoredThemePreset()
   );
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetMode, setResetMode] = useState<'preserve_inventory' | 'full'>('preserve_inventory');
+  const [isResetting, setIsResetting] = useState(false);
+  const [confirmPhraseInput, setConfirmPhraseInput] = useState('');
+  const [acknowledgedRisk, setAcknowledgedRisk] = useState(false);
+  const [resetProgressStep, setResetProgressStep] = useState('');
+  const [resetNotice, setResetNotice] = useState<{ message: string; kind: 'success' | 'error' | 'warning' } | null>(null);
 
   const handleThemePreferenceChange = async (preference: 'auto' | 'light' | 'dark') => {
     setThemePreference(preference);
@@ -532,6 +546,69 @@ export const Settings: React.FC<SettingsProps> = ({
     downloadBackupJson(snapshot);
   };
 
+  const closeResetModal = () => {
+    if (isResetting) return;
+    setShowResetModal(false);
+    setConfirmPhraseInput('');
+    setAcknowledgedRisk(false);
+  };
+
+  const handleConfirmFactoryReset = async () => {
+    if (isReadOnlyImpersonation) {
+      setResetNotice({ kind: 'error', message: 'در نشست مشاهده فقط‌خواندنی امکان ریست فکتوری وجود ندارد.' });
+      return;
+    }
+    const trimmedPhrase = confirmPhraseInput.trim();
+    if (trimmedPhrase !== 'حذف داده‌های مالی' && trimmedPhrase.toUpperCase() !== 'RESET') {
+      setResetNotice({ kind: 'warning', message: 'عبارت «حذف داده‌های مالی» یا «RESET» را جهت تأیید تایپ فرمایید.' });
+      return;
+    }
+    if (!acknowledgedRisk) {
+      setResetNotice({ kind: 'warning', message: 'گزینه پذیرش مسئولیت انهدام دائمی داده‌ها را علامت بزنید.' });
+      return;
+    }
+
+    setIsResetting(true);
+    setResetNotice(null);
+    setResetProgressStep('در حال ابطال صف‌های آفلاین و پاکسازی کش محلی...');
+    let completedResetMessage = '';
+    try {
+      const progressTimer = window.setTimeout(() => {
+        setResetProgressStep('در حال پاکسازی و همگام‌سازی نهایی با سرور...');
+      }, 700);
+      const result = await executeFactoryReset(resetMode, trimmedPhrase);
+      window.clearTimeout(progressTimer);
+      if (!result.success) {
+        setResetNotice({ kind: 'error', message: `ریست انجام نشد و داده‌های این دستگاه پاک نشده‌اند. ${result.message}` });
+        return;
+      }
+      completedResetMessage = result.message;
+      setShowResetModal(false);
+      setConfirmPhraseInput('');
+      setAcknowledgedRisk(false);
+
+      const openingStatus = await updateSettings({ openingPeriodStatus: 'in_progress' });
+      if (!openingStatus.success) {
+        setResetNotice({
+          kind: 'warning',
+          message: `${result.message} توجه: وضعیت شروع دوره مالی ذخیره نشد. ${openingStatus.message || ''}`
+        });
+        return;
+      }
+      setResetNotice({ kind: 'success', message: result.message });
+    } catch (error) {
+      setResetNotice({
+        kind: completedResetMessage ? 'warning' : 'error',
+        message: completedResetMessage
+          ? `ریست فکتوری با موفقیت انجام شد. ${completedResetMessage} توجه: مرحله بعدی کامل نشد. ${error instanceof Error ? error.message : 'خطای سیستمی'}`
+          : `خطا در بازنشانی کارخانه: ${error instanceof Error ? error.message : 'خطای سیستمی'}`
+      });
+    } finally {
+      setIsResetting(false);
+      setResetProgressStep('');
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-4xl relative" id="settings-module">
       {/* Header with Title and Close / SQL buttons */}
@@ -680,6 +757,39 @@ export const Settings: React.FC<SettingsProps> = ({
           </p>
         )}
       </div>
+
+        {canManageWorkspace && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-rose-800">بازنشانی کارخانه این مستأجر</p>
+              <p className="text-[11px] text-rose-700 mt-1 leading-relaxed">
+                داده‌های مالی این فضای کاری را پس از تأیید دو مرحله‌ای به نقطه شروع بازگرداند.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="factory-reset-btn"
+              onClick={() => setShowResetModal(true)}
+              disabled={isReadOnlyImpersonation}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-rose-300 bg-white text-rose-700 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>بازنشانی داده‌های مالی</span>
+            </button>
+          </div>
+        )}
+
+        {resetNotice && (
+          <div className={`p-3 rounded-xl border text-xs font-medium ${
+            resetNotice.kind === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : resetNotice.kind === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`} role="status" aria-live="polite">
+            {resetNotice.message}
+          </div>
+        )}
 
       {/* Settings Navigation Tabs (Hidden when driven from sidebar accordion) */}
       {!hideInnerTabs && (
@@ -2083,6 +2193,173 @@ export const Settings: React.FC<SettingsProps> = ({
           </div>
         </form>
       </div>
+      )}
+
+      {showResetModal && (
+        <div
+          className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="تأیید ریست فکتوری"
+          id="factory-reset-modal"
+        >
+          <div className="bg-white dark:bg-[#122329] rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#dce8e7] dark:border-[#23454c] space-y-4 my-8">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-3 bg-rose-100 text-rose-600 rounded-xl">
+                  <RotateCcw className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#172b33] dark:text-white">
+                    ریست فکتوری و پاکسازی داده‌های مالی
+                  </h3>
+                  <p className="text-xs text-[#5a727a] mt-0.5">
+                    بازگردانی این مستأجر به نقطه شروع
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeResetModal}
+                disabled={isResetting}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                aria-label="بستن پنجره ریست"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200/80 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] leading-relaxed">
+                رکورد مستأجر، حساب‌های کاربری، رمزها و وضعیت لایسنس حفظ می‌شوند؛ فقط داده‌های مالی پاک می‌شوند.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-700 font-medium">سطح پاکسازی را مشخص کنید:</p>
+              <label className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer ${resetMode === 'preserve_inventory' ? 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500' : 'border-slate-200 hover:bg-slate-50'}`}>
+                <input
+                  type="radio"
+                  name="settingsFactoryResetMode"
+                  checked={resetMode === 'preserve_inventory'}
+                  onChange={() => setResetMode('preserve_inventory')}
+                  disabled={isResetting}
+                  className="mt-1 text-indigo-600"
+                />
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">
+                    حفظ انبار کالاها
+                  </span>
+                  <p className="text-[11px] text-slate-500 leading-normal mt-0.5">
+                    اسناد، فاکتورها، مخاطبین، چک‌ها، تراکنش‌ها و حساب‌های بانکی حذف می‌شوند.
+                  </p>
+                </div>
+              </label>
+              <label className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer ${resetMode === 'full' ? 'border-rose-500 bg-rose-50/50 ring-1 ring-rose-500' : 'border-slate-200 hover:bg-slate-50'}`}>
+                <input
+                  type="radio"
+                  name="settingsFactoryResetMode"
+                  checked={resetMode === 'full'}
+                  onChange={() => setResetMode('full')}
+                  disabled={isResetting}
+                  className="mt-1 text-rose-600"
+                />
+                <div>
+                  <span className="text-xs font-bold text-rose-800 block">
+                    ریست کامل نقطه صفر
+                  </span>
+                  <p className="text-[11px] text-rose-600 leading-normal mt-0.5">
+                    تمام داده‌های مالی، مخاطبین، حساب‌های بانکی، انبار کالاها و تنظیمات حذف می‌شوند.
+                  </p>
+                </div>
+              </label>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-700">عبارت تأییدیه امنیتی:</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmPhraseInput('حذف داده‌های مالی')}
+                  className="text-[10px] text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                >
+                  درج عبارت
+                </button>
+              </div>
+              <input
+                type="text"
+                value={confirmPhraseInput}
+                onChange={event => setConfirmPhraseInput(event.target.value)}
+                disabled={isResetting}
+                placeholder="عبارت «حذف داده‌های مالی» یا «RESET» را تایپ کنید"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-rose-500 bg-white"
+              />
+            </div>
+
+            <label className="flex items-start gap-2.5 p-2 rounded-lg cursor-pointer text-xs text-slate-700 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={acknowledgedRisk}
+                onChange={event => setAcknowledgedRisk(event.target.checked)}
+                disabled={isResetting}
+                className="mt-0.5 rounded text-rose-600"
+              />
+              <span className="text-[11px] leading-tight text-slate-600">
+                می‌پذیرم که این عملیات غیرقابل بازگشت است و داده‌های ابری و کش‌های آفلاین این مستأجر حذف خواهند شد.
+              </span>
+            </label>
+
+            {isResetting && resetProgressStep && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>{resetProgressStep}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={closeResetModal}
+                disabled={isResetting}
+                className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmFactoryReset}
+                disabled={
+                  isResetting ||
+                  !acknowledgedRisk ||
+                  (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
+                }
+                className={`px-5 py-2 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  isResetting ||
+                  !acknowledgedRisk ||
+                  (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
+                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                    : resetMode === 'full'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                {isResetting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>در حال بازنشانی...</span>
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="w-4 h-4" />
+                    <span>تأیید و اجرای ریست</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Invoice Template Design Modal */}

@@ -754,25 +754,32 @@ export const EquityCapitalManagement: React.FC = () => {
     : [];
 
   if (loading || !profile) {
-    return <div className="p-8 text-sm text-[var(--habino-ink-muted)]">در حال بارگذاری دفتر سرمایه...</div>;
+    return (
+      <div className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-6 text-sm text-[var(--habino-ink-muted)]">
+        در حال بارگذاری دفتر سرمایه...
+      </div>
+    );
   }
 
   return (
-    <div id="equity-capital-management" className="space-y-5 bg-[var(--habino-canvas)] text-[var(--habino-ink)]" dir="rtl">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--habino-border)] pb-4">
+    <div id="equity-capital-management" className="space-y-6 text-[var(--habino-ink)]" dir="rtl">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-[var(--habino-ink)]">سرمایه و حقوق صاحبان سهام</h1>
-          <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">پروفایل حقوقی، دفتر مالکیت تاریخ‌دار و اسناد مصوب</p>
+          <h2 className="text-xl font-bold text-[var(--habino-ink)]">سرمایه و حقوق صاحبان سهام</h2>
+          <p className="mt-1 text-sm text-[var(--habino-ink-muted)]">پروفایل حقوقی، دفتر مالکیت تاریخ‌دار و اسناد مصوب</p>
         </div>
-        <div className="text-xs text-[var(--habino-ink-muted)]">سرمایه ثبت‌شده: <span className="tabular-nums">{formatCurrency(profile.registeredCapital, settings.currency)}</span></div>
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-2.5 sm:justify-start">
+          <span className="text-xs font-medium text-[var(--habino-ink-muted)]">سرمایه ثبت‌شده</span>
+          <span className="text-sm font-bold tabular-nums text-[var(--habino-ink)]">{formatCurrency(profile.registeredCapital, settings.currency)}</span>
+        </div>
       </header>
 
-      <nav role="tablist" aria-label="بخش‌های سرمایه و شرکا" className="flex gap-2 border-b border-[var(--habino-border)]">
+      <nav role="tablist" aria-label="بخش‌های سرمایه و شرکا" className="-mb-px flex min-w-0 gap-1 overflow-x-auto border-b border-[var(--habino-border)]">
         {([
           ['profile', 'مشخصات شرکت'], ['ownership', 'دفتر مالکیت'], ['assets', 'دارایی‌های ثابت'], ['events', 'رویدادها و اسناد']
         ] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={activeTab === id} tabIndex={activeTab === id ? 0 : -1} onClick={() => setActiveTab(id)}
-            className={`px-3 py-2 text-sm border-b-2 focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none ${activeTab === id ? 'border-[var(--habino-accent)] text-[var(--habino-accent)] font-bold' : 'border-transparent text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)]'}`}>
+            className={`shrink-0 rounded-t-lg border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] ${activeTab === id ? 'border-[var(--habino-accent)] text-[var(--habino-accent)]' : 'border-transparent text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)]'}`}>
             {label}
           </button>
         ))}
@@ -782,8 +789,9 @@ export const EquityCapitalManagement: React.FC = () => {
       {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/40 p-3 text-sm text-emerald-800 dark:text-emerald-200">{message}</div>}
 
       {activeTab === 'profile' && (
-        <section className="max-w-3xl space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
+        <section className="w-full space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 shadow-xs sm:p-5">
+          <h2 className="text-base font-bold text-[var(--habino-ink)]">مشخصات شرکت و طبقه‌بندی سرمایه</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">قالب حقوقی
               <select value={profile.legalForm} onChange={event => setProfile({ ...profile, legalForm: event.target.value as EquityCompanyProfile['legalForm'] })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm">
                 <option value="joint_stock">سهامی</option>
@@ -811,13 +819,15 @@ export const EquityCapitalManagement: React.FC = () => {
             </>}
           </div>
           <button type="button" onClick={() => void saveCompanyProfile()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ذخیره پروفایل شرکت</button>
-          <div className="max-w-xl space-y-3 border-t border-[var(--habino-border)] pt-4">
-            <label className="block space-y-1 text-xs text-[var(--habino-ink)]">مرجع مدرک ثبتی/مصوبه افتتاحیه
-              <input value={openingApprovalReference} onChange={event => setOpeningApprovalReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
-            </label>
-            <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
-            <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه‌ی مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد.</p>
-            <div className="space-y-2 border-t border-[var(--habino-border)] pt-3">
+          <div className="grid gap-4 border-t border-[var(--habino-border)] pt-4 lg:grid-cols-2">
+            <div className="space-y-3">
+              <label className="block space-y-1 text-xs text-[var(--habino-ink)]">مرجع مدرک ثبتی/مصوبه افتتاحیه
+                <input value={openingApprovalReference} onChange={event => setOpeningApprovalReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
+              </label>
+              <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
+              <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه‌ی مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد.</p>
+            </div>
+            <div className="space-y-2 rounded-xl border border-[var(--habino-border)] p-3 sm:p-4">
               {(() => {
                 const bal30103 = equityAccountBalance('30103');
                 const abs30103 = Math.abs(bal30103);
@@ -876,8 +886,8 @@ export const EquityCapitalManagement: React.FC = () => {
 
       {activeTab === 'assets' && (
         <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
-          <form onSubmit={event => void postFixedAssetOpening(event)} className="space-y-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
-            <h2 className="text-sm font-bold text-[var(--habino-ink)]">ثبت دارایی ثابت افتتاحیه</h2>
+          <form onSubmit={event => void postFixedAssetOpening(event)} className="space-y-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 shadow-xs sm:p-5">
+            <h2 className="text-base font-bold text-[var(--habino-ink)]">ثبت دارایی ثابت افتتاحیه</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs text-[var(--habino-ink)]">شناسه دارایی<input required value={assetTag} onChange={event => setAssetTag(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
               <label className="space-y-1 text-xs text-[var(--habino-ink)]">عنوان دارایی<input required value={assetTitle} onChange={event => setAssetTitle(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)] p-2 text-sm" /></label>
@@ -910,10 +920,10 @@ export const EquityCapitalManagement: React.FC = () => {
             <button type="submit" className="rounded-md bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] cursor-pointer">ثبت دارایی و سند افتتاحیه</button>
             <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">زمین به‌صورت پیش‌فرض مستهلک نمی‌شود. بهای ناخالص و استهلاک انباشته جدا ثبت می‌شوند؛ ارزش دفتری خالص نباید از ارزش اسقاط کمتر شود.</p>
           </form>
-          <div className="space-y-2">
-            <h2 className="text-sm font-bold text-[var(--habino-ink)]">رجیستر دارایی‌های افتتاحیه</h2>
-            {fixedAssets.length === 0 && <p className="text-xs text-[var(--habino-ink-muted)]">دارایی ثابتی ثبت نشده است.</p>}
-            {fixedAssets.map(asset => <article key={asset.id} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 text-xs">
+          <div className="space-y-3">
+            <h2 className="text-base font-bold text-[var(--habino-ink)]">رجیستر دارایی‌های افتتاحیه</h2>
+            {fixedAssets.length === 0 && <p className="rounded-2xl border border-dashed border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-sm text-[var(--habino-ink-muted)]">دارایی ثابتی ثبت نشده است.</p>}
+            {fixedAssets.map(asset => <article key={asset.id} className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-xs shadow-xs">
               <div className="flex justify-between gap-3"><strong className="text-[var(--habino-ink)]">{asset.assetTag} • {asset.title}</strong><span className="text-[var(--habino-ink-muted)]">{asset.assetClass}</span></div>
               <div className="mt-1 text-[var(--habino-ink-muted)]">بهای ناخالص <span className="tabular-nums text-[var(--habino-ink)]">{formatCurrency(asset.grossCost, settings.currency)}</span> • استهلاک <span className="tabular-nums text-[var(--habino-ink)]">{formatCurrency(asset.accumulatedDepreciation, settings.currency)}</span></div>
               <div className="mt-1 font-mono text-[var(--habino-ink-muted)]">{asset.journalDocumentNumber}</div>
@@ -923,7 +933,7 @@ export const EquityCapitalManagement: React.FC = () => {
       )}
 
       {activeTab === 'ownership' && (
-        <section className="space-y-4">
+        <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 shadow-xs sm:p-5">
           <div className="flex flex-wrap gap-2">
             <label className="flex items-center gap-2 text-xs text-[var(--habino-ink-muted)]">تاریخ اثر
               <input value={ownershipEffectiveDate} onChange={event => setOwnershipEffectiveDate(event.target.value)} className="rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
@@ -959,8 +969,8 @@ export const EquityCapitalManagement: React.FC = () => {
 
       {activeTab === 'events' && (
         <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
-          <form onSubmit={event => void postSelectedEvent(event)} className="space-y-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
-            <h2 className="text-sm font-bold text-[var(--habino-ink)]">ثبت رویداد مصوب</h2>
+          <form onSubmit={event => void postSelectedEvent(event)} className="space-y-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 shadow-xs sm:p-5">
+            <h2 className="text-base font-bold text-[var(--habino-ink)]">ثبت رویداد مصوب</h2>
             <p className="rounded-md border border-[var(--habino-accent)]/30 bg-[var(--habino-accent-soft)] px-3 py-2 text-[11px] leading-5 text-[var(--habino-ink)]">
               با تکمیل همین یک فرم ساده، سند دوبل متوازن به‌طور خودکار در دفتر کل ثبت و موجودی صندوق یا حساب بانکی انتخاب‌شده هم‌زمان به‌روزرسانی می‌شود.
             </p>
@@ -1051,10 +1061,10 @@ export const EquityCapitalManagement: React.FC = () => {
             <button type="submit" className="rounded-md bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] cursor-pointer">ثبت رویداد و سند</button>
             <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">نقل‌وانتقال سهام بین مالکان فقط دفتر مالکیت را تغییر می‌دهد و سند شرکت ایجاد نمی‌کند. ارزش‌گذاری، ورود/خروج شریک و آثار سرقفلی نیازمند روش مصوب و ارزیابی مستند است.</p>
           </form>
-          <div className="space-y-2">
-            <h2 className="text-sm font-bold text-[var(--habino-ink)]">آخرین رویدادها</h2>
-            {events.length === 0 && <p className="text-xs text-[var(--habino-ink-muted)]">رویدادی ثبت نشده است.</p>}
-            {events.map(item => <article key={item.id} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 text-xs">
+          <div className="space-y-3">
+            <h2 className="text-base font-bold text-[var(--habino-ink)]">آخرین رویدادها</h2>
+            {events.length === 0 && <p className="rounded-2xl border border-dashed border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-sm text-[var(--habino-ink-muted)]">رویدادی ثبت نشده است.</p>}
+            {events.map(item => <article key={item.id} className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-xs shadow-xs">
               <div className="flex justify-between gap-3"><strong className="text-[var(--habino-ink)]">{EVENT_LABELS[item.eventType as keyof typeof EVENT_LABELS] || item.eventType}</strong><span className="text-[var(--habino-ink-muted)]">{item.effectiveDate}</span></div>
               <div className="mt-1 text-[var(--habino-ink-muted)]">{item.approvalReference || 'بدون مرجع'}</div>
               {typeof item.payload?.sourceBankAccountName === 'string' && item.payload.sourceBankAccountName && (

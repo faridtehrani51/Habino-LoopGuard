@@ -4356,13 +4356,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       params,
       currentTenant
     );
-
-    financialStateRef.current = {
-      ...financialStateRef.current,
-      accountingEntries: nextState.accountingEntries
-    };
-
-    setAccountingEntries(nextState.accountingEntries);
+    const existingEntryIds = new Set(financialStateRef.current.accountingEntries.map(entry => entry.id));
+    const generatedEntries = nextState.accountingEntries.filter(entry => !existingEntryIds.has(entry.id));
+    if (generatedEntries.length > 0) {
+      await addAccountingEntries(generatedEntries);
+    }
     return result;
   };
 

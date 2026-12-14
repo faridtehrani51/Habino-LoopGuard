@@ -298,7 +298,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
             onClick={() => scrollToSection('hero')}
             className="flex items-center gap-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <HabinoBrandLogo className="h-14 w-14" />
+            <HabinoBrandLogo className="h-14 w-14" variant="raster" />
             <span className={`text-lg font-black tracking-tight ${isDark ? 'text-white' : 'text-[#172b33]'}`}>
               {siteConfig.brandName}
             </span>
@@ -1046,7 +1046,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#1e877d]" />
-            <HabinoBrandLogo className="h-10 w-10" />
+            <HabinoBrandLogo className="h-10 w-10" variant="raster" />
             <span className={`font-bold ${isDark ? 'text-white' : 'text-[#172b33]'}`}>{siteConfig.brandName}</span>
             <span aria-hidden="true" className="text-slate-400">·</span>
             <span className={isDark ? 'text-[#8fb0ae]' : 'text-[#5a727a]'}>

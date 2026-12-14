@@ -445,26 +445,6 @@ export const Dashboard: React.FC<{
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {canShowModule('invoices') && (
-              <button
-                onClick={() => onNavigate('invoices')}
-                className="px-4 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-                id="quick-new-invoice-btn"
-              >
-                + صدور فاکتور جدید
-              </button>
-            )}
-            {canShowModule('checks') && (
-              <button
-                onClick={() => onNavigate('checks')}
-                className="px-4 py-2 border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] hover:border-[var(--habino-accent)] text-[var(--habino-ink)] rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-                id="quick-new-check-btn"
-              >
-                ثبت چک صیادی
-              </button>
-            )}
-          </div>
         </div>
 
         {(canShowModule('analytics') || canShowModule('reports') || canManageWorkspace) && (
@@ -506,6 +486,44 @@ export const Dashboard: React.FC<{
           </div>
         )}
       </div>
+
+      {currentUser?.role && (
+        <section
+          aria-label="نمای اختصاصی نقش"
+          className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          <div className="sm:col-span-2 xl:col-span-4 flex items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[var(--habino-ink)]">
+              {currentUser.role === 'tenant_cashier' ? 'نمای اختصاصی: صندوقدار'
+                : currentUser.role === 'tenant_inventory' ? 'نمای اختصاصی: انباردار'
+                  : currentUser.role === 'tenant_accountant' ? 'نمای اختصاصی: حسابدار'
+                    : currentUser.role === 'tenant_auditor' ? 'نمای اختصاصی: حسابرس'
+                      : 'نمای اختصاصی: مالک کسب‌وکار'}
+            </p>
+          </div>
+          {currentUser.role === 'tenant_inventory' ? (
+            <>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">تعداد اقلام: <strong>{toPersianDigits(inventory.length)}</strong></div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">زیر حداقل موجودی: <strong>{toPersianDigits(inventory.filter(item => (item.type || 'good') === 'good' && (item.stock === 0 || ((item.minStock || 0) > 0 && item.stock <= (item.minStock || 0)))).length)}</strong></div>
+              {hasPermission('accounting:view_reports') && (
+                <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">ارزش موجودی: <strong>{formatCurrency(balanceSheet.inventoryValuation, settings.currency)}</strong></div>
+              )}
+            </>
+          ) : currentUser.role === 'tenant_cashier' ? (
+            <>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">موجودی نقد و بانک: <strong>{formatCurrency(cashFlow.actualAvailableCash, settings.currency)}</strong></div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">چک‌های در جریان: <strong>{toPersianDigits(checks.filter(check => check.status === 'pending').length)}</strong></div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">اقساط معوق: <strong>{toPersianDigits(installments.filter(item => item.status !== 'paid').length)}</strong></div>
+            </>
+          ) : currentUser.role === 'tenant_accountant' || currentUser.role === 'tenant_auditor' ? (
+            <>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">موجودی کار در گردش: <strong>{formatCurrency(balanceSheet.workingCapital, settings.currency)}</strong></div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">چک‌های در جریان: <strong>{toPersianDigits(checks.filter(check => check.status === 'pending').length)}</strong></div>
+              <button type="button" onClick={() => onNavigate('reports')} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs font-bold text-[var(--habino-accent)]">بازگشت به تراز آزمایشی</button>
+            </>
+          ) : null}
+        </section>
+      )}
 
       {/* ابزارهای پرکاربرد من */}
       <section

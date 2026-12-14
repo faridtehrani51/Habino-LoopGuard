@@ -748,6 +748,28 @@ async function run() {
       assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting a report must collapse the flyout');
       assert.equal(await page.locator('main #tab-btn-pnl').count(), 0, 'Reports inner tab strip must stay hidden when driven from the sidebar flyout');
 
+      const autoCollapseSidebar = page.locator('aside[aria-label="منوی ناوبری حسابداری"]');
+      const sidebarLockToggle = page.locator('[data-sidebar-lock-toggle]');
+      const wasSidebarLocked = (await sidebarLockToggle.getAttribute('aria-label')) === 'آزادسازی و جمع‌شدن خودکار منو';
+      if (wasSidebarLocked) await sidebarLockToggle.click();
+      await page.locator('main').hover({ position: { x: 30, y: 30 } });
+      await autoCollapseSidebar.hover({ position: { x: 30, y: 120 } });
+      await page.waitForFunction(
+        () => document.querySelector<HTMLElement>('aside[aria-label="منوی ناوبری حسابداری"]')?.dataset.sidebarCollapsed === 'false',
+        null,
+        { timeout: 1_000 }
+      );
+      await page.locator('main').hover({ position: { x: 30, y: 30 } });
+      await page.waitForFunction(
+        () => document.querySelector<HTMLElement>('aside[aria-label="منوی ناوبری حسابداری"]')?.dataset.sidebarCollapsed === 'true',
+        null,
+        { timeout: 100 }
+      );
+      if (wasSidebarLocked) {
+        await autoCollapseSidebar.hover({ position: { x: 30, y: 120 } });
+        await sidebarLockToggle.click();
+      }
+
       const studiosFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="studios"]');
       if (await studiosFlyoutBtn.count()) {
         await studiosFlyoutBtn.hover();
@@ -780,6 +802,73 @@ async function run() {
       await page.waitForSelector('[aria-label="گزارش تفصیلی اقساط"]');
       assert.equal(await page.locator('[data-sidebar-flyout]').count(), 0, 'Selecting the installment report must close the report flyout');
 
+      const ledgerFlyoutBtn = page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="ledger"]');
+      await ledgerFlyoutBtn.click();
+      const ledgerFlyout = page.locator('[data-sidebar-flyout="ledger"]');
+      await ledgerFlyout.waitFor();
+      await ledgerFlyout.getByRole('menuitem', { name: 'کدینگ و سرفصل حساب‌ها' }).click();
+      await page.waitForFunction(
+        () => document.getElementById('ledger-tab-chart')?.className.includes('bg-blue-600') === true,
+        null,
+        { timeout: 5_000 }
+      );
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'دفتر روزنامه ترتیبی' })
+        .click();
+      await page.waitForFunction(
+        () => document.getElementById('ledger-tab-journal')?.className.includes('bg-slate-900') === true,
+        null,
+        { timeout: 5_000 }
+      );
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'صدور سند حسابداری دستی' })
+        .click();
+      const manualJournalPage = page.locator('main [aria-labelledby="manual-journal-title"]');
+      await manualJournalPage.waitFor();
+      const manualJournalLayout = await manualJournalPage.evaluate(element => {
+        const form = element.querySelector('form');
+        return {
+          dialogScrollHeight: element.scrollHeight,
+          dialogClientHeight: element.clientHeight,
+          formScrollHeight: form?.scrollHeight || 0,
+          formClientHeight: form?.clientHeight || 0
+        };
+      });
+      assert.ok(
+        manualJournalLayout.dialogScrollHeight <= manualJournalLayout.dialogClientHeight + 1 &&
+          manualJournalLayout.formScrollHeight <= manualJournalLayout.formClientHeight + 1,
+        `Manual journal form must fit without vertical scrolling at 1366x768: ${JSON.stringify(manualJournalLayout)}`
+      );
+      await page.setViewportSize({ width: 390, height: 844 });
+      const mobileManualJournalLayout = await manualJournalPage.evaluate(element => {
+        const form = element.querySelector('form');
+        return {
+          dialogScrollHeight: element.scrollHeight,
+          dialogClientHeight: element.clientHeight,
+          formScrollHeight: form?.scrollHeight || 0,
+          formClientHeight: form?.clientHeight || 0,
+          dialogScrollWidth: element.scrollWidth,
+          dialogClientWidth: element.clientWidth
+        };
+      });
+      assert.ok(
+        mobileManualJournalLayout.dialogScrollHeight <= mobileManualJournalLayout.dialogClientHeight + 1 &&
+          mobileManualJournalLayout.formScrollHeight <= mobileManualJournalLayout.formClientHeight + 1 &&
+          mobileManualJournalLayout.dialogScrollWidth <= mobileManualJournalLayout.dialogClientWidth + 1,
+        `Manual journal form must fit without scrolling at 390x844: ${JSON.stringify(mobileManualJournalLayout)}`
+      );
+      await manualJournalPage.locator('button[aria-label="بازگشت به دفتر کل"]').click();
+      assert.equal(await manualJournalPage.count(), 0, 'Manual journal page back action must return to the ledger');
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'صدور سند حسابداری دستی' })
+        .click();
+      await manualJournalPage.waitFor();
       const transactionsNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'تراکنش‌ها' });
       await transactionsNavItem.click();
       await page.waitForSelector('#transactions-module');

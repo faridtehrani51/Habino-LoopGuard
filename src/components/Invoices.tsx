@@ -64,6 +64,7 @@ import { HabinoJsonbSchemaValidator } from '../lib/jsonbSchemaValidator';
 import { PhysicalSignatureCanvas } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { ModalPortal } from './common/ModalPortal';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { ConfirmDialog } from './common/ConfirmDialog';
 import { uploadAndRecordSignature } from '../lib/signatureService';
 import { habinoErrorLogger } from '../lib/errorLogger';
@@ -498,29 +499,21 @@ export const Invoices: React.FC<InvoicesProps> = ({
   // مانده حساب قبلی و شخصی‌سازی تراز پیشین طرف‌حساب
   const [customPreviousBalance, setCustomPreviousBalance] = useState<number | null>(null);
 
-  // مودال افزودن سریع طرف‌حساب به همراه مانده اول دوره
+  // مودال ثبت سریع طرف‌حساب با حداقل فیلد
   const [showQuickClientModal, setShowQuickClientModal] = useState<boolean>(false);
   const [quickClientName, setQuickClientName] = useState<string>('');
-  const [quickClientPhone, setQuickClientPhone] = useState<string>('');
-  const [quickClientType, setQuickClientType] = useState<'individual' | 'corporate'>('individual');
-  const [quickClientBalanceType, setQuickClientBalanceType] = useState<'zero' | 'debtor' | 'creditor'>('zero');
-  const [quickClientBalance, setQuickClientBalance] = useState<number>(0);
-  const [quickClientBalanceDraft, setQuickClientBalanceDraft] = useState<string | null>(null);
   const [isSavingQuickClient, setIsSavingQuickClient] = useState<boolean>(false);
   const [allowQuickClientDuplicate, setAllowQuickClientDuplicate] = useState(false);
   const quickClientMatches = useMemo(() => {
     const normalizedName = normalizeClientNameForMatch(quickClientName);
-    const normalizedPhone = normalizeClientPhoneForMatch(quickClientPhone);
-    if (normalizedName.length < 2 && normalizedPhone.length < 7) return [];
+    if (normalizedName.length < 2) return [];
     return clients.filter(client => {
       if (client.isActive === false || client.is_deleted || client.status === 'inactive') return false;
       const nameMatches = normalizedName.length >= 2 &&
         normalizeClientNameForMatch(client.name || '') === normalizedName;
-      const clientPhone = normalizeClientPhoneForMatch(client.phone || '');
-      const phoneMatches = normalizedPhone.length >= 7 && clientPhone === normalizedPhone;
-      return nameMatches || phoneMatches;
+      return nameMatches;
     }).slice(0, 3);
-  }, [clients, quickClientName, quickClientPhone]);
+  }, [clients, quickClientName]);
 
   // Distributed Lock Concurrency Protection
   const [lockedByOtherUser, setLockedByOtherUser] = useState<string | null>(null);
@@ -1038,12 +1031,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
   const handleTriggerQuickAdd = (suggestedName?: string) => {
     setQuickClientName(suggestedName || '');
-    setQuickClientPhone('');
     setAllowQuickClientDuplicate(false);
-    setQuickClientType('individual');
-    setQuickClientBalanceType('zero');
-    setQuickClientBalance(0);
-    setQuickClientBalanceDraft(null);
     setShowQuickClientModal(true);
   };
 
@@ -1053,29 +1041,16 @@ export const Invoices: React.FC<InvoicesProps> = ({
     if (quickClientMatches.length > 0 && !allowQuickClientDuplicate) return;
     setIsSavingQuickClient(true);
     try {
-      const finalBal = quickClientBalanceType === 'debtor'
-        ? Math.abs(Number(quickClientBalance) || 0)
-        : quickClientBalanceType === 'creditor'
-        ? -Math.abs(Number(quickClientBalance) || 0)
-        : 0;
-
       const newClient = await addClient({
-        name: quickClientName.trim(),
-        phone: quickClientPhone.trim(),
-        type: quickClientType,
-        balance: finalBal
+        name: quickClientName.trim()
       });
 
       if (newClient && newClient.id) {
         setClientId(newClient.id);
-        setCustomPreviousBalance(finalBal);
+        setCustomPreviousBalance(0);
       }
       setShowQuickClientModal(false);
       setQuickClientName('');
-      setQuickClientPhone('');
-      setQuickClientBalance(0);
-      setQuickClientBalanceDraft(null);
-      setQuickClientBalanceType('zero');
       setAllowQuickClientDuplicate(false);
     } catch (err: any) {
       showFeedback(err?.message || 'خطا در ثبت طرف‌حساب جدید', true);
@@ -2818,8 +2793,10 @@ export const Invoices: React.FC<InvoicesProps> = ({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="text-xs font-bold text-slate-700">ردیف‌های کالا و خدمات فاکتور ({toPersianDigits(items.length)} قلم)</span>
-                    <span className="hidden sm:inline mr-2 text-[10px] text-slate-500">با Enter در فیلد قیمت، سطر جدید خودکار باز می‌شود.</span>
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                      <span>ردیف‌های کالا و خدمات فاکتور ({toPersianDigits(items.length)} قلم)</span>
+                      <FieldHelpTooltip content="با زدن Enter در فیلد قیمت، ردیف جدید فاکتور به‌صورت خودکار باز می‌شود." />
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -3405,48 +3382,6 @@ export const Invoices: React.FC<InvoicesProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">شماره تماس</label>
-                  <input
-                    type="tel"
-                    dir="ltr"
-                    value={quickClientPhone}
-                    onChange={e => {
-                      setQuickClientPhone(e.target.value);
-                      setAllowQuickClientDuplicate(false);
-                    }}
-                    placeholder="0912..."
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">نوع شخصیت</label>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => setQuickClientType('individual')}
-                      className={`py-1.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                        quickClientType === 'individual' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-                      }`}
-                    >
-                      <User className="w-3.5 h-3.5" />
-                      <span>حقیقی</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickClientType('corporate')}
-                      className={`py-1.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                        quickClientType === 'corporate' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-                      }`}
-                    >
-                      <Building2 className="w-3.5 h-3.5" />
-                      <span>حقوقی</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               {quickClientMatches.length > 0 && (
                 <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
                   <p className="text-xs font-semibold text-amber-900">
@@ -3479,95 +3414,6 @@ export const Invoices: React.FC<InvoicesProps> = ({
                   )}
                 </div>
               )}
-
-              {/* Opening Balance Section */}
-              <details className="rounded-xl border border-slate-200 bg-slate-50">
-                <summary className="cursor-pointer px-3.5 py-3 text-xs font-semibold text-slate-700">
-                  مانده اول دوره (اختیاری)
-                </summary>
-                <div className="p-3.5 pt-0 space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      وضعیت حساب اولیه (مانده اول دوره از قبل):
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-xl border border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuickClientBalanceType('zero');
-                        setQuickClientBalance(0);
-                        setQuickClientBalanceDraft(null);
-                      }}
-                      className={`py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        quickClientBalanceType === 'zero'
-                          ? 'bg-slate-700 text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      بی‌حساب (صفر)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickClientBalanceType('debtor')}
-                      className={`py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        quickClientBalanceType === 'debtor'
-                          ? 'bg-amber-600 text-white shadow-2xs'
-                          : 'text-amber-700 hover:bg-amber-50'
-                      }`}
-                    >
-                      بدهکار (به ما)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickClientBalanceType('creditor')}
-                      className={`py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                        quickClientBalanceType === 'creditor'
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'text-emerald-700 hover:bg-emerald-50'
-                      }`}
-                    >
-                      بستانکار (از ما)
-                    </button>
-                    </div>
-                  </div>
-
-                  {quickClientBalanceType !== 'zero' && (
-                    <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      مبلغ مانده اول دوره ({settings.currency === 'IRR' ? 'ریال' : 'تومان'})
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      dir="ltr"
-                      value={quickClientBalanceDraft ?? (quickClientBalance === 0 ? '' : quickClientBalance)}
-                      onChange={e => {
-                        const draft = normalizeInventoryNumberDraft(e.target.value);
-                        setQuickClientBalanceDraft(draft);
-                        const parsed = parseInventoryNumberInput(draft);
-                        if (draft !== '' && parsed !== null) setQuickClientBalance(parsed);
-                      }}
-                      onBlur={e => {
-                        const parsed = parseInventoryNumberInput(normalizeInventoryNumberDraft(e.currentTarget.value));
-                        setQuickClientBalance(parsed ?? 0);
-                        setQuickClientBalanceDraft(null);
-                      }}
-                      placeholder="0"
-                      className="w-full min-h-10 p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-mono font-bold text-slate-900"
-                    />
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 px-1">
-                      <span>معادل حروفی:</span>
-                      <span className="font-semibold text-blue-700 font-mono">
-                        {formatCurrency(quickClientBalance, settings.currency)} ({quickClientBalanceType === 'debtor' ? 'بدهکار به ما' : 'بستانکار از ما'})
-                      </span>
-                    </div>
-                    <p className="mt-2 text-[11px] text-slate-500 bg-blue-50/70 p-2 rounded-lg border border-blue-100/80 leading-relaxed">
-                      💡 سند افتتاحیه دوبل این مانده به صورت خودکار در دفتر کل ثبت شده و مستقیماً به عنوان «تراز قبلی» در این فاکتور درج خواهد شد.
-                    </p>
-                    </div>
-                  )}
-                </div>
-              </details>
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
                 <button

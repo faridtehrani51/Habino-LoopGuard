@@ -5861,6 +5861,80 @@ await (async () => {
   assert.match(invoiceGuildUiRegressionSource, /settings\.guild \|\| settings\.guildType/, 'invoice specialty fields must derive from business settings');
   assert.doesNotMatch(invoiceGuildUiRegressionSource, /الگوی صنف|guildStrategyKey/, 'invoice form must not allow per-document guild overrides');
 
+  const fiscalClosingStoreSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'store.tsx'),
+    'utf8'
+  );
+  const fiscalClosingLedgerSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'Ledger.tsx'),
+    'utf8'
+  );
+  assert.match(fiscalClosingStoreSource, /await addAccountingEntries\(generatedEntries\)/);
+  assert.match(fiscalClosingStoreSource, /offlineOutbox\.enqueue\('entries'/);
+  assert.match(fiscalClosingLedgerSource, /بستن حساب‌ها و سال مالی/);
+  assert.match(fiscalClosingLedgerSource, /انتخاب طرف‌حساب سیستمی\/مالک/);
+  assert.match(fiscalClosingLedgerSource, /closingConfirmed/);
+
+  const fiscalClosingTenant = '11111111-1111-4111-8111-111111111111';
+  const fiscalClosingClient = {
+    id: '22222222-2222-4222-8222-222222222222',
+    tenantId: fiscalClosingTenant,
+    name: 'طرف‌حساب بستن سال',
+    balance: 0,
+    type: 'corporate'
+  } as Client;
+  const fiscalClosingSnapshot: FinancialStateSnapshot = {
+    invoices: [],
+    accountingEntries: [
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        tenantId: fiscalClosingTenant,
+        documentNumber: 'DOC-FISCAL-REVENUE',
+        date: '1405/12/29',
+        description: 'درآمد آزمون',
+        accountCode: '40101',
+        accountTitle: 'درآمد',
+        debit: 0,
+        credit: 1_000_000,
+        created_at: '2026-03-20T00:00:00.000Z'
+      },
+      {
+        id: '44444444-4444-4444-8444-444444444444',
+        tenantId: fiscalClosingTenant,
+        documentNumber: 'DOC-FISCAL-EXPENSE',
+        date: '1405/12/29',
+        description: 'هزینه آزمون',
+        accountCode: '60101',
+        accountTitle: 'هزینه',
+        debit: 400_000,
+        credit: 0,
+        created_at: '2026-03-20T00:00:00.000Z'
+      }
+    ],
+    clients: [fiscalClosingClient],
+    transactions: [],
+    installments: [],
+    checks: [],
+    projects: [],
+    inventory: [],
+    bankAccounts: []
+  };
+  const fiscalClosing = HabinoAtomicTransactionWrapper.atomicCloseFiscalYear(
+    fiscalClosingSnapshot,
+    {
+      fiscalYear: 1405,
+      closingDate: '1405/12/29',
+      retainedEarningsAccountCode: '30201',
+      counterpartyClientId: fiscalClosingClient.id
+    },
+    fiscalClosingTenant
+  );
+  assert.equal(fiscalClosing.result.totalRevenue, 1_000_000);
+  assert.equal(fiscalClosing.result.totalExpense, 400_000);
+  assert.equal(fiscalClosing.result.netProfitOrLoss, 600_000);
+  assert.ok(fiscalClosing.result.closingEntriesCount > 0);
+  assert.ok(fiscalClosing.result.openingEntriesCount > 0);
+
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {
   console.error(err);
