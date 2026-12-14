@@ -254,3 +254,19 @@
 - **ریشه دقیق:** منوی انبار از آیکون آچار و منوی حقوق و دستمزد از آیکون ماشین‌حساب استفاده می‌کرد که با معنای ماژول‌ها تطبیق نداشت.
 - **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `scripts/test-ui-regressions.ts` — برای انبار `Warehouse` و برای حقوق و دستمزد `HandCoins` حفظ شود؛ شناسه و گیت دسترسی ماژول‌ها تغییر نکند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` (آیکون‌های انبار و حقوق) در `npm run verify:release`.
+
+### `BUG-FIN-CLOSING-01` — نداشتن مسیر ذخیره‌سازی محلی و صف ابری در بستن سال مالی
+- **ریشه دقیق:** متد `closeFiscalYear` آرتیکل‌های سند اختتامیه و افتتاحیه تولیدی `HabinoAtomicTransactionWrapper.atomicCloseFiscalYear` را فقط در حافظه می‌گذاشت و در LocalStorage/IndexedDB و صف `offlineOutbox` ثبت نمی‌کرد؛ رابط کاربری مستقلی نیز در ماژول مالی وجود نداشت.
+- **فایل‌ها و قید ممنوعه:** `src/lib/store.tsx`، `src/components/Ledger.tsx`، `src/App.tsx` — بستن سال باید همیشه از `await addAccountingEntries(generatedEntries)` عبور کند، انتخاب طرف‌حساب سیستمی/مالک و تیک تایید اجباری بماند و در حالت `impersonationSession.readOnly` غیرفعال باشد.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (سناریوی `atomicCloseFiscalYear` و همگام‌سازی `offlineOutbox`) و `scripts/test-ui-regressions.ts` در `npm run verify:release`.
+
+### `BUG-UI-ALERTS-DASH-01` — دسترسی یکنواخت داشبورد و نبود اعلان سررسید نقش‌محور در هدر
+- **ریشه دقیق:** زنگوله یادآور چک‌های صیادی، اقساط و کسری موجودی با تفکیک دسترسی ماژول‌ها وجود نداشت و داشبورد بر اساس نقش کاربر اولویت‌بندی نمی‌شد.
+- **فایل‌ها و قید ممنوعه:** `src/components/common/NotificationBellPopover.tsx`، `src/App.tsx`، `src/components/Dashboard.tsx` — اعلان‌ها فقط خواندنی و مقید به `canShowNavModule` باشند، برای `super_admin` خارج از مستأجر نمایش داده نشوند و دکمه‌های تکراری داشبورد برنگردند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (`NotificationBellPopover`، `smartNotifications` و `نمای اختصاصی: صندوقدار`) در `npm run verify:release`.
+
+### `BUG-UI-PWA-LOGO-01` — کوچکی و ناهمخوانی لوگوی نصبی/میانبر ویندوز با نشان سرمه‌ای بانکی شب
+- **ریشه دقیق:** آیکون‌های نصبی PWA، میانبر دسکتاپ و `favicon.ico` دارای حاشیه کوچک یا برچسب متنی بودند و کش سرویس‌ورکر نسخه قبل را نگه می‌داشت.
+- **فایل‌ها و قید ممنوعه:** `public/icon.svg`، `public/favicon.ico`، `public/assets/habino-logo*.png`، `public/assets/habino-apple-touch-icon.png`، `public/manifest.json`، `public/sw.js`، `index.html`، `vite.config.ts` — لوگوی نصبی ویندوز/PWA همواره نسخه بدون نوشته «سرمه‌ای بانکی شب» با سایز `192/256/512/maskable` و چندرزولوشنه `favicon.ico` بماند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (وجود فایل‌های آیکون `192/256/512/maskable/apple-touch-icon/favicon.ico`) در `npm run verify:release`.
+
