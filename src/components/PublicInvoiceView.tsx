@@ -21,13 +21,27 @@ import {
   ArrowRight,
   ExternalLink
 } from 'lucide-react';
-import { Invoice, InvoiceSignature } from '../types';
+import { Invoice, InvoiceSignature, InvoiceTemplate } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { resolveInvoiceFinancialSummary } from '../lib/calculations';
 import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { buildSharingLinks } from '../lib/signatureService';
 import { getSupabaseClient } from '../lib/supabase';
+import { sanitizeInvoiceImageUrl } from '../lib/imageAssets';
+import { getInvoiceHeaderTextColor, getModernInvoiceHeaderPalette } from '../lib/invoiceHeaderTextColor';
+import { getInvoiceItemColumnWidths } from '../lib/invoiceItemColumnWidths';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
+import { isThemePresetId } from '../lib/themePresets';
+
+const isPublicInvoiceTemplate = (value: unknown): value is InvoiceTemplate =>
+  value === 'professional' ||
+  value === 'modern' ||
+  value === 'minimal' ||
+  value === 'classic' ||
+  value === 'executive' ||
+  value === 'atelier' ||
+  value === 'nordic';
 
 interface PublicInvoiceViewProps {
   token: string;
@@ -44,7 +58,13 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
     phone: '',
     address: '',
     currency: 'IRT',
-    logoUrl: ''
+    logoUrl: '',
+    stampUrl: '',
+    signatureUrl: '',
+    themePreset: 'midnight-amber',
+    themeMode: 'auto',
+    defaultInvoiceTemplate: 'professional',
+    defaultInvoiceDesign: {}
   });
   const [signature, setSignature] = useState<InvoiceSignature | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -116,6 +136,44 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
     }
     return () => { isMounted = false; };
   }, [token]);
+
+  useEffect(() => {
+    if (!invoice) return;
+    const root = document.documentElement;
+    const previous = {
+      theme: root.dataset.theme,
+      themePreset: root.dataset.themePreset,
+      view: root.dataset.habinoView,
+      darkClass: root.classList.contains('dark'),
+      colorScheme: root.style.colorScheme
+    };
+    const preset = isThemePresetId(settings.themePreset) ? settings.themePreset : 'midnight-amber';
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const hour = new Date().getHours();
+    const mode = settings.themeMode === 'dark'
+      ? 'dark'
+      : settings.themeMode === 'light'
+        ? 'light'
+        : systemDark || hour >= 19 || hour < 7
+          ? 'dark'
+          : 'light';
+    root.dataset.theme = mode;
+    root.dataset.themePreset = preset;
+    root.dataset.habinoView = 'public-invoice';
+    root.classList.toggle('dark', mode === 'dark');
+    root.style.colorScheme = mode;
+
+    return () => {
+      if (previous.theme === undefined) delete root.dataset.theme;
+      else root.dataset.theme = previous.theme;
+      if (previous.themePreset === undefined) delete root.dataset.themePreset;
+      else root.dataset.themePreset = previous.themePreset;
+      if (previous.view === undefined) delete root.dataset.habinoView;
+      else root.dataset.habinoView = previous.view;
+      root.classList.toggle('dark', previous.darkClass);
+      root.style.colorScheme = previous.colorScheme;
+    };
+  }, [invoice, settings.themeMode, settings.themePreset]);
 
   const handleClientSign = async (payload: SignatureDataPayload) => {
     setIsSubmittingSignature(true);
@@ -296,11 +354,31 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
   })();
   const getPublicHeaderFontSize = (text: string, maxSize: number, width: number) =>
     Math.max(10, Math.min(maxSize, width / (Math.max(text.trim().length, 1) * 0.58)));
-  const hasSignature = Boolean(invoice.signatureUrl || signature?.signature_url);
-  const activeSignatureUrl = invoice.signatureUrl || signature?.signature_url;
+  const requestedTemplate = invoice.template || settings.defaultInvoiceTemplate;
+  const activeTemplate = isPublicInvoiceTemplate(requestedTemplate) ? requestedTemplate : 'professional';
+  const requestedPrimaryColor = invoice.designConfig?.primaryColor || settings.defaultInvoiceDesign?.primaryColor || '#1e40af';
+  const primaryColor = /^#[0-9a-f]{6}$/i.test(requestedPrimaryColor) ? requestedPrimaryColor : '#1e40af';
+  const modernHeaderPalette = getModernInvoiceHeaderPalette(primaryColor);
+  const headerTextColor = activeTemplate === 'modern'
+    ? modernHeaderPalette.textColor
+    : activeTemplate === 'executive'
+      ? '#ffffff'
+      : getInvoiceHeaderTextColor(primaryColor);
+  const showLogo = invoice.designConfig?.showLogo ?? settings.defaultInvoiceDesign?.showLogo ?? true;
+  const showStamp = invoice.designConfig?.showStamp ?? settings.defaultInvoiceDesign?.showStamp ?? true;
+  const showSignature = invoice.designConfig?.showSignature ?? settings.defaultInvoiceDesign?.showSignature ?? true;
+  const showTaxColumn = invoice.designConfig?.showTaxColumn ?? settings.defaultInvoiceDesign?.showTaxColumn ?? true;
+  const showDiscountColumn = invoice.designConfig?.showDiscountColumn ?? settings.defaultInvoiceDesign?.showDiscountColumn ?? true;
+  const itemColumnWidths = getInvoiceItemColumnWidths(showDiscountColumn, showTaxColumn);
+  const safeLogoUrl = sanitizeInvoiceImageUrl(settings.logoUrl);
+  const safeStampUrl = sanitizeInvoiceImageUrl(settings.stampUrl);
+  const safeClientSignatureUrl = sanitizeInvoiceImageUrl(signature?.signature_url);
+  const activeSignatureUrl = sanitizeInvoiceImageUrl(invoice.signatureUrl) ||
+    sanitizeInvoiceImageUrl(signature?.signature_url);
+  const hasSignature = Boolean(activeSignatureUrl);
 
   return (
-    <div className="min-h-screen bg-slate-100 py-6 px-3 sm:px-6 font-sans text-slate-800" dir="rtl">
+    <div data-habino-public-invoice className="min-h-screen py-6 px-3 sm:px-6 font-sans" dir="rtl">
       {signatureErrorToast && (
         <div className="max-w-4xl mx-auto mb-3 no-print bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl shadow-sm flex items-center justify-between text-xs font-medium">
           <div className="flex items-center gap-2">
@@ -416,50 +494,42 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
       {/* Main Official Invoice Paper Container */}
       <div 
         id="printable-public-invoice"
+        data-invoice-isolated="true"
+        data-invoice-template={activeTemplate}
         className="max-w-4xl mx-auto bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden p-6 sm:p-10 space-y-8"
+        style={{ '--invoice-brand-color': primaryColor } as React.CSSProperties}
       >
         {/* Invoice Top Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b-2 border-slate-900 pb-6">
+        <div
+          className="invoice-document-header flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b-2 border-slate-900 pb-6"
+          style={activeTemplate === 'modern'
+            ? {
+                background: `linear-gradient(120deg, ${modernHeaderPalette.startColor}, ${modernHeaderPalette.endColor})`,
+                color: modernHeaderPalette.textColor
+              }
+            : undefined}
+        >
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-3">
-              {(() => {
-                const rawLogo = (settings.logoUrl || '').trim();
-                const safeLogoUrl =
-                  /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo) ||
-                  /^(?:https?:\/\/|\/)[^\s"'<>]+$/i.test(rawLogo)
-                    ? rawLogo
-                    : '';
-                if (safeLogoUrl) {
-                  return <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-12 h-12 object-contain rounded-xl border border-slate-200 bg-white p-1 shrink-0" />;
-                }
-                const trimmedName = (settings.name || '').trim();
-                const isLatinName = /^[A-Za-z]/.test(trimmedName);
-                return (
-                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${isLatinName ? 'bg-blue-900 border-blue-900 text-white' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
-                    {isLatinName ? (
-                      <span className="font-black text-lg">{trimmedName.charAt(0).toUpperCase()}</span>
-                    ) : (
-                      <Building2 className="w-6 h-6" />
-                    )}
-                  </div>
-                );
-              })()}
+              {showLogo && (safeLogoUrl
+                ? <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-14 h-14 object-contain rounded-xl border border-slate-200 bg-white p-1 shrink-0" />
+                : <HabinoBrandLogo className="w-14 h-14 shrink-0" alt="لوگوی رسمی هابینو" />)}
               <div className="min-w-0">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ fontSize: `${getPublicHeaderFontSize(settings.name || 'شرکت ارائه‌دهنده خدمات', 24, 350)}px` }}
+                  style={{ color: headerTextColor, fontSize: `${getPublicHeaderFontSize(settings.name || 'شرکت ارائه‌دهنده خدمات', 24, 350)}px` }}
                 >
                   {settings.name || 'شرکت ارائه‌دهنده خدمات'}
                 </h1>
                 {settings.legalName && (
-                  <p className="text-xs text-slate-500 mt-0.5 whitespace-nowrap overflow-hidden text-ellipsis">
+                  <p className="text-xs text-slate-700 mt-0.5 whitespace-nowrap overflow-hidden text-ellipsis">
                     {settings.legalName}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 pt-1">
               {settings.phone && (
                 <span className="flex items-center gap-1 whitespace-nowrap">
                   <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -467,7 +537,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
                 </span>
               )}
               {settings.address && (
-                <span className="flex items-center gap-1 whitespace-nowrap overflow-hidden text-ellipsis">
+                <span className="invoice-company-address flex items-center gap-1 whitespace-nowrap overflow-hidden text-ellipsis">
                   <MapPin className="w-3.5 h-3.5 text-slate-400" />
                   {settings.address}
                 </span>
@@ -479,24 +549,27 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
           </div>
 
           {/* Invoice Document Metadata */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5 w-full sm:w-auto sm:min-w-[220px] sm:shrink-0 text-right">
+          <div
+            className="invoice-document-meta bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5 w-full sm:w-auto sm:min-w-[220px] sm:shrink-0 text-right"
+            style={{ color: '#0f172a' }}
+          >
             <h2
-              className="font-black text-blue-900 whitespace-nowrap overflow-hidden text-ellipsis text-center"
-              style={{ fontSize: `${getPublicHeaderFontSize(invoiceTypeTitle, 18, 185)}px` }}
+              className="font-black whitespace-nowrap overflow-hidden text-ellipsis text-center"
+              style={{ fontSize: `${getPublicHeaderFontSize(invoiceTypeTitle, 18, 185)}px`, color: '#0f172a' }}
             >
               {invoiceTypeTitle}
             </h2>
             <div className="flex justify-between items-center font-bold">
-              <span className="text-slate-500">شماره سند:</span>
-              <span className="font-mono text-sm font-black text-blue-900 whitespace-nowrap">#{invoice.invoiceNumber}</span>
+              <span className="text-slate-700">شماره سند:</span>
+              <span className="font-mono text-sm font-black whitespace-nowrap text-slate-950">#{invoice.invoiceNumber}</span>
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-slate-500">تاریخ صدور:</span>
+              <span className="text-slate-700">تاریخ صدور:</span>
               <span className="font-semibold text-slate-800 whitespace-nowrap">{toPersianDigits(invoice.date)}</span>
             </div>
             {invoice.dueDate && (
               <div className="flex justify-between items-center">
-                <span className="text-slate-500">مهلت تسویه:</span>
+                <span className="text-slate-700">مهلت تسویه:</span>
                 <span className="font-semibold text-slate-800 whitespace-nowrap">{toPersianDigits(invoice.dueDate)}</span>
               </div>
             )}
@@ -510,7 +583,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         </div>
 
         {/* Client (Counterparty) Details */}
-        <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-2">
+        <div className="invoice-document-parties bg-slate-50/70 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-2">
           <span className="text-xs font-black text-slate-400 tracking-wider uppercase block">
             مشخصات خریدار / کارفرما
           </span>
@@ -534,48 +607,62 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
 
         {/* Financial Items Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs border-collapse">
+        <table className="invoice-document-items w-full text-right text-xs border-collapse table-fixed">
+            <colgroup>
+              <col style={{ width: `${itemColumnWidths.index}%` }} />
+              <col style={{ width: `${itemColumnWidths.description}%` }} />
+              <col style={{ width: `${itemColumnWidths.quantity}%` }} />
+              <col style={{ width: `${itemColumnWidths.unitPrice}%` }} />
+              {showDiscountColumn && <col style={{ width: `${itemColumnWidths.discount}%` }} />}
+              {showTaxColumn && <col style={{ width: `${itemColumnWidths.tax}%` }} />}
+              <col style={{ width: `${itemColumnWidths.total}%` }} />
+            </colgroup>
             <thead>
-              <tr className="bg-slate-900 text-white font-bold">
-                <th className="p-3 rounded-r-xl w-12 text-center">ردیف</th>
-                <th className="p-3">شرح کالا یا خدمات</th>
-                <th className="p-3 text-center w-20">تعداد / مقدار</th>
-                <th className="p-3 text-left w-28">مبلغ واحد</th>
-                <th className="p-3 text-left w-24">تخفیف</th>
-                <th className="p-3 text-left w-24">مالیات</th>
-                <th className="p-3 rounded-l-xl text-left w-32">مبلغ کل</th>
+            <tr
+              className={`font-bold ${activeTemplate === 'minimal' ? '' : 'text-white'}`}
+              style={activeTemplate === 'minimal'
+                ? { color: headerTextColor, borderColor: primaryColor }
+                : { color: '#ffffff', backgroundColor: primaryColor }}
+            >
+                <th className="p-2 rounded-r-xl w-10 text-center">ردیف</th>
+                <th className="p-2 invoice-item-description">شرح کالا یا خدمات</th>
+                <th className="p-2 text-center">تعداد / مقدار</th>
+                <th className="p-2 text-left">مبلغ واحد</th>
+                {showDiscountColumn && <th className="p-2 text-left">تخفیف</th>}
+                {showTaxColumn && <th className="p-2 text-left">مالیات</th>}
+                <th className="p-2 rounded-l-xl text-left">مبلغ کل</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {invoice.items && invoice.items.length > 0 ? (
                 invoice.items.map((item, index) => (
                   <tr key={item.id || index} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="p-3 text-center font-bold text-slate-400">
-                      {toPersianDigits(index + 1)}
+                    <td className="p-2 text-center font-bold text-slate-400">
+                      <span className="invoice-item-number">{toPersianDigits(index + 1)}</span>
                     </td>
-                    <td className="p-3 font-medium text-slate-900">
+                    <td className="p-2 invoice-item-description font-medium text-slate-900">
                       {item.description}
                     </td>
-                    <td className="p-3 text-center font-bold text-slate-700">
+                    <td className="p-2 text-center font-bold text-slate-700">
                       {toPersianDigits(item.quantity)}
                     </td>
-                    <td className="p-3 text-left font-mono text-slate-700">
+                    <td className="p-2 text-left font-mono text-slate-700">
                       {toPersianDigits(item.unitPrice.toLocaleString('fa-IR'))}
                     </td>
-                    <td className="p-3 text-left font-mono text-slate-500">
+                    {showDiscountColumn && <td className="p-2 text-left font-mono text-slate-500">
                       {item.discount > 0 ? toPersianDigits(item.discount.toLocaleString('fa-IR')) : '۰'}
-                    </td>
-                    <td className="p-3 text-left font-mono text-slate-500">
+                    </td>}
+                    {showTaxColumn && <td className="p-2 text-left font-mono text-slate-500">
                       {item.taxRate > 0 ? `${toPersianDigits(item.taxRate)}%` : '۰'}
-                    </td>
-                    <td className="p-3 text-left font-mono font-bold text-slate-900">
+                    </td>}
+                    <td className="p-2 text-left font-mono font-bold text-slate-900">
                       {toPersianDigits(item.total.toLocaleString('fa-IR'))}
                     </td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400">
+                  <td colSpan={5 + Number(showDiscountColumn) + Number(showTaxColumn)} className="p-4 text-center text-slate-400">
                     هیچ ردیف اقلامی ثبت نشده است.
                   </td>
                 </tr>
@@ -603,7 +690,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
           </div>
 
           {/* Totals Table */}
-          <div className="w-full sm:w-80 sm:shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
+          <div className="invoice-document-total w-full sm:w-80 sm:shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
             <div className="flex justify-between items-center gap-3 text-slate-600">
               <span>جمع اقلام:</span>
               <span className="font-mono font-semibold tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
@@ -628,7 +715,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
                   : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
               </span>
             </div>
-            <div className="border-t border-slate-300 pt-2 flex justify-between items-center gap-3 font-black text-sm text-blue-900">
+            <div className="border-t border-slate-300 pt-2 flex justify-between items-center gap-3 font-black text-sm" style={{ color: primaryColor }}>
               <span>
                 {hasVat
                   ? isInvoiceProforma
@@ -687,10 +774,10 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
             </div>
 
             <div className="my-2 flex items-center justify-center">
-              {signature?.signer_role === 'client' && signature.signature_url ? (
+              {signature?.signer_role === 'client' && safeClientSignatureUrl ? (
                 <div className="relative inline-block">
                   <img 
-                    src={signature.signature_url} 
+                    src={safeClientSignatureUrl}
                     alt="امضای خریدار" 
                     className="max-h-24 max-w-full object-contain mx-auto filter drop-shadow-xs" 
                   />
@@ -733,7 +820,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
             </div>
 
             <div className="my-2 flex items-center justify-center">
-              {activeSignatureUrl && signature?.signer_role !== 'client' ? (
+              {showSignature && activeSignatureUrl && signature?.signer_role !== 'client' ? (
                 <div className="relative inline-block">
                   <img 
                     src={activeSignatureUrl} 
@@ -745,10 +832,13 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
                     <span>امضای معتبر رسمی - تایید اصالت</span>
                   </div>
                 </div>
-              ) : (
+              ) : showSignature ? (
                 <div className="inline-block px-5 py-3 border-2 border-dashed border-slate-300 rounded-2xl text-[11px] text-slate-400 font-bold">
-                  محل درج مهر و امضای مجاز صادرکننده
+                  محل درج امضای مجاز صادرکننده
                 </div>
+              ) : null}
+              {showStamp && safeStampUrl && (
+                <img src={safeStampUrl} alt="مهر شرکت" className="max-h-20 max-w-full object-contain opacity-90" />
               )}
             </div>
 

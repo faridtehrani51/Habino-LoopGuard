@@ -17,6 +17,7 @@ import {
 import { SearchableClientSelect } from './SearchableClientSelect';
 import { ModalPortal } from './common/ModalPortal';
 import { BankLogo } from './common/BankLogo';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { formatDocumentTime } from '../lib/documentTime';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
@@ -41,7 +42,7 @@ export const Transactions: React.FC<TransactionsProps> = ({
   newTransactionRequest,
   onNewTransactionRequestHandled
 }) => {
-  const { transactions, clients, projects, bankAccounts, settings, activeTenant, currentUser, addTransaction, deleteTransaction } = useAccounting();
+  const { transactions, clients, projects, bankAccounts, settings, activeTenant, currentUser, addTransaction, addClient, deleteTransaction } = useAccounting();
   const tenantId = activeTenant?.id && activeTenant.id !== 'all'
     ? activeTenant.id
     : currentUser?.tenantId || 'tenant-main';
@@ -74,6 +75,10 @@ export const Transactions: React.FC<TransactionsProps> = ({
   const [counterAccountCode, setCounterAccountCode] = useState('40102');
   const [partnerTafsiliCode, setPartnerTafsiliCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [showQuickClientModal, setShowQuickClientModal] = useState(false);
+  const [quickClientName, setQuickClientName] = useState('');
+  const [quickClientError, setQuickClientError] = useState<string | null>(null);
+  const [isSavingQuickClient, setIsSavingQuickClient] = useState(false);
   const [transactionToDelete, setTransactionToDelete] = useState<Transaction | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingTransaction, setIsDeletingTransaction] = useState(false);
@@ -231,6 +236,28 @@ export const Transactions: React.FC<TransactionsProps> = ({
       setFormError(null);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleQuickAddClient = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = quickClientName.trim();
+    if (!name) {
+      setQuickClientError('نام طرف‌حساب را وارد کنید.');
+      return;
+    }
+
+    setIsSavingQuickClient(true);
+    setQuickClientError(null);
+    try {
+      const newClient = await addClient({ name });
+      setClientId(newClient.id);
+      setShowQuickClientModal(false);
+      setQuickClientName('');
+    } catch (error) {
+      setQuickClientError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsSavingQuickClient(false);
     }
   };
 
@@ -618,7 +645,10 @@ export const Transactions: React.FC<TransactionsProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="font-semibold text-slate-600 block mb-1">دسته‌بندی حساب / ماهیت رویداد *</label>
+                  <div className="mb-1 flex items-center gap-1">
+                    <label className="font-semibold text-slate-600">دسته‌بندی حساب / ماهیت رویداد *</label>
+                    <FieldHelpTooltip content="ماهیت رویداد، حساب‌های متناظر و نحوه اثر آن بر دفتر کل را تعیین می‌کند؛ برای دریافت، پرداخت، تسویه و آورده گزینه متناسب را برگزینید." />
+                  </div>
                   <select
                     required
                     value={purpose}
@@ -638,7 +668,10 @@ export const Transactions: React.FC<TransactionsProps> = ({
 
                 {(purpose === 'revenue' || purpose === 'expense') && (
                   <div>
-                    <label className="font-semibold text-slate-600 block mb-1">نوع هزینه / سرفصل درآمد *</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="font-semibold text-slate-600">نوع هزینه / سرفصل درآمد *</label>
+                      <FieldHelpTooltip content="سرفصل انتخاب‌شده به‌عنوان حساب مقابل در سند دوبل ثبت می‌شود و با ماهیت رویداد محدود شده است." />
+                    </div>
                     <select
                       required
                       value={counterAccountCode}
@@ -800,6 +833,17 @@ export const Transactions: React.FC<TransactionsProps> = ({
                     placeholder="جستجو و انتخاب طرف‌حساب..."
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickClientName('');
+                      setQuickClientError(null);
+                      setShowQuickClientModal(true);
+                    }}
+                    className="mt-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+                  >
+                    + طرف‌حساب جدید
+                  </button>
                 </div>
               )}
 
@@ -822,6 +866,37 @@ export const Transactions: React.FC<TransactionsProps> = ({
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-colors"
                 >
                   ثبت در دفاتر
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
+      )}
+      {showQuickClientModal && (
+        <ModalPortal onClose={() => setShowQuickClientModal(false)}>
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" dir="rtl">
+            <h3 className="text-sm font-bold text-slate-900">افزودن سریع طرف‌حساب</h3>
+            <p className="mt-1 text-[11px] text-slate-500">برای ثبت، وارد کردن نام کامل کافی است.</p>
+            <form onSubmit={handleQuickAddClient} className="mt-4 space-y-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                نام کامل یا عنوان *
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={quickClientName}
+                  onChange={event => {
+                    setQuickClientName(event.target.value);
+                    setQuickClientError(null);
+                  }}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5"
+                />
+              </label>
+              {quickClientError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">{quickClientError}</p>}
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button type="button" onClick={() => setShowQuickClientModal(false)} className="rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100">انصراف</button>
+                <button type="submit" disabled={isSavingQuickClient || !quickClientName.trim()} className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                  {isSavingQuickClient ? 'در حال ثبت...' : 'ثبت و انتخاب'}
                 </button>
               </div>
             </form>

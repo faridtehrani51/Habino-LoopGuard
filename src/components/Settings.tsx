@@ -38,6 +38,7 @@ import {
 import { getRemainingDays, TIER_DETAILS } from '../lib/licenseEngine';
 import { downloadBackupJson } from '../lib/backupEngine';
 import { compressImageToPngDataUrl } from '../lib/imageAssets';
+import { InvoiceTemplateThumbnail } from './common/InvoiceTemplateThumbnail';
 import { getStoredSSOConfig, saveStoredSSOConfig } from '../lib/payrollEngine';
 import { COLOR_PALETTES, FONT_OPTIONS, InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
@@ -45,6 +46,7 @@ import { TenantPosDeviceSurvey } from './PosDeviceSurvey';
 import SupportMessagingCenter from './SupportMessagingCenter';
 import { collectSanitizedDiagnosticsBundle, formatDiagnosticBundleForSupport } from '../lib/clientDiagnosticsBundle';
 import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import {
   AuditCategoryFilter,
   SystemAuditEvent,
@@ -1232,11 +1234,17 @@ export const Settings: React.FC<SettingsProps> = ({
                   >
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <span className="font-bold text-xs text-slate-800">{tmpl.name}</span>
+                        <span className="flex items-center gap-1 font-bold text-xs text-slate-800">
+                          {tmpl.name}
+                          <FieldHelpTooltip content={tmpl.desc} />
+                        </span>
                         {isSelected && <CheckCircle2 className="w-4 h-4 text-blue-600" />}
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">{tmpl.desc}</p>
                     </div>
+                    <InvoiceTemplateThumbnail
+                      template={tmpl.id}
+                      primaryColor={invoiceDesignDraft.primaryColor || settings.defaultInvoiceDesign?.primaryColor || '#1e40af'}
+                    />
                     <span className="text-[10px] font-semibold text-blue-600 mt-2 block">
                       {isSelected ? 'قالب فعال' : 'انتخاب به عنوان پیش‌فرض'}
                     </span>
@@ -1253,6 +1261,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                   <ImageIcon className="w-4 h-4 text-blue-600" />
                   <span>تصویر لوگوی رسمی شرکت در فاکتور</span>
+                  <FieldHelpTooltip content="لوگوی بارگذاری‌شده در سربرگ فاکتورهای چاپی و آنلاین نمایش داده می‌شود؛ بدون لوگو از نشان هندسی پیش‌فرض استفاده می‌شود." />
                 </h4>
                 {logoUrl && (
                   <button
@@ -1303,9 +1312,6 @@ export const Settings: React.FC<SettingsProps> = ({
                     {isProcessingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-blue-600" />}
                     <span>{logoUrl ? 'تغییر فایل لوگو' : 'آپلود تصویر لوگو (PNG / JPG / SVG)'}</span>
                   </button>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    در صورت آپلود لوگو، در سربرگ تمام فاکتورهای چاپی و آنلاین نمایش داده می‌شود؛ در غیر این صورت از نشان هندسی تمیز استفاده می‌شود.
-                  </p>
                   {logoError && (
                     <p role="alert" className="text-[11px] font-semibold text-rose-600">{logoError}</p>
                   )}
@@ -1467,10 +1473,8 @@ export const Settings: React.FC<SettingsProps> = ({
                 <h4 className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
                   <FileText className="w-4 h-4 text-blue-600" />
                   <span>متن یادداشت و شرایط پرداخت پیش‌فرض فاکتورها</span>
+                  <FieldHelpTooltip content="این متن‌ها هنگام ایجاد فاکتور جدید بارگذاری و در پایین نسخه‌های چاپی و PDF درج می‌شوند؛ در زمان صدور نیز قابل ویرایش‌اند." />
                 </h4>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  این متن‌ها به محض ایجاد فاکتور جدید بارگذاری شده و در پایین فاکتورهای چاپی و PDF درج می‌گردند.
-                </p>
               </div>
 
               <button
@@ -1776,7 +1780,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <option value="IRR">ریال (IRR) - استاندارد رسمی دفاتر مالی</option>
                 <option value="USD">دلار آمریکا (USD)</option>
               </select>
-              <p className="text-[11px] text-slate-400 mt-1">کلیه اسناد و فاکتورهای آتی با این واحد پولی صادر می‌شوند.</p>
+              <FieldHelpTooltip content="واحد انتخاب‌شده برای اسناد و فاکتورهای آتی استفاده می‌شود؛ تغییر آن سوابق ثبت‌شده را بازنویسی نمی‌کند." />
             </div>
 
             <div>
@@ -1784,6 +1788,9 @@ export const Settings: React.FC<SettingsProps> = ({
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
                   <Percent className="w-4 h-4 text-slate-400" />
                   نرخ پیش‌فرض مالیات بر ارزش افزوده (VAT)
+                  <FieldHelpTooltip content={enableVat
+                    ? 'این نرخ به‌عنوان پیش‌فرض در صدور فاکتورها اعمال می‌شود و در هر فاکتور قابل بازبینی است.'
+                    : 'با غیرفعال‌سازی، مالیات بر ارزش افزوده در فاکتورها محاسبه نمی‌شود.'} />
                 </label>
                 <label className="relative inline-flex items-center cursor-pointer">
                   <input
@@ -1816,11 +1823,6 @@ export const Settings: React.FC<SettingsProps> = ({
                 />
                 <span className="absolute left-3 top-2.5 text-xs text-slate-400">درصد (%)</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                {enableVat
-                  ? 'نرخ مالیات با این درصد به عنوان پیش‌فرض در صدور فاکتورها اعمال می‌گردد.'
-                  : 'با غیرفعال‌سازی، مالیات بر ارزش افزوده در فاکتورها محاسبه نمی‌شود.'}
-              </p>
             </div>
           </div>
 
@@ -1832,12 +1834,10 @@ export const Settings: React.FC<SettingsProps> = ({
                   <FileText className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-xs text-slate-800">
+                  <h4 className="font-bold text-xs text-slate-800 flex items-center gap-1">
                     تنظیمات پیش‌فرض یادداشت و توضیحات فاکتورها
+                    <FieldHelpTooltip content="یادداشت و توضیحات به‌صورت خودکار در پایان فاکتورهای فروش و خدمات جدید درج می‌شوند." />
                   </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    این متن‌ها به طور خودکار در پایان کلیه فاکتورهای فروش و خدمات جدید درج می‌شوند.
-                  </p>
                 </div>
               </div>
 

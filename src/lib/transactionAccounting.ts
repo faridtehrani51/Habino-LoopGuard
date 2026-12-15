@@ -4,6 +4,8 @@ const PURPOSE_GROUPS: Partial<Record<TransactionPurpose, string[]>> = {
   revenue: ['6'],
   customer_advance: ['3'],
   loan_proceeds: ['3', '4'],
+  loan_disbursement: ['1'],
+  loan_collection: ['1'],
   owner_contribution: ['5'],
   expense: ['7', '8'],
   supplier_advance: ['1'],

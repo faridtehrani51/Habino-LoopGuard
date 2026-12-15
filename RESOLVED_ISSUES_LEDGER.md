@@ -270,3 +270,22 @@
 - **فایل‌ها و قید ممنوعه:** `public/icon.svg`، `public/favicon.ico`، `public/assets/habino-logo*.png`، `public/assets/habino-apple-touch-icon.png`، `public/manifest.json`، `public/sw.js`، `index.html`، `vite.config.ts` — لوگوی نصبی ویندوز/PWA همواره نسخه بدون نوشته «سرمه‌ای بانکی شب» با سایز `192/256/512/maskable` و چندرزولوشنه `favicon.ico` بماند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` (وجود فایل‌های آیکون `192/256/512/maskable/apple-touch-icon/favicon.ico`) در `npm run verify:release`.
 
+### `BUG-UI-FAST-ENTRY-01` — اصطکاک ثبت اولین فاکتور/طرف‌حساب، نبود پنل نقش انبار/حسابدار و ناتمامی راهنمای فیلدها
+- **ریشه دقیق:** در اولین فاکتور جستجوی آنی و `+ تعریف سریع در انبار`/ثبت قیمت پیش‌فرض فروش نبود، در `Clients.tsx` تماس/جزئیات روی تک‌فرم نبود، `Transactions.tsx` ثبت سریع نداشت، داشبورد لیست ۵ کالای انبار و کارت تراز/مطالبات/بدهی‌های حسابدار را نداشت و `FieldHelpTooltip` فقط در چند فایل بود.
+- **فایل‌ها و قید ممنوعه:** `src/components/SearchableInventorySelect.tsx`، `src/components/Invoices.tsx`، `src/components/Clients.tsx`، `src/components/Transactions.tsx`، `src/components/Dashboard.tsx` و تمام فرم‌های با `FieldHelpTooltip` — کد کالا (`code`) در انتخاب‌گر انبار فاکتور نمایش داده نشود، فروش کالای فیزیکی با موجودی صفر/ناکافی مسدود بماند، `sellPrice > 0` قبلی با فاکتور جدید بازنویسی نشود و `FieldHelpTooltip` هرگز جای `role="alert"` ننشیند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (حضور `FieldHelpTooltip` در ۱۰ ماژول، `SearchableInventorySelect`، `persistDefaultSellPrices` و `Transactions`) و `scripts/test-core-accounting-regressions.ts` (Phase 8) در `npm run verify:release`.
+
+### `BUG-SEC-MAP-AI-01` — نبود قفل افزونه/سهمیه ماهانه نقشه و احراز نشست/نقش JWT در مسیرهای هوش مصنوعی سرور
+- **ریشه دقیق:** اندپوینت‌های `/api/maps/*` سهمیه ماهانه مستأجر و گارد افزونه `addon_geo_mapping` نداشتند و ۴ مسیر هوش مصنوعی در `server.ts` احراز نشست و استخراج نقش `super_admin` از JWT را یکپارچه اعمال نمی‌کردند.
+- **فایل‌ها و قید ممنوعه:** `server.ts` (`enforceMapAddonAndQuota` و `requireAuthenticatedAiUser`) — پاسخ‌های `cached: true` نقشه سهمیه مصرف نکنند، نبود افزونه `403 ADDON_REQUIRED` و عبور از سقف ماهانه `429 MAP_QUOTA_EXCEEDED` برگرداند، و وضعیت `voiceAuthStatus` در `/api/gemini/voice-synapse` منحصراً از `auth.role === 'super_admin'` (JWT) تعیین شود.
+- **تست رگرسیون:** `scripts/run-security-and-rls-tests.ts` و `scripts/test-license-entitlements.ts` در `npm run verify:release`.
+
+### `BUG-SYNC-INST-POSTED-LOCK-01` — گیرکردن فاکتور تقسیط‌شده در صف آفلاین با خطای قفل سند ثبت‌شده
+- **ریشه دقیق:** تریگر `20261215` هنگام نبود برنامه اقساط در سند قبلی، از `jsonb_typeof(...) = 'object'` مقدار SQL `NULL` می‌گرفت؛ در نتیجه شرط اتصال یک‌باره برنامه وارد نمی‌شد و سند ثبت‌شده قفل می‌ماند. همچنین خطای RLS برای همه جدول‌ها به‌اشتباه به جدول طرف‌حساب‌ها نسبت داده می‌شد.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261215_harden_installment_plan_sync_on_posted_invoices.sql`، `src/lib/supabaseSyncEngine.ts`، `src/lib/offlineOutboxQueue.ts`، `src/lib/store.tsx` — در `syncInvoice` برای فاکتورهای ثبت‌شده و دارای `installmentPlan` سرصفحه `notes`/`terms` و `items` بعد از الحاق حفظ شود، `MISSING_INSTALLMENT_SYNC_MIGRATION` به‌عنوان خطای نیازمند مایگریشن علامت بخورد و دستکاری مستقیم مالی سند ثبت‌شده همچنان قفل بماند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (رفتار `COALESCE` در تریگر و تشخیص RLS اختصاصی جدول؛ `npm run verify:release`).
+
+### `BUG-SYNC-OUTBOX-DEADLOCK-01` — قفل‌شدن صف آفلاین در «تلاش ۰ از ۵» پس از ریست فکتوری و تقسیط فاکتور
+- **ریشه دقیق:** در `performAutoBootSync` شاخه `resetCheckOnly` منتظر `current.fullSync` می‌ماند در حالی که `fullSync` در ادامه `await offlineOutbox.flushQueue()` را صدا می‌زد (بن‌بست ناهمگام و ماندن `isFlushing=true`)؛ همچنین `flushQueue` بلوک `try/finally` نداشت، ردِ `beforeTenantFlush` بدون پیام خطا برمی‌گشت و مسیرهای ثبت/تقسیط برای `tenant-main` غیر-UUID صف ابری می‌ساختند.
+- **فایل‌ها و قید ممنوعه:** `src/lib/store.tsx`، `src/lib/offlineOutboxQueue.ts`، `src/components/OutboxSyncBadge.tsx` — `resetCheckOnly` هرگز نباید به `current.fullSync` گره بخورد، `isFlushing` باید در `finally` آزاد شود، صف ابری فقط با `isValidUuid(currentTenant)` ساخته شود و `beforeTenantFlush` دلیل توقف را روی آیتم و در پاسخ «ارسال مجدد» نمایش دهد (قیدهای `BUG-RESET-UUID-01` و `BUG-RESET-MULTIENV-01` حفظ شوند).
+- **تست رگرسیون:** Phase 14 در `scripts/test-core-accounting-regressions.ts` (`npm run verify:release` و ممیزی ۲۱گانه موفق).

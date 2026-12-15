@@ -54,6 +54,81 @@ assert(batchPushRequiresVerifiedSuperAdmin, {
     : 'خطا: مسیر همگام‌سازی دسته‌ای ابری فاقد کنترل کامل نشست سوپراَدمین یا جداسازی مستأجر است.'
 });
 
+const aiAuthHelperStart = serverSource.indexOf('const requireAuthenticatedAiUser =');
+const aiAuthHelperEnd = serverSource.indexOf('interface VerifiedPlatformContext', aiAuthHelperStart);
+const aiAuthHelperSource = aiAuthHelperStart >= 0
+  ? serverSource.slice(aiAuthHelperStart, aiAuthHelperEnd >= 0 ? aiAuthHelperEnd : undefined)
+  : '';
+const protectedAiRoutes = [
+  "app.post('/api/ai/omni'",
+  "app.post('/api/gemini/cashflow-insights'",
+  "app.post('/api/gemini/categorize-transaction'",
+  "app.post('/api/gemini/voice-synapse'"
+];
+const aiRoutesRequireVerifiedSessionAndRateLimit =
+  aiAuthHelperSource.includes('authClient.auth.getUser(') &&
+  aiAuthHelperSource.includes('status(401)') &&
+  aiAuthHelperSource.includes('`user:${authUser.id}`') &&
+  aiAuthHelperSource.includes('`ip:${req.ip') &&
+  aiAuthHelperSource.includes('bucket.count >= limit') &&
+  protectedAiRoutes.every(route => {
+    const routeStart = serverSource.indexOf(route);
+    const routeEnd = serverSource.indexOf('\n  app.', routeStart + 1);
+    const routeSource = routeStart >= 0
+      ? serverSource.slice(routeStart, routeEnd >= 0 ? routeEnd : undefined)
+      : '';
+    return routeSource.includes('requireAuthenticatedAiUser(req, res)');
+  });
+const voiceAiRouteStart = serverSource.indexOf("app.post('/api/gemini/voice-synapse'");
+const voiceAiRouteEnd = serverSource.indexOf('\n  app.', voiceAiRouteStart + 1);
+const voiceAiRouteSource = voiceAiRouteStart >= 0
+  ? serverSource.slice(voiceAiRouteStart, voiceAiRouteEnd >= 0 ? voiceAiRouteEnd : undefined)
+  : '';
+const voiceRoleComesFromVerifiedMetadata =
+  voiceAiRouteSource.includes("auth.role === 'super_admin'") &&
+  !voiceAiRouteSource.includes('req.body?.role');
+assert(aiRoutesRequireVerifiedSessionAndRateLimit && voiceRoleComesFromVerifiedMetadata, {
+  id: 'SEC-AI-SESSION-01',
+  name: 'احراز هویت و محدودسازی مسیرهای هوش مصنوعی',
+  category: 'RPC_SECURITY',
+  message: aiRoutesRequireVerifiedSessionAndRateLimit && voiceRoleComesFromVerifiedMetadata
+    ? 'تأیید شد: چهار مسیر هدف نشست معتبر و سهمیه درخواست می‌خواهند و نقش صوتی از فراداده نشست معتبر می‌آید.'
+    : 'خطا: احراز هویت، محدودسازی درخواست یا استخراج نقش امن در مسیرهای هوش مصنوعی ناقص است.'
+});
+
+const mapGuardStart = serverSource.indexOf('const enforceMapAddonAndQuota =');
+const mapGuardEnd = serverSource.indexOf("\n  app.get('/api/maps/reverse-geocode'", mapGuardStart);
+const mapGuardSource = mapGuardStart >= 0
+  ? serverSource.slice(mapGuardStart, mapGuardEnd >= 0 ? mapGuardEnd : undefined)
+  : '';
+const reverseMapStart = serverSource.indexOf("app.get('/api/maps/reverse-geocode'");
+const mapSearchStart = serverSource.indexOf("app.get('/api/maps/search'");
+const reverseMapSource = reverseMapStart >= 0
+  ? serverSource.slice(reverseMapStart, mapSearchStart >= 0 ? mapSearchStart : undefined)
+  : '';
+const mapSearchEnd = serverSource.indexOf('\n  app.', mapSearchStart + 1);
+const mapSearchSource = mapSearchStart >= 0
+  ? serverSource.slice(mapSearchStart, mapSearchEnd >= 0 ? mapSearchEnd : undefined)
+  : '';
+const mapAddonAndQuotaAreEnforced =
+  mapGuardSource.includes("subscription?.plan === 'enterprise'") &&
+  mapGuardSource.includes("activeAddons.includes('addon_geo_mapping')") &&
+  mapGuardSource.includes("reason: 'ADDON_REQUIRED'") &&
+  mapGuardSource.includes("reason: 'MAP_QUOTA_EXCEEDED'") &&
+  mapGuardSource.includes('MAP_MONTHLY_QUOTA_PER_TENANT') &&
+  mapGuardSource.includes("new Date().toISOString().slice(0, 7)") &&
+  mapGuardSource.includes('if (cacheHit) return true') &&
+  reverseMapSource.includes('enforceMapAddonAndQuota(auth, tenantId, res, Boolean(cached)') &&
+  mapSearchSource.includes('enforceMapAddonAndQuota(auth, tenantId, res, Boolean(cached)');
+assert(mapAddonAndQuotaAreEnforced, {
+  id: 'SEC-MAP-ADDON-01',
+  name: 'گیت افزونه و سهمیه ماهانهٔ نقشه',
+  category: 'RPC_SECURITY',
+  message: mapAddonAndQuotaAreEnforced
+    ? 'تأیید شد: هر دو مسیر نقشه entitlement و سهمیه مستأجر را بررسی می‌کنند و پاسخ کش‌شده مصرف سهمیه ندارد.'
+    : 'خطا: گیت دسترسی یا سهمیه ماهانهٔ یکی از مسیرهای نقشه ناقص است.'
+});
+
 const impersonationRouteStart = serverSource.indexOf("app.post('/api/admin/impersonation/start'");
 const impersonationRouteEnd = serverSource.indexOf("\napp.post('/api/admin/licenses/issue'", impersonationRouteStart);
 const impersonationRouteSource = impersonationRouteStart >= 0
@@ -1653,6 +1728,55 @@ assert(hasSupportLiveSyncAndHandoffUx, {
   message: hasSupportLiveSyncAndHandoffUx
     ? 'تایید شد: جداول گفتگو و پیام در supabase_realtime ثبت، ارسال پیام با auth.uid() هم‌تراز، بازخوانی ۵ ثانیه‌ای/فوکوس/دستی فعال و دکمه‌های ارجاع به کارشناس در اعلان خطا، هدر گفتگو و فرم ایجاد تیکت قرار داده شده‌اند.'
     : 'خطا: همگام‌سازی زنده پاسخ پشتیبان یا دکمه‌های دسترسی‌پذیر ارجاع به کارشناس در چرخه تیکت کامل نیست!'
+});
+
+const warehouseMigrationPath = path.join(migrationsDir, '20261217_inventory_warehouses_and_document_notes.sql');
+const warehouseMigration = fs.existsSync(warehouseMigrationPath)
+  ? fs.readFileSync(warehouseMigrationPath, 'utf8')
+  : '';
+const warehouseSyncSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'),
+  'utf8'
+);
+const warehouseQueueSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'),
+  'utf8'
+);
+const warehouseStoreSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'lib', 'store.tsx'),
+  'utf8'
+);
+const warehouseUiSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'Inventory.tsx'),
+  'utf8'
+);
+const hasTenantScopedAtomicWarehousePipeline =
+  warehouseMigration.includes('CREATE TABLE IF NOT EXISTS public.warehouse_groups') &&
+  warehouseMigration.includes('CREATE TABLE IF NOT EXISTS public.inventory_groups') &&
+  warehouseMigration.includes('FORCE ROW LEVEL SECURITY') &&
+  warehouseMigration.includes('public.has_tenant_access(tenant_id)') &&
+  warehouseMigration.includes('public.prevent_inventory_group_cycle()') &&
+  warehouseMigration.includes('BEFORE INSERT OR UPDATE OF parent_id, tenant_id ON public.warehouse_groups') &&
+  warehouseMigration.includes('BEFORE INSERT OR UPDATE OF parent_id, tenant_id ON public.inventory_groups') &&
+  warehouseMigration.includes('rpc_apply_warehouse_inventory_operation') &&
+  warehouseMigration.includes('pg_advisory_xact_lock') &&
+  warehouseMigration.includes('warehouse_inventory_operations') &&
+  warehouseMigration.includes('INSERT INTO public.accounting_entries') &&
+  warehouseMigration.includes("v_user_role NOT IN ('tenant_owner', 'tenant_accountant')") &&
+  warehouseSyncSource.includes("client.rpc('rpc_apply_warehouse_inventory_operation'") &&
+  warehouseQueueSource.includes("case 'warehouseOperation'") &&
+  warehouseStoreSource.includes("offlineOutbox.enqueue(\n        'warehouseOperation'") &&
+  warehouseUiSource.includes('صورت‌جلسه رسمی انبارگردانی') &&
+  warehouseUiSource.includes('انتقال بین انبارها') &&
+  warehouseUiSource.includes('دسته‌بندی درختی کالا');
+
+assert(hasTenantScopedAtomicWarehousePipeline, {
+  id: 'SEC-WAREHOUSE-ATOMIC-01',
+  name: 'چندانباره، گروه‌بندی درختی و ثبت اتمیک صورت‌جلسه انبارگردانی',
+  category: 'ACCOUNTING_INTEGRITY',
+  message: hasTenantScopedAtomicWarehousePipeline
+    ? 'تأیید شد: درخت گروه انبار و کالا tenant-scoped است؛ ثبت شمارش و آرتیکل‌های دوبل در RPC واحد و idempotent انجام می‌شود و عملیات از صف آفلاین عبور می‌کند.'
+    : 'خطا: جداسازی مستأجر، محدودیت نقش، ثبت اتمیک دفترکل یا مسیر صف عملیات چندانباره کامل نیست.'
 });
 
 // ------------------------------------------------------------------------------

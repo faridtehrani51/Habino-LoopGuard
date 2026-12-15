@@ -22,7 +22,7 @@ import {
 
 export interface OutboxItem<T = any> {
   id: string;
-  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'client_delete' | 'check' | 'entries' | 'entries_delete' | 'installment' | 'bankAccount' | 'equityProfile' | 'equityOwnership' | 'equityEvent' | 'fixedAsset' | 'inventory';
+  type: 'signature' | 'invoice' | 'transaction' | 'client' | 'client_delete' | 'check' | 'entries' | 'entries_delete' | 'installment' | 'loanContract' | 'bankAccount' | 'equityProfile' | 'equityOwnership' | 'equityEvent' | 'fixedAsset' | 'inventory' | 'warehouse' | 'warehouseOperation' | 'inventoryStructure';
   tenantId: string;
   payload: T;
   createdAt: number;
@@ -151,6 +151,7 @@ export const isNonRetriableSchemaError = (errorOrMessage: unknown): boolean => {
   }
 
   return (
+    normalized.includes('missing_installment_sync_migration') ||
     /column\s+"?[^"\n]+"?\s+(?:of relation\s+"?[^"\n]+"?\s+)?does not exist/i.test(msg) ||
     /column\s+"?[^"\n]+"?\s+is of type\s+[^\n]+\s+but expression is of type/i.test(msg) ||
     /null value in column\s+"?[^"\n]+"?\s+of relation\s+"?[^"\n]+"?\s+violates not-null constraint/i.test(msg) ||
@@ -220,6 +221,23 @@ export const isAuthDeferredSyncError = (errorOrMessage: unknown): boolean => {
   );
 };
 
+export const formatRlsSyncErrorMessage = (rawMessage: string): string => {
+  const tableName = rawMessage.match(/\btable\s+["']?([a-z0-9_.]+)["']?/i)?.[1]?.split('.').pop();
+  const tableLabels: Record<string, string> = {
+    clients: 'طرف‌های حساب',
+    equity_company_profiles: 'پروفایل سهامداری',
+    equity_ownership_positions: 'سهم مالکیت',
+    equity_events: 'رویداد سهام',
+    invoices: 'فاکتورها',
+    accounting_entries: 'دفتر کل'
+  };
+  const tableContext = tableName
+    ? `جدول ${tableLabels[tableName] || 'مرتبط'} (${tableName})`
+    : 'جدول مربوط';
+
+  return `دسترسی ابری برای ${tableContext} با سیاست RLS رد شد (42501). نشست احراز‌شده و مستأجر فعال را بررسی کنید؛ اگر نشست معتبر است، مایگریشن دسترسی RLS همین جدول باید اجرا شده باشد.`;
+};
+
 export const formatSchemaSyncErrorMessage = (rawMessage: string): string => {
   const clean = String(rawMessage || '').trim();
   if (!clean) {
@@ -240,7 +258,9 @@ class OfflineOutboxQueue {
   private isReadOnlySupportMode = false;
   private hasHydratedIndexedDb = false;
   private autoSyncTimer: any = null;
+  private pendingEnqueueFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private beforeTenantFlush: ((tenantId: string) => Promise<boolean>) | null = null;
+  private beforeTenantFlushBlockReasons: Map<string, string> = new Map();
 
   constructor() {
     this.loadFromStorage();
@@ -258,6 +278,19 @@ class OfflineOutboxQueue {
 
   public setBeforeTenantFlush(handler: ((tenantId: string) => Promise<boolean>) | null): void {
     this.beforeTenantFlush = handler;
+  }
+
+  public setBeforeTenantFlushBlockReason(tenantId: string, reason?: string): void {
+    const key = tenantId || 'tenant-main';
+    if (reason && reason.trim()) {
+      this.beforeTenantFlushBlockReasons.set(key, reason.trim());
+    } else {
+      this.beforeTenantFlushBlockReasons.delete(key);
+    }
+  }
+
+  public getBeforeTenantFlushBlockReason(tenantId: string): string | undefined {
+    return this.beforeTenantFlushBlockReasons.get(tenantId || 'tenant-main');
   }
 
   private pruneClientQueueInMemory(): string[] {
@@ -503,9 +536,15 @@ class OfflineOutboxQueue {
       indexedDbEngine.deleteItems('outboxItems', prunedIds).catch(() => {});
     }
 
-    // Trigger immediate background sync attempt only for retriable items
+    // Coalesce rapid consecutive enqueues (e.g. installment plan creation) into a single background flush
     if (!nonRetriableError && (typeof navigator === 'undefined' || navigator.onLine)) {
-      setTimeout(() => this.flushQueue(), 500);
+      if (this.pendingEnqueueFlushTimer) {
+        clearTimeout(this.pendingEnqueueFlushTimer);
+      }
+      this.pendingEnqueueFlushTimer = setTimeout(() => {
+        this.pendingEnqueueFlushTimer = null;
+        void this.flushQueue();
+      }, 250);
     }
 
     return newItem;
@@ -588,6 +627,21 @@ class OfflineOutboxQueue {
     removed.forEach(r => indexedDbEngine.deleteItem('outboxItems', r.id).catch(() => {}));
   }
 
+  public removePendingInvoiceMutations(invoiceId: string, tenantId: string = 'tenant-main'): void {
+    if (!invoiceId) return;
+    const removed = this.items.filter(item =>
+      item.type === 'invoice' &&
+      item.tenantId === tenantId &&
+      item.status === 'pending' &&
+      (item.payload?.invoice?.id || item.payload?.id) === invoiceId
+    );
+    if (removed.length === 0) return;
+    const removedIds = new Set(removed.map(item => item.id));
+    this.items = this.items.filter(item => !removedIds.has(item.id));
+    this.saveToStorage();
+    indexedDbEngine.deleteItems('outboxItems', Array.from(removedIds)).catch(() => {});
+  }
+
   public removeClientMutations(
     clientId: string,
     tenantId: string = 'tenant-main',
@@ -628,62 +682,93 @@ class OfflineOutboxQueue {
       return { synced: 0, failed: 0 };
     }
 
+    if (this.pendingEnqueueFlushTimer) {
+      clearTimeout(this.pendingEnqueueFlushTimer);
+      this.pendingEnqueueFlushTimer = null;
+    }
+
     this.isFlushing = true;
-    let synced = 0;
-    let failed = 0;
-    const isInRequestedScope = (item: OutboxItem) =>
-      (!options.tenantId || item.tenantId === options.tenantId) &&
-      (!options.types || options.types.includes(item.type));
+    try {
+      let synced = 0;
+      let failed = 0;
+      const isInRequestedScope = (item: OutboxItem) =>
+        (!options.tenantId || item.tenantId === options.tenantId) &&
+        (!options.types || options.types.includes(item.type));
 
-    if (options.retryFailed) {
-      this.items.forEach(item => {
-        if (isInRequestedScope(item) && item.status === 'failed') {
-          item.status = 'pending';
-          item.attempts = 0;
-          item.errorMessage = undefined;
-        }
-      });
-      this.saveToStorage();
-    }
-
-    const prunedClientIds = this.pruneClientQueueInMemory();
-    if (prunedClientIds.length > 0) {
-      this.saveToStorage();
-      indexedDbEngine.deleteItems('outboxItems', prunedClientIds).catch(err =>
-        console.warn('[OfflineOutboxQueue] Failed to remove superseded client updates:', err)
-      );
-    }
-
-    let recoveredInterruptedSync = false;
-    for (const item of this.items) {
-      if (item.status === 'syncing') {
-        item.status = 'pending';
-        recoveredInterruptedSync = true;
+      if (options.retryFailed) {
+        this.items.forEach(item => {
+          if (isInRequestedScope(item) && item.status === 'failed') {
+            item.status = 'pending';
+            item.attempts = 0;
+            item.errorMessage = undefined;
+          }
+        });
+        this.saveToStorage();
       }
-    }
-    if (recoveredInterruptedSync) this.saveToStorage();
 
-    const pending = orderOutboxItemsForSync(this.items.filter(
-      item =>
-        isInRequestedScope(item) &&
-        (item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts))
-    ));
+      const prunedClientIds = this.pruneClientQueueInMemory();
+      if (prunedClientIds.length > 0) {
+        this.saveToStorage();
+        indexedDbEngine.deleteItems('outboxItems', prunedClientIds).catch(err =>
+          console.warn('[OfflineOutboxQueue] Failed to remove superseded client updates:', err)
+        );
+      }
 
-    if (this.beforeTenantFlush && pending.length > 0) {
-      const tenantIds = Array.from(new Set(pending.map(item => item.tenantId).filter(Boolean)));
-      for (const tenantId of tenantIds) {
-        try {
-          if (!(await this.beforeTenantFlush(tenantId))) {
-            this.isFlushing = false;
+      let recoveredInterruptedSync = false;
+      for (const item of this.items) {
+        if (item.status === 'syncing') {
+          item.status = 'pending';
+          recoveredInterruptedSync = true;
+        }
+      }
+      if (recoveredInterruptedSync) this.saveToStorage();
+
+      const pending = orderOutboxItemsForSync(this.items.filter(
+        item =>
+          isInRequestedScope(item) &&
+          (item.status === 'pending' || (item.status === 'failed' && item.attempts < item.maxAttempts))
+      ));
+
+      if (this.beforeTenantFlush && pending.length > 0) {
+        const tenantIds = Array.from(new Set(pending.map(item => item.tenantId).filter(Boolean)));
+        for (const tenantId of tenantIds) {
+          try {
+            this.beforeTenantFlushBlockReasons.delete(tenantId);
+            if (!(await this.beforeTenantFlush(tenantId))) {
+              const blockReason =
+                this.beforeTenantFlushBlockReasons.get(tenantId) ||
+                'بررسی وضعیت ریست یا همگام‌سازی ابری این فضای کاری هنوز تأیید نشده است؛ اتصال شبکه و نشست کاربری را بررسی و دوباره تلاش کنید.';
+              let updatedReason = false;
+              for (const item of this.items) {
+                if (item.tenantId === tenantId && item.status === 'pending' && item.errorMessage !== blockReason) {
+                  item.errorMessage = blockReason;
+                  updatedReason = true;
+                }
+              }
+              if (updatedReason) {
+                this.saveToStorage();
+              }
+              return { synced: 0, failed: 0 };
+            }
+          } catch (error) {
+            console.warn('[OfflineOutboxQueue] Reset status check blocked queue flush:', error);
+            const blockReason = error instanceof Error && error.message
+              ? `خطا در بررسی وضعیت همگام‌سازی ابری پیش از ارسال صف: ${error.message}`
+              : 'خطا در بررسی وضعیت همگام‌سازی ابری پیش از ارسال صف.';
+            let updatedReason = false;
+            for (const item of this.items) {
+              if (item.tenantId === tenantId && item.status === 'pending' && item.errorMessage !== blockReason) {
+                item.errorMessage = blockReason;
+                updatedReason = true;
+              }
+            }
+            if (updatedReason) {
+              this.saveToStorage();
+            }
             return { synced: 0, failed: 0 };
           }
-        } catch (error) {
-          console.warn('[OfflineOutboxQueue] Reset status check blocked queue flush:', error);
-          this.isFlushing = false;
-          return { synced: 0, failed: 0 };
         }
       }
-    }
 
     let currentTenantId: string | null = null;
     let tenantScopeIsExplicit = false;
@@ -761,6 +846,7 @@ class OfflineOutboxQueue {
       item.status = 'syncing';
       item.attempts += 1;
       item.lastAttemptAt = Date.now();
+      item.errorMessage = undefined;
       this.saveToStorage();
 
       try {
@@ -809,7 +895,7 @@ class OfflineOutboxQueue {
           item.status = item.attempts >= item.maxAttempts ? 'failed' : 'pending';
           const rlsAuthMessage = rawMessage.includes('42501') ||
             rawMessage.toLowerCase().includes('row-level security policy')
-            ? 'نیاز به ورود مجدد با حساب کاربری معتبر یا اجرای مایگریشن RLS جدول طرف‌های حساب'
+            ? formatRlsSyncErrorMessage(rawMessage)
             : rawMessage;
           item.errorMessage = rlsAuthMessage;
         } else if (nonRetriableSchema || permanentLogic) {
@@ -862,8 +948,10 @@ class OfflineOutboxQueue {
     }
 
     this.clearCompleted();
-    this.isFlushing = false;
     return { synced, failed };
+    } finally {
+      this.isFlushing = false;
+    }
   }
 
   public async retryItem(id: string): Promise<{ synced: boolean; error?: string }> {
@@ -948,6 +1036,18 @@ class OfflineOutboxQueue {
         if (!inventoryItem?.id) throw new Error('اطلاعات کالای صف‌شده برای همگام‌سازی ناقص است.');
         return await SupabaseSyncEngine.syncInventoryItem(inventoryItem, item.tenantId, true);
       }
+      case 'warehouse': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncWarehouse(item.payload, item.tenantId);
+      }
+      case 'inventoryStructure': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncInventoryTreeGroup(item.payload.kind, item.payload.group, item.tenantId);
+      }
+      case 'warehouseOperation': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncWarehouseInventoryOperation(item.payload, item.tenantId);
+      }
       case 'invoice': {
         const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
         const invoice = item.payload?.invoice || item.payload;
@@ -958,7 +1058,9 @@ class OfflineOutboxQueue {
         // ۱. ابتدا تلاش برای بازیابی آرتیکل‌های واقعی دفتر کل از localStorage
         if ((!entries || entries.length === 0) && invoice?.id && typeof window !== 'undefined' && window.localStorage) {
           try {
-            const rawEntries = window.localStorage.getItem('habino_accounting_entries');
+            const rawEntries =
+              window.localStorage.getItem('habino_entries') ||
+              window.localStorage.getItem('habino_accounting_entries');
             if (rawEntries) {
               const parsed = JSON.parse(rawEntries);
               if (Array.isArray(parsed)) {
@@ -1045,6 +1147,10 @@ class OfflineOutboxQueue {
       case 'installment': {
         const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
         return await SupabaseSyncEngine.syncInstallment(item.payload, item.tenantId, true);
+      }
+      case 'loanContract': {
+        const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');
+        return await SupabaseSyncEngine.syncLoanContract(item.payload, item.tenantId, true);
       }
       case 'bankAccount': {
         const { SupabaseSyncEngine } = await import('./supabaseSyncEngine');

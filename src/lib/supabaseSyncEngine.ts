@@ -14,7 +14,7 @@ import {
   isLocalSupabaseBridgeAllowed,
   type FreshSupabaseAccessToken
 } from './supabaseAuth';
-import { Invoice, InvoiceItem, Transaction, Client, ClientOpeningSource, Check, InventoryItem, BankAccount, Installment, Project, AccountingEntry, CompanySettings, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
+import { Invoice, InvoiceItem, Transaction, Client, ClientOpeningSource, Check, InventoryItem, InventoryWarehouse, InventoryTreeGroup, WarehouseInventoryOperation, BankAccount, Installment, LoanContract, Project, AccountingEntry, CompanySettings, EquityCompanyProfile, EquityOwnershipPosition, EquityEvent, FixedAssetRecord } from '../types';
 import { toPostgresDate, fromPostgresDate } from './dateUtils';
 import { HabinoOfflineQueue, OfflineQueueItem } from './offlineQueueEngine';
 import { HabinoAccountingKernel } from './accountingKernel';
@@ -90,6 +90,7 @@ export interface HydratedSupabaseData {
   inventory: InventoryItem[];
   bankAccounts: BankAccount[];
   installments: Installment[];
+  loanContracts: LoanContract[];
   projects: Project[];
   accountingEntries?: AccountingEntry[];
   settings?: any;
@@ -1157,10 +1158,23 @@ export class SupabaseSyncEngine {
       // 7. Installments
       let { data: instRows, error: installmentError } = await fetchTenantRows('installments');
 
-      // 8. Projects
+      // 8. Independent loan contracts
+      let { data: loanRows, error: loanError } = await fetchTenantRows('loan_contracts');
+      let loanWarning: string | null = null;
+      if (loanError && (
+        loanError.code === '42P01' ||
+        loanError.code === 'PGRST205' ||
+        (String(loanError.message).includes('loan_contracts') && String(loanError.message).toLowerCase().includes('schema cache'))
+      )) {
+        loanWarning = 'جدول قراردادهای مستقل وام هنوز در پایگاه‌داده ابری وجود ندارد؛ مایگریشن 20261216_independent_loan_contracts.sql را اجرا کنید.';
+        loanRows = [];
+        loanError = null;
+      }
+
+      // 9. Projects
       let { data: projRows, error: projectError } = await fetchTenantRows('projects');
 
-      // 9. Accounting Entries
+      // 10. Accounting Entries
       let entryRows: any[] | null = null;
       let entryWarning: string | null = null;
       try {
@@ -1326,6 +1340,7 @@ export class SupabaseSyncEngine {
       if (chkErr) return fetchFailure('checks', chkErr);
       if (bankError) return fetchFailure('bank_accounts', bankError);
       if (installmentError) return fetchFailure('installments', installmentError);
+      if (loanError) return fetchFailure('loan_contracts', loanError);
       if (projectError) return fetchFailure('projects', projectError);
 
       // Strict tenant scope guard on hydrated cloud rows to prevent cross-tenant leakage
@@ -1345,6 +1360,7 @@ export class SupabaseSyncEngine {
       invItemRows = keepActiveTenantRows(invItemRows);
       bankRows = keepActiveTenantRows(bankRows);
       instRows = keepActiveTenantRows(instRows);
+      loanRows = keepActiveTenantRows(loanRows);
       projRows = keepActiveTenantRows(projRows);
       if (entryRows !== null) {
         entryRows = keepActiveTenantRows(entryRows);
@@ -1442,6 +1458,7 @@ export class SupabaseSyncEngine {
           code: row.code || '',
           barcode,
           category,
+          inventoryGroupId: meta.inventoryGroupId || row.inventory_group_id || undefined,
           type: (row.type === 'service' || row.type === 'services') ? 'service' : 'good',
           unit: row.unit || 'عدد',
           buyPrice,
@@ -1511,6 +1528,36 @@ export class SupabaseSyncEngine {
         planApprovedBy: row.plan_approved_by || 'legacy',
         planApprovedAt: row.plan_approved_at || row.created_at || new Date(0).toISOString()
       }));
+
+      const normalizedLoanContracts: LoanContract[] = (loanRows || []).map((row: any) => {
+        const installments = typeof row.installments === 'string'
+          ? JSON.parse(row.installments)
+          : row.installments;
+        if (!Array.isArray(installments)) {
+          throw new Error(`برنامه اقساط قرارداد وام ${row.id} ساختار معتبر ندارد.`);
+        }
+        return {
+          id: row.id,
+          tenantId: row.tenant_id || tenantId,
+          direction: row.direction,
+          clientId: row.client_id,
+          clientName: row.client_name || '',
+          bankAccountId: row.bank_account_id,
+          principalAmount: Number(row.principal_amount),
+          annualContractRatePercent: Number(row.annual_contract_rate_percent),
+          directTransactionCosts: Number(row.direct_transaction_costs || 0),
+          initialCarryingAmount: Number(row.initial_carrying_amount),
+          effectiveMonthlyRate: Number(row.effective_monthly_rate),
+          contractDate: fromPostgresDate(row.contract_date) || '',
+          firstDueDate: fromPostgresDate(row.first_due_date) || '',
+          status: row.status,
+          approvalReference: row.approval_reference || '',
+          approvedBy: row.approved_by || '',
+          createdAt: row.created_at || '',
+          issuanceTransactionId: row.issuance_transaction_id,
+          installments
+        } as LoanContract;
+      });
 
       const normalizedProjects: Project[] = (projRows || []).map((row: any) => {
         const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
@@ -1662,16 +1709,18 @@ export class SupabaseSyncEngine {
       counts.inventory = normalizedInventory.length;
       counts.bankAccounts = normalizedBanks.length;
       counts.installments = normalizedInstallments.length;
+      counts.loanContracts = normalizedLoanContracts.length;
       counts.projects = normalizedProjects.length;
       counts.accountingEntries = normalizedEntries.length;
 
       const totalCount = Object.values(counts).reduce((a, b) => a + b, 0);
+      const syncWarnings = [entryWarning, loanWarning].filter(Boolean);
 
       return {
         success: true,
         counts,
-        message: entryWarning
-          ? `تعداد ${totalCount} رکورد با موفقیت دریافت گردید. (${entryWarning})`
+        message: syncWarnings.length > 0
+          ? `تعداد ${totalCount} رکورد با موفقیت دریافت گردید. (${syncWarnings.join('؛ ')})`
           : totalCount > 0 
             ? `تعداد ${totalCount} رکورد با موفقیت از پایگاه داده سوپابیس بارگذاری گردید.` 
             : 'اتصال به سوپابیس موفق بود و همه جداول آماده پذیرش داده هستند.',
@@ -1683,6 +1732,7 @@ export class SupabaseSyncEngine {
           inventory: normalizedInventory,
           bankAccounts: normalizedBanks,
           installments: normalizedInstallments,
+          loanContracts: normalizedLoanContracts,
           projects: normalizedProjects,
           accountingEntries: entryRows === null ? undefined : normalizedEntries,
           settings: normalizedSettings
@@ -2476,6 +2526,99 @@ export class SupabaseSyncEngine {
   /**
    * Sync single inventory item directly to Supabase
    */
+  static async syncWarehouse(warehouse: InventoryWarehouse, tenantId?: string): Promise<boolean> {
+    const client = getSupabaseClient();
+    const tId = tenantId || warehouse.tenantId;
+    if (!client || !isValidUuid(tId) || warehouse.tenantId !== tId || !isValidUuid(warehouse.id)) {
+      throw new Error('شناسه انبار یا مستأجر برای همگام‌سازی معتبر نیست.');
+    }
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed || access.isSuperAdmin) {
+      throw new Error(access.message || 'نشست جاری مجاز به همگام‌سازی انبار نیست.');
+    }
+    const { error } = await client.from('warehouses').upsert({
+      id: warehouse.id,
+      tenant_id: tId,
+      name: warehouse.name,
+      is_default: warehouse.isDefault,
+      stock_by_item: warehouse.stockByItem,
+      group_id: warehouse.groupId || null
+    }, { onConflict: 'tenant_id,id', ignoreDuplicates: true });
+    if (error) throw new Error(`همگام‌سازی انبار «${warehouse.name}» ناموفق بود: ${error.message}`);
+    return true;
+  }
+
+  static async syncInventoryTreeGroup(
+    kind: 'warehouse' | 'inventory',
+    group: InventoryTreeGroup,
+    tenantId?: string
+  ): Promise<boolean> {
+    const client = getSupabaseClient();
+    const tId = tenantId || group.tenantId;
+    if (!client || !isValidUuid(tId) || group.tenantId !== tId || !isValidUuid(group.id)) {
+      throw new Error('شناسه گروه یا مستأجر برای همگام‌سازی معتبر نیست.');
+    }
+    const access = await validateTenantSyncAccess(client, tId);
+    if (!access.allowed || access.isSuperAdmin) {
+      throw new Error(access.message || 'نشست جاری مجاز به همگام‌سازی گروه انبار یا کالا نیست.');
+    }
+    const table = kind === 'warehouse' ? 'warehouse_groups' : 'inventory_groups';
+    const { error } = await client.from(table).upsert({
+      id: group.id,
+      tenant_id: tId,
+      name: group.name,
+      parent_id: group.parentId || null
+    }, { onConflict: 'tenant_id,id', ignoreDuplicates: true });
+    if (error) throw new Error(`همگام‌سازی گروه «${group.name}» ناموفق بود: ${error.message}`);
+    return true;
+  }
+
+  static async syncWarehouseInventoryOperation(
+    payload: {
+      operation: WarehouseInventoryOperation;
+      entries: AccountingEntry[];
+      item: InventoryItem;
+      warehouses: InventoryWarehouse[];
+    },
+    tenantId: string
+  ): Promise<boolean> {
+    const client = getSupabaseClient();
+    if (!client || !isValidUuid(tenantId)) {
+      throw new Error('برای ثبت عملیات چندانباره، اتصال و شناسه UUID مستأجر معتبر لازم است.');
+    }
+    if (
+      !payload?.operation ||
+      payload.operation.id === '' ||
+      payload.item?.tenantId !== tenantId ||
+      payload.warehouses.some(warehouse => warehouse.tenantId !== tenantId)
+    ) {
+      throw new Error('اطلاعات عملیات چندانباره با مستأجر فعال تطبیق ندارد.');
+    }
+    const access = await validateTenantSyncAccess(client, tenantId);
+    if (!access.allowed || access.isSuperAdmin) {
+      throw new Error(access.message || 'نشست جاری مجاز به ثبت عملیات چندانباره نیست.');
+    }
+    const { error } = await client.rpc('rpc_apply_warehouse_inventory_operation', {
+      p_operation_id: payload.operation.id,
+      p_tenant_id: tenantId,
+      p_operation: {
+        ...payload.operation,
+        warehouses: payload.warehouses.map(warehouse => ({
+          id: warehouse.id,
+          name: warehouse.name,
+          isDefault: warehouse.isDefault,
+          groupId: warehouse.groupId || null,
+          stockByItem: warehouse.stockByItem
+        }))
+      },
+      p_entries: payload.entries
+    });
+    if (error) {
+      throw new Error(`ثبت اتمیک عملیات چندانباره در ابر ناموفق بود: ${error.message}`);
+    }
+    return true;
+  }
+
   static async syncInventoryItem(item: InventoryItem, tenantId?: string, throwOnError = false): Promise<boolean> {
     const client = getSupabaseClient();
     const tId = tenantId || item.tenantId ||
@@ -2517,7 +2660,8 @@ export class SupabaseSyncEngine {
         stock_quantity: stock,
         minStock,
         min_stock: minStock,
-        category: item.category || 'خدمات'
+        category: item.category || 'خدمات',
+        inventoryGroupId: item.inventoryGroupId || null
       };
       const primaryRow = {
         id: safeId,
@@ -3358,6 +3502,49 @@ export class SupabaseSyncEngine {
     return !res.error;
   }
 
+  static async syncLoanContract(
+    contract: LoanContract,
+    tenantId?: string,
+    throwOnError = false
+  ): Promise<boolean> {
+    const client = getSupabaseClient();
+    if (!client) {
+      if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
+      return false;
+    }
+    const tId = tenantId || contract.tenantId;
+    if (!tId || tId !== contract.tenantId) {
+      throw new Error('مستأجر قرارداد وام با مستأجر صف همگام‌سازی مطابقت ندارد.');
+    }
+    const row = {
+      id: ensureValidUuid(contract.id, 'loan-contract'),
+      tenant_id: tId,
+      direction: contract.direction,
+      client_id: ensureValidUuid(contract.clientId, 'client'),
+      client_name: contract.clientName,
+      bank_account_id: ensureValidUuid(contract.bankAccountId, 'bank'),
+      principal_amount: contract.principalAmount,
+      annual_contract_rate_percent: contract.annualContractRatePercent,
+      direct_transaction_costs: contract.directTransactionCosts,
+      initial_carrying_amount: contract.initialCarryingAmount,
+      effective_monthly_rate: contract.effectiveMonthlyRate,
+      contract_date: toPostgresDate(contract.contractDate),
+      first_due_date: toPostgresDate(contract.firstDueDate),
+      status: contract.status,
+      approval_reference: contract.approvalReference,
+      approved_by: contract.approvedBy,
+      issuance_transaction_id: ensureValidUuid(contract.issuanceTransactionId, 'transaction'),
+      installments: contract.installments,
+      created_at: contract.createdAt,
+      updated_at: new Date().toISOString()
+    };
+    const result = await adaptiveUpsert(client, 'loan_contracts', [row]);
+    if (result.error && throwOnError) {
+      throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی قرارداد وام');
+    }
+    return !result.error;
+  }
+
   /**
    * Sync single project directly to Supabase
    */
@@ -3825,6 +4012,7 @@ export class SupabaseSyncEngine {
 
     // ۱. بررسی کنترل همزمانی خوش‌بینانه (OCC) و حل تعارض
     let effectiveInvoice = invoiceForSync;
+    let existingRawRow: Record<string, any> | null = null;
     try {
       const { data: existingRow } = await client
         .from('invoices')
@@ -3833,6 +4021,7 @@ export class SupabaseSyncEngine {
         .maybeSingle();
 
       if (existingRow) {
+        existingRawRow = existingRow as Record<string, any>;
         const remoteInvoice = normalizeSupabaseInvoiceRow(existingRow, tId);
         const conflictCheck = HabinoConflictResolutionEngine.detectConflict(invoiceForSync, remoteInvoice);
         if (conflictCheck.hasConflict) {
@@ -3933,6 +4122,28 @@ export class SupabaseSyncEngine {
         }
       }
 
+      const remoteIsPosted = Boolean(
+        existingRawRow &&
+        !['proforma', 'proforma_sale', 'proforma_purchase', 'pre_invoice'].includes(String(existingRawRow.type || '')) &&
+        String(existingRawRow.status || '') !== 'draft'
+      );
+      const remoteMetaObj = existingRawRow?.metadata && typeof existingRawRow.metadata === 'object' && !Array.isArray(existingRawRow.metadata)
+        ? existingRawRow.metadata
+        : null;
+      const remoteHasInstallmentPlan = Boolean(
+        remoteMetaObj?.installmentPlan && typeof remoteMetaObj.installmentPlan === 'object'
+      );
+      const localHasInstallmentPlan = Boolean(
+        sanitizedMeta?.installmentPlan && typeof sanitizedMeta.installmentPlan === 'object'
+      );
+      const preserveRemotePostPlanItems = Boolean(
+        remoteIsPosted &&
+        remoteHasInstallmentPlan &&
+        localHasInstallmentPlan &&
+        Array.isArray(existingRawRow?.items) &&
+        Math.abs(grand - Number(existingRawRow?.grand_total ?? grand)) <= 0.01
+      );
+
       const rpcInvoicePayload = {
         id: safeId,
         invoiceNumber: invNum,
@@ -3948,14 +4159,14 @@ export class SupabaseSyncEngine {
         clientId: ensureUuidOrNull(effectiveInvoice.clientId, 'client'),
         clientName: clientName,
         projectId: effectiveInvoice.projectId ? ensureUuidOrNull(effectiveInvoice.projectId, 'project') : null,
-        items: sanitizedItems,
-        subtotal: sub,
-        totalDiscount: disc,
-        total_discount: disc,
-        totalTax: tx,
-        total_tax: tx,
-        grandTotal: grand,
-        grand_total: grand,
+        items: preserveRemotePostPlanItems ? existingRawRow!.items : sanitizedItems,
+        subtotal: preserveRemotePostPlanItems && existingRawRow?.subtotal !== undefined ? Number(existingRawRow.subtotal) : sub,
+        totalDiscount: preserveRemotePostPlanItems && existingRawRow?.total_discount !== undefined ? Number(existingRawRow.total_discount) : disc,
+        total_discount: preserveRemotePostPlanItems && existingRawRow?.total_discount !== undefined ? Number(existingRawRow.total_discount) : disc,
+        totalTax: preserveRemotePostPlanItems && existingRawRow?.total_tax !== undefined ? Number(existingRawRow.total_tax) : tx,
+        total_tax: preserveRemotePostPlanItems && existingRawRow?.total_tax !== undefined ? Number(existingRawRow.total_tax) : tx,
+        grandTotal: preserveRemotePostPlanItems && existingRawRow?.grand_total !== undefined ? Number(existingRawRow.grand_total) : grand,
+        grand_total: preserveRemotePostPlanItems && existingRawRow?.grand_total !== undefined ? Number(existingRawRow.grand_total) : grand,
         amountPaid: financialSummary.amountPaid,
         amount_paid: financialSummary.amountPaid,
         remainingAmount: financialSummary.remainingAmount,
@@ -3964,8 +4175,12 @@ export class SupabaseSyncEngine {
         previous_balance: previousBalance,
         totalDebt,
         total_debt: totalDebt,
-        notes: effectiveInvoice.notes || null,
-        terms: effectiveInvoice.terms || null,
+        notes: remoteIsPosted && existingRawRow && existingRawRow.notes !== undefined
+          ? existingRawRow.notes
+          : (effectiveInvoice.notes || null),
+        terms: remoteIsPosted && existingRawRow && existingRawRow.terms !== undefined
+          ? existingRawRow.terms
+          : (effectiveInvoice.terms || null),
         metadata: {
           ...sanitizedMeta,
           ...(invoiceForSync.id !== safeId ? { originalId: invoiceForSync.id } : {}),
@@ -4010,7 +4225,14 @@ export class SupabaseSyncEngine {
           return false;
         }
 
-        const reason = `${rpcRes.errorCode || 'RPC_EXCEPTION'}: ${rpcRes.error || 'خطای RPC'}`;
+        const rawReason = `${rpcRes.errorCode || 'RPC_EXCEPTION'}: ${rpcRes.error || 'خطای RPC'}`;
+        const isMissingInstallmentSyncMigration =
+          rpcRes.errorCode === 'DB_TRANSACTION_ROLLBACK' &&
+          String(rpcRes.error || '').includes('اطلاعات مالی سند ثبت‌شده قفل است') &&
+          Boolean(sanitizedMeta?.installmentPlan);
+        const reason = isMissingInstallmentSyncMigration
+          ? `MISSING_INSTALLMENT_SYNC_MIGRATION: ${rawReason} — برای همگام‌سازی فاکتور تقسیط‌شده، اجرای مایگریشن Supabase (20261215_harden_installment_plan_sync_on_posted_invoices.sql) الزامی است.`
+          : rawReason;
         alreadyLoggedRpcFailure = true;
         console.error('[SyncInvoice] RPC atomic register rejected by DB:', rpcRes.errorCode, rpcRes.error);
         const permanentErrorCodes = [
@@ -4027,9 +4249,9 @@ export class SupabaseSyncEngine {
           'INVALID_TENANT',
           'UNSUPPORTED_INVOICE_TYPE'
         ];
-        if (permanentErrorCodes.includes(rpcRes.errorCode)) {
+        if (permanentErrorCodes.includes(rpcRes.errorCode) || isMissingInstallmentSyncMigration) {
           recordDocumentDiagnosticEvent('DOCUMENT_SYNC_FAILED', tId, 'FAILED', correlationId, {
-            reasonCode: rpcRes.errorCode || 'RPC_REJECTED'
+            reasonCode: isMissingInstallmentSyncMigration ? 'MISSING_INSTALLMENT_SYNC_MIGRATION' : (rpcRes.errorCode || 'RPC_REJECTED')
           });
           enqueueInvoice(effectiveInvoice, reason);
           return false;

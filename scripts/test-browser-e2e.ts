@@ -645,7 +645,7 @@ async function run() {
           (window as any).__e2ePrintTriggered = true;
         };
       });
-      await page.click('button[title="چاپ سند"]');
+      await page.getByRole('button', { name: 'چاپ', exact: true }).click();
       await page.waitForFunction(() => (window as any).__e2ePrintTriggered === true, null, { timeout: 5_000 });
       await page.emulateMedia({ media: 'print' });
       const printIsolation = await page.evaluate(() => {

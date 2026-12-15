@@ -16,6 +16,7 @@ import { FUTURE_RELEASE_MODULES, HabinoAuthEngine, PLATFORM_ONLY_MODULES, ROLE_D
 import { ENABLE_OS_DESKTOP } from './lib/moduleVisibility';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { SUPABASE_LOGIN_REQUEST_EVENT } from './lib/supabaseAuth';
+import { getSupabaseClient, getSupabaseConfig } from './lib/supabase';
 import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
 import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
 import { HabinoBrandLogo } from './components/common/HabinoBrandLogo';
@@ -210,6 +211,7 @@ const MainLayout: React.FC = () => {
     installments,
     inventory
   } = useAccounting();
+  const [mentionNotifications, setMentionNotifications] = useState<SmartNotification[]>([]);
   const [isSidebarLocked, setIsSidebarLocked] = useState<boolean>(() => {
     const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;
     const stored = localStorage.getItem(key);
@@ -247,10 +249,12 @@ const MainLayout: React.FC = () => {
       calendar: 'persian'
     }).format(date).replace(/\u200e/g, '').replace(/-/g, '/');
     const today = formatJalali(new Date());
-    const maxDate = formatJalali(new Date(Date.now() + 7 * 86_400_000));
-    const inRange = (dueDate: string) =>
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowDate = formatJalali(tomorrow);
+    const inRange = (dueDate: string, rangeEndDate: string) =>
       typeof dueDate === 'string' && /^\d{4}\/\d{2}\/\d{2}$/.test(dueDate) &&
-      dueDate >= today && dueDate <= maxDate;
+      dueDate >= today && dueDate <= rangeEndDate;
     const overdue = (dueDate: string) =>
       typeof dueDate === 'string' && /^\d{4}\/\d{2}\/\d{2}$/.test(dueDate) && dueDate < today;
 
@@ -259,7 +263,7 @@ const MainLayout: React.FC = () => {
       checks
         .filter(check => (check.tenantId || 'tenant-main') === tenantId)
         .filter(check => check.status === 'pending')
-        .filter(check => overdue(check.dueDate) || inRange(check.dueDate))
+        .filter(check => overdue(check.dueDate) || inRange(check.dueDate, tomorrowDate))
         .forEach(check => items.push({
           id: `check-${check.id}`,
           kind: 'check',
@@ -273,7 +277,7 @@ const MainLayout: React.FC = () => {
       installments
         .filter(installment => (installment.tenantId || 'tenant-main') === tenantId)
         .filter(installment => installment.status !== 'paid')
-        .filter(installment => overdue(installment.dueDate) || inRange(installment.dueDate))
+        .filter(installment => overdue(installment.dueDate) || inRange(installment.dueDate, tomorrowDate))
         .forEach(installment => items.push({
           id: `installment-${installment.id}`,
           kind: 'installment',
@@ -298,8 +302,69 @@ const MainLayout: React.FC = () => {
           moduleId: 'inventory'
         }));
     }
-    return items;
-  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule]);
+    return [...items, ...mentionNotifications];
+  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule, mentionNotifications]);
+
+  useEffect(() => {
+    let active = true;
+    const loadMentionNotifications = async () => {
+      const tenantId = activeTenant?.id;
+      const plan = activeTenant?.subscription?.plan;
+      const hasNotesEntitlement = plan === 'professional' || plan === 'enterprise' ||
+        activeTenant?.subscription?.activeAddons?.includes('addon_internal_document_notes');
+      if (
+        !getSupabaseConfig().isConfigured ||
+        !currentUser ||
+        !tenantId ||
+        tenantId === 'all' ||
+        currentUser.role === 'super_admin' ||
+        !hasNotesEntitlement
+      ) {
+        setMentionNotifications([]);
+        return;
+      }
+      const { data, error } = await getSupabaseClient()
+        .from('document_notes')
+        .select('id, document_type, document_id, body, author_name, created_at')
+        .eq('tenant_id', tenantId)
+        .contains('mentions', [currentUser.id])
+        .order('created_at', { ascending: false })
+        .limit(25);
+      if (!active) return;
+      if (error) {
+        console.warn('[Notifications] Could not load document mentions:', error.message);
+        setMentionNotifications([]);
+        return;
+      }
+      setMentionNotifications((data || []).map(note => ({
+        id: `mention-${note.id}`,
+        kind: 'mention',
+        title: `اشاره در ${note.document_type === 'invoice' ? 'فاکتور' : 'سند حسابداری'}`,
+        detail: `${note.author_name}: ${String(note.body).slice(0, 140)}`,
+        overdue: false,
+        moduleId: note.document_type === 'invoice' ? 'invoices' : 'ledger'
+      })));
+    };
+    void loadMentionNotifications();
+    const refreshTimer = window.setInterval(() => { void loadMentionNotifications(); }, 60_000);
+    const realtimeClient = getSupabaseClient();
+    const mentionsChannel = getSupabaseConfig().isConfigured
+      ? realtimeClient
+        .channel(`document-mentions-${activeTenant?.id}-${currentUser?.id}`)
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'document_notes',
+          filter: `tenant_id=eq.${activeTenant?.id}`
+        }, () => { void loadMentionNotifications(); })
+        .subscribe()
+      : null;
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+      if (mentionsChannel) void realtimeClient.removeChannel(mentionsChannel);
+    };
+  }, [currentUser?.id, currentUser?.role, activeTenant?.id, activeTenant?.subscription]);
 
   useEffect(() => {
     const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;

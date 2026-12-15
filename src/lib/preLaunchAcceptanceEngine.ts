@@ -11,7 +11,7 @@
 import { computeSHA256 } from './didProtocol';
 import { TaxpayerEngine, validateVerhoeffChecksum } from './taxpayerEngine';
 import { EscPosPrinterEngine } from './escPosPrinterEngine';
-import { validateInvoiceClientId } from '../components/Invoices';
+import { validateInvoiceClientId } from './invoiceClientValidation';
 import { HabinoOfflineQueue } from './offlineQueueEngine';
 import { AccountingAutomatedTestEngine } from './accountingAutomatedTestEngine';
 
@@ -962,7 +962,7 @@ export class PreLaunchAcceptanceEngine {
       outputDetails: t10Passed
         ? `گیت اعتبارسنجی حضور و صحت فرمت فیلد client_id با موفقیت آزموده شد: مقادیر خالی، مقادیر فیک متنی، کاراکترهای مخرب و فرمت‌های غیرمجاز مسدود شده و تمام ${safeInvoices.length} فاکتور معتبر هستند.`
         : `خطای اعتبارسنجی client_id: ${invalidClientInvoices.length} فاکتور نامعتبر یا عدم انسداد مقادیر نامعتبر در تست سنتتیک!`,
-      diagnosticAdvice: t10Passed ? undefined : 'گیت امنیتی کامپوننت Invoices.tsx و تابع validateInvoiceClientId را بازبینی نمایید.'
+      diagnosticAdvice: t10Passed ? undefined : 'گیت امنیتی اعتبارسنجی طرف‌حساب و تابع validateInvoiceClientId را بازبینی نمایید.'
     });
 
     // ----------------------------------------------------

@@ -16,7 +16,9 @@ import {
   Project,
   InventoryItem,
   BankAccount,
-  BankOpeningSource
+  BankOpeningSource,
+  LoanContract,
+  LoanInstallment
 } from '../types';
 import { HabinoAccountingKernel } from './accountingKernel';
 import { ensureValidUuid } from './accountingEntryNormalization';
@@ -44,6 +46,7 @@ import {
   getTransactionPurpose,
   getTransactionPurposeGroups
 } from './transactionAccounting';
+import { calculateLoanSchedule } from './loanScheduleEngine';
 
 export interface FinancialStateSnapshot {
   invoices: Invoice[];
@@ -55,6 +58,37 @@ export interface FinancialStateSnapshot {
   projects: Project[];
   inventory?: InventoryItem[];
   bankAccounts?: BankAccount[];
+  loanContracts?: LoanContract[];
+}
+
+export interface CreateLoanContractInput {
+  direction: 'received' | 'granted';
+  clientId: string;
+  bankAccountId: string;
+  principalAmount: number;
+  annualContractRatePercent: number;
+  installmentCount: number;
+  directTransactionCosts?: number;
+  contractDate: string;
+  firstDueDate: string;
+  approvalReference: string;
+  approvedBy: string;
+}
+
+export interface RecordLoanInstallmentPaymentInput {
+  loanContractId: string;
+  installmentId: string;
+  paymentDate: string;
+  idempotencyKey: string;
+}
+
+export interface LoanOperationResult {
+  nextState: FinancialStateSnapshot;
+  loanContract: LoanContract;
+  transaction: Transaction;
+  accountingEntries: AccountingEntry[];
+  client: Client;
+  bankAccount: BankAccount;
 }
 
 export interface AtomicOperationResult<T> {
@@ -264,6 +298,318 @@ export class HabinoAtomicTransactionWrapper {
     }
 
     return `${year}/${String(month).padStart(2, '0')}/${String(Math.min(day, maxDay)).padStart(2, '0')}`;
+  }
+
+  private static loanEntry(
+    tenantId: string,
+    documentNumber: string,
+    date: string,
+    description: string,
+    accountCode: string,
+    accountTitle: string,
+    debit: number,
+    credit: number,
+    client: Client,
+    contractId: string,
+    bankAccount?: BankAccount
+  ): AccountingEntry {
+    const isBankEntry = Boolean(bankAccount && (accountCode.startsWith('10101') || accountCode.startsWith('10102')));
+    return {
+      id: HabinoAccountingKernel.generateUUID(),
+      tenantId,
+      documentNumber,
+      date,
+      description,
+      accountCode,
+      accountTitle,
+      ...(isBankEntry ? {
+        tafsiliCode: bankAccount!.id,
+        tafsiliTitle: bankAccount!.accountTitle || bankAccount!.bankName,
+        tafsiliType: 'bank_fund' as const,
+        groupCode: '1',
+        kolCode: '10',
+        moeinCode: accountCode
+      } : {}),
+      debit,
+      credit,
+      clientId: client.id,
+      clientName: client.name,
+      referenceId: contractId,
+      created_at: getCurrentDocumentTimestamp()
+    };
+  }
+
+  public static atomicCreateLoanContract(
+    currentState: FinancialStateSnapshot,
+    input: CreateLoanContractInput,
+    tenantId: string
+  ): LoanOperationResult {
+    const snapshot = this.createWorkingSnapshot(currentState);
+    const client = snapshot.clients.find(item =>
+      item.id === input.clientId && (!item.tenantId || item.tenantId === tenantId) && !item.is_deleted
+    );
+    if (!client) throw new Error('طرف‌حساب معتبر برای قرارداد وام انتخاب کنید.');
+
+    const bankAccount = snapshot.bankAccounts?.find(item =>
+      item.id === input.bankAccountId && (!item.tenantId || item.tenantId === tenantId)
+    );
+    if (!bankAccount) throw new Error('حساب صندوق یا بانک معتبر برای قرارداد وام انتخاب کنید.');
+
+    if (!input.approvedBy?.trim() || !input.approvalReference?.trim() || !input.contractDate) {
+      throw new Error('تاریخ قرارداد، مرجع تأیید و تأییدکننده الزامی است.');
+    }
+
+    const schedule = calculateLoanSchedule({
+      direction: input.direction,
+      principalAmount: input.principalAmount,
+      annualContractRatePercent: input.annualContractRatePercent,
+      installmentCount: input.installmentCount,
+      firstDueDate: input.firstDueDate,
+      directTransactionCosts: input.directTransactionCosts
+    });
+    const lockKeys = [`client:${tenantId}:${client.id}`, `bank:${tenantId}:${bankAccount.id}`];
+    const releaseLock = HabinoRecordLockManager.tryLock(lockKeys);
+    if (!releaseLock) throw new Error('طرف‌حساب یا حساب بانکی هم‌زمان در حال ویرایش است؛ دوباره تلاش کنید.');
+
+    try {
+      const contractId = HabinoAccountingKernel.generateUUID();
+      const transactionId = HabinoAccountingKernel.generateUUID();
+      const accountCode = input.direction === 'received' ? '40501' : '10404';
+      const accountTitle = input.direction === 'received'
+        ? 'تسهیلات و وام‌های دریافتی'
+        : 'وام و تسهیلات پرداختی به اشخاص';
+      const cashCode = bankAccount.accountCode || (bankAccount.accountType === 'cash' ? '10101' : '10102');
+      const cashTitle = bankAccount.accountTitle || bankAccount.bankName;
+      const amount = schedule.initialCarryingAmount;
+      if (input.direction === 'granted' && Number(bankAccount.balance || 0) < amount) {
+        throw new Error('موجودی صندوق یا حساب بانکی برای پرداخت اصل و هزینه‌های قرارداد کافی نیست.');
+      }
+
+      const now = getCurrentDocumentTimestamp();
+      const installments: LoanInstallment[] = schedule.installments.map(item => ({
+        ...item,
+        id: HabinoAccountingKernel.generateUUID(),
+        paidAmount: 0,
+        status: 'pending'
+      }));
+      const loanContract: LoanContract = {
+        id: contractId,
+        tenantId,
+        direction: input.direction,
+        clientId: client.id,
+        clientName: client.name,
+        bankAccountId: bankAccount.id,
+        principalAmount: schedule.principalAmount,
+        annualContractRatePercent: input.annualContractRatePercent,
+        directTransactionCosts: schedule.directTransactionCosts,
+        initialCarryingAmount: schedule.initialCarryingAmount,
+        effectiveMonthlyRate: schedule.effectiveMonthlyRate,
+        contractDate: input.contractDate,
+        firstDueDate: input.firstDueDate,
+        status: 'active',
+        approvalReference: input.approvalReference.trim(),
+        approvedBy: input.approvedBy.trim(),
+        createdAt: now,
+        issuanceTransactionId: transactionId,
+        installments
+      };
+      const transaction: Transaction = {
+        id: transactionId,
+        tenantId,
+        date: input.contractDate,
+        type: input.direction === 'received' ? 'income' : 'expense',
+        category: input.direction === 'received' ? 'دریافت تسهیلات' : 'پرداخت وام',
+        purpose: input.direction === 'received' ? 'loan_proceeds' : 'loan_disbursement',
+        counterAccountCode: accountCode,
+        amount,
+        description: `${input.direction === 'received' ? 'دریافت' : 'پرداخت'} قرارداد وام به ${client.name}`,
+        cashAccountId: bankAccount.id,
+        clientId: client.id,
+        clientName: client.name,
+        partnerTafsiliCode: client.id,
+        partnerTafsiliTitle: client.name,
+        metadata: { loanContractId: contractId, loanDirection: input.direction, approvalReference: loanContract.approvalReference },
+        created_at: now
+      };
+      const documentNumber = `LOAN-ISSUE-${contractId}`;
+      const entries: AccountingEntry[] = input.direction === 'received'
+        ? [
+            this.loanEntry(tenantId, documentNumber, input.contractDate, transaction.description, cashCode, cashTitle, amount, 0, client, contractId, bankAccount),
+            this.loanEntry(tenantId, documentNumber, input.contractDate, transaction.description, accountCode, accountTitle, 0, amount, client, contractId)
+          ]
+        : [
+            this.loanEntry(tenantId, documentNumber, input.contractDate, transaction.description, accountCode, accountTitle, amount, 0, client, contractId),
+            this.loanEntry(tenantId, documentNumber, input.contractDate, transaction.description, cashCode, cashTitle, 0, amount, client, contractId, bankAccount)
+          ];
+      HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, documentNumber);
+
+      snapshot.transactions.unshift(transaction);
+      snapshot.accountingEntries.push(...entries);
+      snapshot.loanContracts = [...(snapshot.loanContracts || []), loanContract];
+      snapshot.clients = snapshot.clients.map(item => item.id === client.id
+        ? { ...item, balance: (Number(item.balance) || 0) + (input.direction === 'received' ? -amount : amount) }
+        : item);
+      snapshot.bankAccounts = (snapshot.bankAccounts || []).map(item => item.id === bankAccount.id
+        ? { ...item, balance: Number(item.balance || 0) + (input.direction === 'received' ? amount : -amount) }
+        : item);
+      return {
+        nextState: snapshot,
+        loanContract,
+        transaction,
+        accountingEntries: entries,
+        client: snapshot.clients.find(item => item.id === client.id)!,
+        bankAccount: snapshot.bankAccounts.find(item => item.id === bankAccount.id)!
+      };
+    } finally {
+      releaseLock();
+    }
+  }
+
+  public static atomicRecordLoanInstallmentPayment(
+    currentState: FinancialStateSnapshot,
+    input: RecordLoanInstallmentPaymentInput,
+    tenantId: string
+  ): LoanOperationResult {
+    const snapshot = this.createWorkingSnapshot(currentState);
+    const releaseLoanLock = HabinoRecordLockManager.tryLock([
+      `loan-contract:${tenantId}:${input.loanContractId}`
+    ]);
+    if (!releaseLoanLock) throw new Error('قرارداد وام هم‌زمان در حال به‌روزرسانی است؛ دوباره تلاش کنید.');
+
+    try {
+    const duplicate = snapshot.transactions.find(item =>
+      item.metadata?.loanInstallmentPaymentKey === input.idempotencyKey
+    );
+    if (duplicate) {
+      const contract = (snapshot.loanContracts || []).find(item => item.id === input.loanContractId);
+      const client = contract && snapshot.clients.find(item => item.id === contract.clientId);
+      const bankAccount = contract && snapshot.bankAccounts?.find(item => item.id === contract.bankAccountId);
+      if (!contract || !client || !bankAccount) throw new Error('پرداخت تکراری یافت شد اما قرارداد مرتبط ناقص است.');
+      return {
+        nextState: snapshot,
+        loanContract: contract,
+        transaction: duplicate,
+        accountingEntries: snapshot.accountingEntries.filter(item =>
+          item.referenceId === contract.id && item.documentNumber === `LOAN-PAY-${input.idempotencyKey}`
+        ),
+        client,
+        bankAccount
+      };
+    }
+
+    const contractIndex = (snapshot.loanContracts || []).findIndex(item =>
+      item.id === input.loanContractId && item.tenantId === tenantId && item.status === 'active'
+    );
+    if (contractIndex < 0) throw new Error('قرارداد وام فعال متعلق به مستأجر جاری یافت نشد.');
+    const contract = snapshot.loanContracts![contractIndex];
+    const installmentIndex = contract.installments.findIndex(item =>
+      item.id === input.installmentId && item.status !== 'paid'
+    );
+    if (installmentIndex < 0) throw new Error('قسط پرداخت‌نشدهٔ قرارداد یافت نشد.');
+    if (contract.installments.slice(0, installmentIndex).some(item => item.status !== 'paid')) {
+      throw new Error('اقساط وام باید به ترتیب سررسید تسویه شوند.');
+    }
+    if (!input.paymentDate || !input.idempotencyKey?.trim()) {
+      throw new Error('تاریخ پرداخت و کلید یکتای ثبت پرداخت الزامی است.');
+    }
+
+    const clientIndex = snapshot.clients.findIndex(item =>
+      item.id === contract.clientId && (!item.tenantId || item.tenantId === tenantId)
+    );
+    const bankIndex = (snapshot.bankAccounts || []).findIndex(item =>
+      item.id === contract.bankAccountId && (!item.tenantId || item.tenantId === tenantId)
+    );
+    if (clientIndex < 0 || bankIndex < 0) throw new Error('طرف‌حساب یا حساب بانکی مرتبط با قرارداد یافت نشد.');
+    const client = snapshot.clients[clientIndex];
+    const bankAccount = snapshot.bankAccounts![bankIndex];
+    const installment = contract.installments[installmentIndex];
+    const payment = installment.paymentAmount;
+    if (contract.direction === 'received' && Number(bankAccount.balance || 0) < payment) {
+      throw new Error('موجودی صندوق یا بانک برای پرداخت قسط کافی نیست.');
+    }
+
+    const carryingReduction = Math.round(
+      (installment.openingCarryingAmount - installment.closingCarryingAmount + Number.EPSILON) * 100
+    ) / 100;
+    const transactionId = HabinoAccountingKernel.generateUUID();
+    const transaction: Transaction = {
+      id: transactionId,
+      tenantId,
+      date: input.paymentDate,
+      type: contract.direction === 'received' ? 'expense' : 'income',
+      category: contract.direction === 'received' ? 'بازپرداخت قسط وام' : 'وصول قسط وام پرداختی',
+      purpose: contract.direction === 'received' ? 'loan_repayment' : 'loan_collection',
+      counterAccountCode: contract.direction === 'received' ? '40501' : '10404',
+      amount: payment,
+      description: `قسط ${installment.installmentNumber} قرارداد وام ${contract.id}`,
+      cashAccountId: bankAccount.id,
+      clientId: client.id,
+      clientName: client.name,
+      partnerTafsiliCode: client.id,
+      partnerTafsiliTitle: client.name,
+      metadata: {
+        loanContractId: contract.id,
+        loanInstallmentId: installment.id,
+        loanInstallmentPaymentKey: input.idempotencyKey
+      },
+      created_at: getCurrentDocumentTimestamp()
+    };
+    const documentNumber = `LOAN-PAY-${input.idempotencyKey}`;
+    const cashCode = bankAccount.accountCode || (bankAccount.accountType === 'cash' ? '10101' : '10102');
+    const cashTitle = bankAccount.accountTitle || bankAccount.bankName;
+    const entries: AccountingEntry[] = contract.direction === 'received'
+      ? [
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '40501', 'تسهیلات و وام‌های دریافتی', carryingReduction, 0, client, contract.id),
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '60105', 'هزینه بهره تسهیلات دریافتی', installment.effectiveInterestAmount, 0, client, contract.id),
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, cashCode, cashTitle, 0, payment, client, contract.id, bankAccount)
+        ]
+      : [
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, cashCode, cashTitle, payment, 0, client, contract.id, bankAccount),
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '10404', 'وام و تسهیلات پرداختی به اشخاص', 0, carryingReduction, client, contract.id),
+          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '40106', 'درآمد بهره وام‌های پرداختی', 0, installment.effectiveInterestAmount, client, contract.id)
+        ];
+    HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, documentNumber);
+
+    const paidInstallment: LoanInstallment = {
+      ...installment,
+      paidAmount: payment,
+      paidDate: input.paymentDate,
+      paymentTransactionId: transactionId,
+      status: 'paid'
+    };
+    const installments = contract.installments.map((item, index) =>
+      index === installmentIndex ? paidInstallment : item
+    );
+    const updatedContract: LoanContract = {
+      ...contract,
+      installments,
+      status: installments.every(item => item.status === 'paid') ? 'settled' : 'active'
+    };
+    snapshot.loanContracts![contractIndex] = updatedContract;
+    snapshot.transactions.unshift(transaction);
+    snapshot.accountingEntries.push(...entries);
+    snapshot.clients[clientIndex] = {
+      ...client,
+      balance: (Number(client.balance) || 0) +
+        (contract.direction === 'received' ? carryingReduction : -carryingReduction)
+    };
+    snapshot.bankAccounts![bankIndex] = {
+      ...bankAccount,
+      balance: Number(bankAccount.balance || 0) +
+        (contract.direction === 'received' ? -payment : payment)
+    };
+
+    return {
+      nextState: snapshot,
+      loanContract: updatedContract,
+      transaction,
+      accountingEntries: entries,
+      client: snapshot.clients[clientIndex],
+      bankAccount: snapshot.bankAccounts![bankIndex]
+    };
+    } finally {
+      releaseLoanLock();
+    }
   }
 
   public static atomicCreateInstallmentPlan(
@@ -669,7 +1015,8 @@ export class HabinoAtomicTransactionWrapper {
       checks: JSON.parse(JSON.stringify(state.checks)),
       projects: JSON.parse(JSON.stringify(state.projects)),
       inventory: state.inventory ? JSON.parse(JSON.stringify(state.inventory)) : undefined,
-      bankAccounts: state.bankAccounts ? JSON.parse(JSON.stringify(state.bankAccounts)) : undefined
+      bankAccounts: state.bankAccounts ? JSON.parse(JSON.stringify(state.bankAccounts)) : undefined,
+      loanContracts: state.loanContracts ? JSON.parse(JSON.stringify(state.loanContracts)) : undefined
     };
   }
 
@@ -683,7 +1030,8 @@ export class HabinoAtomicTransactionWrapper {
       checks: [...state.checks],
       projects: [...state.projects],
       inventory: state.inventory ? [...state.inventory] : undefined,
-      bankAccounts: state.bankAccounts ? [...state.bankAccounts] : undefined
+      bankAccounts: state.bankAccounts ? [...state.bankAccounts] : undefined,
+      loanContracts: state.loanContracts ? [...state.loanContracts] : undefined
     };
   }
 
@@ -1784,7 +2132,8 @@ export class HabinoAtomicTransactionWrapper {
         );
       }
       if (txData.type !== 'transfer' && txData.type !== ([
-        'revenue', 'receivable_collection', 'customer_advance', 'loan_proceeds', 'owner_contribution'
+        'revenue', 'receivable_collection', 'customer_advance', 'loan_proceeds',
+        'loan_collection', 'owner_contribution'
       ].includes(purpose) ? 'income' : 'expense')) {
         throw new Error('نوع رویداد و ماهیت حسابداری تراکنش با هم سازگار نیستند.');
       }

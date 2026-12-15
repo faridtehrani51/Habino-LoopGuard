@@ -20,10 +20,11 @@ import { SearchableClientSelect } from './SearchableClientSelect';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { SayadCheckScannerModal } from './SayadCheckScannerModal';
 import { SayadCheckQrData } from '../lib/sayadBarcodeParser';
-import { validateInvoiceClientId } from './Invoices';
+import { validateInvoiceClientId } from '../lib/invoiceClientValidation';
 import { formatDocumentTime } from '../lib/documentTime';
 import { ModalPortal } from './common/ModalPortal';
 import { BankLogo } from './common/BankLogo';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 interface ChecksProps {
   initialSayadData?: SayadCheckQrData | null;
@@ -721,7 +722,10 @@ export const Checks: React.FC<ChecksProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="font-semibold text-slate-600 block">شناسه ۱۶ رقمی صیاد</label>
+                    <label className="font-semibold text-slate-600 flex items-center gap-1">
+                      شناسه ۱۶ رقمی صیاد
+                      <FieldHelpTooltip content="شناسه یکتای ۱۶ رقمی درج‌شده روی چک صیادی را وارد یا با دوربین اسکن کنید؛ این فیلد برای ثبت اختیاری است." />
+                    </label>
                     <button
                       type="button"
                       onClick={() => setShowScannerModal(true)}

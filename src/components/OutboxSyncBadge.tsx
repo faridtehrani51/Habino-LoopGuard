@@ -30,10 +30,14 @@ const TYPE_LABELS_FA: Record<OutboxItem['type'], string> = {
   client: 'طرف‌حساب',
   client_delete: 'حذف طرف‌حساب',
   inventory: 'کالا / خدمت انبار',
+  warehouse: 'انبار',
+  warehouseOperation: 'انبارگردانی / انتقال انبار',
+  inventoryStructure: 'گروه کالا / انبار',
   check: 'چک',
   entries: 'ردیف‌های دفتر کل',
   entries_delete: 'حذف ردیف‌های دفتر کل',
   installment: 'قسط',
+  loanContract: 'قرارداد وام',
   bankAccount: 'حساب بانکی/صندوق',
   signature: 'امضای دیجیتال',
   equityProfile: 'پروفایل سهامداری',
@@ -192,7 +196,8 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
       } else if (result.failed > 0) {
         setLastSyncResult(latestError || `${toPersianDigits(result.failed)} سند با خطا مواجه شد`);
       } else if (remainingItems.length > 0) {
-        setLastSyncResult(latestError || 'ارسال انجام نشد؛ وضعیت نشست Supabase را بررسی کنید.');
+        const blockReason = offlineOutbox.getBeforeTenantFlushBlockReason(activeTenantId);
+        setLastSyncResult(latestError || blockReason || 'ارسال انجام نشد؛ وضعیت نشست یا همگام‌سازی ابری را بررسی کنید.');
       } else {
         setLastSyncResult('صف خالی است');
       }
@@ -209,7 +214,14 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
     if (isSyncing || retryingItemId || isReadOnlySupportSession || !canMutateData('update').allowed) return;
     setRetryingItemId(id);
     try {
-      await offlineOutbox.retryItem(id);
+      const res = await offlineOutbox.retryItem(id);
+      if (res.synced) {
+        setLastSyncResult('سند با موفقیت همگام‌سازی شد');
+      } else {
+        const blockReason = offlineOutbox.getBeforeTenantFlushBlockReason(activeTenantId);
+        setLastSyncResult(res.error || blockReason || 'ارسال این سند انجام نشد؛ دلیل توقف را بررسی کنید.');
+      }
+      setTimeout(() => setLastSyncResult(null), 5000);
     } finally {
       setRetryingItemId(null);
     }

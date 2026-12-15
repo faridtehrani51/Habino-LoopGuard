@@ -92,7 +92,7 @@ assert.match(styles, /#printable-invoice\.paper-a4/);
 
 // BUG-INVOICE-STUDIO-01: one full-viewport split studio and one action bar, with a real live invoice.
 assert.match(invoiceStudio, /fixed inset-0/);
-assert.match(invoiceStudio, /lg:grid-cols-\[minmax\(350px,0\.9fr\)_minmax\(0,1\.1fr\)\]/);
+assert.match(invoiceStudio, /lg:grid-cols-\[minmax\(350px,0\.85fr\)_minmax\(0,1\.15fr\)\]/);
 assert.match(invoiceStudio, /aria-label="تنظیمات فاکتور"/);
 assert.match(invoiceStudio, /aria-label="پیش‌نمایش زنده فاکتور"/);
 assert.match(invoiceStudio, /onPrintReady={registerSamplePrinter}/);

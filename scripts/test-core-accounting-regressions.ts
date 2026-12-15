@@ -31,6 +31,7 @@ import { affectsProfitAndLoss, getTransactionPartyBalanceDelta } from '../src/li
 import { formatDocumentTime } from '../src/lib/documentTime';
 import { orderOutboxItemsForSync } from '../src/lib/offlineOutboxOrdering';
 import {
+  formatRlsSyncErrorMessage,
   formatSchemaSyncErrorMessage,
   isAuthDeferredSyncError,
   isNonRetriableSchemaError,
@@ -92,6 +93,9 @@ import {
 import { HabinoAuthEngine } from '../src/lib/authEngine';
 import { validateFixedAssetOpeningRegister } from '../src/lib/openingPeriodValidation';
 import { buildOpeningEquityClassificationJournal } from '../src/lib/equityCapitalEngine';
+import { calculateLoanSchedule } from '../src/lib/loanScheduleEngine';
+import { getClientPriceTier, getInventorySalesPrice } from '../src/lib/inventoryPricing';
+import { applyWarehouseInventoryOperation, flattenInventoryGroupTree } from '../src/lib/warehouseInventory';
 import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine';
 import {
   calculateFloatingTafsiliStatement,
@@ -133,6 +137,247 @@ const createEmptyState = (inventory: InventoryItem[] = []): FinancialStateSnapsh
   projects: [],
   inventory
 });
+
+const loanSchedule = calculateLoanSchedule({
+  direction: 'received',
+  principalAmount: 1_200_000,
+  annualContractRatePercent: 12,
+  installmentCount: 3,
+  firstDueDate: '1405/01/31',
+  directTransactionCosts: 30_000
+});
+assert.equal(getClientPriceTier({ id: 'retail-client', name: 'خرده‌فروش' }), 'retail');
+assert.equal(
+  getInventorySalesPrice(
+    { id: 'tier-item', name: 'کالا', code: 'T-1', unit: 'عدد', buyPrice: 1, sellPrice: 100, partnerPrice: 90, wholesalePrice: 80, stock: 5 },
+    { id: 'partner-client', name: 'همکار', metadata: { priceTier: 'partner' } }
+  ),
+  90
+);
+assert.equal(
+  getInventorySalesPrice(
+    { id: 'tier-item', name: 'کالا', code: 'T-1', unit: 'عدد', buyPrice: 1, sellPrice: 100, partnerPrice: 0, stock: 5 },
+    { id: 'partner-client', name: 'همکار', metadata: { priceTier: 'partner' } }
+  ),
+  100,
+  'an unset tier price must fall back to the standard selling price'
+);
+const warehouseItem: InventoryItem = {
+  id: 'warehouse-test-item',
+  tenantId,
+  name: 'کالای انبارگردانی',
+  code: 'W-1',
+  unit: 'عدد',
+  buyPrice: 50,
+  sellPrice: 100,
+  stock: 13,
+  type: 'good'
+};
+const warehouseBase = {
+  tenantId,
+  inventory: [warehouseItem],
+  accountingEntries: [] as AccountingEntry[],
+  warehouses: [
+    { id: 'warehouse-a', tenantId, name: 'اصلی', isDefault: true, stockByItem: { [warehouseItem.id]: 10 } },
+    { id: 'warehouse-b', tenantId, name: 'فرعی', isDefault: false, stockByItem: { [warehouseItem.id]: 3 } }
+  ]
+};
+const shortageOperation = {
+  id: 'count-operation',
+  kind: 'count' as const,
+  itemId: warehouseItem.id,
+  warehouseId: 'warehouse-a',
+  countedQuantity: 8,
+  counterpartyId: 'counting-party',
+  date: '2026-12-15',
+  entryIds: ['count-entry-debit', 'count-entry-credit'] as [string, string],
+  documentNumber: 'DOC-WHC-COUNT'
+};
+const counted = applyWarehouseInventoryOperation({ ...warehouseBase, operation: shortageOperation });
+assert.equal(counted.inventory[0].stock, 11, 'count adjustment must update the aggregate inventory stock');
+assert.equal(counted.warehouses[0].stockByItem[warehouseItem.id], 8);
+assert.deepEqual(counted.accountingEntries.map(entry => [entry.accountCode, entry.debit, entry.credit]), [
+  ['50101', 100, 0],
+  ['10301', 0, 100]
+], 'shortage must post a balanced debit to shrinkage cost and credit inventory');
+const transferResult = applyWarehouseInventoryOperation({
+  ...warehouseBase,
+  operation: {
+    id: 'transfer-operation',
+    kind: 'transfer',
+    itemId: warehouseItem.id,
+    sourceWarehouseId: 'warehouse-a',
+    targetWarehouseId: 'warehouse-b',
+    quantity: 4,
+    counterpartyId: 'warehouse-keeper',
+    date: '2026-12-15',
+    documentNumber: 'DOC-WHT-TRANSFER'
+  }
+});
+assert.equal(transferResult.warehouses[0].stockByItem[warehouseItem.id], 6);
+assert.equal(transferResult.warehouses[1].stockByItem[warehouseItem.id], 7);
+assert.equal(transferResult.inventory[0].stock, 13, 'internal transfer must not alter tenant-wide stock');
+assert.equal(transferResult.accountingEntries.length, 0, 'internal transfer must not create artificial financial entries');
+assert.throws(() => applyWarehouseInventoryOperation({
+  ...warehouseBase,
+  operation: {
+    id: 'invalid-transfer',
+    kind: 'transfer',
+    itemId: warehouseItem.id,
+    sourceWarehouseId: 'warehouse-a',
+    targetWarehouseId: 'warehouse-b',
+    quantity: 11,
+    counterpartyId: 'warehouse-keeper',
+    date: '2026-12-15',
+    documentNumber: 'DOC-WHT-INVALID'
+  }
+}), /موجودی انبار مبدأ کافی نیست/);
+assert.throws(() => applyWarehouseInventoryOperation({
+  ...warehouseBase,
+  operation: { ...shortageOperation, id: 'missing-party-count', counterpartyId: '' }
+}), /طرف‌حساب/);
+assert.deepEqual(
+  flattenInventoryGroupTree([
+    { id: 'child', tenantId, name: 'فرزند', parentId: 'root' },
+    { id: 'root', tenantId, name: 'ریشه' }
+  ]).map(group => [group.id, group.depth]),
+  [['root', 0], ['child', 1]],
+  'warehouse and inventory group hierarchies must flatten parent-first'
+);
+assert.equal(
+  flattenInventoryGroupTree([
+    { id: 'cycle-a', tenantId, name: 'A', parentId: 'cycle-b' },
+    { id: 'cycle-b', tenantId, name: 'B', parentId: 'cycle-a' }
+  ]).length,
+  2,
+  'malformed local hierarchy data must not cause recursive rendering loops'
+);
+assert.deepEqual(
+  orderOutboxItemsForSync([
+    { type: 'warehouseOperation' as const, createdAt: 6 },
+    { type: 'warehouse' as const, createdAt: 4 },
+    { type: 'inventoryStructure' as const, createdAt: 3 },
+    { type: 'inventory' as const, createdAt: 5 }
+  ]).map(item => item.type),
+  ['inventoryStructure', 'warehouse', 'inventory', 'warehouseOperation'],
+  'tree nodes and warehouse definitions must sync before their stock transactions'
+);
+console.log('✔ warehouse counts post balanced journals, transfers preserve tenant stock, tree traversal is bounded, and outbox ordering respects dependencies');
+assert.deepEqual(
+  loanSchedule.installments.map(item => item.principalAmount),
+  [400_000, 400_000, 400_000],
+  'equal-principal loan schedule must keep principal portions equal'
+);
+assert.deepEqual(
+  loanSchedule.installments.map(item => item.contractualInterestAmount),
+  [12_000, 8_000, 4_000],
+  'contractual interest must decline with the outstanding principal balance'
+);
+assert.equal(loanSchedule.installments[0].dueDate, '1405/01/31');
+assert.equal(loanSchedule.installments[1].dueDate, '1405/02/31');
+assert.ok(loanSchedule.effectiveMonthlyRate > loanSchedule.monthlyContractRate);
+assert.equal(loanSchedule.installments[2].closingCarryingAmount, 0);
+assert.equal(
+  loanSchedule.installments.reduce((total, item) => total + item.effectiveInterestAmount, 0),
+  loanSchedule.totalEffectiveInterest
+);
+const feeFreeLoanSchedule = calculateLoanSchedule({
+  direction: 'granted',
+  principalAmount: 1_200_000,
+  annualContractRatePercent: 12,
+  installmentCount: 3,
+  firstDueDate: '1405/06/31'
+});
+assert.ok(Math.abs(feeFreeLoanSchedule.effectiveMonthlyRate - 0.01) < 1e-10);
+assert.equal(feeFreeLoanSchedule.installments[1].dueDate, '1405/07/30');
+assert.equal(feeFreeLoanSchedule.installments[2].closingCarryingAmount, 0);
+const loanClient = {
+  id: 'loan-test-client',
+  tenantId: tenantId,
+  name: 'طرف‌حساب آزمون',
+  balance: 0
+};
+const loanBank: BankAccount = {
+  id: 'loan-test-bank',
+  tenantId,
+  accountType: 'bank',
+  accountCode: '10102',
+  accountTitle: 'بانک آزمون',
+  bankName: 'بانک آزمون',
+  accountNumber: '100',
+  balance: 0,
+  holderName: 'هابینو'
+};
+const loanCreation = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(
+  {
+    ...createEmptyState(),
+    clients: [loanClient],
+    bankAccounts: [loanBank],
+    loanContracts: []
+  },
+  {
+    direction: 'received',
+    clientId: loanClient.id,
+    bankAccountId: loanBank.id,
+    principalAmount: 120_000,
+    annualContractRatePercent: 12,
+    installmentCount: 3,
+    contractDate: '1405/01/01',
+    firstDueDate: '1405/02/01',
+    approvalReference: 'LOAN-TEST',
+    approvedBy: 'test-user'
+  },
+  tenantId
+);
+assert.equal(loanCreation.nextState.loanContracts?.length, 1);
+assert.equal(loanCreation.nextState.bankAccounts?.[0].balance, 120_000);
+assert.ok(loanCreation.accountingEntries.some(entry => entry.accountCode === '40501' && entry.credit === 120_000));
+HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(
+  loanCreation.accountingEntries,
+  `LOAN-ISSUE-${loanCreation.loanContract.id}`
+);
+const loanInstallment = loanCreation.loanContract.installments[0];
+const loanPayment = HabinoAtomicTransactionWrapper.atomicRecordLoanInstallmentPayment(
+  loanCreation.nextState,
+  {
+    loanContractId: loanCreation.loanContract.id,
+    installmentId: loanInstallment.id,
+    paymentDate: loanInstallment.dueDate,
+    idempotencyKey: 'loan-payment-regression-1'
+  },
+  tenantId
+);
+assert.equal(loanPayment.loanContract.installments[0].status, 'paid');
+assert.ok(loanPayment.accountingEntries.some(entry => entry.accountCode === '60105'));
+assert.equal(
+  loanPayment.nextState.bankAccounts?.[0].balance,
+  120_000 - loanInstallment.paymentAmount
+);
+HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(
+  loanPayment.accountingEntries,
+  'LOAN-PAY-loan-payment-regression-1'
+);
+const duplicateLoanPayment = HabinoAtomicTransactionWrapper.atomicRecordLoanInstallmentPayment(
+  loanPayment.nextState,
+  {
+    loanContractId: loanCreation.loanContract.id,
+    installmentId: loanInstallment.id,
+    paymentDate: loanInstallment.dueDate,
+    idempotencyKey: 'loan-payment-regression-1'
+  },
+  tenantId
+);
+assert.equal(duplicateLoanPayment.nextState.transactions.length, loanPayment.nextState.transactions.length);
+assert.throws(
+  () => calculateLoanSchedule({
+    direction: 'received',
+    principalAmount: 1_000,
+    annualContractRatePercent: -1,
+    installmentCount: 3,
+    firstDueDate: '1405/01/01'
+  }),
+  /معتبر نیست/
+);
 
 const createItem = (itemId: string, quantity: number): InvoiceItem => ({
   id: `line-${itemId}`,
@@ -681,10 +926,13 @@ assert.deepEqual(
     { type: 'equityOwnership' as const, createdAt: 5 },
     { type: 'equityProfile' as const, createdAt: 4 },
     { type: 'fixedAsset' as const, createdAt: 7 },
+    { type: 'inventoryStructure' as const, createdAt: 8 },
+    { type: 'warehouse' as const, createdAt: 9 },
     { type: 'inventory' as const, createdAt: 8 },
+    { type: 'warehouseOperation' as const, createdAt: 10 },
     { type: 'entries' as const, createdAt: 4 }
   ]).map(item => item.type),
-  ['client', 'equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'bankAccount', 'inventory', 'check', 'entries']
+  ['client', 'equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'bankAccount', 'inventoryStructure', 'warehouse', 'inventory', 'warehouseOperation', 'check', 'entries']
 );
 assert.deepEqual(
   orderOutboxItemsForSync([
@@ -3118,6 +3366,36 @@ await (async () => {
   assert.ok(installmentPlanMigration.includes('prevent_posted_invoice_financial_edits'));
   assert.ok(installmentPlanMigration.includes("v_new_plan->>'interestAmount'"));
 
+  const hardenedInstallmentPlanMigration = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261215_harden_installment_plan_sync_on_posted_invoices.sql'),
+    'utf8'
+  );
+  assert.ok(hardenedInstallmentPlanMigration.includes("jsonb_typeof(OLD.metadata -> 'installmentPlan') = 'object'"));
+  assert.ok(hardenedInstallmentPlanMigration.includes("COALESCE(jsonb_typeof(OLD.metadata -> 'installmentPlan') = 'object', false)"));
+  assert.ok(hardenedInstallmentPlanMigration.includes("COALESCE(jsonb_typeof(NEW.metadata -> 'installmentPlan') = 'object', false)"));
+  assert.ok(hardenedInstallmentPlanMigration.includes('NULLIF(btrim(COALESCE(NEW.notes'));
+  assert.ok(hardenedInstallmentPlanMigration.includes('ELSIF v_has_old_plan AND v_has_new_plan THEN'));
+  assert.ok(hardenedInstallmentPlanMigration.includes('اطلاعات مالی سند ثبت‌شده قفل است'));
+
+  const syncEngineInstallmentSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'),
+    'utf8'
+  );
+  assert.ok(syncEngineInstallmentSource.includes('preserveRemotePostPlanItems'));
+  assert.ok(syncEngineInstallmentSource.includes('MISSING_INSTALLMENT_SYNC_MIGRATION'));
+  const outboxInstallmentSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'),
+    'utf8'
+  );
+  assert.ok(outboxInstallmentSource.includes("window.localStorage.getItem('habino_entries')"));
+  assert.equal(isNonRetriableSchemaError('MISSING_INSTALLMENT_SYNC_MIGRATION: DB_TRANSACTION_ROLLBACK'), true);
+  assert.equal(isNonRetriableSchemaError('DB_TRANSACTION_ROLLBACK: اطلاعات مالی سند ثبت‌شده قفل است'), false);
+  const storeInstallmentSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'store.tsx'),
+    'utf8'
+  );
+  assert.ok(storeInstallmentSource.includes('[InstallmentPlan] Failed to persist the atomic local snapshot:'));
+
   const legacyTreasuryEntries = installmentPaymentResult.accountingEntries.map(entry =>
     entry.id === treasuryPaymentEntry?.id
       ? { ...entry, tafsiliCode: undefined, tafsiliType: undefined }
@@ -4281,6 +4559,18 @@ await (async () => {
       true,
       'Postgres 42501 RLS violation on clients must be classified cleanly without infinite schema lock'
     );
+    assert.match(
+      formatRlsSyncErrorMessage('42501: new row violates row-level security policy for table "equity_company_profiles"'),
+      /پروفایل سهامداری \(equity_company_profiles\)/
+    );
+    assert.match(
+      formatRlsSyncErrorMessage('42501: new row violates row-level security policy for table "equity_ownership_positions"'),
+      /سهم مالکیت \(equity_ownership_positions\)/
+    );
+    assert.doesNotMatch(
+      formatRlsSyncErrorMessage('42501: new row violates row-level security policy for table "equity_ownership_positions"'),
+      /طرف‌های حساب/
+    );
 
     const clientsRlsMigrationPath = path.join(
       process.cwd(),
@@ -5394,12 +5684,17 @@ await (async () => {
     console.log('✔ Phase 7 mobile pinch-zoom, drawer scroll isolation, Clients name display, & ClientStatementModal layout verified');
   })();
 
-  // Phase 8: Invoice numeric drafts, clean inventory selection, and compact responsive form
+  // Phase 8: Invoice numeric drafts, clean searchable inventory selection, and compact responsive form
   (() => {
     const invoiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'), 'utf8');
+    const searchableInventorySource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'components', 'SearchableInventorySelect.tsx'),
+      'utf8'
+    );
 
     assert.doesNotMatch(invoiceSource, /type\s*=\s*["']number["']/i, 'Invoice-related numeric fields must use text inputs');
     assert.doesNotMatch(invoiceSource, /\{invItem\.code\}/, 'Inventory item codes must not be displayed in invoice choices');
+    assert.doesNotMatch(searchableInventorySource, /\{item\.code\}/, 'Inventory item codes must not be displayed in searchable inventory selector');
     assert.match(invoiceSource, /normalizeInventoryNumberDraft/);
     assert.match(invoiceSource, /parseInventoryNumberInput/);
     assert.match(invoiceSource, /itemNumberDrafts/);
@@ -5409,9 +5704,13 @@ await (async () => {
     assert.match(invoiceSource, /aria-label="کاهش تعداد"/);
     assert.match(invoiceSource, /تخفیف \/ جزئیات بیشتر قلم/);
     assert.match(invoiceSource, /تنظیمات تکمیلی سند \(تاریخ، شماره، پروژه، قالب چاپ، تخفیف کل و توضیحات\)/);
-    assert.match(invoiceSource, /<option key=\{invItem\.id\} value=\{invItem\.id\}>[\s\S]*?invItem\.name[\s\S]*?toPersianDigits\(invItem\.stock\)/);
+    assert.match(invoiceSource, /<SearchableInventorySelect[\s\S]*inventory=\{inventory\}/);
+    assert.match(searchableInventorySource, /item\.name[\s\S]*?toPersianDigits\(item\.stock\)/);
+    assert.match(invoiceSource, /persistDefaultSellPrices/);
+    assert.match(invoiceSource, /if \(!inventoryItem \|\| inventoryItem\.sellPrice > 0\) return/);
+    assert.match(invoiceSource, /stock <= 0 \|\| quantity > stock/);
 
-    console.log('✔ Phase 8 invoice localized numeric drafts, quantity controls, inventory labels, and advanced settings verified');
+    console.log('✔ Phase 8 invoice localized numeric drafts, quantity controls, searchable inventory labels, and advanced settings verified');
   })();
 
   // Phase 9: Supabase network/auth status separation, refresh, automatic queue recovery, and bridge security
@@ -5582,6 +5881,7 @@ await (async () => {
       const invoicePreviewSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'InvoicePreview.tsx'), 'utf8');
       const publicInvoiceSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'PublicInvoiceView.tsx'), 'utf8');
       const invoiceFormSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Invoices.tsx'), 'utf8');
+      const searchableInventorySelectSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'SearchableInventorySelect.tsx'), 'utf8');
       const exportSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'exportUtils.ts'), 'utf8');
       const printerSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'escPosPrinterEngine.ts'), 'utf8');
       const printStylesSource = fs.readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf8');
@@ -5599,7 +5899,7 @@ await (async () => {
       assert.match(invoicePreviewSource, /previewFitMode/);
       assert.match(invoicePreviewSource, /تناسب با عرض/);
       assert.match(invoicePreviewSource, /flex flex-col sm:flex-row/);
-      assert.match(invoicePreviewSource, /touchAction: 'pan-x pan-y pinch-zoom'/);
+      assert.match(invoicePreviewSource, /touchAction: isPreviewPannable \? 'none' : 'manipulation'/);
       assert.match(invoicePreviewSource, /const resolvedGrandTotal = financialSummary\.grandTotal/);
       assert.match(invoicePreviewSource, /calculateItemTotal\(it\)/);
       assert.match(invoicePreviewSource, /جمع کل فاکتور \(با مالیات ارزش افزوده\)/);
@@ -5620,7 +5920,8 @@ await (async () => {
       assert.match(inventorySource, /<Package[^>]*>[\s\S]*?انبار/);
       assert.match(appHubSource, /id: 'inventory',[\s\S]*?title: 'انبار'/);
       assert.match(licenseSource, /id: 'feat-inventory',[\s\S]*?title: 'انبار'/);
-      assert.match(invoiceFormSource, /title="انتخاب سریع از انبار"/);
+      assert.match(invoiceFormSource, /<SearchableInventorySelect/);
+      assert.match(searchableInventorySelectSource, /title="جستجو و انتخاب سریع از انبار"/);
       assert.match(exportSource, /sale: 'فاکتور فروش کالا و خدمات'/);
 
       const { EscPosPrinterEngine } = await import('../src/lib/escPosPrinterEngine');
@@ -5934,6 +6235,115 @@ await (async () => {
   assert.equal(fiscalClosing.result.netProfitOrLoss, 600_000);
   assert.ok(fiscalClosing.result.closingEntriesCount > 0);
   assert.ok(fiscalClosing.result.openingEntriesCount > 0);
+
+  // Phase 14: Post-reset outbox deadlock prevention, finally-safe flush lock, and block-reason visibility
+  await (async () => {
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const outboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const badgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+
+    const autoBootStart = storeSource.indexOf('const performAutoBootSync = async');
+    const autoBootBody = storeSource.slice(autoBootStart, storeSource.indexOf('const runAutoBootSync =', autoBootStart));
+    const resetCheckBranch = autoBootBody.slice(
+      autoBootBody.indexOf('if (options?.resetCheckOnly)'),
+      autoBootBody.indexOf('if (current?.fullSync) return current.fullSync;')
+    );
+    assert.doesNotMatch(
+      resetCheckBranch,
+      /return\s+current\?\.fullSync/,
+      'resetCheckOnly must never await current.fullSync, preventing fullSync -> flushQueue -> beforeTenantFlush deadlock'
+    );
+
+    const createPlanSection = storeSource.slice(
+      storeSource.indexOf('const createInstallmentPlan = async'),
+      storeSource.indexOf('const addInstallment = async')
+    );
+    assert.match(createPlanSection, /getIsSupabaseConfigured\(\)\s*&&\s*isValidUuid\(currentTenant\)/);
+    assert.match(createPlanSection, /offlineOutbox\.removePendingInvoiceMutations\(result\.invoice\.id,\s*currentTenant\)/);
+
+    const flushMethodStart = outboxSource.indexOf('public async flushQueue(');
+    const flushMethodEnd = outboxSource.indexOf('public async retryItem(', flushMethodStart);
+    const flushMethodSource = outboxSource.slice(flushMethodStart, flushMethodEnd);
+    assert.match(flushMethodSource, /this\.isFlushing\s*=\s*true;\s*try\s*\{/);
+    assert.match(flushMethodSource, /\}\s*finally\s*\{\s*this\.isFlushing\s*=\s*false;\s*\}/);
+
+    assert.match(badgeSource, /const res = await offlineOutbox\.retryItem\(id\)/);
+    assert.match(badgeSource, /getBeforeTenantFlushBlockReason\(activeTenantId\)/);
+
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    const testTenant = '99999999-9999-4999-8999-999999999999';
+    const testStorageValues = new Map<string, string>();
+    const testStorage: Storage = {
+      getItem: (key: string) => testStorageValues.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        testStorageValues.set(key, value);
+      },
+      removeItem: (key: string) => {
+        testStorageValues.delete(key);
+      },
+      clear: () => testStorageValues.clear(),
+      key: (index: number) => Array.from(testStorageValues.keys())[index] ?? null,
+      get length() {
+        return testStorageValues.size;
+      }
+    };
+    (globalThis as any).window = { localStorage: testStorage };
+    (globalThis as any).localStorage = testStorage;
+    const previousSyncClient = SupabaseSyncEngine.syncClient;
+
+    try {
+      testStorage.setItem('habino_active_tenant_id', testTenant);
+      await offlineOutbox.clearTenant('all');
+      let gateCall = 0;
+      offlineOutbox.setBeforeTenantFlush(async (tenantId: string) => {
+        gateCall += 1;
+        if (gateCall === 1) {
+          offlineOutbox.setBeforeTenantFlushBlockReason(tenantId, 'دلیل آزمایشی توقف همگام‌سازی');
+          return false;
+        }
+        if (gateCall === 2) {
+          throw new Error('reset probe timeout');
+        }
+        offlineOutbox.setBeforeTenantFlushBlockReason(tenantId, undefined);
+        return true;
+      });
+      SupabaseSyncEngine.syncClient = async () => true;
+
+      const queuedClient = offlineOutbox.enqueue(
+        'client',
+        { id: '88888888-8888-4888-8888-888888888888', name: 'حمید اصلانی' },
+        testTenant,
+        5
+      );
+
+      const blockedRes = await offlineOutbox.flushQueue();
+      assert.deepEqual(blockedRes, { synced: 0, failed: 0 });
+      let itemAfterBlock = offlineOutbox.getPendingItems().find(item => item.id === queuedClient.id);
+      assert.equal(itemAfterBlock?.attempts, 0);
+      assert.equal(itemAfterBlock?.errorMessage, 'دلیل آزمایشی توقف همگام‌سازی');
+
+      const thrownRes = await offlineOutbox.flushQueue();
+      assert.deepEqual(thrownRes, { synced: 0, failed: 0 });
+      itemAfterBlock = offlineOutbox.getPendingItems().find(item => item.id === queuedClient.id);
+      assert.match(itemAfterBlock?.errorMessage || '', /reset probe timeout/);
+
+      // Must NOT remain stuck with isFlushing=true after blocked or thrown pre-flush gates
+      const recoveredRes = await offlineOutbox.flushQueue();
+      assert.equal(recoveredRes.synced, 1);
+      assert.equal(offlineOutbox.getPendingItems().filter(item => item.tenantId === testTenant).length, 0);
+    } finally {
+      offlineOutbox.setBeforeTenantFlush(null);
+      await offlineOutbox.clearTenant('all');
+      SupabaseSyncEngine.syncClient = previousSyncClient;
+      if (originalWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = originalWindow;
+      if (originalLocalStorage === undefined) delete (globalThis as any).localStorage;
+      else (globalThis as any).localStorage = originalLocalStorage;
+    }
+
+    console.log('✔ Phase 14 outbox deadlock prevention, finally-safe flush lock, and block-reason visibility verified');
+  })();
 
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {

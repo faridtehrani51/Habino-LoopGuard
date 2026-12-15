@@ -4,23 +4,29 @@ import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
-import { Invoice, Installment } from '../types';
+import { Invoice, Installment, LoanContract, LoanInstallment } from '../types';
+import type { CreateLoanContractInput } from '../lib/atomicTransactionWrapper';
 import { ModalPortal } from './common/ModalPortal';
 import { normalizeLocalizedNumericInput } from '../lib/currencyUtils';
 import { calculateInstallmentPlanAmounts } from '../lib/installmentCalculations';
 import { BankLogo } from './common/BankLogo';
 import { printElementInPortal } from '../lib/printPortal';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 export const Installments: React.FC = () => {
   const {
     installments,
+    loanContracts,
     invoices,
+    clients,
     settings,
     bankAccounts,
     currentUser,
     hasPermission,
     createInstallmentPlan,
-    recordInstallmentPayment
+    recordInstallmentPayment,
+    createLoanContract,
+    recordLoanInstallmentPayment
   } = useAccounting();
   const canManageInstallments = hasPermission('accounting:manage_installments');
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,6 +49,25 @@ export const Installments: React.FC = () => {
   const [paymentError, setPaymentError] = useState('');
   const [isSavingPayment, setIsSavingPayment] = useState(false);
   const [selectedContractInvoiceId, setSelectedContractInvoiceId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'sales' | 'loans'>('sales');
+  const [showLoanModal, setShowLoanModal] = useState(false);
+  const [loanDirection, setLoanDirection] = useState<'received' | 'granted'>('received');
+  const [loanClientId, setLoanClientId] = useState('');
+  const [loanBankAccountId, setLoanBankAccountId] = useState('');
+  const [loanPrincipal, setLoanPrincipal] = useState('');
+  const [loanAnnualRate, setLoanAnnualRate] = useState('0');
+  const [loanInstallmentCount, setLoanInstallmentCount] = useState('12');
+  const [loanDirectCosts, setLoanDirectCosts] = useState('0');
+  const [loanContractDate, setLoanContractDate] = useState(getCurrentJalaliDate());
+  const [loanFirstDueDate, setLoanFirstDueDate] = useState(getCurrentJalaliDate());
+  const [loanApprovalReference, setLoanApprovalReference] = useState('');
+  const [pendingLoanConfirm, setPendingLoanConfirm] = useState(false);
+  const [loanFormError, setLoanFormError] = useState('');
+  const [isSavingLoan, setIsSavingLoan] = useState(false);
+  const [loanPayment, setLoanPayment] = useState<{ contract: LoanContract; installment: LoanInstallment } | null>(null);
+  const [loanPaymentDate, setLoanPaymentDate] = useState(getCurrentJalaliDate());
+  const [loanPaymentError, setLoanPaymentError] = useState('');
+  const [isSavingLoanPayment, setIsSavingLoanPayment] = useState(false);
 
   const invoiceById = useMemo(() => new Map(invoices.map(invoice => [invoice.id, invoice])), [invoices]);
   const eligibleInvoices = useMemo(() => invoices.filter(invoice =>
@@ -105,6 +130,17 @@ export const Installments: React.FC = () => {
     }).filter(contract => contract.matches);
   }, [installments, invoiceById, searchQuery]);
   const selectedContract = installmentContracts.find(contract => contract.invoiceId === selectedContractInvoiceId);
+  const activeLoanContracts = useMemo(() =>
+    loanContracts
+      .filter(contract => contract.status !== 'cancelled')
+      .filter(contract => !searchQuery.trim() || [
+        contract.clientName,
+        contract.approvalReference,
+        contract.direction === 'received' ? 'دریافتی' : 'پرداختی',
+        String(contract.principalAmount)
+      ].some(value => String(value || '').toLowerCase().includes(searchQuery.trim().toLowerCase())))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  [loanContracts, searchQuery]);
 
   const openPlanModal = () => {
     setSelectedInvoiceId('');
@@ -205,14 +241,80 @@ export const Installments: React.FC = () => {
     }
   };
 
+  const handleCreateLoan = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const principalAmount = Number(normalizeLocalizedNumericInput(loanPrincipal));
+    const annualContractRatePercent = Number(normalizeLocalizedNumericInput(loanAnnualRate));
+    const installmentCount = Number(normalizeLocalizedNumericInput(loanInstallmentCount));
+    const directTransactionCosts = Number(normalizeLocalizedNumericInput(loanDirectCosts));
+    if (!loanClientId || !loanBankAccountId || !loanApprovalReference.trim() ||
+      !Number.isFinite(principalAmount) || principalAmount <= 0 ||
+      !Number.isFinite(annualContractRatePercent) || annualContractRatePercent < 0 ||
+      !Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 360 ||
+      !Number.isFinite(directTransactionCosts) || directTransactionCosts < 0) {
+      setLoanFormError('طرف‌حساب، بانک، مرجع قرارداد و مبالغ معتبر را وارد کنید؛ تعداد اقساط باید بین ۱ تا ۳۶۰ باشد.');
+      return;
+    }
+    if (!pendingLoanConfirm) {
+      setLoanFormError('');
+      setPendingLoanConfirm(true);
+      return;
+    }
+    const input: CreateLoanContractInput = {
+      direction: loanDirection,
+      clientId: loanClientId,
+      bankAccountId: loanBankAccountId,
+      principalAmount,
+      annualContractRatePercent,
+      installmentCount,
+      directTransactionCosts,
+      contractDate: loanContractDate,
+      firstDueDate: loanFirstDueDate,
+      approvalReference: loanApprovalReference.trim(),
+      approvedBy: currentUser?.id || currentUser?.email || ''
+    };
+    setIsSavingLoan(true);
+    setLoanFormError('');
+    try {
+      await createLoanContract(input);
+      setShowLoanModal(false);
+      setNotice('قرارداد وام با سند حسابداری دوبل ثبت شد.');
+    } catch (error) {
+      setLoanFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsSavingLoan(false);
+    }
+  };
+
+  const handleLoanPayment = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!loanPayment) return;
+    setIsSavingLoanPayment(true);
+    setLoanPaymentError('');
+    try {
+      await recordLoanInstallmentPayment({
+        loanContractId: loanPayment.contract.id,
+        installmentId: loanPayment.installment.id,
+        paymentDate: loanPaymentDate,
+        idempotencyKey: crypto.randomUUID()
+      });
+      setLoanPayment(null);
+      setNotice(`پرداخت قسط ${loanPayment.installment.installmentNumber} و سند دفتر کل ثبت شد.`);
+    } catch (error) {
+      setLoanPaymentError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsSavingLoanPayment(false);
+    }
+  };
+
   return (
     <div className="space-y-6" id="installments-module">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-800">مدیریت اقساط و تعهدات تقسیط‌شده</h2>
-          <p className="text-sm text-slate-500">برنامه اقساط فقط برای فاکتور قطعی فروش یا خدمات ثبت می‌شود و هر وصول در دفتر کل درج خواهد شد.</p>
+          <p className="text-sm text-slate-500">فروش اقساطی و قراردادهای مستقل وام، همراه با ثبت دوبل در دفتر کل.</p>
         </div>
-        {canManageInstallments && (
+        {canManageInstallments && activeTab === 'sales' && (
           <button
             type="button"
             onClick={openPlanModal}
@@ -231,13 +333,48 @@ export const Installments: React.FC = () => {
           <button type="button" onClick={() => setNotice('')} aria-label="بستن پیام"><X className="h-4 w-4" /></button>
         </div>
       )}
-      {canManageInstallments && eligibleInvoices.length === 0 && (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="tablist" aria-label="نوع اقساط">
+          <button type="button" role="tab" aria-selected={activeTab === 'sales'} onClick={() => {
+            setActiveTab('sales');
+            setSelectedContractInvoiceId(null);
+          }} className={`rounded-lg px-3 py-2 text-sm font-semibold ${activeTab === 'sales' ? 'bg-[#76539b] text-white' : 'text-slate-600'}`}>
+            فروش اقساطی
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'loans'} onClick={() => {
+            setActiveTab('loans');
+            setSelectedContractInvoiceId(null);
+          }} className={`rounded-lg px-3 py-2 text-sm font-semibold ${activeTab === 'loans' ? 'bg-[#76539b] text-white' : 'text-slate-600'}`}>
+            وام و تسهیلات مستقل
+          </button>
+        </div>
+        {canManageInstallments && activeTab === 'loans' && (
+          <button type="button" onClick={() => {
+            setLoanClientId('');
+            setLoanBankAccountId('');
+            setLoanPrincipal('');
+            setLoanAnnualRate('0');
+            setLoanInstallmentCount('12');
+            setLoanDirectCosts('0');
+            setLoanContractDate(getCurrentJalaliDate());
+            setLoanFirstDueDate(getCurrentJalaliDate());
+            setLoanApprovalReference('');
+            setLoanFormError('');
+            setPendingLoanConfirm(false);
+            setShowLoanModal(true);
+          }} className="inline-flex items-center gap-2 rounded-xl bg-[#76539b] px-4 py-2.5 text-sm font-semibold text-white">
+            <Plus className="h-4 w-4" />
+            ثبت قرارداد وام
+          </button>
+        )}
+      </div>
+      {canManageInstallments && activeTab === 'sales' && eligibleInvoices.length === 0 && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
           فاکتور قطعی فروش یا خدماتِ دارای مانده و بدون برنامه اقساط برای تقسیط موجود نیست.
         </p>
       )}
 
-      {selectedContract ? (
+      {activeTab === 'sales' && (selectedContract ? (
         <section className="space-y-4" aria-label="ریز اقساط فاکتور">
           <div className="no-print flex flex-wrap items-center justify-between gap-3">
             <button type="button" onClick={() => setSelectedContractInvoiceId(null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
@@ -354,6 +491,137 @@ export const Installments: React.FC = () => {
         </table>
       </div>
       </>
+      ))}
+
+      {activeTab === 'loans' && (
+        <section className="space-y-4" aria-label="قراردادهای مستقل وام">
+          <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-6 text-sky-900">
+            برنامه بر مبنای اصل مساوی و سود قراردادی کاهشی محاسبه می‌شود؛ بهره مؤثر برای محاسبه دفتری جداست و این محاسبه به‌تنهایی ادعای انطباق کامل IFRS 9 نیست.
+          </p>
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full min-w-[900px] border-collapse text-right text-sm">
+              <thead><tr className="border-b bg-slate-50 text-xs font-semibold text-slate-600">
+                <th className="p-4">نوع / طرف‌حساب</th><th className="p-4">اصل قرارداد</th><th className="p-4">نرخ سالانه</th><th className="p-4">پرداخت‌ها</th><th className="p-4">سررسید بعدی</th><th className="p-4">وضعیت / اقدام</th>
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {activeLoanContracts.length === 0 ? (
+                  <tr><td colSpan={6} className="p-8 text-center text-slate-400">قرارداد وام مستقلی برای نمایش وجود ندارد.</td></tr>
+                ) : activeLoanContracts.map(contract => {
+                  const unpaid = contract.installments.find(item => item.status !== 'paid');
+                  const paidCount = contract.installments.filter(item => item.status === 'paid').length;
+                  const remaining = contract.installments.filter(item => item.status !== 'paid').reduce((sum, item) => sum + item.paymentAmount, 0);
+                  return (
+                    <tr key={contract.id}>
+                      <td className="p-4"><strong className="block text-slate-800">{contract.clientName}</strong><span className="text-xs text-slate-500">{contract.direction === 'received' ? 'وام دریافتی' : 'وام پرداختی'} · {contract.approvalReference}</span></td>
+                      <td className="p-4">{formatCurrency(contract.principalAmount, settings.currency)}<span className="block text-xs text-slate-500">مانده اقساط: {formatCurrency(remaining, settings.currency)}</span></td>
+                      <td className="p-4">{contract.annualContractRatePercent}%</td>
+                      <td className="p-4">{paidCount} از {contract.installments.length}</td>
+                      <td className="p-4 font-mono text-xs">{unpaid?.dueDate || '—'}</td>
+                      <td className="p-4">
+                        {contract.status === 'settled'
+                          ? <span className="text-emerald-700">تسویه‌شده</span>
+                          : unpaid && canManageInstallments
+                            ? <button type="button" onClick={() => {
+                              setLoanPayment({ contract, installment: unpaid });
+                              setLoanPaymentDate(getCurrentJalaliDate());
+                              setLoanPaymentError('');
+                            }} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">ثبت پرداخت قسط</button>
+                            : <span className="text-amber-700">در جریان</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {showLoanModal && (
+        <Modal title="ثبت قرارداد مستقل وام و تسهیلات" onClose={() => setShowLoanModal(false)}>
+          <form onSubmit={handleCreateLoan} onChange={() => setPendingLoanConfirm(false)} data-enter-nav="true" className="space-y-4 text-sm">
+            <label className="block">
+              <span className="mb-1 block font-semibold text-slate-700">جهت قرارداد *</span>
+              <select value={loanDirection} onChange={event => setLoanDirection(event.target.value as 'received' | 'granted')} className="w-full rounded-xl border border-slate-200 bg-white p-2.5">
+                <option value="received">وام دریافتی</option>
+                <option value="granted">وام پرداختی به طرف‌حساب</option>
+              </select>
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">طرف‌حساب *</span>
+                <select required value={loanClientId} onChange={event => setLoanClientId(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5">
+                  <option value="">انتخاب طرف‌حساب</option>
+                  {clients.filter(client => !client.is_deleted).map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">حساب بانک/صندوق *</span>
+                <select required value={loanBankAccountId} onChange={event => setLoanBankAccountId(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5">
+                  <option value="">انتخاب حساب</option>
+                  {bankAccounts.map(account => <option key={account.id} value={account.id}>{account.bankName} — {account.accountNumber || (account.accountType === 'cash' ? 'صندوق' : 'بدون شماره')}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">اصل قرارداد *</span>
+                <input required inputMode="decimal" value={loanPrincipal} onChange={event => setLoanPrincipal(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">نرخ قراردادی سالانه (%) *</span>
+                <input required inputMode="decimal" value={loanAnnualRate} onChange={event => setLoanAnnualRate(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">تعداد اقساط (۱ تا ۳۶۰) *</span>
+                <input required inputMode="numeric" value={loanInstallmentCount} onChange={event => setLoanInstallmentCount(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">هزینه مستقیم معامله</span>
+                <input inputMode="decimal" value={loanDirectCosts} onChange={event => setLoanDirectCosts(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">تاریخ قرارداد *</span>
+                <CalendarJalaliDateInput required value={loanContractDate} onChange={setLoanContractDate} />
+              </label>
+              <label>
+                <span className="mb-1 block font-semibold text-slate-700">اولین سررسید *</span>
+                <CalendarJalaliDateInput required value={loanFirstDueDate} onChange={setLoanFirstDueDate} />
+              </label>
+            </div>
+            <label className="block">
+              <span className="mb-1 block font-semibold text-slate-700">مرجع قرارداد / مصوبه *</span>
+              <input required value={loanApprovalReference} onChange={event => setLoanApprovalReference(event.target.value)} className="w-full rounded-xl border border-slate-200 p-2.5" />
+            </label>
+            <p className="rounded-lg bg-sky-50 p-3 text-xs leading-6 text-sky-900">
+              موتور، اصل مساوی و سود کاهشی را برای برنامه قراردادی محاسبه می‌کند و نرخ مؤثر جداگانه را برای محاسبات دفتری به‌کار می‌برد.
+            </p>
+            {pendingLoanConfirm && <p className="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-900">ثبت قرارداد، گردش بانک و مانده طرف‌حساب را تغییر می‌دهد. اطلاعات را بازبینی و برای تأیید نهایی دوباره ثبت را بزنید.</p>}
+            {loanFormError && <p role="alert" className="text-sm text-rose-700">{loanFormError}</p>}
+            <ModalActions onCancel={() => {
+              if (pendingLoanConfirm) setPendingLoanConfirm(false);
+              else setShowLoanModal(false);
+            }} submitting={isSavingLoan} submitText={pendingLoanConfirm ? 'تأیید نهایی و ثبت سند' : 'بازبینی و ادامه'} />
+          </form>
+        </Modal>
+      )}
+
+      {loanPayment && (
+        <Modal title={`تأیید پرداخت قسط ${loanPayment.installment.installmentNumber}`} onClose={() => setLoanPayment(null)}>
+          <form onSubmit={handleLoanPayment} data-enter-nav="true" className="space-y-4 text-sm">
+            <div className="rounded-xl bg-slate-50 p-3 leading-7 text-slate-700">
+              <p>طرف‌حساب: <strong>{loanPayment.contract.clientName}</strong></p>
+              <p>مبلغ قسط: <strong>{formatCurrency(loanPayment.installment.paymentAmount, settings.currency)}</strong></p>
+              <p>اصل: {formatCurrency(loanPayment.installment.principalAmount, settings.currency)} · بهره مؤثر دفتری: {formatCurrency(loanPayment.installment.effectiveInterestAmount, settings.currency)}</p>
+              <p>سررسید: {loanPayment.installment.dueDate} · حساب: {bankAccounts.find(account => account.id === loanPayment.contract.bankAccountId)?.bankName || 'حساب قرارداد'}</p>
+            </div>
+            <label className="block">
+              <span className="mb-1 block font-semibold text-slate-700">تاریخ پرداخت *</span>
+              <CalendarJalaliDateInput required value={loanPaymentDate} onChange={setLoanPaymentDate} />
+            </label>
+            <p className="text-xs leading-6 text-slate-600">پرداخت کامل و به ترتیب سررسید ثبت می‌شود؛ سند حسابداری، مانده طرف‌حساب و کاردکس بانک هم‌زمان در وضعیت محلی به‌روزرسانی می‌شوند.</p>
+            {loanPaymentError && <p role="alert" className="text-sm text-rose-700">{loanPaymentError}</p>}
+            <ModalActions onCancel={() => setLoanPayment(null)} submitting={isSavingLoanPayment} submitText="ثبت پرداخت و سند حسابداری" />
+          </form>
+        </Modal>
       )}
 
       {showPlanModal && (
@@ -391,7 +659,10 @@ export const Installments: React.FC = () => {
                 }} />
               </label>
               <label>
-                <span className="block mb-1 font-semibold text-slate-700">درصد کارمزد ماهیانه</span>
+                <span className="mb-1 flex items-center gap-1 font-semibold text-slate-700">
+                  درصد کارمزد ماهیانه
+                  <FieldHelpTooltip content="درصد ماهیانه برای برآورد کارمزد برنامه اقساط اعمال می‌شود؛ مبلغ نهایی پیش از ثبت در خلاصه قابل بررسی است." />
+                </span>
                 <input type="text" inputMode="decimal" value={monthlyCommissionRate} onChange={event => {
                   setMonthlyCommissionRate(event.target.value);
                   setPendingPlanConfirm(false);
@@ -410,7 +681,8 @@ export const Installments: React.FC = () => {
                 setHeadInterest(event.target.checked);
                 setPendingPlanConfirm(false);
               }} className="mt-1" />
-              <span>محاسبه بر اساس بهره رأس (نصف تعداد ماه + ۱)</span>
+              <span>محاسبه بر اساس بهره رأس</span>
+              <FieldHelpTooltip content="در روش بهره رأس، تعداد ماه برای محاسبه برابر با نصف تعداد ماه‌های تقسیط به‌علاوه یک در نظر گرفته می‌شود." />
             </label>
             <p className="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-800">
               ثبت این فرم به‌منزله تأیید مدیر مجاز است.
@@ -477,7 +749,9 @@ export const Installments: React.FC = () => {
               </label>
             )}
             {paymentError && <p role="alert" className="text-sm text-rose-700">{paymentError}</p>}
-            <p className="rounded-lg bg-[#f1eafa] p-3 text-xs text-[#60417f]">وصول جزئی پشتیبانی می‌شود؛ سند دریافت و شناسایی متناسب بهره/کارمزد به‌صورت دوبل در دفتر کل ثبت خواهد شد.</p>
+            <div className="flex justify-end">
+              <FieldHelpTooltip content="وصول جزئی پشتیبانی می‌شود؛ سند دریافت و شناسایی متناسب بهره یا کارمزد به‌صورت دوبل در دفتر کل ثبت خواهد شد." />
+            </div>
             <ModalActions onCancel={() => setPaymentInstallment(null)} submitting={isSavingPayment} submitText="ثبت دریافت و سند حسابداری" />
           </form>
         </Modal>

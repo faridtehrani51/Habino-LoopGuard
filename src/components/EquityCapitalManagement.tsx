@@ -22,6 +22,7 @@ import {
 import { getLatestEquityProfile, getLatestOwnershipPositions, loadEquityRecords, saveEquityRecord } from '../lib/equityRepository';
 import { AccountingEntry, EquityCompanyProfile, EquityEvent, EquityOwnershipPosition, FixedAssetClass, FixedAssetRecord } from '../types';
 import { BankLogo } from './common/BankLogo';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 const JOURNAL_ACCOUNTS = [
   { code: '10101', title: 'صندوق و موجودی نقد' },
@@ -803,7 +804,10 @@ export const EquityCapitalManagement: React.FC = () => {
             <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">تاریخ اثر
               <input value={profile.effectiveDate} onChange={event => setProfile({ ...profile, effectiveDate: event.target.value })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">سرمایه ثبت‌شده
+            <label className="space-y-1 text-xs font-medium text-[var(--habino-ink)]">
+              <span className="flex items-center gap-1">سرمایه ثبت‌شده
+                <FieldHelpTooltip content="مبلغ سرمایه قانونی ثبت‌شده شرکت را وارد کنید؛ مانده سرمایه شرکا در دفتر کل مستقل و بر پایه اسناد مصوب ثبت می‌شود." />
+              </span>
               <input type="number" min="0" value={profile.registeredCapital} onChange={event => setProfile({ ...profile, registeredCapital: Number(event.target.value) })} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm tabular-nums" />
             </label>
             {profile.legalForm === 'joint_stock' && <>
@@ -824,8 +828,10 @@ export const EquityCapitalManagement: React.FC = () => {
               <label className="block space-y-1 text-xs text-[var(--habino-ink)]">مرجع مدرک ثبتی/مصوبه افتتاحیه
                 <input value={openingApprovalReference} onChange={event => setOpeningApprovalReference(event.target.value)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm" />
               </label>
-              <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
-              <p className="text-[11px] leading-5 text-[var(--habino-ink-muted)]">این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه‌ی مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد.</p>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => void postOpeningCapitalJournal()} className="rounded-md bg-[var(--habino-accent)] px-4 py-2 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] cursor-pointer">ثبت سند طبقه‌بندی سرمایه افتتاحیه</button>
+                <FieldHelpTooltip content="این سند دارایی را دوباره ثبت نمی‌کند؛ ۳۰۱۰۳ را به سرمایه مستند شرکا منتقل و تعهد پرداخت‌نشده را در ۳۰۱۰۴ نگه می‌دارد." />
+              </div>
             </div>
             <div className="space-y-2 rounded-xl border border-[var(--habino-border)] p-3 sm:p-4">
               {(() => {
@@ -856,7 +862,10 @@ export const EquityCapitalManagement: React.FC = () => {
                   </div>
                 );
               })()}
-              <label className="block space-y-1 text-xs text-[var(--habino-ink)]">حساب طبقه‌بندی باقیمانده
+              <label className="block space-y-1 text-xs text-[var(--habino-ink)]">
+                <span className="flex items-center gap-1">حساب طبقه‌بندی باقیمانده
+                  <FieldHelpTooltip content="حساب مقصد را فقط بر اساس مدرک یا مصوبه پشتیبان انتخاب کنید؛ مانده ۳۰۱۰۳ به‌خودی‌خود سرمایه شریک نیست." />
+                </span>
                 <select value={classificationAccountCode} onChange={event => setClassificationAccountCode(event.target.value as typeof classificationAccountCode)} className="w-full rounded-md border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] p-2 text-sm">
                   <option value="30201">سود (زیان) انباشته دوره قبل (۳۰۲۰۱)</option>
                   <option value="30301">مازاد تجدید ارزیابی مستند (۳۰۳۰۱)</option>
@@ -878,7 +887,6 @@ export const EquityCapitalManagement: React.FC = () => {
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-[var(--habino-ink-muted)]">حساب مقصد فقط با مدرک/مصوبه پشتیبان انتخاب شود؛ مانده‌ی ۳۰۱۰۳ به‌خودی‌خود سرمایه‌ی شریک نیست.</p>
             </div>
           </div>
         </section>

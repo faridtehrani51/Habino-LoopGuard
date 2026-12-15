@@ -6,8 +6,11 @@ import {
   Client,
   ClientOpeningSource,
   InventoryItem,
+  InventoryWarehouse,
   InventoryOpeningSource,
+  WarehouseInventoryOperation,
   Installment,
+  LoanContract,
   BankAccount,
   BankOpeningSource,
   EquityCompanyProfile,
@@ -33,6 +36,7 @@ import { supabase, getIsSupabaseConfigured, getSupabaseConfig, syncSupabaseConfi
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
 import { offlineOutbox } from './offlineOutboxQueue';
 import { findInventoryDuplicate } from './inventoryInputUtils';
+import { applyWarehouseInventoryOperation } from './warehouseInventory';
 import { HabinoOfflineQueue } from './offlineQueueEngine';
 import { TIER_DETAILS, activateFullMarketEdition } from './licenseEngine';
 import { MetadataSchemaEngine } from './metadataSchemaEngine';
@@ -62,6 +66,8 @@ import {
   BatchSettlementResult,
   CreateInstallmentPlanInput,
   RecordInstallmentPaymentInput,
+  CreateLoanContractInput,
+  RecordLoanInstallmentPaymentInput,
   CloseFiscalYearParams,
   CloseFiscalYearResult
 } from './atomicTransactionWrapper';
@@ -190,6 +196,7 @@ interface AccountingContextType {
   clients: Client[];
   inventory: InventoryItem[];
   installments: Installment[];
+  loanContracts: LoanContract[];
   bankAccounts: BankAccount[];
   projects: Project[];
   accountingEntries: AccountingEntry[];
@@ -260,10 +267,16 @@ interface AccountingContextType {
     openingSource?: InventoryOpeningSource
   ) => Promise<void>;
   deleteInventoryItem: (id: string) => Promise<void>;
+  postWarehouseInventoryOperation: (
+    operation: WarehouseInventoryOperation,
+    warehouses: InventoryWarehouse[]
+  ) => Promise<{ warehouses: InventoryWarehouse[]; operation: WarehouseInventoryOperation }>;
   
   addInstallment: (installment: Pick<Installment, 'invoiceId' | 'installmentNumber' | 'totalInstallments' | 'amount' | 'dueDate' | 'clientId'> & Partial<Pick<Installment, 'clientName' | 'status'>>) => Promise<Installment>;
   createInstallmentPlan: (input: CreateInstallmentPlanInput) => Promise<Installment[]>;
   recordInstallmentPayment: (input: RecordInstallmentPaymentInput) => Promise<Transaction>;
+  createLoanContract: (input: CreateLoanContractInput) => Promise<LoanContract>;
+  recordLoanInstallmentPayment: (input: RecordLoanInstallmentPaymentInput) => Promise<Transaction>;
   
   addBankAccount: (account: Omit<BankAccount, 'id'>, openingSource?: BankOpeningSource) => Promise<BankAccount>;
   updateBankAccount: (
@@ -346,6 +359,9 @@ const defaultSettings: CompanySettings = {
     signatureSignerTitle: 'مهر و امضای مجاز صادرکننده'
   }
 };
+
+const BRAND_ASSET_SETTINGS_FIELDS = ['logoUrl', 'stampUrl', 'signatureUrl'] as const;
+const getPendingBrandAssetsKey = (tenantId: string): string => `habino_brand_assets_sync_${tenantId}`;
 
 const defaultClients: Client[] = [];
 const defaultInventory: InventoryItem[] = [];
@@ -566,6 +582,20 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
     return [];
   });
+
+  const [loanContracts, setLoanContracts] = useState<LoanContract[]>(() => {
+    const saved = localStorage.getItem('habino_loan_contracts');
+    if (saved) {
+      try {
+        const parsed: LoanContract[] = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed.filter(item => !isMockId(item.id));
+      } catch (error) {
+        console.error('Error parsing loan contracts:', error);
+      }
+    }
+    return [];
+  });
+  const loanContractsRef = useRef(loanContracts);
 
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
     const saved = localStorage.getItem('habino_banks');
@@ -805,6 +835,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_clients', JSON.stringify(clients)); }, [clients, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_inventory', JSON.stringify(inventory)); }, [inventory, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_installments', JSON.stringify(installments)); }, [installments, isLocalHydrationComplete]);
+  useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_loan_contracts', JSON.stringify(loanContracts)); }, [loanContracts, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_banks', JSON.stringify(bankAccounts)); }, [bankAccounts, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_projects', JSON.stringify(projects)); }, [projects, isLocalHydrationComplete]);
   useEffect(() => { if (isLocalHydrationComplete) localStorage.setItem('habino_entries', JSON.stringify(accountingEntries)); }, [accountingEntries, isLocalHydrationComplete]);
@@ -2238,15 +2269,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
 
     await syncInventoryChanges(currentTenant, inventoryChanges.changedItems);
-    SupabaseSyncEngine.syncInvoice(invoice, currentTenant, nextState.accountingEntries, true, correlationId)
-      .then(synced => {
-        if (!synced) {
-          console.warn('[InvoiceSync] Invoice is saved locally and remains pending cloud sync.');
-        }
-      })
-      .catch(error => {
-        console.error('[InvoiceSync] Failed to sync registered invoice:', error);
-      });
+    if (getIsSupabaseConfigured() && isValidUuid(currentTenant)) {
+      SupabaseSyncEngine.syncInvoice(invoice, currentTenant, nextState.accountingEntries, true, correlationId)
+        .then(synced => {
+          if (!synced) {
+            console.warn('[InvoiceSync] Invoice is saved locally and remains pending cloud sync.');
+          }
+        })
+        .catch(error => {
+          console.error('[InvoiceSync] Failed to sync registered invoice:', error);
+        });
+    }
 
     scheduleSilentCrossModuleWatchdog(currentTenant, 'ADD_INVOICE');
     return invoice;
@@ -2977,7 +3010,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       accountingEntries: nextState.accountingEntries
     }).catch(() => {});
 
-    if (getIsSupabaseConfigured()) {
+    if (getIsSupabaseConfigured() && isValidUuid(currentTenant)) {
       SupabaseSyncEngine.syncClient(client, currentTenant).then(synced => {
         if (!synced) offlineOutbox.enqueue('client', client, currentTenant);
       }).catch(err => {
@@ -3606,6 +3639,56 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     scheduleSilentCrossModuleWatchdog(currentTenant, 'UPDATE_INVENTORY_ITEM');
   };
 
+  const postWarehouseInventoryOperation = async (
+    operation: WarehouseInventoryOperation,
+    warehouses: InventoryWarehouse[]
+  ): Promise<{ warehouses: InventoryWarehouse[]; operation: WarehouseInventoryOperation }> => {
+    assertCanMutateData('create');
+    const currentTenant = resolveTenantId();
+    const allowedRoles = operation.kind === 'count'
+      ? new Set(['tenant_owner', 'tenant_accountant'])
+      : new Set(['tenant_owner', 'tenant_accountant', 'tenant_inventory']);
+    if (!currentUser || !allowedRoles.has(currentUser.role)) {
+      throw new Error(operation.kind === 'count'
+        ? 'صورت‌جلسه انبارگردانی فقط با تأیید مدیر یا حسابدار ثبت می‌شود.'
+        : 'نقش کاربری مجاز به ثبت حواله انتقال انبار نیست.');
+    }
+    const party = financialStateRef.current.clients.find(client =>
+      client.id === operation.counterpartyId && (client.tenantId || currentTenant) === currentTenant
+    );
+    if (!party) throw new Error('طرف‌حساب باید از فهرست همین مستأجر انتخاب شود.');
+
+    const result = applyWarehouseInventoryOperation({
+      tenantId: currentTenant,
+      operation,
+      warehouses,
+      inventory: financialStateRef.current.inventory,
+      accountingEntries: financialStateRef.current.accountingEntries
+    });
+    const newEntries = result.accountingEntries.slice(financialStateRef.current.accountingEntries.length);
+    const nextItem = result.inventory.find(item => item.id === operation.itemId);
+    if (!nextItem) throw new Error('به‌روزرسانی کالای انبار انجام نشد.');
+
+    try {
+      localStorage.setItem(`habino_warehouses_${currentTenant}`, JSON.stringify(result.warehouses));
+    } catch (error) {
+      console.error('[Warehouse] Could not persist local warehouse balances:', error);
+      throw new Error('ذخیره ساختار/موجودی انبار در حافظه محلی ناموفق بود؛ عملیات ثبت نشد.');
+    }
+    await persistInventoryLocally(result.inventory, result.accountingEntries);
+    if (getSupabaseConfig().isConfigured && isValidUuid(currentTenant)) {
+      offlineOutbox.enqueue(
+        'warehouseOperation',
+        { operation, entries: newEntries, item: nextItem, warehouses },
+        currentTenant
+      );
+    }
+    scheduleSilentCrossModuleWatchdog(currentTenant, operation.kind === 'count'
+      ? 'POST_WAREHOUSE_COUNT'
+      : 'POST_WAREHOUSE_TRANSFER');
+    return { warehouses: result.warehouses, operation };
+  };
+
   const deleteInventoryItem = async (id: string) => {
     assertCanMutateData('delete');
     const currentTenant = resolveTenantId();
@@ -3636,6 +3719,104 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     await syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
     scheduleSilentCrossModuleWatchdog(currentTenant, 'DELETE_INVENTORY_ITEM');
+  };
+
+  const createLoanContract = async (input: CreateLoanContractInput): Promise<LoanContract> => {
+    assertCanMutateData('create');
+    if (!hasPermission('accounting:manage_installments')) {
+      throw new Error('مجوز ثبت قرارداد وام و اقساط را ندارید.');
+    }
+    const currentTenant = resolveTenantId();
+    if (!currentTenant || currentTenant === 'all') {
+      throw new Error('برای ثبت قرارداد وام، یک مستأجر مشخص را انتخاب کنید.');
+    }
+    const snapshot = {
+      invoices: financialStateRef.current.invoices,
+      accountingEntries: financialStateRef.current.accountingEntries,
+      clients: financialStateRef.current.clients,
+      transactions: financialStateRef.current.transactions,
+      installments: financialStateRef.current.installments,
+      checks: financialStateRef.current.checks,
+      projects: financialStateRef.current.projects,
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts,
+      loanContracts: loanContractsRef.current
+    };
+    const result = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(snapshot, input, currentTenant);
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      transactions: result.nextState.transactions,
+      accountingEntries: result.nextState.accountingEntries,
+      clients: result.nextState.clients,
+      bankAccounts: result.nextState.bankAccounts
+    };
+    loanContractsRef.current = result.nextState.loanContracts || [];
+    setLoanContracts(loanContractsRef.current);
+    setTransactions(result.nextState.transactions);
+    setAccountingEntries(result.nextState.accountingEntries);
+    setClients(result.nextState.clients);
+    if (result.nextState.bankAccounts) setBankAccounts(result.nextState.bankAccounts);
+    if (getIsSupabaseConfigured()) {
+      offlineOutbox.enqueue('loanContract', result.loanContract, currentTenant);
+      offlineOutbox.enqueue('transaction', result.transaction, currentTenant);
+      offlineOutbox.enqueue('entries', result.accountingEntries, currentTenant);
+      offlineOutbox.enqueue('client', result.client, currentTenant);
+      offlineOutbox.enqueue('bankAccount', result.bankAccount, currentTenant);
+    }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'CREATE_LOAN_CONTRACT');
+    return result.loanContract;
+  };
+
+  const recordLoanInstallmentPayment = async (
+    input: RecordLoanInstallmentPaymentInput
+  ): Promise<Transaction> => {
+    assertCanMutateData('create');
+    if (!hasPermission('accounting:manage_installments')) {
+      throw new Error('مجوز ثبت پرداخت قسط وام را ندارید.');
+    }
+    const currentTenant = resolveTenantId();
+    if (!currentTenant || currentTenant === 'all') {
+      throw new Error('برای ثبت پرداخت قسط وام، یک مستأجر مشخص را انتخاب کنید.');
+    }
+    const snapshot = {
+      invoices: financialStateRef.current.invoices,
+      accountingEntries: financialStateRef.current.accountingEntries,
+      clients: financialStateRef.current.clients,
+      transactions: financialStateRef.current.transactions,
+      installments: financialStateRef.current.installments,
+      checks: financialStateRef.current.checks,
+      projects: financialStateRef.current.projects,
+      inventory: financialStateRef.current.inventory,
+      bankAccounts: financialStateRef.current.bankAccounts,
+      loanContracts: loanContractsRef.current
+    };
+    const result = HabinoAtomicTransactionWrapper.atomicRecordLoanInstallmentPayment(
+      snapshot,
+      input,
+      currentTenant
+    );
+    financialStateRef.current = {
+      ...financialStateRef.current,
+      transactions: result.nextState.transactions,
+      accountingEntries: result.nextState.accountingEntries,
+      clients: result.nextState.clients,
+      bankAccounts: result.nextState.bankAccounts
+    };
+    loanContractsRef.current = result.nextState.loanContracts || [];
+    setLoanContracts(loanContractsRef.current);
+    setTransactions(result.nextState.transactions);
+    setAccountingEntries(result.nextState.accountingEntries);
+    setClients(result.nextState.clients);
+    if (result.nextState.bankAccounts) setBankAccounts(result.nextState.bankAccounts);
+    if (getIsSupabaseConfigured()) {
+      offlineOutbox.enqueue('loanContract', result.loanContract, currentTenant);
+      offlineOutbox.enqueue('transaction', result.transaction, currentTenant);
+      offlineOutbox.enqueue('entries', result.accountingEntries, currentTenant);
+      offlineOutbox.enqueue('client', result.client, currentTenant);
+      offlineOutbox.enqueue('bankAccount', result.bankAccount, currentTenant);
+    }
+    scheduleSilentCrossModuleWatchdog(currentTenant, 'RECORD_LOAN_INSTALLMENT_PAYMENT');
+    return result.transaction;
   };
 
   const createInstallmentPlan = async (input: CreateInstallmentPlanInput): Promise<Installment[]> => {
@@ -3674,17 +3855,26 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     setInstallments(nextState.installments);
     setAccountingEntries(nextState.accountingEntries);
     setClients(nextState.clients);
+    try {
+      localStorage.setItem('habino_installments', JSON.stringify(nextState.installments));
+      localStorage.setItem('habino_invoices', JSON.stringify(nextState.invoices));
+      localStorage.setItem('habino_entries', JSON.stringify(nextState.accountingEntries));
+      localStorage.setItem('habino_clients', JSON.stringify(nextState.clients));
+    } catch (error) {
+      console.error('[InstallmentPlan] Failed to persist the atomic local snapshot:', error);
+    }
 
-    if (getIsSupabaseConfigured()) {
-      result.installments.forEach(installment => offlineOutbox.enqueue('installment', installment, currentTenant));
-      offlineOutbox.enqueue('invoice', {
-        invoice: result.invoice,
-        accountingEntries: result.nextState.accountingEntries
-      }, currentTenant);
+    if (getIsSupabaseConfigured() && isValidUuid(currentTenant)) {
       if (result.accountingEntries.length > 0) {
         const updatedClient = result.nextState.clients.find(client => client.id === result.invoice.clientId);
         if (updatedClient) offlineOutbox.enqueue('client', updatedClient, currentTenant);
       }
+      offlineOutbox.removePendingInvoiceMutations(result.invoice.id, currentTenant);
+      offlineOutbox.enqueue('invoice', {
+        invoice: result.invoice,
+        accountingEntries: result.nextState.accountingEntries
+      }, currentTenant);
+      result.installments.forEach(installment => offlineOutbox.enqueue('installment', installment, currentTenant));
     }
     scheduleSilentCrossModuleWatchdog(currentTenant, 'CREATE_INSTALLMENT_PLAN');
     return result.installments;
@@ -4528,6 +4718,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       localStorage.setItem(`habino_settings_${targetTenantId}`, JSON.stringify(mergedSettings));
       if (targetTenantId === 'tenant-main') {
         localStorage.setItem('habino_settings', JSON.stringify(mergedSettings));
+      }
+      const changedBrandAssetFields = BRAND_ASSET_SETTINGS_FIELDS.filter(field => newSettings[field] !== undefined);
+      if (changedBrandAssetFields.length > 0) {
+        const values: Partial<Record<typeof BRAND_ASSET_SETTINGS_FIELDS[number], string>> = {};
+        changedBrandAssetFields.forEach(field => {
+          values[field] = mergedSettings[field] || '';
+        });
+        localStorage.setItem(getPendingBrandAssetsKey(targetTenantId), JSON.stringify({ values }));
       }
     } catch (e) {
       console.warn('LocalStorage save failed for settings:', e);
@@ -5473,6 +5671,22 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         financialStateRef.current = { ...financialStateRef.current, installments: syncedInstallments };
       }
 
+      if (result.data.loanContracts) {
+        const syncedLoanContracts = mergeCloudRowsWithLocal(
+          loanContractsRef.current,
+          result.data.loanContracts,
+          tenant
+        );
+        if (result.data.loanContracts.length === 0 && hasLocalDataForTenant(syncedLoanContracts, tenant)) {
+          preservedLocalCollections.push('قراردادهای وام');
+          logSyncWarningOnce(tenant, 'loanContracts', 'Empty cloud loan contracts response; preserving local contracts.');
+        } else if (result.data.loanContracts.length > 0) {
+          clearSyncWarningKey(tenant, 'loanContracts');
+        }
+        loanContractsRef.current = syncedLoanContracts;
+        setLoanContracts(syncedLoanContracts);
+      }
+
       if (result.data.projects) {
         const syncedProjects = mergeCloudRowsWithLocal(
           financialStateRef.current.projects,
@@ -5546,6 +5760,29 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       if (result.data.settings && !hasPendingSettings) {
         const cloudSettings = result.data.settings;
         setSettings(prev => {
+          let pendingBrandAssets: {
+            values?: Partial<Record<typeof BRAND_ASSET_SETTINGS_FIELDS[number], string>>;
+          } | null = null;
+          try {
+            const rawPendingBrandAssets = localStorage.getItem(getPendingBrandAssetsKey(tenant));
+            pendingBrandAssets = rawPendingBrandAssets ? JSON.parse(rawPendingBrandAssets) : null;
+          } catch (error) {
+            console.warn('[SupabaseSync] Could not inspect pending brand-image changes:', error);
+          }
+          const assetValue = (field: typeof BRAND_ASSET_SETTINGS_FIELDS[number]): string => {
+            const pendingValue = pendingBrandAssets?.values?.[field];
+            const hasCloudValue = Object.prototype.hasOwnProperty.call(cloudSettings, field);
+            if (
+              typeof pendingValue === 'string' &&
+              prev[field] === pendingValue &&
+              hasCloudValue &&
+              cloudSettings[field] !== pendingValue
+            ) {
+              return pendingValue;
+            }
+            if (hasCloudValue) return cloudSettings[field] || '';
+            return prev[field] || '';
+          };
           const merged: CompanySettings = {
             ...prev,
             ...cloudSettings,
@@ -5556,6 +5793,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
             address: cloudSettings.address?.trim() ? cloudSettings.address : (prev.address || ''),
             economicCode: cloudSettings.economicCode?.trim() ? cloudSettings.economicCode : (prev.economicCode || ''),
             postalCode: cloudSettings.postalCode?.trim() ? cloudSettings.postalCode : (prev.postalCode || ''),
+            logoUrl: assetValue('logoUrl'),
+            stampUrl: assetValue('stampUrl'),
+            signatureUrl: assetValue('signatureUrl'),
             ssoConfig: cloudSettings.ssoConfig || prev.ssoConfig,
             defaultInvoiceDesign: {
               ...(prev.defaultInvoiceDesign || defaultSettings.defaultInvoiceDesign),
@@ -5567,7 +5807,21 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
             if (tenant === 'tenant-main') {
               localStorage.setItem('habino_settings', JSON.stringify(merged));
             }
-          } catch (_) {}
+            const changedFields = BRAND_ASSET_SETTINGS_FIELDS.filter(
+              field => pendingBrandAssets?.values?.[field] !== undefined
+            );
+            if (
+              changedFields.length > 0 &&
+              changedFields.every(field =>
+                Object.prototype.hasOwnProperty.call(cloudSettings, field) &&
+                cloudSettings[field] === pendingBrandAssets?.values?.[field]
+              )
+            ) {
+              localStorage.removeItem(getPendingBrandAssetsKey(tenant));
+            }
+          } catch (error) {
+            console.warn('[SupabaseSync] Could not persist merged company image settings:', error);
+          }
           return merged;
         });
       } else if (hasPendingSettings) {
@@ -5714,7 +5968,6 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
       const current = autoBootInFlightByTenant.get(targetTenant);
       if (options?.resetCheckOnly) {
-        if (current?.fullSync) return current.fullSync;
         if (current?.resetCheck) return current.resetCheck;
 
         const resetCheck = runAutoBootSync(targetTenant, options);
@@ -5732,7 +5985,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
       if (current?.fullSync) return current.fullSync;
       const fullSync = (async () => {
-        if (current?.resetCheck) await current.resetCheck;
+        if (current?.resetCheck) {
+          const resetOk = await current.resetCheck;
+          if (!resetOk) return false;
+        }
         return runAutoBootSync(targetTenant, options);
       })();
       autoBootInFlightByTenant.set(targetTenant, { ...current, fullSync });
@@ -5751,11 +6007,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       targetTenant: string,
       options?: { readOnly?: boolean; resetCheckOnly?: boolean }
     ): Promise<boolean> => {
-      if (!isLocalHydrationComplete) return false;
+      if (!isLocalHydrationComplete) {
+        offlineOutbox.setBeforeTenantFlushBlockReason(targetTenant, 'بازیابی اطلاعات محلی مرورگر هنوز کامل نشده است.');
+        return false;
+      }
       const readOnlyMode = options?.readOnly === true ||
         currentUser?.role === 'hubino_support' ||
         (impersonationSession?.isActive === true && impersonationSession.readOnly);
-      if (readOnlyMode && options?.resetCheckOnly) return false;
+      if (readOnlyMode && options?.resetCheckOnly) {
+        offlineOutbox.setBeforeTenantFlushBlockReason(targetTenant, 'در حالت مشاهده فقط‌خواندنی امکان ارسال صف وجود ندارد.');
+        return false;
+      }
 
       // ۰. پایش همگرایی ریست فکتوری ابری میان دستگاه‌ها و مرورگرها (Multi-Device Reset Convergence Probe)
       // اگر مستأجر روی دستگاه یا محیط دیگری ریست شده باشد، این کلاینت فوراً کش کهنه خود را نابود می‌کند
@@ -5835,13 +6097,20 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
       if (!resetStatusVerified) {
         console.warn('[AutoBoot] Reset status could not be verified; cloud sync and queue flush are blocked.');
+        offlineOutbox.setBeforeTenantFlushBlockReason(
+          targetTenant,
+          'استعلام وضعیت ریست فکتوری از سرور یا پایگاه‌داده ابری تأیید نشد؛ اتصال شبکه و در دسترس‌بودن سرور را بررسی و دوباره تلاش کنید.'
+        );
         return false;
       }
 
       const localKnownVersion = Number(localStorage.getItem(`habino_last_known_reset_version_${targetTenant}`) || 0);
 
       if (remoteVersion > 0 && remoteVersion > localKnownVersion) {
-        if (readOnlyMode) return false;
+        if (readOnlyMode) {
+          offlineOutbox.setBeforeTenantFlushBlockReason(targetTenant, 'در حالت مشاهده فقط‌خواندنی امکان ارسال صف وجود ندارد.');
+          return false;
+        }
         console.log(`[AutoBoot] Cloud factory reset detected (${remoteVersion} > ${localKnownVersion}); purging stale local cache...`);
         pendingRemoteResetRef.current = {
           tenantId: targetTenant,
@@ -5852,6 +6121,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           await executeLocalPurgeOnly(remoteMode, targetTenant);
         } catch (purgeError) {
           console.error('[AutoBoot] Local reset convergence purge failed; reset marker was not advanced:', purgeError);
+          offlineOutbox.setBeforeTenantFlushBlockReason(
+            targetTenant,
+            'پاکسازی کش محلی برای همگرایی ریست فکتوری کامل نشد؛ دوباره تلاش کنید.'
+          );
           return false;
         } finally {
           pendingRemoteResetRef.current = null;
@@ -5868,9 +6141,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         } else {
           localStorage.setItem(`habino_factory_reset_${targetTenant}`, String(remoteVersion));
         }
+        offlineOutbox.setBeforeTenantFlushBlockReason(
+          targetTenant,
+          'همگرایی ریست فکتوری ابری انجام شد؛ برای ارسال اسناد جدید یک بار دیگر همگام‌سازی را بزنید.'
+        );
         return false;
       }
 
+      offlineOutbox.setBeforeTenantFlushBlockReason(targetTenant, undefined);
       if (options?.resetCheckOnly) return true;
 
       // ۱. دریافت و ادغام امضاهای سمت سرور
@@ -5949,6 +6227,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
     performAutoBootSyncRef.current = performAutoBootSync;
     offlineOutbox.setBeforeTenantFlush(async tenantId => {
+      if (!isValidUuid(tenantId)) {
+        offlineOutbox.setBeforeTenantFlushBlockReason(
+          tenantId,
+          'فضای کاری محلی (tenant-main) فاقد شناسه UUID ابری است؛ برای همگام‌سازی ابری یک مستأجر UUID فعال انتخاب کنید.'
+        );
+        return false;
+      }
       const resetChecker = performAutoBootSyncRef.current;
       if (!resetChecker) return false;
       return resetChecker(tenantId, { resetCheckOnly: true });
@@ -6815,6 +7100,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     return installments.filter(ins => getRecordTenantId(ins) === effectiveTenantId);
   }, [installments, effectiveTenantId, isPlatformOperatorOutsideObservation]);
 
+  const isolatedLoanContracts = useMemo(() => {
+    if (isPlatformOperatorOutsideObservation) return [];
+    return loanContracts.filter(contract => getRecordTenantId(contract) === effectiveTenantId);
+  }, [loanContracts, effectiveTenantId, isPlatformOperatorOutsideObservation]);
+
   const isolatedBankAccounts = useMemo(() => {
     if (isPlatformOperatorOutsideObservation) return [];
     return bankAccounts.filter(b => getRecordTenantId(b) === effectiveTenantId);
@@ -6855,6 +7145,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     clients: isolatedClients,
     inventory: isolatedInventory,
     installments: isolatedInstallments,
+    loanContracts: isolatedLoanContracts,
     bankAccounts: isolatedBankAccounts,
     projects: isolatedProjects,
     accountingEntries: isolatedAccountingEntries,
@@ -6910,9 +7201,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     addInventoryItem,
     updateInventoryItem,
     deleteInventoryItem,
+    postWarehouseInventoryOperation,
     addInstallment,
     createInstallmentPlan,
     recordInstallmentPayment,
+    createLoanContract,
+    recordLoanInstallmentPayment,
     addBankAccount,
     updateBankAccount,
     deleteBankAccount,
@@ -6950,7 +7244,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     executeFactoryReset
   }), [
     isolatedInvoices, isolatedChecks, isolatedTransactions, isolatedClients,
-    isolatedInventory, isolatedInstallments, isolatedBankAccounts, isolatedProjects,
+    isolatedInventory, isolatedInstallments, isolatedLoanContracts, isolatedBankAccounts, isolatedProjects,
     isolatedAccountingEntries, invoices, clients, checks, transactions,
     accountingEntries, effectiveSettings, license, activeTenantId, isOnline,
     currentUser, activeTenant, availableTenants, tenantUsers, auditLogs, systemAuditLogs,

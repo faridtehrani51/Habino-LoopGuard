@@ -3,16 +3,16 @@ import { Bell, CheckCircle2, Package, ReceiptText } from 'lucide-react';
 
 export interface SmartNotification {
   id: string;
-  kind: 'check' | 'installment' | 'inventory';
+  kind: 'check' | 'installment' | 'inventory' | 'mention';
   title: string;
   detail: string;
   overdue: boolean;
-  moduleId: 'checks' | 'installments' | 'inventory';
+  moduleId: 'checks' | 'installments' | 'inventory' | 'invoices' | 'ledger';
 }
 
 export const NotificationBellPopover: React.FC<{
   notifications: SmartNotification[];
-  onNavigate: (moduleId: 'checks' | 'installments' | 'inventory') => void;
+  onNavigate: (moduleId: SmartNotification['moduleId']) => void;
   seenKey: string;
 }> = ({ notifications, onNavigate, seenKey }) => {
   const [open, setOpen] = useState(false);
@@ -85,7 +85,9 @@ export const NotificationBellPopover: React.FC<{
                   ? Package
                   : notification.kind === 'installment'
                     ? ReceiptText
-                    : CheckCircle2;
+                    : notification.kind === 'mention'
+                      ? Bell
+                      : CheckCircle2;
                 return (
                   <button
                     key={notification.id}

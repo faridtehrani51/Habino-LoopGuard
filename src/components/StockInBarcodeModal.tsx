@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useAccounting } from '../lib/store';
 import { ModalPortal } from './common/ModalPortal';
 import { InventoryItem } from '../types';
@@ -23,7 +23,9 @@ import {
   Search,
   Package,
   Layers,
-  Sparkles
+  Sparkles,
+  RefreshCw,
+  FlipHorizontal
 } from 'lucide-react';
 
 interface StockInItemRecord {
@@ -68,6 +70,11 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchEnabled, setTorchEnabled] = useState<boolean>(false);
   const [isTorchSupported, setIsTorchSupported] = useState<boolean>(false);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(() =>
+    localStorage.getItem('habino_stock_in_camera') || ''
+  );
+  const [isMirrored, setIsMirrored] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const codeReaderRef = useRef<BrowserMultiFormatReader | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -87,7 +94,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   const manualInputRef = useRef<HTMLInputElement | null>(null);
 
   // Stop camera helper
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     if (codeReaderRef.current) {
       try {
         codeReaderRef.current.reset();
@@ -106,7 +113,27 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
     setIsCameraActive(false);
     setTorchEnabled(false);
     setIsTorchSupported(false);
-  };
+  }, []);
+
+  const refreshVideoDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setVideoDevices(devices.filter(device => device.kind === 'videoinput'));
+    } catch (error) {
+      console.error('Could not enumerate stock-in cameras:', error);
+      setCameraError('فهرست دوربین‌ها دریافت نشد؛ مجوز دوربین را بررسی و دوباره تلاش کنید.');
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (selectedDeviceId) localStorage.setItem('habino_stock_in_camera', selectedDeviceId);
+      else localStorage.removeItem('habino_stock_in_camera');
+    } catch (error) {
+      console.warn('Could not persist stock-in camera selection:', error);
+    }
+  }, [selectedDeviceId]);
 
   // Process barcode for Stock-In
   const handleProcessBarcode = async (codeStr: string, qtyToAdd: number = defaultBatchQty) => {
@@ -169,7 +196,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
   };
 
   // Start live camera
-  const startCamera = async () => {
+  const startCamera = async (deviceId = selectedDeviceId) => {
     stopCamera();
     setCameraError(null);
 
@@ -194,14 +221,17 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
       codeReaderRef.current = reader;
 
       const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-      const constraints: MediaStreamConstraints = isMobile
-        ? { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }
-        : { video: { width: { ideal: 1280 }, height: { ideal: 720 } } };
+      const constraints: MediaStreamConstraints = deviceId
+        ? { video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        : isMobile
+          ? { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }
+          : { video: { width: { ideal: 1280 }, height: { ideal: 720 } } };
 
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       } catch (firstErr) {
+        if (deviceId) throw firstErr;
         console.warn('Targeted constraints failed, falling back to generic video stream:', firstErr);
         stream = await navigator.mediaDevices.getUserMedia({ video: true });
       }
@@ -213,6 +243,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
         setIsTorchSupported(!!capabilities.torch);
       }
 
+      await refreshVideoDevices();
       setIsCameraActive(true);
     } catch (err: unknown) {
       console.warn('Camera error in StockIn handled:', err);
@@ -276,10 +307,9 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
 
   // Clean up on close
   useEffect(() => {
-    if (!isOpen) {
-      stopCamera();
-    }
-  }, [isOpen]);
+    if (isOpen) void refreshVideoDevices();
+    else stopCamera();
+  }, [isOpen, refreshVideoDevices, stopCamera]);
 
   // Create new item if barcode wasn't found
   const handleSaveUnknownItem = async (e: React.FormEvent) => {
@@ -429,7 +459,34 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
             </div>
 
             {/* Camera Toggle Button */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex items-center gap-1">
+                <select
+                  value={selectedDeviceId}
+                  onChange={event => {
+                    const deviceId = event.target.value;
+                    setSelectedDeviceId(deviceId);
+                    if (isCameraActive) void startCamera(deviceId);
+                  }}
+                  aria-label="انتخاب دوربین ورود کالا"
+                  className="max-w-40 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-700"
+                >
+                  <option value="">انتخاب خودکار دوربین</option>
+                  {videoDevices.map((device, index) => (
+                    <option key={device.deviceId || index} value={device.deviceId}>
+                      {device.label || `دوربین ${index + 1}`}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => void refreshVideoDevices()} aria-label="بازخوانی فهرست دوربین‌ها" title="بازخوانی دوربین‌ها" className="rounded-lg p-2 text-slate-600 hover:bg-white">
+                  <RefreshCw className="h-4 w-4" />
+                </button>
+                {isCameraActive && (
+                  <button type="button" onClick={() => setIsMirrored(value => !value)} aria-label="تغییر حالت آینه‌ای دوربین" title="تغییر حالت آینه‌ای" className="rounded-lg p-2 text-slate-600 hover:bg-white">
+                    <FlipHorizontal className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -487,7 +544,7 @@ export const StockInBarcodeModal: React.FC<StockInBarcodeModalProps> = ({
                     }).catch(playErr => console.warn('Video play warning:', playErr));
                   }
                 }}
-                className="w-full h-full object-cover"
+                className={`w-full h-full object-cover ${isMirrored ? 'scale-x-[-1]' : ''}`}
                 playsInline
                 autoPlay
                 muted

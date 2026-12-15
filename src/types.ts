@@ -45,6 +45,9 @@ export interface InventoryItem {
   unit: string;
   buyPrice: number;
   sellPrice: number;
+  wholesalePrice?: number;
+  partnerPrice?: number;
+  inventoryGroupId?: string;
   stock: number;
   minStock?: number;
   description?: string;
@@ -52,6 +55,48 @@ export interface InventoryItem {
   updatedAt?: string;
   metadata?: Record<string, any>; // JSONB guild-specific strategy parameters (e.g. batch, expiry, specs)
 }
+
+export interface InventoryWarehouse {
+  id: string;
+  tenantId: string;
+  name: string;
+  isDefault: boolean;
+  groupId?: string;
+  stockByItem: Record<string, number>;
+}
+
+export interface InventoryTreeGroup {
+  id: string;
+  tenantId: string;
+  name: string;
+  parentId?: string;
+}
+
+export type WarehouseInventoryOperation =
+  | {
+      id: string;
+      kind: 'count';
+      itemId: string;
+      warehouseId: string;
+      countedQuantity: number;
+      counterpartyId: string;
+      date: string;
+      description?: string;
+      entryIds: [string, string];
+      documentNumber: string;
+    }
+  | {
+      id: string;
+      kind: 'transfer';
+      itemId: string;
+      sourceWarehouseId: string;
+      targetWarehouseId: string;
+      quantity: number;
+      counterpartyId: string;
+      date: string;
+      description?: string;
+      documentNumber: string;
+    };
 
 export interface InventoryOpeningSource {
   mode: 'opening_balance' | 'partner_capital' | 'partner_current';
@@ -223,6 +268,8 @@ export type TransactionPurpose =
   | 'receivable_collection'
   | 'customer_advance'
   | 'loan_proceeds'
+  | 'loan_disbursement'
+  | 'loan_collection'
   | 'owner_contribution'
   | 'expense'
   | 'payable_settlement'
@@ -279,6 +326,45 @@ export interface Installment {
   clientName?: string;
   planApprovedBy: string;
   planApprovedAt: string;
+}
+
+export interface LoanInstallment {
+  id: string;
+  installmentNumber: number;
+  dueDate: string;
+  openingPrincipal: number;
+  principalAmount: number;
+  contractualInterestAmount: number;
+  paymentAmount: number;
+  openingCarryingAmount: number;
+  effectiveInterestAmount: number;
+  closingCarryingAmount: number;
+  paidAmount: number;
+  paidDate?: string;
+  paymentTransactionId?: string;
+  status: 'pending' | 'paid' | 'overdue';
+}
+
+export interface LoanContract {
+  id: string;
+  tenantId: string;
+  direction: 'received' | 'granted';
+  clientId: string;
+  clientName: string;
+  bankAccountId: string;
+  principalAmount: number;
+  annualContractRatePercent: number;
+  directTransactionCosts: number;
+  initialCarryingAmount: number;
+  effectiveMonthlyRate: number;
+  contractDate: string;
+  firstDueDate: string;
+  status: 'active' | 'settled' | 'cancelled';
+  approvalReference: string;
+  approvedBy: string;
+  createdAt: string;
+  issuanceTransactionId: string;
+  installments: LoanInstallment[];
 }
 
 export interface BankAccount {

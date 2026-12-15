@@ -38,6 +38,8 @@ import { getTransactionPurpose } from '../lib/transactionAccounting';
 import { loadEquityRecords } from '../lib/equityRepository';
 import { resolveExpenseCategoryColors } from '../lib/expenseChartAppearance';
 import { validateFixedAssetOpeningRegister } from '../lib/openingPeriodValidation';
+import { getTimeOfDayGreeting } from '../lib/timeGreeting';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { FixedAssetRecord } from '../types';
 import {
   FREQUENT_TOOL_CATALOG,
@@ -105,6 +107,7 @@ export const Dashboard: React.FC<{
   );
   const [showFrequentCustomizer, setShowFrequentCustomizer] = useState(false);
   const [frequentLimitWarning, setFrequentLimitWarning] = useState(false);
+  const [localHour, setLocalHour] = useState(() => new Date().getHours());
   const [insights, setInsights] = useState<string>('');
   const [loadingInsights, setLoadingInsights] = useState<boolean>(false);
   const [showPnlDetails, setShowPnlDetails] = useState<boolean>(false);
@@ -119,6 +122,12 @@ export const Dashboard: React.FC<{
   const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(false);
   const [isPostResetGuide, setIsPostResetGuide] = useState<boolean>(false);
   const openingStartInitiatedRef = useRef(false);
+
+  useEffect(() => {
+    const updateLocalHour = () => setLocalHour(new Date().getHours());
+    const intervalId = window.setInterval(updateLocalHour, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   useEffect(() => {
     const handleFrequentToolShortcut = (event: KeyboardEvent) => {
@@ -302,6 +311,68 @@ export const Dashboard: React.FC<{
 
   const { pnl, balanceSheet, ratios, cashFlow } = accounting;
 
+  const lowStockInventory = React.useMemo(() => inventory
+    .filter(item => (item.type || 'good') === 'good' &&
+      Number.isFinite(Number(item.stock)) &&
+      Number(item.stock) <= Math.max(0, Number(item.minStock) || 0))
+    .sort((left, right) => Number(left.stock) - Number(right.stock))
+    .slice(0, 5), [inventory]);
+
+  const recentInventoryTurnover = React.useMemo(() => {
+    const recentInvoices = invoices
+      .filter(invoice =>
+        !invoice.is_deleted &&
+        invoice.status !== 'cancelled' &&
+        invoice.status !== 'draft' &&
+        (invoice.type === 'sale' || invoice.type === 'service') &&
+        (!activeTenant?.id || !invoice.tenantId || invoice.tenantId === activeTenant.id)
+      )
+      .sort((left, right) =>
+        String(right.created_at || right.updated_at || right.date)
+          .localeCompare(String(left.created_at || left.updated_at || left.date))
+      )
+      .slice(0, 100);
+    const quantities = new Map<string, number>();
+
+    recentInvoices.forEach(invoice => {
+      invoice.items.forEach(line => {
+        const matchedItem = inventory.find(item =>
+          (line.itemId && item.id === line.itemId) ||
+          (line.description && item.name.trim().toLowerCase() === line.description.trim().toLowerCase())
+        );
+        if (!matchedItem) return;
+        quantities.set(matchedItem.id, (quantities.get(matchedItem.id) || 0) + Math.max(0, Number(line.quantity) || 0));
+      });
+    });
+
+    return [...quantities.entries()]
+      .map(([itemId, quantity]) => ({
+        item: inventory.find(item => item.id === itemId),
+        quantity
+      }))
+      .filter((entry): entry is { item: typeof inventory[number]; quantity: number } => Boolean(entry.item))
+      .sort((left, right) => right.quantity - left.quantity)
+      .slice(0, 5);
+  }, [invoices, inventory, activeTenant?.id]);
+
+  const tradeLedgerSummary = React.useMemo(() => {
+    const totals = accountingEntries.reduce((summary, entry) => {
+      const debit = Number(entry.debit) || 0;
+      const credit = Number(entry.credit) || 0;
+      summary.debit += debit;
+      summary.credit += credit;
+      if (entry.accountCode.startsWith('102')) summary.receivables += debit - credit;
+      if (entry.accountCode.startsWith('201')) summary.payables += credit - debit;
+      return summary;
+    }, { debit: 0, credit: 0, receivables: 0, payables: 0 });
+    const difference = Math.round((totals.debit - totals.credit) * 100) / 100;
+    return {
+      receivables: Math.max(0, totals.receivables),
+      payables: Math.max(0, totals.payables),
+      difference
+    };
+  }, [accountingEntries]);
+
   // Monthly financial aggregation for Recharts preview widget (تنها با داده‌های واقعی و بدون داده‌های کاذب)
   const monthlyStats = React.useMemo(() => {
     const persianMonthNames = [
@@ -437,7 +508,7 @@ export const Dashboard: React.FC<{
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--habino-ink)]" id="dashboard-title">
-                سلام {currentUser?.fullName || 'کاربر هابینو'}! 👋
+                {getTimeOfDayGreeting(localHour)}، {currentUser?.fullName || 'کاربر هابینو'}! 👋
               </h1>
               <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
                 امروز، وضعیت مالی کسب‌وکارتان را اینجا بررسی کنید.
@@ -504,10 +575,43 @@ export const Dashboard: React.FC<{
           {currentUser.role === 'tenant_inventory' ? (
             <>
               <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">تعداد اقلام: <strong>{toPersianDigits(inventory.length)}</strong></div>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">زیر حداقل موجودی: <strong>{toPersianDigits(inventory.filter(item => (item.type || 'good') === 'good' && (item.stock === 0 || ((item.minStock || 0) > 0 && item.stock <= (item.minStock || 0)))).length)}</strong></div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">زیر حداقل موجودی: <strong>{toPersianDigits(inventory.filter(item => (item.type || 'good') === 'good' && Number(item.stock) <= Math.max(0, Number(item.minStock) || 0)).length)}</strong></div>
               {hasPermission('accounting:view_reports') && (
                 <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">ارزش موجودی: <strong>{formatCurrency(balanceSheet.inventoryValuation, settings.currency)}</strong></div>
               )}
+              <div className="sm:col-span-2 xl:col-span-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
+                <section className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-3" aria-label="۵ کالای نیازمند شارژ فوری">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[var(--habino-ink)]">۵ کالای نیازمند شارژ فوری</h3>
+                    {canShowModule('inventory') && (
+                      <button type="button" onClick={() => onNavigate('inventory')} className="text-[11px] font-bold text-[var(--habino-accent)]">رفتن به انبار</button>
+                    )}
+                  </div>
+                  {lowStockInventory.length ? (
+                    <ul className="space-y-1.5 text-xs">
+                      {lowStockInventory.map(item => (
+                        <li key={item.id} className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 break-words">{item.name}</span>
+                          <span className="shrink-0 font-semibold tabular-nums">{toPersianDigits(item.stock)} {item.unit}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-[11px] text-[var(--habino-ink-muted)]">کالای فیزیکی نیازمند شارژ ثبت نشده است.</p>}
+                </section>
+                <section className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-3" aria-label="۵ کالای دارای بیشترین گردش فاکتور اخیر">
+                  <h3 className="mb-2 text-xs font-bold text-[var(--habino-ink)]">۵ کالای پُرگردش در فاکتورهای اخیر</h3>
+                  {recentInventoryTurnover.length ? (
+                    <ul className="space-y-1.5 text-xs">
+                      {recentInventoryTurnover.map(({ item, quantity }) => (
+                        <li key={item.id} className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 break-words">{item.name}</span>
+                          <span className="shrink-0 font-semibold tabular-nums">{toPersianDigits(quantity)} {item.unit}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-[11px] text-[var(--habino-ink-muted)]">گردش ثبت‌شده‌ای در فاکتورهای اخیر وجود ندارد.</p>}
+                </section>
+              </div>
             </>
           ) : currentUser.role === 'tenant_cashier' ? (
             <>
@@ -517,9 +621,25 @@ export const Dashboard: React.FC<{
             </>
           ) : currentUser.role === 'tenant_accountant' || currentUser.role === 'tenant_auditor' ? (
             <>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">موجودی کار در گردش: <strong>{formatCurrency(balanceSheet.workingCapital, settings.currency)}</strong></div>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">چک‌های در جریان: <strong>{toPersianDigits(checks.filter(check => check.status === 'pending').length)}</strong></div>
-              <button type="button" onClick={() => onNavigate('reports')} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs font-bold text-[var(--habino-accent)]">بازگشت به تراز آزمایشی</button>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
+                <span className="inline-flex items-center gap-1">جمع مطالبات تجاری (۱۰۲xx)
+                  <FieldHelpTooltip content="مانده بدهکار حساب‌های دریافتنی تجاری از دفتر کل؛ ارزش زنده این کارت با تغییر اسناد به‌روز می‌شود." />
+                </span>: <strong>{formatCurrency(tradeLedgerSummary.receivables, settings.currency)}</strong>
+              </div>
+              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
+                <span className="inline-flex items-center gap-1">جمع بدهی‌های تجاری (۲۰۱xx)
+                  <FieldHelpTooltip content="مانده بستانکار حساب‌های پرداختنی تجاری از دفتر کل؛ ارزش زنده این کارت با تغییر اسناد به‌روز می‌شود." />
+                </span>: <strong>{formatCurrency(tradeLedgerSummary.payables, settings.currency)}</strong>
+              </div>
+              <div className={`rounded-xl p-3 text-xs ${tradeLedgerSummary.difference === 0 ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200'}`}>
+                <span className="inline-flex items-center gap-1">وضعیت توازن دفتر کل
+                  <FieldHelpTooltip content="اختلاف بر اساس مجموع بدهکار و بستانکار دفتر کل محاسبه می‌شود؛ اختلاف غیرصفر را پیش از بستن دوره بررسی کنید." />
+                </span>: <strong>{tradeLedgerSummary.difference === 0 ? 'تراز کامل' : `اختلاف ${formatCurrency(Math.abs(tradeLedgerSummary.difference), settings.currency)} (${tradeLedgerSummary.difference > 0 ? 'بدهکار' : 'بستانکار'})`}</strong>
+              </div>
+              <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap gap-2">
+                {canShowModule('reports') && <button type="button" onClick={() => onNavigate('reports')} className="rounded-xl bg-[var(--habino-canvas)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">تراز آزمایشی</button>}
+                {canShowModule('clients') && <button type="button" onClick={() => onNavigate('clients')} className="rounded-xl bg-[var(--habino-canvas)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">مرور حساب اشخاص</button>}
+              </div>
             </>
           ) : null}
         </section>
@@ -745,7 +865,10 @@ export const Dashboard: React.FC<{
         {/* ۱. فروش و درآمدهای عملیاتی */}
         <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
-            <span className="font-semibold text-[var(--habino-ink)]">فروش و درآمد دوره</span>
+            <span className="inline-flex items-center gap-1 font-semibold text-[var(--habino-ink)]">
+              فروش و درآمد دوره
+              <FieldHelpTooltip content="جمع فروش خالص و سایر درآمدهای ثبت‌شده در دوره جاری؛ تخفیف فروش در ردیف جداگانه دیده می‌شود." />
+            </span>
             <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-lg">
               <TrendingUp className="w-4 h-4" />
             </div>
@@ -786,7 +909,10 @@ export const Dashboard: React.FC<{
         {/* ۳. سود خالص دوره */}
         <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
-            <span className="font-semibold text-[var(--habino-ink)]">سود خالص دوره</span>
+            <span className="inline-flex items-center gap-1 font-semibold text-[var(--habino-ink)]">
+              سود خالص دوره
+              <FieldHelpTooltip content="حاصل درآمدهای دوره منهای بهای تمام‌شده فروش، هزینه‌ها و سایر اقلام محاسباتی نمایش‌داده‌شده در فرمول سود." />
+            </span>
             <div className={`p-2 rounded-lg ${pnl.netProfit >= 0 ? 'bg-emerald-500/10 text-[var(--habino-positive)]' : 'bg-rose-500/10 text-rose-500'}`}>
               <ShieldCheck className="w-4 h-4" />
             </div>

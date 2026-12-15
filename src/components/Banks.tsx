@@ -27,6 +27,7 @@ import {
   UserPlus
 } from 'lucide-react';
 import { BankLogo } from './common/BankLogo';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 export const Banks: React.FC = () => {
   const {
@@ -715,7 +716,10 @@ export const Banks: React.FC = () => {
               )}
 
               <div>
-                <label className="font-semibold text-slate-600 block mb-1">{accountType === 'cash' ? 'مسئول صندوق' : 'صاحب حساب'}</label>
+                <div className="mb-1 flex items-center gap-1">
+                  <label className="font-semibold text-slate-600">{accountType === 'cash' ? 'مسئول صندوق' : 'صاحب حساب'}</label>
+                  <FieldHelpTooltip content="نام مسئول یا دارنده حساب را به فارسی یا انگلیسی وارد کنید؛ مقدار پیش‌فرض از تنظیمات کسب‌وکار می‌آید و قابل تغییر است." />
+                </div>
                 <input
                   type="text"
                   value={holderName}
@@ -723,9 +727,6 @@ export const Banks: React.FC = () => {
                   required
                   className="w-full p-2.5 bg-slate-50 border rounded-xl"
                 />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  نام مسئول / دارنده را ثبت کنید (فارسی یا انگلیسی). به صورت پیش‌فرض نام صاحب کسب‌وکار از تنظیمات وارد می‌شود و قابل تغییر است.
-                </p>
               </div>
 
               {isOpeningPeriod ? (
@@ -748,8 +749,9 @@ export const Banks: React.FC = () => {
                             className="mt-0.5"
                           />
                           <div>
-                            <span className="font-bold text-slate-900 block">آورده مستقیم سرمایه شریک / مالک (۳۰۱۰۱)</span>
-                            <span className="text-[10px] text-slate-500">برای کسب‌وکار تازه تأسیس؛ هم‌زمان حساب سرمایه شریک بستانکار و دفتر سهامداران/شرکا به‌روز می‌شود.</span>
+                            <span className="flex items-center gap-1 font-bold text-slate-900">آورده مستقیم سرمایه شریک / مالک (۳۰۱۰۱)
+                              <FieldHelpTooltip content="برای کسب‌وکار تازه‌تأسیس؛ هم‌زمان حساب سرمایه شریک بستانکار و دفتر سهامداران یا شرکا به‌روز می‌شود." />
+                            </span>
                           </div>
                         </label>
                         <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'partner_current' ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 bg-white'}`}>
@@ -761,8 +763,9 @@ export const Banks: React.FC = () => {
                             className="mt-0.5"
                           />
                           <div>
-                            <span className="font-bold text-slate-900 block">واریز اولیه به حساب جاری شرکا (۳۰۱۰۲)</span>
-                            <span className="text-[10px] text-slate-500">مبلغ به عنوان طلب شریک در حساب جاری شرکا ثبت می‌شود و جزء سرمایه ثبتی نیست.</span>
+                            <span className="flex items-center gap-1 font-bold text-slate-900">واریز اولیه به حساب جاری شرکا (۳۰۱۰۲)
+                              <FieldHelpTooltip content="مبلغ به عنوان طلب شریک در حساب جاری شرکا ثبت می‌شود و جزو سرمایه ثبتی نیست." />
+                            </span>
                           </div>
                         </label>
                         <label className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer ${openingSourceMode === 'opening_balance' ? 'border-amber-500 bg-amber-50/70' : 'border-slate-200 bg-white'}`}>
@@ -774,8 +777,9 @@ export const Banks: React.FC = () => {
                             className="mt-0.5"
                           />
                           <div>
-                            <span className="font-bold text-slate-900 block">مانده انتقالی از دوره قبل (تراز افتتاحیه ۳۰۱۰۳)</span>
-                            <span className="text-[10px] text-slate-500">حساب واسط دوره قبل؛ پیش از اتمام عملیات اول دوره از بخش «سرمایه شرکا» طبقه‌بندی می‌شود.</span>
+                            <span className="flex items-center gap-1 font-bold text-slate-900">مانده انتقالی از دوره قبل (تراز افتتاحیه ۳۰۱۰۳)
+                              <FieldHelpTooltip content="حساب واسط دوره قبل است؛ پیش از پایان عملیات اول دوره از بخش سرمایه شرکا طبقه‌بندی می‌شود." />
+                            </span>
                           </div>
                         </label>
                       </div>

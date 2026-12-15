@@ -50,6 +50,7 @@ import {
   Receipt,
   ShieldCheck
 } from 'lucide-react';
+import { DocumentNotesPanel } from './DocumentNotesPanel';
 import { ClientStatementModal } from './ClientStatementModal';
 import { ChartOfAccountsView } from './ChartOfAccountsView';
 import { FloatingTafsiliView } from './FloatingTafsiliView';
@@ -118,6 +119,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     activeTenant,
     currentUser
   } = useAccounting();
+  const [documentNoteEntry, setDocumentNoteEntry] = useState<AccountingEntry | null>(null);
   const effectiveTenantId = activeTenant?.id && activeTenant.id !== 'all'
     ? activeTenant.id
     : currentUser?.tenantId || 'tenant-main';
@@ -1285,6 +1287,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                   <th className="p-3">شرح آرتیکل مالی</th>
                   <th className="p-3 text-left w-36">بدهکار</th>
                   <th className="p-3 text-left w-36">بستانکار</th>
+                  <th className="p-3 w-24 text-center">پیگیری</th>
                   <th className="p-3 text-left w-36 bg-slate-100/60">مانده در گردش</th>
                   <th className="p-3 text-center w-16 bg-slate-100/60">تشخیص</th>
                 </tr>
@@ -1378,6 +1381,17 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                     <td className="p-3 text-left font-bold text-rose-700">
                       {e.credit > 0 ? formatCurrency(e.credit, settings.currency) : '—'}
                     </td>
+                    <td className="p-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setDocumentNoteEntry(e)}
+                        className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        aria-label={`یادداشت‌های سند ${e.documentNumber}`}
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                        یادداشت
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1392,6 +1406,15 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
           accountingEntries={accountingEntries}
           currency={settings.currency}
           tafsiliAccounts={getUnifiedFloatingTafsiliList(clients, effectiveTenantId, tenantBankAccounts)}
+        />
+      )}
+      {documentNoteEntry && (
+        <DocumentNotesPanel
+          documentType="accounting_entry"
+          documentId={documentNoteEntry.id}
+          tenantId={documentNoteEntry.tenantId || activeTenant.id}
+          title={`سند حسابداری ${documentNoteEntry.documentNumber}`}
+          onClose={() => setDocumentNoteEntry(null)}
         />
       )}
 

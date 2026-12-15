@@ -74,6 +74,7 @@ import { ModalPortal } from './common/ModalPortal';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { printElementInPortal } from '../lib/printPortal';
+import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 
 interface PayrollContractSignature {
   dataUrl: string;
@@ -1682,6 +1683,7 @@ export const PayrollStudio: React.FC = () => {
                   <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                     <Percent className="w-4 h-4 text-emerald-600" />
                     تنظیم درصدهای متغیر حق بیمه تأمین اجتماعی (متغیر بر اساس سال و نوع کارگاه)
+                    <FieldHelpTooltip content="درصدهای کارگر، کارفرما، بیکاری، سخت و زیان‌آور و معافیت بر محاسبات و فایل دیسکت بیمه اثر دارند؛ تغییرشان را با نرخ مصوب سال و نوع کارگاه تطبیق دهید." />
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     امکان تغییر درصدها برای سال‌های بعد، کارگاه‌های با ضرایب خاص، مشاغل سخت و زیان‌آور یا معافیت‌ها
@@ -2513,7 +2515,10 @@ export const PayrollStudio: React.FC = () => {
               {/* Row 4: Wage & Allowances */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
                 <div>
-                  <label className="text-slate-700 font-semibold block mb-1">مزد روزانه مصوب (ریال):*</label>
+                  <label className="text-slate-700 font-semibold flex items-center gap-1 mb-1">
+                    مزد روزانه مصوب (ریال):*
+                    <FieldHelpTooltip content="مزد روزانه را مطابق حکم و مقررات سال جاری وارد کنید؛ مقدار در محاسبه حقوق و مزایای مشمول بیمه استفاده می‌شود." />
+                  </label>
                   <input
                     type="number"
                     step="1000"

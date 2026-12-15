@@ -590,8 +590,8 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     day: 32,
     targetQuarter: 'V1.0',
     title: 'تکمیل جریان اولین فاکتور، یک‌فرمی‌شدن طرف‌حساب، تعمیم راهنما و قفل سرور AI/نقشه',
-    description: 'افزودن ثبت سریع کالا و قیمت‌گذاری از روی اولین فاکتور، کامل‌کردن تک‌فرمی ثبت سریع طرف‌حساب/تراکنش، تعمیم باکس راهنمای FieldHelpTooltip به کل فرم‌ها، لیست انبار/تراز حسابدار و قفل امنیتی مسیرهای AI و نقشه.',
-    status: 'in_progress',
+    description: 'افزودن ثبت سریع کالا و قیمت‌گذاری از روی اولین فاکتور با SearchableInventorySelect، یک‌فرمی‌شدن کامل ثبت سریع طرف‌حساب/تراکنش، تعمیم باکس راهنمای FieldHelpTooltip به ۱۰ ماژول، لیست انبار/تراز حسابدار در داشبورد و قفل امنیتی مسیرهای AI و نقشه.',
+    status: 'completed',
     category: 'bazaar_market',
     priority: 'P0',
     complexity: 'medium',
@@ -599,10 +599,10 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     kpiMetric: 'حذف اصطکاک ثبت کالا/طرف‌حساب زیر ۲ ثانیه و کنترل کامل سهمیه/احراز هویت سرور',
     technicalRationale: 'جمع‌بندی موارد نهایی مصوب جلسه مشاور ارشد پیش از قفل نهایی عرضه نسخه اول.',
     adrRef: 'ADR-005',
-    techStack: ['FieldHelpTooltip', 'Fast Invoice-Item Flow', 'Server Quota & JWT Guard'],
+    techStack: ['FieldHelpTooltip', 'SearchableInventorySelect', 'Fast Invoice-Item Flow', 'Server Quota & JWT Guard'],
     dependencies: ['m-baz-10'],
     assigneeRole: 'تیم توسعه فرانت‌اند و امنیت سرور',
-    progressPercent: 55
+    progressPercent: 100
   },
 
   // =========================================================================

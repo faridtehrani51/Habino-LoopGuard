@@ -1,0 +1,197 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Send, X } from 'lucide-react';
+import { useAccounting } from '../lib/store';
+import { getSupabaseClient } from '../lib/supabase';
+import { ModalPortal } from './common/ModalPortal';
+
+type DocumentNote = {
+  id: string;
+  author_id: string;
+  author_name: string;
+  body: string;
+  mentions: string[];
+  created_at: string;
+};
+
+interface DocumentNotesPanelProps {
+  documentType: 'invoice' | 'accounting_entry';
+  documentId: string;
+  tenantId: string;
+  title: string;
+  onClose: () => void;
+}
+
+export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
+  documentType,
+  documentId,
+  tenantId,
+  title,
+  onClose
+}) => {
+  const { activeTenant, currentUser, tenantUsers, canMutateData, hasAddon } = useAccounting();
+  const [notes, setNotes] = useState<DocumentNote[]>([]);
+  const [body, setBody] = useState('');
+  const [error, setError] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const supabase = getSupabaseClient();
+  const plan = activeTenant?.subscription?.plan;
+  const allowedByPlan = plan === 'professional' || plan === 'enterprise';
+  const canWrite = canMutateData('create').allowed;
+  const isTenantMember = Boolean(
+    currentUser &&
+    currentUser.role !== 'super_admin' &&
+    currentUser.tenantId === tenantId &&
+    tenantId !== 'all'
+  );
+  const knownUsers = useMemo(
+    () => tenantUsers.filter(user => user.tenantId === tenantId && user.id !== currentUser?.id),
+    [tenantUsers, tenantId, currentUser?.id]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const loadNotes = async () => {
+      if (!isTenantMember || !allowedByPlan && !hasAddon('addon_internal_document_notes')) {
+        setIsLoading(false);
+        return;
+      }
+      const { data, error: queryError } = await supabase
+        .from('document_notes')
+        .select('id, author_id, author_name, body, mentions, created_at')
+        .eq('tenant_id', tenantId)
+        .eq('document_type', documentType)
+        .eq('document_id', documentId)
+        .order('created_at', { ascending: true });
+      if (!active) return;
+      if (queryError) {
+        setError(`دریافت یادداشت‌ها ناموفق بود: ${queryError.message}`);
+      } else {
+        setNotes((data || []) as DocumentNote[]);
+      }
+      setIsLoading(false);
+    };
+    void loadNotes();
+    return () => { active = false; };
+  }, [supabase, tenantId, documentType, documentId, allowedByPlan, hasAddon, isTenantMember]);
+
+  const saveNote = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const content = body.trim();
+    if (!content || content.length > 4000) {
+      setError('یادداشت باید بین ۱ تا ۴۰۰۰ نویسه باشد.');
+      return;
+    }
+    if (!canWrite) {
+      setError('در نشست فقط‌خواندنی امکان ثبت یادداشت وجود ندارد.');
+      return;
+    }
+    if (!supabase || !isTenantMember || !currentUser) {
+      setError('فقط عضو مجاز همان مستأجر می‌تواند یادداشت ثبت کند.');
+      return;
+    }
+    setIsSaving(true);
+    setError('');
+    const mentions = knownUsers
+      .filter(user => {
+        const escapedName = user.fullName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(^|[\\s([{])@${escapedName}(?=$|[\\s.,!?؛،:)\\]}])`, 'u').test(content);
+      })
+      .map(user => user.id)
+      .filter((id, index, all) => all.indexOf(id) === index);
+    const { data, error: insertError } = await supabase
+      .from('document_notes')
+      .insert({
+        id: crypto.randomUUID(),
+        tenant_id: tenantId,
+        document_type: documentType,
+        document_id: documentId,
+        author_name: currentUser.fullName || currentUser.email,
+        body: content,
+        mentions
+      })
+      .select('id, author_id, author_name, body, mentions, created_at')
+      .single();
+    if (insertError) {
+      setError(`ذخیره یادداشت ناموفق بود: ${insertError.message}`);
+    } else if (data) {
+      setNotes(previous => [...previous, data as DocumentNote]);
+      setBody('');
+    }
+    setIsSaving(false);
+  };
+
+  if (!allowedByPlan && !hasAddon('addon_internal_document_notes')) {
+    return (
+      <ModalPortal onClose={onClose} className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4">
+        <section dir="rtl" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold">یادداشت و پیگیری داخلی</h2>
+            <button type="button" onClick={onClose} aria-label="بستن"><X className="h-4 w-4" /></button>
+          </div>
+          <p className="mt-4 text-sm text-slate-600">این قابلیت برای پلن‌های حرفه‌ای و سازمانی یا افزونهٔ یادداشت داخلی در دسترس است.</p>
+        </section>
+      </ModalPortal>
+    );
+  }
+
+  if (!isTenantMember) {
+    return (
+      <ModalPortal onClose={onClose} className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4">
+        <section dir="rtl" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold">دسترسی به یادداشت‌ها</h2>
+            <button type="button" onClick={onClose} aria-label="بستن"><X className="h-4 w-4" /></button>
+          </div>
+          <p role="alert" className="mt-4 text-sm text-rose-700">این بخش فقط برای اعضای همان مستأجر در دسترس است.</p>
+        </section>
+      </ModalPortal>
+    );
+  }
+
+  return (
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4">
+      <section dir="rtl" aria-label="یادداشت‌های سند" className="flex max-h-[85dvh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl">
+        <header className="flex items-center justify-between border-b border-slate-200 p-4">
+          <div>
+            <h2 className="font-bold text-slate-900">یادداشت و پیگیری داخلی</h2>
+            <p className="text-xs text-slate-500">{title}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="بستن یادداشت‌ها"><X className="h-4 w-4" /></button>
+        </header>
+        <div className="min-h-24 flex-1 space-y-3 overflow-y-auto p-4">
+          {isLoading ? <p className="text-sm text-slate-500">در حال دریافت یادداشت‌ها…</p> : null}
+          {!isLoading && notes.length === 0 ? <p className="text-sm text-slate-500">هنوز یادداشتی ثبت نشده است.</p> : null}
+          {notes.map(note => (
+            <article key={note.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex justify-between gap-3 text-xs">
+                <strong className="text-slate-800">{note.author_name}</strong>
+                <time className="text-slate-500">{new Date(note.created_at).toLocaleString('fa-IR')}</time>
+              </div>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{note.body}</p>
+            </article>
+          ))}
+        </div>
+        {error && <p role="alert" className="mx-4 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
+        <form onSubmit={saveNote} className="space-y-2 border-t border-slate-200 p-4">
+          <label htmlFor="document-internal-note" className="text-xs font-semibold text-slate-700">یادداشت جدید</label>
+          <textarea
+            id="document-internal-note"
+            value={body}
+            onChange={event => setBody(event.target.value)}
+            maxLength={4000}
+            rows={3}
+            placeholder={knownUsers.length ? `برای اشاره از @نام استفاده کنید؛ مانند @${knownUsers[0].fullName}` : 'یادداشت داخلی همکاران'}
+            className="w-full resize-y rounded-xl border border-slate-200 p-3 text-sm"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] text-slate-500">قابل مشاهده فقط برای اعضای همین مستأجر</span>
+            <button type="submit" disabled={isSaving || !canWrite || !body.trim()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+              <Send className="h-3.5 w-3.5" />{isSaving ? 'در حال ثبت…' : 'ثبت یادداشت'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </ModalPortal>
+  );
+};

@@ -53,7 +53,8 @@ import { exportInvoicesListToCsv, exportSingleInvoiceToCsv } from '../lib/export
 import { InvoicePreview } from './InvoicePreview';
 import { InvoiceSettingsModal } from './InvoiceSettingsModal';
 import { SearchableClientSelect } from './SearchableClientSelect';
-import { QuickBarcodeScannerModal } from './QuickBarcodeScannerModal';
+import { SearchableInventorySelect } from './SearchableInventorySelect';
+import { BarcodeCameraScannerModal } from './BarcodeCameraScannerModal';
 import { PcPosModal } from './PcPosModal';
 import { PosPaymentReceipt } from '../lib/pcPosEngine';
 import { GuildStrategyResolver } from '../lib/guildFormStrategy';
@@ -65,6 +66,7 @@ import { PhysicalSignatureCanvas } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
 import { ModalPortal } from './common/ModalPortal';
 import { FieldHelpTooltip } from './common/FieldHelpTooltip';
+import { getInventorySalesPrice } from '../lib/inventoryPricing';
 import { ConfirmDialog } from './common/ConfirmDialog';
 import { uploadAndRecordSignature } from '../lib/signatureService';
 import { habinoErrorLogger } from '../lib/errorLogger';
@@ -81,125 +83,8 @@ import {
   getReturnableItems,
   ReturnSettlementMethod
 } from '../lib/invoiceReturns';
-
-/**
- * گیت امنیتی و اعتبارسنجی جامع حضور، هویت و سلامت فیلد client_id
- * انطباق ۱۰۰٪ با قوانین ۹‌گانه ثبت اسناد مالی (اصول ۱، ۵ و ۸) و ایزولاسیون مستأجرین (RLS)
- */
-export function validateInvoiceClientId(
-  rawClientId: unknown,
-  availableClients: Client[] = [],
-  options?: {
-    tenantId?: string;
-    isProforma?: boolean;
-    allowInactive?: boolean;
-  }
-): {
-  isValid: boolean;
-  clientId?: string;
-  client?: Client;
-  errorFa?: string;
-  errorCode?: 'MISSING_CLIENT' | 'INVALID_FORMAT' | 'INJECTION_DETECTED' | 'CLIENT_NOT_FOUND' | 'CLIENT_INACTIVE' | 'TENANT_MISMATCH';
-} {
-  // ۱. بررسی حضور فیلد (Presence Validation) - مطابق اصل ۱ و ۸ منشور هابینو
-  if (rawClientId === null || rawClientId === undefined) {
-    return {
-      isValid: false,
-      errorCode: 'MISSING_CLIENT',
-      errorFa: 'ثبت سند بدون مخاطب مجاز نیست.'
-    };
-  }
-
-  const clientIdStr = typeof rawClientId === 'string' ? rawClientId.trim() : String(rawClientId).trim();
-
-  if (!clientIdStr) {
-    return {
-      isValid: false,
-      errorCode: 'MISSING_CLIENT',
-      errorFa: 'ثبت سند بدون مخاطب مجاز نیست.'
-    };
-  }
-
-  // جلوگیری از مقادیر تهی متنی یا ساختگی
-  const forbiddenLiterals = ['null', 'undefined', 'nan', '[object object]', '0', 'none', 'false', '""', "''"];
-  if (forbiddenLiterals.includes(clientIdStr.toLowerCase())) {
-    return {
-      isValid: false,
-      errorCode: 'MISSING_CLIENT',
-      errorFa: 'ثبت سند بدون مخاطب مجاز نیست.'
-    };
-  }
-
-  // ۲. بررسی کاراکترهای مخرب و تزریق (Sanitization Guard)
-  if (/[<>'";\\`]/.test(clientIdStr) || /\s/.test(clientIdStr)) {
-    return {
-      isValid: false,
-      errorCode: 'INJECTION_DETECTED',
-      errorFa: 'شناسه مخاطب (client_id) حاوی کاراکترهای غیرمجاز است.'
-    };
-  }
-
-  // ۲. بررسی صحت فرمت (Format Validation)
-  // فرمت فیلد client_id در دیتابیس هابینو باید یا UUID استاندارد یا شناسه امن الفبانومریک با طول ۲ تا ۱۲۸ کاراکتر باشد
-  const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
-  const standardIdentifierRegex = /^[a-zA-Z0-9_\-.:]{2,128}$/;
-
-  if (!uuidRegex.test(clientIdStr) && !standardIdentifierRegex.test(clientIdStr)) {
-    return {
-      isValid: false,
-      errorCode: 'INVALID_FORMAT',
-      errorFa: 'فرمت شناسه طرف‌حساب (client_id) نامعتبر است.'
-    };
-  }
-
-  // ۳. بررسی ارجاعی و وضعیت فعال بودن مخاطب - مطابق اصل ۵ منشور هابینو
-  if (availableClients && availableClients.length > 0) {
-    const matchedClient = availableClients.find(c => c.id === clientIdStr);
-    if (!matchedClient) {
-      return {
-        isValid: false,
-        errorCode: 'CLIENT_NOT_FOUND',
-        errorFa: 'طرف‌حساب مورد نظر در فهرست اشخاص سامانه یافت نشد یا حذف گردیده است.'
-      };
-    }
-
-    // بررسی ایزولاسیون مستأجر (Multi-Tenant Isolation Guard)
-    if (options?.tenantId && matchedClient.tenantId && matchedClient.tenantId !== 'tenant-main') {
-      if (options.tenantId !== 'all' && matchedClient.tenantId !== options.tenantId) {
-        return {
-          isValid: false,
-          errorCode: 'TENANT_MISMATCH',
-          errorFa: 'مخاطب انتخاب‌شده متعلق به این سازمان/مستأجر نیست.'
-        };
-      }
-    }
-
-    // بررسی اصل ۵ منشور هابینو: اگر مخاطب حذف شده یا غیرفعال باشد → ثبت سند ممنوع
-    const isInactive = (matchedClient as any).isActive === false ||
-                       matchedClient.is_deleted === true ||
-                       (matchedClient as any).status === 'inactive' ||
-                       matchedClient.metadata?.isActive === false;
-
-    if (isInactive && !options?.allowInactive) {
-      return {
-        isValid: false,
-        errorCode: 'CLIENT_INACTIVE',
-        errorFa: 'طرف‌حساب انتخاب‌شده غیرفعال یا حذف شده است و امکان صدور سند برای آن وجود ندارد.'
-      };
-    }
-
-    return {
-      isValid: true,
-      clientId: clientIdStr,
-      client: matchedClient
-    };
-  }
-
-  return {
-    isValid: true,
-    clientId: clientIdStr
-  };
-}
+import { validateInvoiceClientId } from '../lib/invoiceClientValidation';
+export { validateInvoiceClientId };
 
 export const INVOICE_TYPE_METADATA: Record<InvoiceType, {
   label: string;
@@ -342,7 +227,9 @@ export const Invoices: React.FC<InvoicesProps> = ({
     deleteInvoice,
     updateInvoice,
     addClient,
+    addInventoryItem,
     updateClient,
+    updateInventoryItem,
     addTransaction,
     updateSettings,
     syncFromSupabase,
@@ -495,6 +382,13 @@ export const Invoices: React.FC<InvoicesProps> = ({
   const [terms, setTerms] = useState<string>(settings.invoiceTerms || '');
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [amountPaidDraft, setAmountPaidDraft] = useState<string | null>(null);
+  const [quickInventoryDraft, setQuickInventoryDraft] = useState<{
+    index: number;
+    name: string;
+    type: 'good' | 'service';
+  } | null>(null);
+  const [defaultSellPriceDrafts, setDefaultSellPriceDrafts] = useState<Record<string, string>>({});
+  const [persistSellPriceChoices, setPersistSellPriceChoices] = useState<Record<string, boolean>>({});
 
   // مانده حساب قبلی و شخصی‌سازی تراز پیشین طرف‌حساب
   const [customPreviousBalance, setCustomPreviousBalance] = useState<number | null>(null);
@@ -901,6 +795,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
     setTemplate(settings.defaultInvoiceTemplate || 'professional');
     setItems([{ id: `${Date.now()}`, description: '', quantity: 1, unitPrice: 0, discount: 0, taxRate: initialTaxRate, total: 0 }]);
     setItemNumberDrafts({});
+    setDefaultSellPriceDrafts({});
+    setPersistSellPriceChoices({});
     setInvoiceWideDiscount(0);
     setInvoiceWideDiscountDraft(null);
     setNotes(settings.invoiceNote || '');
@@ -986,6 +882,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
         };
       }));
       setItemNumberDrafts({});
+      setDefaultSellPriceDrafts({});
+      setPersistSellPriceChoices({});
       setNotes(inv.notes || settings.invoiceNote || '');
       setTerms(inv.terms || settings.invoiceTerms || '');
       setAmountPaid(inv.amountPaid || 0);
@@ -1017,6 +915,22 @@ export const Invoices: React.FC<InvoicesProps> = ({
   const handleClientChange = (newClientId: string) => {
     setClientId(newClientId);
     const found = clients.find(c => c.id === newClientId);
+    if (!isPurchaseContext && found) {
+      setItems(previous => previous.map(item => {
+        const inventoryItem = item.itemId
+          ? inventory.find(candidate => candidate.id === item.itemId)
+          : undefined;
+        if (!inventoryItem) return item;
+        const unitPrice = getInventorySalesPrice(inventoryItem, found);
+        const base = Math.max(0, (Number(item.quantity) * unitPrice) - (Number(item.discount) || 0));
+        const taxRate = applyTax ? Number(item.taxRate) || 0 : 0;
+        return {
+          ...item,
+          unitPrice,
+          total: base + base * taxRate / 100
+        };
+      }));
+    }
     if (found) {
       setCustomPreviousBalance(getClientAccountBalance(
         accountingEntries,
@@ -1046,7 +960,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
       });
 
       if (newClient && newClient.id) {
-        setClientId(newClient.id);
+        handleClientChange(newClient.id);
         setCustomPreviousBalance(0);
       }
       setShowQuickClientModal(false);
@@ -1056,6 +970,47 @@ export const Invoices: React.FC<InvoicesProps> = ({
       showFeedback(err?.message || 'خطا در ثبت طرف‌حساب جدید', true);
     } finally {
       setIsSavingQuickClient(false);
+    }
+  };
+
+  const handleQuickAddInventoryItem = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!quickInventoryDraft?.name.trim()) return;
+
+    try {
+      const itemType = quickInventoryDraft.type;
+      const createdItem = await addInventoryItem({
+        name: quickInventoryDraft.name.trim(),
+        code: `FAST-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+        unit: itemType === 'service' ? 'خدمت' : 'عدد',
+        buyPrice: 0,
+        sellPrice: 0,
+        stock: 0,
+        minStock: 0,
+        type: itemType
+      });
+      const target = items[quickInventoryDraft.index];
+      if (target) {
+        const price = isPurchaseContext ? createdItem.buyPrice : createdItem.sellPrice;
+        const taxRate = applyTax ? (Number(target.taxRate) || 0) : 0;
+        const base = Math.max(0, (Number(target.quantity) || 0) * price - (Number(target.discount) || 0));
+        const updatedItem: InvoiceItem = {
+          ...target,
+          itemId: createdItem.id,
+          code: createdItem.code,
+          description: createdItem.name,
+          unitPrice: price,
+          taxRate,
+          total: base + base * taxRate / 100,
+          metadata: { ...(target.metadata || {}), buyPrice: createdItem.buyPrice }
+        };
+        setItems(previous => previous.map((item, index) => index === quickInventoryDraft.index ? updatedItem : item));
+        const rowKey = target.id || String(quickInventoryDraft.index);
+        setPersistSellPriceChoices(previous => ({ ...previous, [rowKey]: true }));
+      }
+      setQuickInventoryDraft(null);
+    } catch (error) {
+      showFeedback(error instanceof Error ? error.message : String(error), true);
     }
   };
 
@@ -1073,10 +1028,19 @@ export const Invoices: React.FC<InvoicesProps> = ({
   };
 
   const isPurchaseContext = invoiceType === 'purchase' || invoiceType === 'proforma_purchase' || invoiceType === 'purchase_return';
+  const isSaleOrServiceContext = invoiceType === 'sale' || invoiceType === 'service';
+  const getSelectedInventoryItem = (item: InvoiceItem) => inventory.find(candidate => candidate.id === item.itemId);
 
   const handleItemChange = (index: number, field: keyof InvoiceItem, value: any) => {
     const newItems = [...items];
     newItems[index] = { ...newItems[index], [field]: value };
+
+    if (field === 'description') {
+      const selectedInventoryItem = inventory.find(item => item.id === newItems[index].itemId);
+      if (selectedInventoryItem && String(value).trim() !== selectedInventoryItem.name.trim()) {
+        newItems[index].itemId = undefined;
+      }
+    }
 
     if (field === 'itemId') {
       const itemId = newItems[index].id || String(index);
@@ -1093,12 +1057,25 @@ export const Invoices: React.FC<InvoicesProps> = ({
       if (selectedGood) {
         newItems[index].description = selectedGood.name;
         newItems[index].code = selectedGood.code;
-        newItems[index].unitPrice = isPurchaseContext ? selectedGood.buyPrice : selectedGood.sellPrice;
+        const selectedClient = clients.find(client => client.id === clientId);
+        newItems[index].unitPrice = isPurchaseContext
+          ? selectedGood.buyPrice
+          : getInventorySalesPrice(selectedGood, selectedClient);
         newItems[index].metadata = {
           ...(newItems[index].metadata || {}),
           buyPrice: selectedGood.buyPrice
         };
       }
+      const rowKey = newItems[index].id || String(index);
+      setDefaultSellPriceDrafts(previous => {
+        const next = { ...previous };
+        delete next[rowKey];
+        return next;
+      });
+      setPersistSellPriceChoices(previous => ({
+        ...previous,
+        [rowKey]: Boolean(selectedGood && selectedGood.sellPrice <= 0)
+      }));
     }
 
     const qty = Number(newItems[index].quantity) || 0;
@@ -1192,7 +1169,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
     });
 
     if (good) {
-      playScanBeep();
+      if (!showInvoiceCameraScanner) playScanBeep();
       setItems(prevItems => {
         const existingIndex = prevItems.findIndex(it => it.itemId === good.id || (it.description && it.description === good.name));
 
@@ -1274,6 +1251,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
+      if (target?.id === 'invoice-barcode-scan-input') return;
       if (target && target.tagName === 'INPUT' && target.id !== 'invoice-barcode-scan-input') {
         return;
       }
@@ -1363,6 +1341,36 @@ export const Invoices: React.FC<InvoicesProps> = ({
       currentDesignConfig
     } = payload;
 
+    let invoicePersisted = false;
+    const persistDefaultSellPrices = async () => {
+      const updates = new Map<string, number>();
+      validItems.forEach((line, index) => {
+        if (!line.itemId) return;
+        const inventoryItem = inventory.find(item => item.id === line.itemId);
+        if (!inventoryItem || inventoryItem.sellPrice > 0) return;
+        const rowKey = line.id || String(index);
+
+        if (invoiceType === 'purchase') {
+          const draft = defaultSellPriceDrafts[rowKey];
+          const price = draft === undefined ? null : parseInventoryNumberInput(draft);
+          if (price !== null && price > 0 && !updates.has(inventoryItem.id)) {
+            updates.set(inventoryItem.id, price);
+          }
+          return;
+        }
+
+        const shouldPersist = persistSellPriceChoices[rowKey] ?? inventoryItem.sellPrice <= 0;
+        const price = Number(line.unitPrice) || 0;
+        if ((invoiceType === 'sale' || invoiceType === 'service') &&
+          shouldPersist && price > 0 && !updates.has(inventoryItem.id)) {
+          updates.set(inventoryItem.id, price);
+        }
+      });
+      for (const [itemId, sellPrice] of updates) {
+        await updateInventoryItem(itemId, { sellPrice });
+      }
+    };
+
     try {
       if (editingInvoice) {
         // Update existing invoice atomically
@@ -1390,6 +1398,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
           projectId: projectId || undefined,
           designConfig: currentDesignConfig
         });
+        invoicePersisted = true;
+        await persistDefaultSellPrices();
         showFeedback(
           isProformaType
             ? `پیش‌فاکتور #${toPersianDigits(invoiceNumber)} با موفقیت به‌روزرسانی و ذخیره گردید.`
@@ -1422,6 +1432,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
           projectId: projectId || undefined,
           designConfig: currentDesignConfig
         });
+        invoicePersisted = true;
+        await persistDefaultSellPrices();
 
         // پاک‌سازی خودکار پیش‌نویس موقت فاکتور پس از ثبت نهایی موفقیت‌آمیز
         try {
@@ -1444,7 +1456,13 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
       await closeInvoiceModal();
     } catch (err: any) {
-      showFeedback(err.message || 'خطا در ثبت سند. هیچ تغییری ذخیره نشد.', true);
+      showFeedback(
+        invoicePersisted
+          ? `سند ثبت شد، اما ذخیره قیمت فروش پیش‌فرض انبار ناموفق بود: ${err.message || 'خطای سیستمی'}`
+          : err.message || 'خطا در ثبت سند. هیچ تغییری ذخیره نشد.',
+        true
+      );
+      if (invoicePersisted) await closeInvoiceModal();
     }
   };
 
@@ -1474,6 +1492,27 @@ export const Invoices: React.FC<InvoicesProps> = ({
     if (completedItems.length === 0) {
       showFeedback('فاکتور باید حداقل یک قلم کالا یا خدمات داشته باشد.', true);
       return;
+    }
+    if (isSaleOrServiceContext) {
+      const requiredQuantities = new Map<string, number>();
+      completedItems.forEach(item => {
+        if (!item.itemId || getSelectedInventoryItem(item)?.type !== 'good') return;
+        requiredQuantities.set(item.itemId, (requiredQuantities.get(item.itemId) || 0) + (Number(item.quantity) || 0));
+      });
+      const insufficientItem = [...requiredQuantities.entries()].find(([itemId, quantity]) => {
+        const stock = Number(inventory.find(item => item.id === itemId)?.stock) || 0;
+        return stock <= 0 || quantity > stock;
+      });
+      if (insufficientItem) {
+        const item = inventory.find(candidate => candidate.id === insufficientItem[0]);
+        showFeedback(
+          Number(item?.stock) <= 0
+            ? 'موجودی این کالا صفر است؛ ابتدا فاکتور خرید یا موجودی اول دوره ثبت کنید یا نوع را خدمت انتخاب کنید.'
+            : `موجودی کالای «${item?.name || 'انتخاب‌شده'}» برای تعداد واردشده کافی نیست.`,
+          true
+        );
+        return;
+      }
     }
     const remainingDiscountCapacity = completedItems.reduce(
       (total, item) => total + Math.max(0, item.quantity * item.unitPrice - (item.discount || 0)),
@@ -2807,6 +2846,60 @@ export const Invoices: React.FC<InvoicesProps> = ({
                   </button>
                 </div>
 
+                {/* Camera and hardware barcode scanning */}
+                <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <label htmlFor="invoice-barcode-scan-input" className="sr-only">ورود بارکد کالا به فاکتور</label>
+                    <input
+                      id="invoice-barcode-scan-input"
+                      type="text"
+                      value={barcodeInputValue}
+                      onChange={event => setBarcodeInputValue(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' && barcodeInputValue.trim()) {
+                          event.preventDefault();
+                          handleScanBarcodeToInvoice(barcodeInputValue);
+                        }
+                      }}
+                      placeholder="بارکد را با بارکدخوان USB اسکن کنید یا دستی وارد کنید"
+                      className="min-h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono"
+                      autoComplete="off"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowInvoiceCameraScanner(true)}
+                        className="min-h-10 flex-1 sm:flex-none rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                      >
+                        <Camera className="ml-1 inline h-4 w-4" />افزودن کالا با بارکدخوان
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScanBarcodeToInvoice(barcodeInputValue)}
+                        disabled={!barcodeInputValue.trim()}
+                        className="min-h-10 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        ثبت بارکد
+                      </button>
+                    </div>
+                  </div>
+                  {invoiceBarcodeFeedback && (
+                    <div
+                      role={invoiceBarcodeFeedback.type === 'error' ? 'alert' : 'status'}
+                      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
+                        invoiceBarcodeFeedback.type === 'success'
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'bg-rose-50 text-rose-800'
+                      }`}
+                    >
+                      {invoiceBarcodeFeedback.type === 'success'
+                        ? <CheckCircle className="h-4 w-4 shrink-0" />
+                        : <AlertCircle className="h-4 w-4 shrink-0" />}
+                      <span>{invoiceBarcodeFeedback.text}</span>
+                    </div>
+                  )}
+                </div>
+
                 {/* Items Table Header */}
                 <div className="hidden md:grid grid-cols-12 gap-2 px-2.5 py-1 text-[11px] font-bold text-slate-500 bg-slate-100/70 rounded-lg">
                   <div className="col-span-5">شرح کالا یا خدمات</div>
@@ -2830,24 +2923,59 @@ export const Invoices: React.FC<InvoicesProps> = ({
                             className="w-full min-w-0 flex-1 p-1.5 bg-white border border-slate-200 rounded-lg text-xs"
                           />
                           {inventory.length > 0 && (
-                            <select
-                              data-enter-skip="true"
+                            <SearchableInventorySelect
+                              inventory={inventory}
                               value={item.itemId || ''}
-                              onChange={e => handleItemChange(idx, 'itemId', e.target.value)}
-                              className="w-full sm:w-40 lg:w-44 min-w-0 shrink-0 p-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 truncate"
-                              title="انتخاب سریع از انبار"
-                            >
-                              <option value="">انتخاب از انبار...</option>
-                              {inventory.map(invItem => (
-                                <option key={invItem.id} value={invItem.id}>
-                                  {invItem.name}{invItem.type !== 'service'
-                                    ? ` — موجودی ${toPersianDigits(invItem.stock)} ${invItem.unit}`
-                                    : ''}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={itemId => handleItemChange(idx, 'itemId', itemId)}
+                            />
                           )}
                         </div>
+                        {item.description.trim() && !item.itemId && (
+                          <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-2" role="listbox" aria-label="نتایج جستجوی انبار">
+                            {inventory
+                              .filter(invItem => invItem.name.toLowerCase().includes(item.description.trim().toLowerCase()))
+                              .slice(0, 5)
+                              .map(invItem => (
+                                <button
+                                  key={invItem.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected="false"
+                                  onClick={() => handleItemChange(idx, 'itemId', invItem.id)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-right text-[11px] hover:bg-slate-50"
+                                >
+                                  <span className="min-w-0 break-words">{invItem.name}</span>
+                                  {invItem.type !== 'service' && <span className="shrink-0 text-slate-500">موجودی {toPersianDigits(invItem.stock)} {invItem.unit}</span>}
+                                </button>
+                              ))}
+                            {!inventory.some(invItem => invItem.name.trim().toLowerCase() === item.description.trim().toLowerCase()) && (
+                              <button
+                                type="button"
+                                onClick={() => setQuickInventoryDraft({
+                                  index: idx,
+                                  name: item.description.trim(),
+                                  type: 'good'
+                                })}
+                                className="rounded-md px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50"
+                              >
+                                + تعریف سریع در انبار
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {isSaleOrServiceContext && getSelectedInventoryItem(item)?.type === 'good' &&
+                          Number(getSelectedInventoryItem(item)?.stock) <= 0 && (
+                          <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-semibold text-rose-700">
+                            موجودی این کالا صفر است؛ ابتدا فاکتور خرید یا موجودی اول دوره ثبت کنید یا نوع را خدمت انتخاب کنید.
+                          </p>
+                        )}
+                        {isSaleOrServiceContext && getSelectedInventoryItem(item)?.type === 'good' &&
+                          Number(getSelectedInventoryItem(item)?.stock) > 0 &&
+                          Number(item.quantity) > Number(getSelectedInventoryItem(item)?.stock) && (
+                          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-800">
+                            موجودی برای تعداد واردشده کافی نیست.
+                          </p>
+                        )}
                         {item.itemId && inventory.some(invItem =>
                           invItem.id === item.itemId && invItem.type !== 'service'
                         ) && (
@@ -2893,31 +3021,66 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
                       <div className="col-span-6 md:col-span-2 min-w-0 space-y-1">
                         <label className="block md:hidden text-xs font-semibold text-slate-700">قیمت واحد</label>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          dir="ltr"
-                          placeholder="قیمت واحد"
-                          value={itemNumberDrafts[item.id || String(idx)]?.unitPrice ?? (item.unitPrice || '')}
-                          onChange={e => handleItemNumberDraftChange(idx, 'unitPrice', e.target.value)}
-                          onBlur={e => commitItemNumberDraft(idx, 'unitPrice', e.currentTarget.value)}
-                          onKeyDown={e => {
-                            if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-                            if (idx < items.length - 1) {
-                              e.preventDefault();
-                              document.querySelector<HTMLInputElement>(`[data-invoice-row-desc="${idx + 1}"]`)?.focus();
-                            } else if (item.description.trim() !== '' || item.unitPrice > 0) {
-                              e.preventDefault();
-                              const nextIdx = items.length;
-                              handleAddItem();
-                              window.requestAnimationFrame(() => {
-                                document.querySelector<HTMLInputElement>(`[data-invoice-row-desc="${nextIdx}"]`)?.focus();
-                              });
-                            }
-                          }}
-                          className="w-full min-w-0 min-h-8 p-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
-                          title="قیمت واحد"
-                        />
+                        <div className="space-y-1">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            placeholder="قیمت واحد"
+                            value={itemNumberDrafts[item.id || String(idx)]?.unitPrice ?? (item.unitPrice || '')}
+                            onChange={e => handleItemNumberDraftChange(idx, 'unitPrice', e.target.value)}
+                            onBlur={e => commitItemNumberDraft(idx, 'unitPrice', e.currentTarget.value)}
+                            onKeyDown={e => {
+                              if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+                              if (idx < items.length - 1) {
+                                e.preventDefault();
+                                document.querySelector<HTMLInputElement>(`[data-invoice-row-desc="${idx + 1}"]`)?.focus();
+                              } else if (item.description.trim() !== '' || item.unitPrice > 0) {
+                                e.preventDefault();
+                                const nextIdx = items.length;
+                                handleAddItem();
+                                window.requestAnimationFrame(() => {
+                                  document.querySelector<HTMLInputElement>(`[data-invoice-row-desc="${nextIdx}"]`)?.focus();
+                                });
+                              }
+                            }}
+                            className="w-full min-w-0 min-h-8 p-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                            title="قیمت واحد"
+                          />
+                          {invoiceType === 'purchase' && getSelectedInventoryItem(item)?.sellPrice === 0 && (
+                            <label className="flex items-center gap-1 text-[10px] text-slate-600">
+                              <span>قیمت فروش پیش‌فرض (اختیاری)</span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                aria-label="قیمت فروش پیش‌فرض اختیاری"
+                                value={defaultSellPriceDrafts[item.id || String(idx)] || ''}
+                                onChange={event => setDefaultSellPriceDrafts(previous => ({
+                                  ...previous,
+                                  [item.id || String(idx)]: normalizeInventoryNumberDraft(event.target.value)
+                                }))}
+                                className="w-24 rounded-md border border-slate-200 bg-white px-1.5 py-1 font-mono"
+                              />
+                            </label>
+                          )}
+                          {isSaleOrServiceContext &&
+                            getSelectedInventoryItem(item)?.sellPrice === 0 &&
+                            ((parseInventoryNumberInput(itemNumberDrafts[item.id || String(idx)]?.unitPrice || '') || Number(item.unitPrice)) > 0) && (
+                            <label className="flex items-start gap-1 text-[10px] text-slate-600">
+                              <input
+                                type="checkbox"
+                                checked={persistSellPriceChoices[item.id || String(idx)] ?? true}
+                                onChange={event => setPersistSellPriceChoices(previous => ({
+                                  ...previous,
+                                  [item.id || String(idx)]: event.target.checked
+                                }))}
+                                className="mt-0.5"
+                              />
+                              <span>ذخیره این مبلغ به‌عنوان قیمت فروش پیش‌فرض کالا در انبار</span>
+                            </label>
+                          )}
+                        </div>
                       </div>
 
                       <div className="col-span-12 md:col-span-3 min-w-0 flex items-center justify-between gap-1.5 min-h-8 rounded-lg bg-white px-2 border border-slate-200">
@@ -3446,6 +3609,58 @@ export const Invoices: React.FC<InvoicesProps> = ({
         </ModalPortal>
       )}
 
+      {quickInventoryDraft && (
+        <ModalPortal onClose={() => setQuickInventoryDraft(null)}>
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" dir="rtl">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-slate-900">تعریف سریع در انبار</h3>
+                <p className="mt-1 text-[11px] text-slate-500">نام و ماهیت را انتخاب کنید؛ قیمت و موجودی را بعداً تکمیل می‌کنید.</p>
+              </div>
+              <button type="button" onClick={() => setQuickInventoryDraft(null)} aria-label="بستن" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleQuickAddInventoryItem} className="space-y-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                نام کالا یا خدمت *
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={quickInventoryDraft.name}
+                  onChange={event => setQuickInventoryDraft(previous => previous
+                    ? { ...previous, name: event.target.value }
+                    : previous)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="ماهیت آیتم">
+                <button type="button" aria-pressed={quickInventoryDraft.type === 'good'} onClick={() => setQuickInventoryDraft(previous => previous ? { ...previous, type: 'good' } : previous)} className={`rounded-xl border p-2 text-xs font-semibold ${quickInventoryDraft.type === 'good' ? 'border-amber-500 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-600'}`}>
+                  کالای فیزیکی
+                </button>
+                <button type="button" aria-pressed={quickInventoryDraft.type === 'service'} onClick={() => setQuickInventoryDraft(previous => previous ? { ...previous, type: 'service' } : previous)} className={`rounded-xl border p-2 text-xs font-semibold ${quickInventoryDraft.type === 'service' ? 'border-blue-500 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-600'}`}>
+                  خدمت
+                </button>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button type="button" onClick={() => setQuickInventoryDraft(null)} className="rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100">انصراف</button>
+                <button type="submit" className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700">ثبت و اتصال به ردیف</button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
+      )}
+
+      {showInvoiceCameraScanner && (
+        <BarcodeCameraScannerModal
+          isOpen={showInvoiceCameraScanner}
+          onClose={() => setShowInvoiceCameraScanner(false)}
+          onScan={handleScanBarcodeToInvoice}
+          continuous
+        />
+      )}
+
       {/* Template & Design Customization Modal */}
       {showSettingsModal && (
         <InvoiceSettingsModal
@@ -3457,17 +3672,23 @@ export const Invoices: React.FC<InvoicesProps> = ({
             setShowSettingsModal(false);
             setCustomizingInvoice(null);
           }}
-          onSave={async (tmpl, dsg) => {
+          onSave={async (tmpl, dsg, invoiceNote, invoiceTerms, brandAssets) => {
             if (customizingInvoice) {
               await updateInvoice(customizingInvoice.id, {
                 template: tmpl,
-                designConfig: dsg
+                designConfig: dsg,
+                notes: invoiceNote,
+                terms: invoiceTerms
               });
+              if (brandAssets) await updateSettings(brandAssets);
             } else {
               // ذخیره قالب و طراحی پیش‌فرض سیستم برای تمامی فاکتورها
               await updateSettings({
                 defaultInvoiceTemplate: tmpl,
-                defaultInvoiceDesign: dsg
+                defaultInvoiceDesign: dsg,
+                invoiceNote,
+                invoiceTerms,
+                ...brandAssets
               });
               setTemplate(tmpl);
             }

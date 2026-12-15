@@ -152,6 +152,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
   // Form fields
   const [name, setName] = useState('');
   const [clientGroup, setClientGroup] = useState('');
+  const [priceTier, setPriceTier] = useState<'retail' | 'partner' | 'wholesale'>('retail');
   const [phone, setPhone] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [nationalCode, setNationalCode] = useState('');
@@ -360,6 +361,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
     setConfirmSimilarName(false);
     setName('');
     setClientGroup('');
+    setPriceTier('retail');
     setPhone('');
     setCompanyName('');
     setNationalCode('');
@@ -390,6 +392,11 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
     setConfirmSimilarName(true);
     setName(client.name || '');
     setClientGroup(typeof client.metadata?.group === 'string' ? client.metadata.group : '');
+    setPriceTier(
+      client.metadata?.priceTier === 'partner' || client.metadata?.priceTier === 'wholesale'
+        ? client.metadata.priceTier
+        : 'retail'
+    );
     setPhone(client.phone || '');
     setCompanyName(client.companyName || '');
     setNationalCode(client.nationalCode || '');
@@ -621,7 +628,8 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
       isBlockedForCredit: saveFromBasicInfo ? false : isBlockedForCredit,
       metadata: {
         ...(editingClient?.metadata || {}),
-        group: clientGroup.trim() || undefined
+        group: clientGroup.trim() || undefined,
+        priceTier
       }
     };
 
@@ -1516,28 +1524,38 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                               ))}
                             </datalist>
                           </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">سطح قیمت فروش</label>
+                            <select
+                              value={priceTier}
+                              onChange={event => setPriceTier(event.target.value as 'retail' | 'partner' | 'wholesale')}
+                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-100"
+                            >
+                              <option value="retail">مصرف‌کننده</option>
+                              <option value="partner">همکار</option>
+                              <option value="wholesale">عمده</option>
+                            </select>
+                          </div>
                         </>
                       )}
-                      {editingClient && (
-                        <div>
-                          <label className="font-semibold text-slate-700 block mb-1">شماره تماس</label>
-                          <input
-                            type="tel"
-                            value={phone}
-                            onChange={e => setPhone(e.target.value)}
-                            placeholder="مثال: ۰۹۱۲۱۲۳۴۵۶۷"
-                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-                          />
-                        </div>
-                      )}
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">شماره تماس (اختیاری)</label>
+                        <input
+                          type="tel"
+                          value={phone}
+                          onChange={e => setPhone(e.target.value)}
+                          placeholder="مثال: ۰۹۱۲۱۲۳۴۵۶۷"
+                          className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                        />
+                      </div>
                     </div>
                     {!editingClient && (
                       <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
                         <summary className="flex cursor-pointer select-none items-center gap-1.5 text-xs font-bold text-slate-700">
-                          <span>تکمیل اطلاعات تکمیلی و شناسه‌ها</span>
+                          <span>نام شرکت یا برند (اختیاری)</span>
                           <FieldHelpTooltip content="شناسه‌ها، نشانی، نقشه، مانده اول دوره و سقف اعتبار اختیاری‌اند و می‌توانند در ویرایش تکمیل شوند." />
                         </summary>
-                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="mt-3">
                           <div>
                             <label className="font-semibold text-slate-700 block mb-1">نام شرکت / برند</label>
                             <input
@@ -1548,37 +1566,41 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                               className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
                             />
                           </div>
-                          <div>
-                            <label className="font-semibold text-slate-700 block mb-1">گروه / دسته‌بندی مخاطب</label>
-                            <input
-                              type="text"
-                              list="habino-client-group-options"
-                              value={clientGroup}
-                              onChange={e => setClientGroup(e.target.value)}
-                              placeholder="مثال: مشتریان VIP"
-                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
-                            />
-                            <datalist id="habino-client-group-options">
-                              {groupOptions.map(group => (
-                                <option key={group} value={group} />
-                              ))}
-                            </datalist>
-                          </div>
                         </div>
                       </details>
                     )}
                   </section>
                 )}
 
-                {formStep === 2 && (
+                {(formStep === 2 || !editingClient) && (
                   <section className="space-y-2" aria-labelledby="client-form-step-2">
-                    <div>
-                      <h4 id="client-form-step-2" className="text-sm font-bold text-slate-800">شناسه‌ها و راه‌های ارتباطی</h4>
-                      <p className="text-[10px] text-slate-500 mt-0.5">این اطلاعات اختیاری‌اند و بعداً هم قابل ویرایش هستند.</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                    <details open={Boolean(editingClient) || undefined} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                      <summary id={editingClient ? 'client-form-step-2' : undefined} className="flex cursor-pointer select-none items-center gap-1 text-xs font-bold text-slate-700">
+                        {editingClient ? 'شناسه‌ها و راه‌های ارتباطی' : 'تکمیل اطلاعات تکمیلی و شناسه‌ها (اختیاری)'}
+                        <FieldHelpTooltip content="شناسه‌ها، گروه‌بندی، نشانی و موقعیت نقشه برای ثبت طرف‌حساب اجباری نیستند و بعداً نیز قابل تکمیل‌اند." />
+                      </summary>
+                      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+                      {!editingClient && (
+                        <div className="col-span-2 sm:col-span-1">
+                          <label className="text-xs font-semibold text-slate-700 block mb-1">گروه / دسته‌بندی مخاطب</label>
+                          <input
+                            type="text"
+                            list="habino-client-group-options"
+                            value={clientGroup}
+                            onChange={e => setClientGroup(e.target.value)}
+                            placeholder="مثال: مشتریان VIP"
+                            className="w-full min-w-0 p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                          />
+                          <datalist id="habino-client-group-options">
+                            {groupOptions.map(group => <option key={group} value={group} />)}
+                          </datalist>
+                        </div>
+                      )}
                       <div>
-                        <label className="text-xs font-semibold text-slate-700 block mb-1">کد ملی / شناسه ملی</label>
+                        <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
+                          کد ملی / شناسه ملی
+                          <FieldHelpTooltip content="برای شخص حقیقی کد ملی و برای شخص حقوقی شناسه ملی را وارد کنید؛ مقدار فقط برای تکمیل پرونده است." />
+                        </label>
                         <input
                           type="text"
                           value={nationalCode}
@@ -1609,7 +1631,10 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                         />
                       </div>
                       <div className="col-span-2">
-                        <label className="text-xs font-semibold text-slate-700 block mb-1">نشانی</label>
+                        <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
+                          نشانی
+                          <FieldHelpTooltip content="نشانی و کدپستی را می‌توانید دستی وارد کنید یا از انتخاب‌گر نقشه دریافت کنید." />
+                        </label>
                         <textarea
                           rows={2}
                           value={address}
@@ -1641,16 +1666,19 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                           />
                         </div>
                       </div>
-                    </div>
+                      </div>
+                    </details>
                   </section>
                 )}
 
-                {formStep === 3 && (
+                {(formStep === 3 || !editingClient) && (
                   <section className="space-y-3" aria-labelledby="client-form-step-3">
-                    <div>
-                      <h4 id="client-form-step-3" className="text-sm font-bold text-slate-800">مانده اول دوره و اعتبار</h4>
-                      <p className="text-[11px] text-slate-500 mt-1">تنظیم مانده اختیاری است؛ با صفر، کاردکس بدون مانده افتتاحیه ساخته می‌شود.</p>
-                    </div>
+                    <details open={Boolean(editingClient) || undefined} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                      <summary id={editingClient ? 'client-form-step-3' : undefined} className="flex cursor-pointer select-none items-center gap-1 text-xs font-bold text-slate-700">
+                        {editingClient ? 'مانده اول دوره و اعتبار' : 'مانده اول دوره و سقف اعتبار (اختیاری)'}
+                        <FieldHelpTooltip content="ثبت مانده افتتاحیه اختیاری است؛ مانده تجاری با طرف‌حساب و حساب تراز افتتاحیه ۳۰۱۰۳ به‌صورت دوبل ثبت می‌شود." />
+                      </summary>
+                      <div className="mt-3 space-y-3">
 
                     <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-3 space-y-2.5">
                       {settings.openingPeriodStatus === 'completed' ? (
@@ -1663,6 +1691,7 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                             <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                               <CreditCard className="w-4 h-4 text-blue-600" />
                               مانده حساب اول دوره
+                              <FieldHelpTooltip content="مانده اول دوره مربوط به پیش از نخستین سند جاری است و در صورت ثبت، سند افتتاحیه متوازن ایجاد می‌شود." />
                             </label>
                             <span className="text-[10px] text-blue-700">
                               {settings.currency === 'IRT' ? 'تومان' : settings.currency === 'USD' ? 'دلار' : 'ریال'}
@@ -1808,7 +1837,10 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                         <div>
-                          <label className="text-[11px] text-slate-600 block mb-1">حداکثر بدهی مجاز (صفر = نامحدود)</label>
+                          <label className="text-[11px] text-slate-600 flex items-center gap-1 mb-1">
+                            حداکثر بدهی مجاز (صفر = نامحدود)
+                            <FieldHelpTooltip content="با رسیدن مانده بدهی به این سقف، ثبت فروش نسیه محدود می‌شود؛ صفر به معنای نامحدود است." />
+                          </label>
                           <input
                             type="number"
                             min="0"
@@ -1829,6 +1861,8 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                         </label>
                       </div>
                     </div>
+                      </div>
+                    </details>
                   </section>
                 )}
               </div>
@@ -1892,15 +1926,24 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                 >
                   {formStep === 1 ? 'انصراف' : 'مرحله قبل'}
                 </button>
-                {formStep < 3 ? (
+                {editingClient && formStep < 3 ? (
+                  <button
+                    type="button"
+                    data-enter-target="true"
+                    onClick={advanceClientForm}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
+                  >
+                    ادامه
+                  </button>
+                ) : (
                   <div className="flex items-center gap-2">
-                    {formStep === 1 && !editingClient && (
+                    {!editingClient && (
                       <button
                         type="button"
                         disabled={!name.trim()}
                         onClick={() => void handleSubmit(true)}
                         className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
-                        title="ثبت با اطلاعات اصلی؛ اطلاعات تکمیلی را بعداً اضافه کنید"
+                        title="ثبت سریع با نام؛ جزئیات تکمیلی و مانده افتتاحیه اعمال نمی‌شود"
                       >
                         <Save className="h-3.5 w-3.5" />
                         ثبت سریع
@@ -1909,22 +1952,14 @@ export const Clients: React.FC<{ onNavigateToPayroll?: () => void }> = ({ onNavi
                     <button
                       type="button"
                       data-enter-target="true"
-                      onClick={advanceClientForm}
-                      className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
+                      disabled={!name.trim()}
+                      onClick={() => void handleSubmit()}
+                      className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm"
                     >
-                      ادامه
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{editingClient ? 'ذخیره تغییرات' : 'ثبت طرف‌حساب'}</span>
                     </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    data-enter-target="true"
-                    onClick={() => void handleSubmit()}
-                    className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{editingClient ? 'ذخیره تغییرات' : 'ثبت طرف‌حساب'}</span>
-                  </button>
                 )}
               </div>
             </div>

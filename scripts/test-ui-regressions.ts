@@ -7,15 +7,61 @@ import { calculateInstallmentPlanAmounts } from '../src/lib/installmentCalculati
 import { normalizeLocalizedNumericInput } from '../src/lib/currencyUtils';
 import { resolveBankLogoAsset } from '../src/lib/bankLogos';
 import { resolveExpenseCategoryColors } from '../src/lib/expenseChartAppearance';
+import { getTimeOfDayGreeting } from '../src/lib/timeGreeting';
+import { getInvoiceHeaderTextColor, getModernInvoiceHeaderPalette } from '../src/lib/invoiceHeaderTextColor';
+import { getInvoiceItemColumnWidths } from '../src/lib/invoiceItemColumnWidths';
 import { BankLogo } from '../src/components/common/BankLogo';
+import { InvoiceTemplateThumbnail } from '../src/components/common/InvoiceTemplateThumbnail';
+import { MAX_SYNC_IMAGE_DATA_URL_LENGTH, sanitizeInvoiceImageUrl } from '../src/lib/imageAssets';
 
 const root = process.cwd();
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+const getContrastRatio = (foreground: string, background: string) => {
+  const luminance = (color: string) => {
+    const channels = [0, 2, 4].map(index => parseInt(color.slice(index + 1, index + 3), 16) / 255);
+    const linearChannels = channels.map(channel =>
+      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+    );
+    return linearChannels[0] * 0.2126 + linearChannels[1] * 0.7152 + linearChannels[2] * 0.0722;
+  };
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+};
+
+assert.equal(getTimeOfDayGreeting(5), 'صبح به خیر');
+assert.equal(getTimeOfDayGreeting(11), 'صبح به خیر');
+assert.equal(getTimeOfDayGreeting(12), 'ظهر به خیر');
+assert.equal(getTimeOfDayGreeting(16), 'ظهر به خیر');
+assert.equal(getTimeOfDayGreeting(17), 'عصر به خیر');
+assert.equal(getTimeOfDayGreeting(19), 'عصر به خیر');
+assert.equal(getTimeOfDayGreeting(20), 'شب به خیر');
+assert.equal(getTimeOfDayGreeting(4), 'شب به خیر');
+assert.equal(getInvoiceHeaderTextColor('#1e40af'), '#1e40af');
+assert.equal(getInvoiceHeaderTextColor('#fca6a6'), '#0f172a');
+assert.equal(getModernInvoiceHeaderPalette('#1e40af').textColor, '#ffffff');
+assert.equal(getModernInvoiceHeaderPalette('#fca6a6').textColor, '#0f172a');
+for (const [showDiscount, showTax] of [[true, true], [true, false], [false, true], [false, false]]) {
+  const widths = getInvoiceItemColumnWidths(showDiscount, showTax);
+  assert.equal(Object.values(widths).reduce((sum, width) => sum + width, 0), 100);
+  assert.ok(widths.description >= 28);
+}
+for (const brandColor of ['#1e40af', '#fca6a6', '#777777']) {
+  const palette = getModernInvoiceHeaderPalette(brandColor);
+  assert.ok([palette.startColor, palette.endColor].every(
+    background => getContrastRatio(palette.textColor, background) >= 4.5
+  ));
+}
 
 const app = read('src/App.tsx');
 const shortcutHook = read('src/hooks/useAccountingShortcuts.ts');
 const portal = read('src/components/common/ModalPortal.tsx');
 const invoicePreview = read('src/components/InvoicePreview.tsx');
+const invoiceSettingsModal = read('src/components/InvoiceSettingsModal.tsx');
+const publicInvoiceView = read('src/components/PublicInvoiceView.tsx');
+const barcodeCameraModal = read('src/components/BarcodeCameraScannerModal.tsx');
+const stockBarcodeModal = read('src/components/StockInBarcodeModal.tsx');
+const settingsStore = read('src/lib/store.tsx');
+const server = read('server.ts');
 const checks = read('src/components/Checks.tsx');
 const installments = read('src/components/Installments.tsx');
 const reports = read('src/components/Reports.tsx');
@@ -28,6 +74,7 @@ const dashboard = read('src/components/Dashboard.tsx');
 const settings = read('src/components/Settings.tsx');
 const welcomeModal = read('src/components/TenantWorkflowWelcomeModal.tsx');
 const invoices = read('src/components/Invoices.tsx');
+const searchableInventorySelect = read('src/components/SearchableInventorySelect.tsx');
 const inventory = read('src/components/Inventory.tsx');
 const habinoLogo = read('src/components/common/HabinoBrandLogo.tsx');
 const indexHtml = read('index.html');
@@ -51,6 +98,13 @@ assert.match(dashboard, /id="dashboard-recent-invoices"/);
 assert.match(dashboard, /id="dashboard-expense-widget"/);
 assert.match(dashboard, /id="frequent-tools-bar"/);
 assert.match(dashboard, /id="customize-frequent-tools-btn"/);
+assert.match(dashboard, /const lowStockInventory = React\.useMemo/);
+assert.match(dashboard, /lowStockInventory\.map/);
+assert.match(dashboard, /recentInventoryTurnover\.map/);
+assert.match(dashboard, /currentUser\.role === 'tenant_accountant' \|\| currentUser\.role === 'tenant_auditor'/);
+assert.match(dashboard, /tradeLedgerSummary\.receivables/);
+assert.match(dashboard, /tradeLedgerSummary\.payables/);
+assert.match(dashboard, /tradeLedgerSummary\.difference/);
 assert.match(settings, /id="factory-reset-btn"/);
 assert.match(settings, /id="factory-reset-modal"/);
 assert.match(settings, /isReadOnlyImpersonation/);
@@ -93,8 +147,28 @@ assert.match(fieldHelpTooltip, /onMouseEnter/);
 assert.match(fieldHelpTooltip, /onClick/);
 assert.match(fieldHelpTooltip, /event\.key === 'Escape'/);
 assert.match(fieldHelpTooltip, /type="button"/);
+assert.match(fieldHelpTooltip, /event\.stopPropagation\(\)/);
+for (const file of [
+  'src/components/Inventory.tsx',
+  'src/components/Clients.tsx',
+  'src/components/Banks.tsx',
+  'src/components/Checks.tsx',
+  'src/components/Installments.tsx',
+  'src/components/Transactions.tsx',
+  'src/components/EquityCapitalManagement.tsx',
+  'src/components/PayrollStudio.tsx',
+  'src/components/Settings.tsx',
+  'src/components/Dashboard.tsx'
+]) {
+  const source = read(file);
+  assert.match(source, /import \{ FieldHelpTooltip \} from '\.\/common\/FieldHelpTooltip';/, `${file} must import contextual field help`);
+  assert.match(source, /<FieldHelpTooltip(?:\s|\/>)/, `${file} must show contextual field help`);
+}
 assert.match(app, /NotificationBellPopover/);
 assert.match(app, /smartNotifications/);
+assert.match(app, /tomorrow\.setDate\(tomorrow\.getDate\(\) \+ 1\)/);
+assert.match(app, /\.filter\(check => overdue\(check\.dueDate\) \|\| inRange\(check\.dueDate, tomorrowDate\)\)/);
+assert.match(app, /\.filter\(installment => overdue\(installment\.dueDate\) \|\| inRange\(installment\.dueDate, tomorrowDate\)\)/);
 assert.match(dashboard, /نمای اختصاصی: صندوقدار/);
 assert.doesNotMatch(dashboard, /صدور فاکتور جدید|ثبت چک صیادی/);
 const ledgerSource = fs.readFileSync(path.join(root, 'src/components/Ledger.tsx'), 'utf8');
@@ -114,6 +188,23 @@ assert.match(clientsSource, /با نام کامل ثبت سریع کنید؛ ا�
 assert.match(clientsSource, /تکمیل اطلاعات تکمیلی و شناسه‌ها/);
 assert.match(invoices, /const newClient = await addClient\(\{\s*name: quickClientName\.trim\(\)\s*\}\)/);
 assert.match(clientsSource, /\{!editingClient &&[\s\S]*تکمیل اطلاعات تکمیلی/);
+assert.match(transactions, /const handleQuickAddClient = async/);
+assert.match(transactions, /const newClient = await addClient\(\{ name \}\)/);
+assert.match(clientsSource, /<details[\s\S]*تکمیل اطلاعات تکمیلی/);
+assert.match(invoices, /const quickInventoryDraft = useState|useState<\{[\s\S]*name: string;[\s\S]*type: 'good' \| 'service'/);
+assert.match(invoices, /\+ تعریف سریع در انبار/);
+assert.match(invoices, /aria-label="نتایج جستجوی انبار"/);
+assert.match(invoices, /<SearchableInventorySelect[\s\S]*inventory=\{inventory\}[\s\S]*onChange=\{itemId => handleItemChange\(idx, 'itemId', itemId\)\}/);
+assert.match(searchableInventorySelect, /placeholder="جستجوی سریع نام کالا یا خدمت/);
+assert.match(searchableInventorySelect, /item\.name\.toLocaleLowerCase\(\)\.includes\(query\)/);
+assert.match(searchableInventorySelect, /role="listbox"/);
+assert.doesNotMatch(searchableInventorySelect, /بدون انتخاب از انبار/);
+assert.match(invoices, /const insufficientItem = \[\.\.\.requiredQuantities\.entries\(\)\]\.find/);
+assert.match(invoices, /موجودی این کالا صفر است؛ ابتدا فاکتور خرید/);
+assert.match(invoices, /موجودی برای تعداد واردشده کافی نیست\./);
+assert.match(invoices, /قیمت فروش پیش‌فرض \(اختیاری\)/);
+assert.match(invoices, /ذخیره این مبلغ به‌عنوان قیمت فروش پیش‌فرض کالا در انبار/);
+assert.match(invoices, /const persistDefaultSellPrices = async/);
 assert.match(app, /<HabinoBrandLogo className="h-15 w-15 shrink-0" variant="raster" \/>/);
 assert.doesNotMatch(app, /<div dir="rtl" className=\{mobileMenuOpen && activeFlyout \? 'hidden' : undefined\}>/);
 assert.doesNotMatch(app, /data-accordion-trigger/);
@@ -184,6 +275,94 @@ assert.match(banks, /habino-cardex-kpis bg-\[var\(--habino-surface-secondary\)\]
 assert.match(css, /\.habino-cardex-modal\s*\{[\s\S]*background-color:\s*var\(--habino-surface\)/);
 assert.doesNotMatch(css, /#banks-module\s+\.habino-cardex/);
 assert.match(invoicePreview, /<ModalPortal onClose=\{onClose\}/);
+assert.match(invoicePreview, /id="invoice-paper-format-select"/);
+assert.match(invoicePreview, /id="print-second-thermal-btn"/);
+assert.match(invoicePreview, /چاپ دوم \(فیش حرارتی\)/);
+assert.match(invoicePreview, /\{isProforma && \([\s\S]{0,250}<span>پیش‌فاکتور<\/span>/);
+assert.doesNotMatch(invoicePreview, /\(isProforma \|\| invoice\.status === 'paid'\)/);
+assert.match(invoicePreview, /data-invoice-preview-frame/);
+assert.match(invoicePreview, /setProperty\('--invoice-print-fit-scale'/);
+assert.match(invoicePreview, /touchAction: isPreviewPannable \? 'none' : 'manipulation'/);
+assert.match(invoicePreview, /getPreviewPanBounds\(viewport\)/);
+assert.match(invoicePreview, /isPreviewPannable \? \(isPreviewDragging \? 'cursor-grabbing' : 'cursor-grab'\)/);
+assert.match(invoicePreview, /overflow-hidden bg-\[var\(--habino-canvas\)\] printable-invoice-container/);
+assert.match(invoicePreview, /viewport\.clientHeight - controlsHeight - 32/);
+assert.match(invoicePreview, /observer\.observe\(previewControlsRef\.current\)/);
+assert.match(invoicePreview, /resolvedSheetWidth \* 297 \/ 210/);
+assert.match(invoicePreview, /height: previewPageHeight/);
+assert.match(invoicePreview, /scale\(\$\{previewContentScale\}\)/);
+assert.match(invoiceSettingsModal, /min-h-0 min-w-0 flex flex-col overflow-hidden border-t/);
+assert.match(invoiceSettingsModal, /lg:grid-cols-\[minmax\(350px,0\.85fr\)_minmax\(0,1\.15fr\)\]/);
+assert.match(invoicePreview, /pdf\.addImage\(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight\)/);
+assert.doesNotMatch(invoicePreview, /pdf\.addPage/);
+assert.match(invoicePreview, /font-bold block text-slate-950 whitespace-nowrap/);
+assert.match(invoicePreview, /activeTemplate === 'executive'\s*\?\s*'#ffffff'/);
+assert.match(invoicePreview, /linear-gradient\(120deg, \$\{modernHeaderPalette\.startColor\}, \$\{modernHeaderPalette\.endColor\}\)/);
+assert.match(invoicePreview, /className="invoice-document-meta text-xs text-slate-600[^"]*"[\s\S]{0,120}style=\{activeTemplate === 'modern' \|\| activeTemplate === 'executive'/);
+assert.match(css, /\[data-invoice-template='modern'\] \.invoice-document-header :where\(\*\)/);
+assert.doesNotMatch(invoicePreview, /شناسه طرف‌حساب:|شناسه پروژه:|invoice-document-stats/);
+assert.doesNotMatch(publicInvoiceView, /شناسه طرف‌حساب:|شناسه پروژه:|invoice-document-stats/);
+assert.match(invoicePreview, /className="w-16 h-16 object-contain/);
+assert.match(publicInvoiceView, /className="w-14 h-14 object-contain/);
+assert.match(invoiceSettingsModal, /document\.body\.style\.overflow = 'hidden'/);
+assert.match(invoiceSettingsModal, /document\.body\.style\.overflow = previousBodyOverflow/);
+assert.match(invoicePreview, /invoice-item-description font-medium text-slate-800/);
+assert.match(publicInvoiceView, /invoice-item-description font-medium text-slate-900/);
+assert.match(invoicePreview, /invoice-document-items[^"]*table-fixed/);
+assert.match(publicInvoiceView, /invoice-document-items[^"]*table-fixed/);
+assert.match(invoicePreview, /<colgroup>[\s\S]{0,250}itemColumnWidths\.description/);
+assert.match(publicInvoiceView, /<colgroup>[\s\S]{0,250}itemColumnWidths\.description/);
+assert.match(css, /\.invoice-document-items\s*\{\s*table-layout:\s*fixed/);
+assert.match(css, /body\.habino-print-portal-active #habino-print-portal \.invoice-item-description[\s\S]{0,180}overflow-wrap:\s*break-word !important/);
+assert.match(invoicePreview, /invoice-client-address/);
+assert.match(css, /\[data-invoice-template="classic"\] \.invoice-company-address,[\s\S]*overflow-wrap:\s*anywhere/);
+assert.doesNotMatch(invoicePreview, /data-invoice-isolated="true"[^>]*className=.*no-print/);
+assert.doesNotMatch(invoicePreview, /<div[^>]*>\s*هـ\s*<\/div>/);
+assert.match(invoicePreview, /invoice-toolbar-menu-item/);
+assert.match(invoiceSettingsModal, /InvoiceTemplateThumbnail/);
+assert.doesNotMatch(invoiceSettingsModal, /data-invoice-isolated="true"/);
+assert.match(invoices, /id="invoice-barcode-scan-input"/);
+assert.match(invoices, /<BarcodeCameraScannerModal/);
+assert.match(invoices, /افزودن کالا با بارکدخوان/);
+assert.match(invoices, /onSave=\{async \(tmpl, dsg, invoiceNote, invoiceTerms, brandAssets\)/);
+assert.match(publicInvoiceView, /data-invoice-template=\{activeTemplate\}/);
+assert.match(publicInvoiceView, /color: headerTextColor/);
+assert.match(publicInvoiceView, /text-xs text-slate-700 mt-0\.5/);
+assert.match(publicInvoiceView, /root\.dataset\.habinoView = 'public-invoice'/);
+assert.match(publicInvoiceView, /sanitizeInvoiceImageUrl/);
+assert.match(settingsStore, /getPendingBrandAssetsKey/);
+assert.match(settingsStore, /assetValue\('logoUrl'\)/);
+assert.match(settingsStore, /logoUrl: assetValue\('logoUrl'\)/);
+assert.match(server, /candidate\.length > 500_000/);
+assert.match(server, /stampUrl: sanitizeImageUrl\(raw\.stampUrl\)/);
+assert.match(server, /themePreset: allowedThemePresets/);
+assert.match(barcodeCameraModal, /CompositeBarcodeScanner/);
+assert.match(barcodeCameraModal, /scanFrame\(videoElement\)/);
+assert.doesNotMatch(barcodeCameraModal, /decodeFromVideoElementContinuously/);
+assert.match(barcodeCameraModal, /localStorage\.setItem\('habino_invoice_camera'/);
+assert.match(barcodeCameraModal, /aria-label="انتخاب دوربین"/);
+assert.match(barcodeCameraModal, /بازخوانی فهرست دوربین‌ها/);
+assert.match(stockBarcodeModal, /deviceId: \{ exact: deviceId \}/);
+assert.match(stockBarcodeModal, /aria-label="انتخاب دوربین ورود کالا"/);
+assert.match(stockBarcodeModal, /بازخوانی فهرست دوربین‌ها/);
+assert.equal(MAX_SYNC_IMAGE_DATA_URL_LENGTH, 500_000);
+assert.equal(sanitizeInvoiceImageUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+assert.equal(sanitizeInvoiceImageUrl('data:image/png;base64,AA AA'), 'data:image/png;base64,AAAA');
+assert.equal(sanitizeInvoiceImageUrl('/assets/company-logo.png'), '/assets/company-logo.png');
+assert.equal(sanitizeInvoiceImageUrl('https://cdn.example.com/logo.png'), 'https://cdn.example.com/logo.png');
+assert.equal(sanitizeInvoiceImageUrl('blob:https://example.com/image-id'), 'blob:https://example.com/image-id');
+assert.equal(sanitizeInvoiceImageUrl('http://cdn.example.com/logo.png'), '');
+assert.equal(sanitizeInvoiceImageUrl('javascript:alert(1)'), '');
+assert.equal(sanitizeInvoiceImageUrl(`data:image/png;base64,${'A'.repeat(500_001)}`), '');
+
+const invoiceTemplates = ['professional', 'modern', 'minimal', 'classic', 'executive', 'atelier', 'nordic'] as const;
+for (const template of invoiceTemplates) {
+  const thumbnail = renderToStaticMarkup(createElement(InvoiceTemplateThumbnail, { template, primaryColor: '#123456' }));
+  assert.match(thumbnail, new RegExp(`data-template-thumb="${template}"`));
+  if (template === 'executive') assert.doesNotMatch(thumbnail, /invoice-template-thumb-stats/);
+  assert.match(css, new RegExp(`data-invoice-template=['"]${template}['"]|invoice-template-thumb-${template}`));
+}
+assert.match(css, /\[class\*='bg-linear-to-'\]/);
 assert.match(checks, /<ModalPortal onClose=\{\(\) => setShowModal\(false\)\}/);
 assert.match(checks, /max-w-2xl/);
 assert.match(transactions, /max-w-2xl/);

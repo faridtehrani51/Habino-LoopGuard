@@ -28,8 +28,9 @@ import {
   RotateCcw,
   Maximize2,
   Minimize2,
-  Building2,
-  Receipt
+  Receipt,
+  Download,
+  MessageSquareText
 } from 'lucide-react';
 import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { ModalPortal } from './common/ModalPortal';
@@ -40,6 +41,11 @@ import { getSupabaseConfig, getSupabaseClient } from '../lib/supabase';
 import { getClientBalanceBeforeInvoice } from '../lib/clientLedger';
 import { getInvoiceBalanceDelta } from '../lib/invoiceBalance';
 import { formatDocumentTime } from '../lib/documentTime';
+import { sanitizeInvoiceImageUrl } from '../lib/imageAssets';
+import { getInvoiceHeaderTextColor, getModernInvoiceHeaderPalette } from '../lib/invoiceHeaderTextColor';
+import { getInvoiceItemColumnWidths } from '../lib/invoiceItemColumnWidths';
+import { HabinoBrandLogo } from './common/HabinoBrandLogo';
+import { DocumentNotesPanel } from './DocumentNotesPanel';
 
 export type PaperFormat = 'a4' | 'a5_portrait' | 'a5_landscape' | 'thermal_80' | 'thermal_58';
 
@@ -75,6 +81,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const settings = brandAssets ? { ...savedSettings, ...brandAssets } : savedSettings;
   const printRef = useRef<HTMLDivElement>(null);
   const previewViewportRef = useRef<HTMLDivElement>(null);
+  const previewControlsRef = useRef<HTMLDivElement>(null);
   const previewDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [previewScale, setPreviewScale] = useState<number>(1);
   const [previewSheetHeight, setPreviewSheetHeight] = useState<number>(0);
@@ -85,6 +92,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const [showCustomizer, setShowCustomizer] = useState<boolean>(false);
   const [showSignatureCanvas, setShowSignatureCanvas] = useState<boolean>(false);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
+  const [showDocumentNotes, setShowDocumentNotes] = useState(false);
   const [isSavingSignature, setIsSavingSignature] = useState<boolean>(false);
   const [isPrintPortalReady, setIsPrintPortalReady] = useState<boolean>(() =>
     !isInline &&
@@ -344,17 +352,23 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       previousPaperSizeRef.current = restoreFormat;
       setPaperSize(targetFormat);
     }
-    const thermalStyleId = 'habino-dynamic-thermal-page-style';
-    const existingStyle = document.getElementById(thermalStyleId);
+    const pageStyleId = 'habino-dynamic-thermal-page-style';
+    const existingStyle = document.getElementById(pageStyleId);
     if (existingStyle) existingStyle.remove();
-    if (targetFormat === 'thermal_80' || targetFormat === 'thermal_58') {
-      const styleEl = document.createElement('style');
-      styleEl.id = thermalStyleId;
-      styleEl.textContent = targetFormat === 'thermal_80'
-        ? '@media print { @page { size: 80mm auto; margin: 2mm 3mm; } }'
-        : '@media print { @page { size: 58mm auto; margin: 2mm; } }';
-      document.head.appendChild(styleEl);
-    }
+    const pageRule = targetFormat === 'thermal_80'
+      ? 'size: 80mm auto; margin: 2mm 3mm;'
+      : targetFormat === 'thermal_58'
+        ? 'size: 58mm auto; margin: 2mm;'
+        : targetFormat === 'a5_portrait'
+          ? 'size: A5 portrait; margin: 5mm;'
+          : targetFormat === 'a5_landscape'
+            ? 'size: A5 landscape; margin: 5mm;'
+            : 'size: A4 portrait; margin: 5mm;';
+    const styleEl = document.createElement('style');
+    styleEl.id = pageStyleId;
+    styleEl.textContent = `@media print { @page { ${pageRule} } }`;
+    document.head.appendChild(styleEl);
+    printRef.current?.style.removeProperty('--invoice-print-fit-scale');
     document.body.classList.add('habino-print-active');
     document.body.classList.add('is-printing-invoice');
     document.body.classList.toggle('habino-print-thermal-80', targetFormat === 'thermal_80');
@@ -372,7 +386,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         'habino-print-thermal-80',
         'habino-print-thermal-58'
       );
-      document.getElementById(thermalStyleId)?.remove();
+      printRef.current?.style.removeProperty('--invoice-print-fit-scale');
+      document.getElementById(pageStyleId)?.remove();
       if (previousPaperSizeRef.current) {
         const formatToRestore = previousPaperSizeRef.current;
         previousPaperSizeRef.current = null;
@@ -382,6 +397,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
     window.addEventListener('afterprint', cleanupPrint, { once: true });
     setTimeout(() => {
+      if (!targetFormat.startsWith('thermal_') && printRef.current) {
+        const pageHeightMm = targetFormat === 'a4' ? 297 : targetFormat === 'a5_portrait' ? 210 : 148;
+        const printableHeightPx = ((pageHeightMm - 10) * 96) / 25.4;
+        const contentHeightPx = Math.max(printRef.current.scrollHeight, 1);
+        const fitScale = Math.min(0.95, (printableHeightPx / contentHeightPx) * 0.95);
+        printRef.current.style.setProperty('--invoice-print-fit-scale', String(fitScale));
+      }
       window.print();
       setTimeout(cleanupPrint, 1200);
     }, 150);
@@ -555,67 +577,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         pdfHeight = 148;
       }
 
-      const margin = paperSize.startsWith('thermal_') ? 2 : paperSize.startsWith('a5') ? 5 : 8;
+      const isThermalPdf = paperSize.startsWith('thermal_');
+      const margin = isThermalPdf ? 2 : paperSize.startsWith('a5') ? 5 : 8;
       const printableWidth = pdfWidth - (margin * 2);
-      const printableHeight = pdfHeight - (margin * 2);
       const totalRenderHeight = (canvas.height * printableWidth) / canvas.width;
-
-      if (totalRenderHeight <= printableHeight * 1.12) {
-        let finalWidth = printableWidth;
-        let finalHeight = totalRenderHeight;
-        let offsetX = margin;
-
-        if (totalRenderHeight > printableHeight) {
-          const fitScale = printableHeight / totalRenderHeight;
-          finalWidth = printableWidth * fitScale;
-          finalHeight = printableHeight;
-          offsetX = margin + (printableWidth - finalWidth) / 2;
-        }
-
-        const imgData = canvas.toDataURL('image/png', 1.0);
-        pdf.addImage(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight);
-      } else {
-        const pxPerMm = canvas.width / printableWidth;
-        const canvasPageHeight = Math.floor(printableHeight * pxPerMm);
-        const totalPages = Math.ceil(canvas.height / canvasPageHeight);
-
-        for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
-          if (pageIdx > 0) {
-            pdf.addPage(
-              paperSize === 'a4' ? 'a4' : 'a5',
-              paperSize === 'a5_landscape' ? 'landscape' : 'portrait'
-            );
-          }
-
-          const sourceY = pageIdx * canvasPageHeight;
-          const sliceHeight = Math.min(canvasPageHeight, canvas.height - sourceY);
-
-          const pageCanvas = document.createElement('canvas');
-          pageCanvas.width = canvas.width;
-          pageCanvas.height = sliceHeight;
-
-          const pageCtx = pageCanvas.getContext('2d');
-          if (pageCtx) {
-            pageCtx.fillStyle = '#ffffff';
-            pageCtx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-            pageCtx.drawImage(
-              canvas,
-              0,
-              sourceY,
-              canvas.width,
-              sliceHeight,
-              0,
-              0,
-              canvas.width,
-              sliceHeight
-            );
-
-            const pageImgData = pageCanvas.toDataURL('image/png', 1.0);
-            const pageRenderHeight = (sliceHeight * printableWidth) / canvas.width;
-            pdf.addImage(pageImgData, 'PNG', margin, margin, printableWidth, pageRenderHeight);
-          }
-        }
-      }
+      const printableHeight = pdfHeight - (margin * 2);
+      const fitScale = isThermalPdf ? 1 : Math.min(1, printableHeight / Math.max(totalRenderHeight, 1));
+      const finalWidth = printableWidth * fitScale;
+      const finalHeight = totalRenderHeight * fitScale;
+      const offsetX = margin + (printableWidth - finalWidth) / 2;
+      const imgData = canvas.toDataURL('image/png', 1.0);
+      pdf.addImage(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight);
 
       const sanitizedClient = (invoice.clientName || 'مشتری').replace(/[/\\?%*:|"<>]/g, '-').trim();
       const filename = `Invoice_${invoice.invoiceNumber || 'factor'}_${sanitizedClient}.pdf`;
@@ -725,7 +697,18 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     design.fontFamily === 'serif' ? 'font-serif' :
     design.fontFamily === 'mono' ? 'font-mono' : 'font-sans';
 
-  const primaryHex = design.primaryColor || design.accentColor || '#1e40af';
+  const requestedPrimaryHex = design.primaryColor || design.accentColor || '#1e40af';
+  const primaryHex = /^#[0-9a-f]{6}$/i.test(requestedPrimaryHex) ? requestedPrimaryHex : '#1e40af';
+  const modernHeaderPalette = getModernInvoiceHeaderPalette(primaryHex);
+  const headerTextColor = activeTemplate === 'modern'
+    ? modernHeaderPalette.textColor
+    : activeTemplate === 'executive'
+      ? '#ffffff'
+      : getInvoiceHeaderTextColor(primaryHex);
+  const safeLogoUrl = sanitizeInvoiceImageUrl(settings.logoUrl);
+  const safeStampUrl = sanitizeInvoiceImageUrl(settings.stampUrl);
+  const safeSignatureUrl = sanitizeInvoiceImageUrl(invoice.signatureUrl) ||
+    sanitizeInvoiceImageUrl(settings.signatureUrl);
   const isThermal80 = paperSize === 'thermal_80';
   const isThermal58 = paperSize === 'thermal_58';
   const isThermal = isThermal80 || isThermal58;
@@ -735,6 +718,16 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const containerMaxWidth = isThermal ? 'max-w-md' : isA5Portrait ? 'max-w-xl' : 'max-w-4xl';
   const baseSheetWidth = isA5Portrait ? 560 : 794;
   const resolvedSheetWidth = isThermal80 ? 302 : isThermal58 ? 220 : baseSheetWidth;
+  const getPreviewPageHeight = (contentHeight: number) => {
+    if (paperSize === 'a4') return resolvedSheetWidth * 297 / 210;
+    if (paperSize === 'a5_portrait') return resolvedSheetWidth * 210 / 148;
+    if (paperSize === 'a5_landscape') return resolvedSheetWidth * 148 / 210;
+    return contentHeight;
+  };
+  const getPreviewPanBounds = (viewport: HTMLDivElement) => ({
+    maxX: Math.max(0, (resolvedSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2),
+    maxY: Math.max(0, (getPreviewPageHeight(previewSheetHeight) * previewScale * previewZoom - viewport.clientHeight) / 2)
+  });
   const getHeaderFontSize = (text: string, maxSize: number, widthRatio = 0.43) =>
     Math.max(10, Math.min(maxSize, (resolvedSheetWidth * widthRatio) / (Math.max(text.trim().length, 1) * 0.58)));
   const hasVat = financialSummary.totalTax > 0;
@@ -747,9 +740,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     ? `جمع مالیات بر ارزش افزوده (٪${toPersianDigits(invoiceTaxRates[0])}):`
     : 'جمع مالیات بر ارزش افزوده:';
   const documentTitle = getInvoiceTypeTitle(invoice.type);
+  const itemColumnWidths = getInvoiceItemColumnWidths(design.showDiscountColumn, design.showTaxColumn);
 
   const handlePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (isInline || event.pointerType !== 'mouse' || previewZoom <= 1 || event.button !== 0 || !previewViewportRef.current) return;
+    const viewport = previewViewportRef.current;
+    if (!viewport || event.button !== 0) return;
+    const { maxX, maxY } = getPreviewPanBounds(viewport);
+    if (maxX === 0 && maxY === 0) return;
     event.preventDefault();
     previewDragRef.current = {
       pointerId: event.pointerId,
@@ -767,8 +764,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     const viewport = previewViewportRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !viewport) return;
 
-    const maxX = Math.max(0, (resolvedSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
-    const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
+    const { maxX, maxY } = getPreviewPanBounds(viewport);
     const nextX = drag.originX + event.clientX - drag.startX;
     const nextY = drag.originY + event.clientY - drag.startY;
     setPreviewOffset({
@@ -792,15 +788,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     if (!viewport || !sheet || isPrintPortalReady) return;
 
     const updatePreviewScale = () => {
-      const sheetHeight = sheet.offsetHeight;
-      const availableWidth = Math.max(0, viewport.clientWidth - (isInline ? 32 : 24));
-      const availableHeight = Math.max(0, viewport.clientHeight - 24);
-      if (!sheetHeight || !availableWidth || (!isInline && !availableHeight)) return;
+      const sheetHeight = Math.max(sheet.scrollHeight, sheet.offsetHeight);
+      const pageHeight = getPreviewPageHeight(sheetHeight);
+      const availableWidth = Math.max(0, viewport.clientWidth - 24);
+      const controlsHeight = previewControlsRef.current?.offsetHeight ?? 56;
+      const availableHeight = Math.max(0, viewport.clientHeight - controlsHeight - 32);
+      if (!sheetHeight || !availableWidth || !availableHeight) return;
 
       const widthScale = Math.min(1, availableWidth / resolvedSheetWidth);
-      const scale = isInline || previewFitMode === 'width'
+      const scale = previewFitMode === 'width'
         ? widthScale
-        : Math.min(widthScale, availableHeight / sheetHeight);
+        : Math.min(widthScale, availableHeight / pageHeight);
       setPreviewSheetHeight(sheetHeight);
       setPreviewScale(scale);
     };
@@ -808,28 +806,28 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     const observer = new ResizeObserver(updatePreviewScale);
     observer.observe(viewport);
     observer.observe(sheet);
+    if (previewControlsRef.current) observer.observe(previewControlsRef.current);
     updatePreviewScale();
 
     return () => observer.disconnect();
   }, [isInline, isPrintPortalReady, invoice, paperSize, resolvedSheetWidth, previewFitMode, design.showLogo, design.showStamp, design.showSignature, resolvedNotes, resolvedTerms]);
 
   useEffect(() => {
-    if (previewZoom <= 1) {
+    const viewport = previewViewportRef.current;
+    if (!viewport) return;
+    const { maxX, maxY } = getPreviewPanBounds(viewport);
+    if (maxX === 0 && maxY === 0) {
       previewDragRef.current = null;
       setIsPreviewDragging(false);
       setPreviewOffset({ x: 0, y: 0 });
       return;
     }
 
-    const viewport = previewViewportRef.current;
-    if (!viewport || isInline) return;
-    const maxX = Math.max(0, (resolvedSheetWidth * previewScale * previewZoom - viewport.clientWidth) / 2);
-    const maxY = Math.max(0, (previewSheetHeight * previewScale * previewZoom - viewport.clientHeight) / 2);
     setPreviewOffset(current => ({
       x: Math.max(-maxX, Math.min(maxX, current.x)),
       y: Math.max(-maxY, Math.min(maxY, current.y))
     }));
-  }, [isInline, previewZoom, previewScale, previewSheetHeight, resolvedSheetWidth]);
+  }, [isInline, paperSize, previewZoom, previewScale, previewSheetHeight, resolvedSheetWidth]);
 
   const paperContent = isThermal ? (
     <div
@@ -843,6 +841,14 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       dir="rtl"
     >
       <div className="text-center border-b border-dashed border-slate-500 pb-2 mb-2 space-y-0.5">
+        {design.showLogo && safeLogoUrl && (
+          <img
+            src={safeLogoUrl}
+            alt=""
+            aria-hidden="true"
+            className="mx-auto max-h-12 max-w-[84px] object-contain opacity-80 grayscale"
+          />
+        )}
         <h1 className={`font-black text-slate-950 ${isThermal58 ? 'text-xs' : 'text-sm'}`}>
           {settings.name || 'فروشگاه'}
         </h1>
@@ -962,60 +968,44 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         </div>
       )}
 
-      <div className={`space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}>
-          {(isProforma || invoice.status === 'paid') && (
+      <div
+        data-invoice-template={activeTemplate}
+        className={`invoice-document-layout space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}
+        style={{ '--invoice-brand-color': primaryHex } as React.CSSProperties}
+      >
+          {isProforma && (
             <div className={`flex items-center justify-end border px-4 py-2 text-[10px] font-bold tracking-wide ${presentation.ribbon}`}>
-              <span>{isProforma ? 'پیش‌فاکتور' : 'تسویه‌شده'}</span>
+              <span>پیش‌فاکتور</span>
             </div>
           )}
-          <div className="flex justify-between items-start gap-4 border-b pb-6" style={{ borderColor: primaryHex }}>
+          <div
+            className="invoice-document-header flex justify-between items-start gap-4 border-b pb-6"
+            style={{
+              borderColor: primaryHex,
+              ...(activeTemplate === 'modern'
+                ? {
+                    background: `linear-gradient(120deg, ${modernHeaderPalette.startColor}, ${modernHeaderPalette.endColor})`,
+                    color: modernHeaderPalette.textColor
+                  }
+                : {})
+            }}
+          >
             <div className="flex flex-1 min-w-0 items-start gap-3">
-              {design.showLogo && (() => {
-                const rawLogo = (settings.logoUrl || '').trim();
-                const safeLogoUrl =
-                  /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo) ||
-                  /^(?:https?:\/\/|\/)[^\s"'<>]+$/i.test(rawLogo)
-                    ? rawLogo
-                    : '';
-                if (safeLogoUrl) {
-                  return (
-                    <img
-                      src={safeLogoUrl}
-                      alt={settings.name || 'لوگوی شرکت'}
-                      className="w-14 h-14 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-2xs shrink-0"
-                    />
-                  );
-                }
-                const trimmedName = (settings.name || '').trim();
-                const isLatinName = /^[A-Za-z]/.test(trimmedName);
-                return (
-                  <div
-                    className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-xs shrink-0 border"
-                    style={{
-                      backgroundColor: isLatinName ? primaryHex : `${primaryHex}14`,
-                      borderColor: `${primaryHex}33`,
-                      color: isLatinName ? '#ffffff' : primaryHex
-                    }}
-                    aria-hidden="true"
-                  >
-                    {isLatinName ? (
-                      <span className="font-black text-2xl">{trimmedName.charAt(0).toUpperCase()}</span>
-                    ) : (
-                      <Building2 className="w-7 h-7" />
-                    )}
-                  </div>
-                );
-              })()}
+              {design.showLogo && (
+                safeLogoUrl
+                  ? <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-16 h-16 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-2xs shrink-0" />
+                  : <HabinoBrandLogo className="w-16 h-16 shrink-0" alt="لوگوی رسمی هابینو" />
+              )}
               <div className="min-w-0 flex-1">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ fontSize: `${getHeaderFontSize(settings.name || '', 24, 0.54)}px` }}
+                  style={{ color: headerTextColor, fontSize: `${getHeaderFontSize(settings.name || '', 24, 0.54)}px` }}
                 >
                   {settings.name}
                 </h1>
-                {settings.legalName && <p className="text-xs text-slate-600 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{settings.legalName}</p>}
-                <p className="text-xs text-slate-500 mt-1 whitespace-nowrap overflow-hidden text-ellipsis">{settings.address}</p>
-                <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5 whitespace-nowrap">
+                {settings.legalName && <p className="text-xs text-slate-700 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{settings.legalName}</p>}
+                <p className="invoice-company-address text-xs text-slate-700 mt-1 whitespace-nowrap overflow-hidden text-ellipsis">{settings.address}</p>
+                <div className="flex items-center gap-3 text-xs text-slate-700 mt-0.5 whitespace-nowrap">
                   <span>تلفن: {toPersianDigits(settings.phone)}</span>
                   {settings.economicCode && <span>کد اقتصادی: {toPersianDigits(settings.economicCode)}</span>}
                 </div>
@@ -1024,12 +1014,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
             <div className="text-left shrink-0 max-w-[43%]">
               <span
-                className="font-bold block whitespace-nowrap overflow-hidden text-ellipsis"
-                style={{ color: primaryHex, fontSize: `${getHeaderFontSize(documentTitle, 20)}px` }}
+                className="font-bold block text-slate-950 whitespace-nowrap overflow-hidden text-ellipsis"
+                style={{ color: headerTextColor, fontSize: `${getHeaderFontSize(documentTitle, 20)}px` }}
               >
                 {documentTitle}
               </span>
-              <div className="text-xs text-slate-600 mt-2 space-y-1 shrink-0">
+              <div
+                className="invoice-document-meta text-xs text-slate-600 mt-2 space-y-1 shrink-0"
+                style={activeTemplate === 'modern' || activeTemplate === 'executive'
+                  ? { color: headerTextColor }
+                  : undefined}
+              >
                 <p className="whitespace-nowrap">شماره سند: <span className="font-mono font-bold text-slate-900">#{invoice.invoiceNumber}</span></p>
                 <p className="whitespace-nowrap">تاریخ صدور: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span></p>
                 <p className="whitespace-nowrap">ساعت ثبت: <span className="font-semibold text-slate-800">{formatDocumentTime(invoice.created_at)}</span></p>
@@ -1040,48 +1035,62 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
             </div>
           </div>
 
-          <div className={`p-4 text-xs border ${presentation.partyCard}`}>
+          <div className={`invoice-document-parties p-4 text-xs border ${presentation.partyCard}`}>
             <span className="font-bold block mb-1" style={{ color: primaryHex }}>
               {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / کارفرما:'}
             </span>
             <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
             {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
             {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
-            {client?.address && <p className="text-slate-500">نشانی: {client.address}</p>}
+            {client?.address && <p className="invoice-client-address text-slate-500">نشانی: {client.address}</p>}
             {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
             {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
           </div>
 
-          <table className="w-full text-right text-xs border-collapse">
+          <table className="invoice-document-items w-full text-right text-xs border-collapse table-fixed">
+            <colgroup>
+              <col style={{ width: `${itemColumnWidths.index}%` }} />
+              <col style={{ width: `${itemColumnWidths.description}%` }} />
+              <col style={{ width: `${itemColumnWidths.quantity}%` }} />
+              <col style={{ width: `${itemColumnWidths.unitPrice}%` }} />
+              {design.showDiscountColumn && <col style={{ width: `${itemColumnWidths.discount}%` }} />}
+              {design.showTaxColumn && <col style={{ width: `${itemColumnWidths.tax}%` }} />}
+              <col style={{ width: `${itemColumnWidths.total}%` }} />
+            </colgroup>
             <thead>
-              <tr className={`${presentation.tableHeader} border-b font-bold`}>
-                <th className="p-3 w-12 text-center">ردیف</th>
-                <th className="p-3">شرح کالا یا خدمات</th>
-                <th className="p-3 text-center w-16">تعداد</th>
-                <th className="p-3 text-left w-28">مبلغ واحد</th>
-                {design.showDiscountColumn && <th className="p-3 text-left w-24">تخفیف</th>}
-                {design.showTaxColumn && <th className="p-3 text-left w-20">مالیات</th>}
-                <th className="p-3 text-left w-32">مبلغ کل</th>
+              <tr
+                className={`${presentation.tableHeader} border-b font-bold`}
+                style={activeTemplate === 'minimal'
+                  ? { color: headerTextColor, borderColor: primaryHex }
+                  : { color: '#ffffff', backgroundColor: primaryHex, borderColor: primaryHex }}
+              >
+                <th className="p-2 w-10 text-center">ردیف</th>
+                <th className="p-2 invoice-item-description">شرح کالا یا خدمات</th>
+                <th className="p-2 text-center">تعداد</th>
+                <th className="p-2 text-left">مبلغ واحد</th>
+                {design.showDiscountColumn && <th className="p-2 text-left">تخفیف</th>}
+                {design.showTaxColumn && <th className="p-2 text-left">مالیات</th>}
+                <th className="p-2 text-left">مبلغ کل</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {invoice.items.map((it, idx) => (
                 <tr key={it.id} className="hover:bg-slate-50/50">
-                  <td className="p-3 text-center font-mono text-slate-500">{toPersianDigits(idx + 1)}</td>
-                  <td className="p-3 font-medium text-slate-800">{it.description}</td>
-                  <td className="p-3 text-center font-mono">{toPersianDigits(it.quantity)}</td>
-                  <td className="p-3 text-left font-mono">{formatCurrency(it.unitPrice, settings.currency)}</td>
+                  <td className="p-2 text-center font-mono text-slate-500"><span className="invoice-item-number">{toPersianDigits(idx + 1)}</span></td>
+                  <td className="p-2 invoice-item-description font-medium text-slate-800">{it.description}</td>
+                  <td className="p-2 text-center font-mono">{toPersianDigits(it.quantity)}</td>
+                  <td className="p-2 text-left font-mono">{formatCurrency(it.unitPrice, settings.currency)}</td>
                   {design.showDiscountColumn && (
-                    <td className="p-3 text-left font-mono text-slate-400">
+                    <td className="p-2 text-left font-mono text-slate-400">
                       {formatCurrency(it.discount, settings.currency)}
                     </td>
                   )}
                   {design.showTaxColumn && (
-                    <td className="p-3 text-left font-mono text-slate-500">
+                    <td className="p-2 text-left font-mono text-slate-500">
                       %{toPersianDigits(it.taxRate)}
                     </td>
                   )}
-                  <td className="p-3 text-left font-mono font-bold text-slate-900">
+                  <td className="p-2 text-left font-mono font-bold text-slate-900">
                     {formatCurrency(calculateItemTotal(it), settings.currency)}
                   </td>
                 </tr>
@@ -1099,7 +1108,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               )}
             </div>
 
-            <div className={`w-full sm:w-80 sm:shrink-0 space-y-2 text-xs p-4 border ${presentation.totalsCard}`}>
+            <div className={`invoice-document-total w-full sm:w-80 sm:shrink-0 space-y-2 text-xs p-4 border ${presentation.totalsCard}`}>
               <div className="flex justify-between gap-3 text-slate-600">
                 <span>جمع اقلام:</span>
                 <span className="font-mono font-medium tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
@@ -1172,10 +1181,10 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               {design.showSignature && (
                 <div className="text-center">
                   <p className="text-xs font-bold text-slate-700 mb-2">{design.signatureSignerTitle}</p>
-                  {(invoice.signatureUrl || settings.signatureUrl) ? (
+                  {safeSignatureUrl ? (
                     <div className="relative inline-block">
                       <img
-                        src={invoice.signatureUrl || settings.signatureUrl}
+                        src={safeSignatureUrl}
                         alt="امضای سازمانی"
                         className="max-h-20 object-contain mx-auto"
                       />
@@ -1197,8 +1206,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               {design.showStamp && (
                 <div className="text-center">
                   <p className="text-xs font-bold text-slate-700 mb-2">مهر شرکت / واحد مالی</p>
-                  {settings.stampUrl ? (
-                    <img src={settings.stampUrl} alt="Stamp" className="max-h-20 object-contain mx-auto opacity-90" />
+                  {safeStampUrl ? (
+                    <img src={safeStampUrl} alt="مهر شرکت" className="max-h-20 object-contain mx-auto opacity-90" />
                   ) : (
                     <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
                       (محل مهر)
@@ -1212,65 +1221,43 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     </div>
   );
 
-  const effectivePreviewZoom = isInline ? 1 : previewZoom;
+  const effectivePreviewZoom = previewZoom;
   const measuredSheetHeight = previewSheetHeight || (isThermal ? 380 : isA5Portrait ? 480 : isA5Landscape ? 380 : 650);
+  const previewPageHeight = getPreviewPageHeight(measuredSheetHeight);
+  const previewContentScale = Math.min(1, previewPageHeight / Math.max(measuredSheetHeight, 1));
+  const previewPanBounds = previewViewportRef.current
+    ? getPreviewPanBounds(previewViewportRef.current)
+    : { maxX: 0, maxY: 0 };
+  const isPreviewPannable = previewPanBounds.maxX > 0 || previewPanBounds.maxY > 0;
 
   const previewContent = (
     <>
-    <div data-invoice-isolated="true" className={isInline ? "w-full h-full no-print" : `w-full h-full flex items-center justify-center overflow-hidden no-print ${isPreviewMaximized ? 'p-0' : ''}`}>
-      <div className={`bg-white shadow-2xl border border-slate-200 w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
+    <div data-invoice-preview-frame className={isInline ? "flex w-full h-full min-h-0 min-w-0 flex-col overflow-hidden no-print" : `w-full h-full flex items-center justify-center overflow-hidden no-print ${isPreviewMaximized ? 'p-0' : ''}`}>
+      <div className={`relative bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl border border-[var(--habino-border)] w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
         isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[92dvh] max-h-[92dvh]'
       }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
-          <div className="bg-slate-900 text-white p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 no-print">
+          <div className="shrink-0 border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 sm:px-4 sm:py-3 flex flex-col lg:flex-row lg:items-center gap-3 no-print">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-bold">
-                هـ
-              </div>
+              <HabinoBrandLogo className="w-9 h-9 shrink-0" alt="هابینو" />
               <div className="min-w-0">
-                <h3 className="text-sm font-bold break-words">پیش‌نمایش و مدیریت سند #{invoice.invoiceNumber}</h3>
-                <p className="text-xs text-slate-400">سیستم حسابداری هابینو</p>
+                <h3 className="text-sm font-bold break-words text-[var(--habino-ink)]">پیش‌نمایش سند #{invoice.invoiceNumber}</h3>
+                <p className="text-xs text-[var(--habino-ink-muted)]">قالب: {presentation.label}</p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 w-full sm:w-auto sm:mr-auto">
+            <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 w-full lg:w-auto lg:mr-auto">
               <button
                 type="button"
-                onClick={() => setIsPreviewMaximized(true)}
-                disabled={isPreviewMaximized}
-                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
-                title="نمایش پیش‌نمایش در تمام صفحه"
-                aria-label="نمایش پیش‌نمایش در تمام صفحه"
+                onClick={() => setIsPreviewMaximized(value => !value)}
+                className="min-h-10 min-w-10 p-2 rounded-xl border border-[var(--habino-border)] text-[var(--habino-ink)] hover:bg-[var(--habino-brand-soft)] transition-colors cursor-pointer"
+                title={isPreviewMaximized ? 'بازگشت به اندازه عادی' : 'نمایش پیش‌نمایش در تمام صفحه'}
+                aria-label={isPreviewMaximized ? 'بازگشت به اندازه عادی' : 'نمایش پیش‌نمایش در تمام صفحه'}
               >
-                <Maximize2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPreviewMaximized(false)}
-                disabled={!isPreviewMaximized}
-                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
-                title="کوچک‌کردن پیش‌نمایش"
-                aria-label="کوچک‌کردن پیش‌نمایش"
-              >
-                <Minimize2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSignatureCanvas(true)}
-                className="min-h-10 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-              >
-                <PenTool className="w-3.5 h-3.5" />
-                <span>{invoice.isSigned ? 'ویرایش امضای فیزیکی' : 'امضای فیزیکی سند'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowShareModal(true)}
-                className="min-h-10 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>اشتراک‌گذاری</span>
+                {isPreviewMaximized
+                  ? <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                  : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
               </button>
 
               <select
@@ -1278,7 +1265,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 onChange={e => setPaperSize(e.target.value as PaperFormat)}
                 aria-label="انتخاب سایز کاغذ و چاپگر"
                 id="invoice-paper-format-select"
-                className="min-h-10 rounded-xl bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                className="min-h-10 max-w-full rounded-xl bg-[var(--habino-surface)] border border-[var(--habino-border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--habino-ink)] cursor-pointer"
               >
                 <option value="a4">کاغذ A4 رسمی</option>
                 <option value="a5_portrait">کاغذ A5 عمودی</option>
@@ -1289,9 +1276,18 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
               <button
                 type="button"
+                onClick={handlePrint}
+                className="min-h-10 px-3 py-1.5 bg-[var(--habino-brand)] hover:bg-[var(--habino-brand-hover)] text-[var(--habino-brand-ink)] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>چاپ</span>
+              </button>
+
+              <button
+                type="button"
                 id="print-second-thermal-btn"
                 onClick={handleSecondThermalPrint}
-                className="min-h-10 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-10 px-3 py-1.5 bg-[var(--habino-brand)] hover:bg-[var(--habino-brand-hover)] text-[var(--habino-brand-ink)] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                 title={`چاپ دوم روی فیش حرارتی (${design.secondaryThermalFormat === 'thermal_58' ? '۵۸mm' : '۸۰mm'})`}
               >
                 <Receipt className="w-3.5 h-3.5" />
@@ -1300,27 +1296,40 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
               <button
                 type="button"
-                onClick={handlePrint}
-                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
-                title="چاپ سند"
+                onClick={() => setShowDocumentNotes(true)}
+                className="min-h-10 px-3 py-1.5 rounded-xl border border-[var(--habino-border)] text-xs font-bold flex items-center gap-1.5 hover:bg-[var(--habino-brand-soft)]"
               >
-                <Printer className="w-4 h-4" />
+                <MessageSquareText className="h-4 w-4" />
+                یادداشت داخلی
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={isDownloadingPdf}
-                className="min-h-10 min-w-10 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-                title="دانلود PDF"
-              >
-                {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-              </button>
+              <details className="relative">
+                <summary className="min-h-10 list-none px-3 py-2 rounded-xl bg-[var(--habino-brand)] text-[var(--habino-brand-ink)] text-xs font-bold flex items-center gap-2 cursor-pointer">
+                  <Download className="w-4 h-4" />
+                  <span>خروجی و اشتراک</span>
+                </summary>
+                <div className="absolute left-0 top-full z-30 mt-2 w-52 p-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-xl">
+                  <button type="button" onClick={handleDownloadPdf} disabled={isDownloadingPdf} className="invoice-toolbar-menu-item">
+                    {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}دانلود PDF
+                  </button>
+                  <button type="button" onClick={handleDownloadImage} disabled={isDownloadingImage} className="invoice-toolbar-menu-item">
+                    {isDownloadingImage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Image className="w-4 h-4" />}ذخیره تصویر
+                  </button>
+                  <button type="button" onClick={handleDownloadCsv} className="invoice-toolbar-menu-item"><FileSpreadsheet className="w-4 h-4" />خروجی Excel / CSV</button>
+                  <button type="button" onClick={() => setShowSignatureCanvas(true)} className="invoice-toolbar-menu-item">
+                    <PenTool className="w-4 h-4" />{invoice.isSigned ? 'ویرایش امضای فیزیکی' : 'امضای فیزیکی'}
+                  </button>
+                  <button type="button" onClick={() => setShowShareModal(true)} className="invoice-toolbar-menu-item"><Share2 className="w-4 h-4" />اشتراک‌گذاری</button>
+                  {onOpenCustomizer && (
+                    <button type="button" onClick={onOpenCustomizer} className="invoice-toolbar-menu-item"><Sliders className="w-4 h-4" />تنظیمات قالب</button>
+                  )}
+                </div>
+              </details>
 
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-10 min-w-10 p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="min-h-10 min-w-10 p-2 text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)] hover:bg-[var(--habino-brand-soft)] rounded-xl transition-colors cursor-pointer"
                 aria-label="بستن پیش‌نمایش"
               >
                 <X className="w-5 h-5" />
@@ -1329,30 +1338,17 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           </div>
         )}
 
-        {!isInline && (
-          <div className="shrink-0 px-2 py-2 bg-slate-800 border-t border-slate-700 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-white no-print">
+        <div ref={previewControlsRef} className="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-full border border-[var(--habino-border)] bg-[var(--habino-surface)]/95 px-2 py-1.5 text-[var(--habino-ink)] shadow-lg backdrop-blur no-print">
             <button
               type="button"
               onClick={() => setPreviewZoom(value => Math.max(0.5, Math.round((value - 0.1) * 100) / 100))}
               disabled={previewZoom <= 0.5}
-              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-[var(--habino-brand-soft)] disabled:opacity-40 disabled:cursor-not-allowed"
               title="کوچک‌نمایی"
               aria-label="کوچک‌نمایی"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
-            <input
-              type="range"
-              min="0.5"
-              max="2"
-              step="0.05"
-              value={previewZoom}
-              onChange={event => setPreviewZoom(Number(event.target.value))}
-              className="w-24 sm:w-56 accent-blue-400 cursor-pointer"
-              dir="ltr"
-              aria-label="بزرگنمایی پیش‌نمایش فاکتور"
-              aria-valuetext={`${Math.round(previewZoom * 100)} درصد`}
-            />
             <span className="w-12 text-center text-xs font-mono" aria-live="polite">
               {toPersianDigits(`${Math.round(previewZoom * 100)}٪`)}
             </span>
@@ -1360,7 +1356,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               type="button"
               onClick={() => setPreviewZoom(value => Math.min(2, Math.round((value + 0.1) * 100) / 100))}
               disabled={previewZoom >= 2}
-              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-10 min-w-10 p-2 rounded-lg hover:bg-[var(--habino-brand-soft)] disabled:opacity-40 disabled:cursor-not-allowed"
               title="بزرگ‌نمایی"
               aria-label="بزرگ‌نمایی"
             >
@@ -1373,10 +1369,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 setPreviewFitMode('width');
                 setPreviewOffset({ x: 0, y: 0 });
               }}
-              className="min-h-10 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
+              className="min-h-10 px-2 py-1 rounded-lg bg-[var(--habino-brand-soft)] hover:bg-[var(--habino-border)] text-[10px] font-semibold"
               title="تناسب پیش‌نمایش با عرض"
+              aria-label="تناسب پیش‌نمایش با عرض"
             >
-              تناسب با عرض
+              <span className={isInline ? 'hidden sm:inline' : ''}>تناسب با عرض</span>
               <RotateCcw className="w-3 h-3 inline-block mr-1" />
             </button>
             <button
@@ -1386,13 +1383,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 setPreviewFitMode('page');
                 setPreviewOffset({ x: 0, y: 0 });
               }}
-              className="min-h-10 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[10px] font-semibold"
+              className="min-h-10 px-2 py-1 rounded-lg bg-[var(--habino-brand-soft)] hover:bg-[var(--habino-border)] text-[10px] font-semibold"
               title="بازگشت به نمای کامل"
+              aria-label="بازگشت به نمای کامل"
             >
-              نمای کامل
+              {isInline ? <Maximize2 className="w-3 h-3" aria-hidden="true" /> : 'نمای کامل'}
             </button>
-          </div>
-        )}
+        </div>
 
         {/* Feedback Alert */}
         {feedbackMsg && (
@@ -1405,21 +1402,21 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         {/* Paper Container */}
         <div
           ref={previewViewportRef}
-          className={`flex-1 min-h-0 bg-slate-100 printable-invoice-container ${
-            isInline ? 'overflow-auto p-2 sm:p-4 flex justify-center' : 'overflow-auto p-2 sm:p-3 flex items-center justify-center'
-          } ${!isInline && previewZoom > 1 ? (isPreviewDragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+          className={`flex-1 min-h-0 overflow-hidden bg-[var(--habino-canvas)] printable-invoice-container flex items-center justify-center p-2 ${
+            isPreviewPannable ? (isPreviewDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+          }`}
           onPointerDown={handlePreviewPointerDown}
           onPointerMove={handlePreviewPointerMove}
           onPointerUp={handlePreviewPointerUp}
           onPointerCancel={handlePreviewPointerUp}
-          style={{ touchAction: 'pan-x pan-y pinch-zoom' }}
+          style={{ touchAction: isPreviewPannable ? 'none' : 'manipulation' }}
         >
           <div
             className="relative mx-auto shrink-0"
             style={{
               width: resolvedSheetWidth * previewScale * effectivePreviewZoom,
-              height: measuredSheetHeight * previewScale * effectivePreviewZoom,
-              transform: isInline ? undefined : `translate(${previewOffset.x}px, ${previewOffset.y}px)`
+              height: previewPageHeight * previewScale * effectivePreviewZoom,
+              transform: `translate(${previewOffset.x}px, ${previewOffset.y}px)`
             }}
           >
             <div
@@ -1429,11 +1426,20 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 top: 0,
                 left: 0,
                 width: resolvedSheetWidth,
+                height: previewPageHeight,
                 transform: `scale(${previewScale * effectivePreviewZoom})`,
                 transformOrigin: 'top left'
               }}
             >
-              {!isPrintPortalReady && paperContent}
+              <div
+                style={{
+                  width: resolvedSheetWidth,
+                  transform: `scale(${previewContentScale})`,
+                  transformOrigin: 'top left'
+                }}
+              >
+                {!isPrintPortalReady && paperContent}
+              </div>
             </div>
           </div>
         </div>
@@ -1466,6 +1472,15 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           invoice={invoice}
           settings={settings}
           onClose={() => setShowShareModal(false)}
+        />
+      )}
+      {showDocumentNotes && (
+        <DocumentNotesPanel
+          documentType="invoice"
+          documentId={invoice.id}
+          tenantId={invoice.tenantId || activeTenantId}
+          title={`فاکتور ${invoice.invoiceNumber}`}
+          onClose={() => setShowDocumentNotes(false)}
         />
       )}
     </>

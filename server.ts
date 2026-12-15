@@ -149,6 +149,8 @@ const publicSharedInvoicesStore: Record<string, any> = Object.create(null);
 const localSignaturesMap: Record<string, any> = Object.create(null);
 const consumedBazaarTokens = new Set<string>();
 const mapRateLimitWindow = new Map<string, { count: number; resetAt: number }>();
+const mapMonthlyQuotaUsage = new Map<string, number>();
+const aiRateLimitWindow = new Map<string, { count: number; resetAt: number }>();
 
 type AgentSseClient = { id: string; tenantId: string; res: Response };
 const sseClients = new Set<AgentSseClient>();
@@ -295,6 +297,39 @@ const isValidPublicShareToken = (token?: unknown): token is string =>
 
 const sanitizePublicInvoiceSettings = (raw: any): Record<string, any> => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const sanitizeImageUrl = (value: unknown): string => {
+    if (typeof value !== 'string') return '';
+    const candidate = value.trim();
+    if (
+      !candidate ||
+      candidate.length > 500_000 ||
+      /[\u0000-\u001f"'<>]/.test(candidate)
+    ) return '';
+    if (/^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(candidate)) return candidate;
+    if (/^\/(?!\/)[A-Za-z0-9/_.,%?=&+#-]*$/.test(candidate)) return candidate;
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? candidate : '';
+    } catch {
+      return '';
+    }
+  };
+  const allowedTemplates = new Set(['professional', 'modern', 'minimal', 'classic', 'executive', 'atelier', 'nordic']);
+  const allowedThemePresets = new Set(['midnight-amber', 'turquoise-gold', 'royal-navy', 'monochrome-slate']);
+  const allowedThemeModes = new Set(['auto', 'light', 'dark']);
+  const design = raw.defaultInvoiceDesign && typeof raw.defaultInvoiceDesign === 'object'
+    ? raw.defaultInvoiceDesign
+    : {};
+  const safeDesign: Record<string, unknown> = {};
+  for (const key of [
+    'showLogo', 'showStamp', 'showSignature', 'showWatermark', 'showTaxColumn',
+    'showDiscountColumn', 'showPreviousBalance'
+  ]) {
+    if (typeof design[key] === 'boolean') safeDesign[key] = design[key];
+  }
+  for (const key of ['primaryColor', 'accentColor']) {
+    if (typeof design[key] === 'string' && /^#[0-9a-f]{6}$/i.test(design[key])) safeDesign[key] = design[key];
+  }
   return {
     name: typeof raw.name === 'string' ? raw.name.slice(0, 200) : '',
     phone: typeof raw.phone === 'string' ? raw.phone.slice(0, 60) : '',
@@ -303,7 +338,13 @@ const sanitizePublicInvoiceSettings = (raw: any): Record<string, any> => {
     nationalId: typeof raw.nationalId === 'string' ? raw.nationalId.slice(0, 64) : '',
     postalCode: typeof raw.postalCode === 'string' ? raw.postalCode.slice(0, 32) : '',
     currency: raw.currency === 'IRR' || raw.currency === 'USD' || raw.currency === 'IRT' ? raw.currency : 'IRT',
-    logoUrl: typeof raw.logoUrl === 'string' && raw.logoUrl.length <= 200_000 ? raw.logoUrl : ''
+    logoUrl: sanitizeImageUrl(raw.logoUrl),
+    stampUrl: sanitizeImageUrl(raw.stampUrl),
+    signatureUrl: sanitizeImageUrl(raw.signatureUrl),
+    defaultInvoiceTemplate: allowedTemplates.has(raw.defaultInvoiceTemplate) ? raw.defaultInvoiceTemplate : 'professional',
+    defaultInvoiceDesign: safeDesign,
+    themePreset: allowedThemePresets.has(raw.themePreset) ? raw.themePreset : 'midnight-amber',
+    themeMode: allowedThemeModes.has(raw.themeMode) ? raw.themeMode : 'auto'
   };
 };
 
@@ -510,6 +551,67 @@ const verifySupabaseBridgeTenantAccess = async (
     email: authUser.email || null,
     authUser,
     isLocalDevBypass: false
+  };
+};
+
+interface VerifiedAiAuth {
+  userId: string | null;
+  role: string | null;
+  authUser: any | null;
+}
+
+const requireAuthenticatedAiUser = async (
+  req: Request,
+  res: Response
+): Promise<VerifiedAiAuth | null> => {
+  const authClient = createAuthVerificationClient();
+  const authorization = typeof req.headers.authorization === 'string'
+    ? req.headers.authorization.trim()
+    : '';
+  let authUser: any | null = null;
+
+  if (authClient) {
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'برای استفاده از سرویس هوش مصنوعی وارد حساب کاربری شوید.' });
+      return null;
+    }
+
+    try {
+      const { data, error } = await authClient.auth.getUser(authorization.slice(7).trim());
+      if (error || !data?.user) {
+        res.status(401).json({ success: false, error: 'نشست کاربری برای سرویس هوش مصنوعی معتبر نیست.' });
+        return null;
+      }
+      authUser = data.user;
+    } catch {
+      res.status(503).json({ success: false, error: 'اعتبارسنجی نشست هوش مصنوعی موقتاً در دسترس نیست.' });
+      return null;
+    }
+  } else if (isProduction) {
+    res.status(503).json({ success: false, error: 'پیکربندی احراز هویت سرویس هوش مصنوعی تکمیل نشده است.' });
+    return null;
+  }
+
+  const identity = authUser?.id
+    ? `user:${authUser.id}`
+    : `ip:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
+  const now = Date.now();
+  const bucket = aiRateLimitWindow.get(identity);
+  const configuredLimit = Number.parseInt(process.env.AI_RATE_LIMIT_PER_MINUTE || '', 10);
+  const limit = Number.isFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : 30;
+  if (!bucket || now > bucket.resetAt) {
+    aiRateLimitWindow.set(identity, { count: 1, resetAt: now + 60_000 });
+  } else if (bucket.count >= limit) {
+    res.status(429).json({ success: false, error: 'سهمیه درخواست هوش مصنوعی در این دقیقه به پایان رسیده است.' });
+    return null;
+  } else {
+    bucket.count += 1;
+  }
+
+  return {
+    userId: authUser?.id || null,
+    role: typeof authUser?.app_metadata?.role === 'string' ? authUser.app_metadata.role : null,
+    authUser
   };
 };
 
@@ -1024,7 +1126,10 @@ async function createApp() {
         if (rpcRes.ok) {
           const rpcPayload = await rpcRes.json().catch(() => null);
           if (rpcPayload && rpcPayload.success && rpcPayload.invoice) {
-            res.json(rpcPayload);
+            res.json({
+              ...rpcPayload,
+              settings: sanitizePublicInvoiceSettings(rpcPayload.settings)
+            });
             return;
           }
         }
@@ -4900,6 +5005,84 @@ async function createApp() {
     return true;
   };
 
+  const enforceMapAddonAndQuota = async (
+    auth: VerifiedBridgeAuthResult,
+    tenantId: string,
+    res: Response,
+    cacheHit: boolean,
+    rateLimitKey: string
+  ): Promise<boolean> => {
+    const supabaseContext = getEffectiveSupabaseServerContext();
+    if (supabaseContext.isConfigured && !auth.isLocalDevBypass) {
+      const serviceClient = createServiceSupabaseClient();
+      if (!serviceClient) {
+        res.status(503).json({ available: false, reason: 'MAP_ENTITLEMENT_UNAVAILABLE' });
+        return false;
+      }
+
+      let tenantData: { metadata?: Record<string, any> } | null = null;
+      try {
+        const { data, error } = await serviceClient
+          .from('tenants')
+          .select('metadata')
+          .eq('id', tenantId)
+          .maybeSingle();
+        if (error) {
+          res.status(503).json({ available: false, reason: 'MAP_ENTITLEMENT_UNAVAILABLE' });
+          return false;
+        }
+        tenantData = data as { metadata?: Record<string, any> } | null;
+      } catch {
+        res.status(503).json({ available: false, reason: 'MAP_ENTITLEMENT_UNAVAILABLE' });
+        return false;
+      }
+
+      const subscription = tenantData?.metadata?.subscription;
+      const activeAddons = Array.isArray(subscription?.activeAddons)
+        ? subscription.activeAddons
+        : Array.isArray(subscription?.active_addons)
+          ? subscription.active_addons
+          : [];
+      const expiresAt = subscription?.expiresAt || subscription?.expires_at;
+      const expirationTime = expiresAt ? Date.parse(String(expiresAt)) : Number.POSITIVE_INFINITY;
+      const subscriptionIsActive = subscription?.status === 'active' &&
+        (!expiresAt || (Number.isFinite(expirationTime) && expirationTime > Date.now()));
+      const entitled = subscriptionIsActive &&
+        (subscription?.plan === 'enterprise' || activeAddons.includes('addon_geo_mapping'));
+      if (!entitled) {
+        res.status(403).json({
+          available: false,
+          reason: 'ADDON_REQUIRED',
+          addonId: 'addon_geo_mapping'
+        });
+        return false;
+      }
+    }
+
+    if (cacheHit) return true;
+
+    const configuredQuota = Number.parseInt(process.env.MAP_MONTHLY_QUOTA_PER_TENANT || '', 10);
+    const monthlyQuota = Number.isFinite(configuredQuota) && configuredQuota >= 0 ? configuredQuota : 2500;
+    const monthKey = new Date().toISOString().slice(0, 7);
+    const quotaKey = `${tenantId}:${monthKey}`;
+    if ((mapMonthlyQuotaUsage.get(quotaKey) || 0) >= monthlyQuota) {
+      res.status(429).json({ available: false, reason: 'MAP_QUOTA_EXCEEDED' });
+      return false;
+    }
+    if (!checkMapRateLimit(rateLimitKey)) {
+      res.status(429).json({ available: false, provider: 'none', reason: 'MAP_RATE_LIMIT_EXCEEDED' });
+      return false;
+    }
+
+    mapMonthlyQuotaUsage.set(quotaKey, (mapMonthlyQuotaUsage.get(quotaKey) || 0) + 1);
+    if (mapMonthlyQuotaUsage.size > 5000) {
+      for (const key of mapMonthlyQuotaUsage.keys()) {
+        if (!key.endsWith(`:${monthKey}`)) mapMonthlyQuotaUsage.delete(key);
+      }
+    }
+    return true;
+  };
+
   app.get('/api/maps/reverse-geocode', async (req, res) => {
     const tenantId = String(req.query.tenantId || '').trim();
     const lat = Number(req.query.lat);
@@ -4915,13 +5098,9 @@ async function createApp() {
 
     const cacheKey = `rev:${lang}:${lat.toFixed(4)}:${lng.toFixed(4)}`;
     const cached = getCachedMapResponse(cacheKey);
+    if (!await enforceMapAddonAndQuota(auth, tenantId, res, Boolean(cached), `${tenantId}:rev`)) return;
     if (cached) {
       res.json({ ...cached, lat, lng, cached: true });
-      return;
-    }
-
-    if (!checkMapRateLimit(`${tenantId}:rev`)) {
-      res.status(429).json({ available: false, provider: 'none', reason: 'MAP_RATE_LIMIT_EXCEEDED' });
       return;
     }
 
@@ -5039,13 +5218,9 @@ async function createApp() {
 
     const cacheKey = `search:${country}:${lang}:${q.toLowerCase()}`;
     const cached = getCachedMapResponse(cacheKey);
+    if (!await enforceMapAddonAndQuota(auth, tenantId, res, Boolean(cached), `${tenantId}:search`)) return;
     if (cached) {
       res.json({ ...cached, cached: true });
-      return;
-    }
-
-    if (!checkMapRateLimit(`${tenantId}:search`)) {
-      res.status(429).json({ available: false, provider: 'none', reason: 'MAP_RATE_LIMIT_EXCEEDED' });
       return;
     }
 
@@ -5321,6 +5496,7 @@ async function createApp() {
   });
 
   app.post('/api/ai/omni', async (req, res) => {
+    if (!await requireAuthenticatedAiUser(req, res)) return;
     const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
     const systemMsg = messages.find((m: any) => m.role === 'system')?.content || 'شما دستیار مالی هابینو هستید.';
     const userMsg = [...messages].reverse().find((m: any) => m.role === 'user')?.content || '';
@@ -5336,6 +5512,7 @@ async function createApp() {
   });
 
   app.post('/api/gemini/cashflow-insights', async (req, res) => {
+    if (!await requireAuthenticatedAiUser(req, res)) return;
     const summaryData = req.body?.summaryData || {};
     const result = await runUnifiedAiPrompt({
       systemPrompt: 'تحلیلگر ارشد جریان نقدی حسابداری هابینو به زبان فارسی. کوتاه و کاربردی بنویسید.',
@@ -5352,6 +5529,7 @@ async function createApp() {
   });
 
   app.post('/api/gemini/categorize-transaction', async (req, res) => {
+    if (!await requireAuthenticatedAiUser(req, res)) return;
     const { description = '', amount = 0, type = 'expense' } = req.body || {};
     const result = await runUnifiedAiPrompt({
       systemPrompt: 'تنها نام یک دسته‌بندی حسابداری فارسی (حداکثر ۴ کلمه) برگردانید.',
@@ -5367,9 +5545,11 @@ async function createApp() {
   });
 
   app.post('/api/gemini/voice-synapse', async (req, res) => {
+    const auth = await requireAuthenticatedAiUser(req, res);
+    if (!auth) return;
     const message = sanitizeAgentInput(String(req.body?.message || ''));
     const context = req.body?.context || {};
-    const voiceAuthStatus = req.body?.voiceAuthStatus === 'authenticated' ? 'authenticated' : 'locked';
+    const voiceAuthStatus = auth.role === 'super_admin' ? 'authenticated' : 'locked';
 
     const reply = HabinoSynapseReasoningEngine.generateVoiceResponse(message, {
       ...context,

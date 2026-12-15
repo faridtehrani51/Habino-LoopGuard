@@ -91,6 +91,7 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   { code: '10401', kolCode: '15', groupCode: '1', title: 'پیش‌پرداخت پروژه‌ها و قراردادها', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'پیش‌پرداخت‌های ارسالی به پیمانکاران و تأمین‌کنندگان' },
   { code: '10402', kolCode: '15', groupCode: '1', title: 'پیش‌پرداخت اجاره و بیمه', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'حق بیمه و اجاره‌بهای پرداخت‌شده قبل از موعد' },
   { code: '10403', kolCode: '15', groupCode: '1', title: 'مساعده و وام پرداختی به پرسنل', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'مساعده‌ها و وام‌های دریافتنی از کارکنان' },
+  { code: '10404', kolCode: '13', groupCode: '1', title: 'وام و تسهیلات پرداختی به اشخاص', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'اصل وام‌های پرداخت‌شده به اشخاص و طرف‌حساب‌ها' },
 
   // معین‌های کل ۳۰: حساب‌ها و اسناد پرداختنی تجاری
   { code: '20101', kolCode: '30', groupCode: '3', title: 'حساب‌های پرداختنی تجاری (تأمین‌کنندگان)', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بدهی تجاری بابت خرید کالا و خدمات' },
@@ -110,6 +111,10 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   { code: '20403', kolCode: '34', groupCode: '3', title: 'سایر کسورات پرسنلی و اقساط وام پرداختنی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سایر کسورات کسرشده از حقوق پرسنل جهت واریز به مراجع یا صندوق وام' },
   { code: '20501', kolCode: '35', groupCode: '3', title: 'بهره تحقق‌نیافته فروش اقساطی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بهره فروش اقساطی تا زمان وصول و تحقق درآمد' },
   { code: '20502', kolCode: '35', groupCode: '3', title: 'کارمزد خدمات تحقق‌نیافته اقساط', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کارمزد خدمات تقسیط تا زمان وصول و تحقق درآمد' },
+  { code: '20503', kolCode: '30', groupCode: '3', title: 'تسهیلات و وام‌های دریافتی کوتاه‌مدت', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'اصل تسهیلات دریافتی با سررسید کوتاه‌مدت' },
+
+  // معین‌های کل ۴۰: تسهیلات مالی دریافتی بلندمدت
+  { code: '40501', kolCode: '40', groupCode: '4', title: 'تسهیلات و وام‌های دریافتی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'اصل تسهیلات و وام‌های دریافتی از بانک‌ها و اشخاص' },
 
   // معین‌های کل ۵۰ و ۵۱ و ۵۳: حقوق صاحبان سهام
   { code: '30101', kolCode: '50', groupCode: '5', title: 'سرمایه شرکا و حقوق صاحبان سهام', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'سرمایه ثبتی شرکت و تراز افتتاحیه' },
@@ -136,6 +141,7 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   { code: '40103', kolCode: '62', groupCode: '6', title: 'تخفیفات نقدی اعطایی فروش', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کاهنده درآمد فروش' },
   { code: '40104', kolCode: '62', groupCode: '6', title: 'درآمد بهره فروش اقساطی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'بهره تحقق‌یافته به نسبت وصول اقساط' },
   { code: '40105', kolCode: '61', groupCode: '6', title: 'درآمد کارمزد خدمات تقسیط', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'کارمزد تحقق‌یافته به نسبت وصول اقساط' },
+  { code: '40106', kolCode: '62', groupCode: '6', title: 'درآمد بهره وام‌های پرداختی', nature: 'credit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'درآمد بهره حاصل از وام‌های پرداختی به اشخاص' },
 
   // معین‌های کل ۷۰ و ۷۱: بهای تمام‌شده
   { code: '50101', kolCode: '70', groupCode: '7', title: 'بهای تمام‌شده کالای فروش‌رفته', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'قیمت خرید اقلام فروش‌رفته' },
@@ -146,6 +152,7 @@ export const STANDARD_ACCOUNT_MOEINS: AccountMoein[] = [
   { code: '60102', kolCode: '81', groupCode: '8', title: 'هزینه‌های اجاره، قبوض و سربار اداری', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'اجاره دفتر، انبار، شارژ، برق، تلفن و ملزومات' },
   { code: '60103', kolCode: '82', groupCode: '8', title: 'هزینه‌های بازاریابی، سفر و توسعه بازار', nature: 'debit', isFloatingTafsiliAllowed: true, isSystem: true, description: 'تبلیغات آنلاین، چاپ بروشور و هزینه‌های ایاب و ذهاب' },
   { code: '60104', kolCode: '83', groupCode: '8', title: 'هزینه‌های مالی و کارمزد بانکی', nature: 'debit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'کارمزد پوز، صدور چک و خدمات ساتنا/پایا' },
+  { code: '60105', kolCode: '83', groupCode: '8', title: 'هزینه بهره تسهیلات دریافتی', nature: 'debit', isFloatingTafsiliAllowed: false, isSystem: true, description: 'بهره تحقق‌یافته تسهیلات و وام‌های دریافتی' },
 ];
 
 const LOCAL_STORAGE_CUSTOM_MOEINS_KEY = 'habino_custom_moeins_v1';

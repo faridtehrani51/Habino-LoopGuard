@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../lib/store';
 import { InvoiceTemplate, InvoiceDesignConfig, Invoice } from '../types';
@@ -18,6 +18,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { compressImageToPngDataUrl } from '../lib/imageAssets';
+import { InvoiceTemplateThumbnail } from './common/InvoiceTemplateThumbnail';
 
 type InvoiceBrandAssets = Pick<import('../types').CompanySettings, 'logoUrl' | 'stampUrl' | 'signatureUrl'>;
 
@@ -73,7 +74,7 @@ export const TEMPLATE_METADATA: Record<InvoiceTemplate, {
     previewBg: 'bg-slate-100 border-slate-300',
     accent: '#b08d57',
     recommendedFor: 'شرکت‌های مدیریتی، مشاوره‌ای و قراردادهای سطح بالا',
-    previewSnippet: 'نوار سرمه‌ای، نشان طلایی و کادر مبلغ نهایی برجسته'
+    previewSnippet: 'سربرگ سرمه‌ای با نشان طلایی و چیدمان خلوت اطلاعات سند'
   },
   atelier: {
     name: 'آتلیه گرم (Atelier)',
@@ -155,8 +156,8 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
     currentTemplate || settings.defaultInvoiceTemplate || 'professional'
   );
 
-  const [invoiceNote, setInvoiceNote] = useState<string>(settings.invoiceNote || '');
-  const [invoiceTerms, setInvoiceTerms] = useState<string>(settings.invoiceTerms || '');
+  const [invoiceNote, setInvoiceNote] = useState<string>((sourceInvoice?.notes ?? settings.invoiceNote) || '');
+  const [invoiceTerms, setInvoiceTerms] = useState<string>((sourceInvoice?.terms ?? settings.invoiceTerms) || '');
 
   const [design, setDesign] = useState<InvoiceDesignConfig>({
     primaryColor: currentDesign?.primaryColor || currentDesign?.accentColor || settings.defaultInvoiceDesign?.primaryColor || settings.defaultInvoiceDesign?.accentColor || '#1e40af',
@@ -177,6 +178,14 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+    };
+  }, []);
 
   const handleAssetFileChange = async (
     field: keyof InvoiceBrandAssets,
@@ -327,7 +336,6 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
       aria-label="استودیوی طراحی فاکتور"
       className="fixed inset-0 bg-slate-100 z-[200] flex flex-col no-print"
       id="habino-invoice-settings-modal"
-      data-invoice-isolated="true"
       style={{ zIndex: 99999 }}
     >
       <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-3">
@@ -365,7 +373,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-[minmax(350px,0.9fr)_minmax(0,1.1fr)]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-[minmax(350px,0.85fr)_minmax(0,1.15fr)]">
         <section className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 bg-white" aria-label="تنظیمات فاکتور">
               {/* 1. Template Choice Cards */}
               <div className="space-y-3">
@@ -404,14 +412,10 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
                           )}
                         </div>
 
-                        {/* Schematic Visual Badge */}
-                        <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px]">
-                          <span className="text-slate-500 font-medium truncate max-w-[200px]">
-                            {meta.previewSnippet}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[9px]">
-                            {meta.enName}
-                          </span>
+                        <InvoiceTemplateThumbnail template={tmplKey} primaryColor={design.primaryColor || '#1e40af'} />
+                        <div className="mt-2 flex items-center justify-between text-[10px]">
+                          <span className="text-slate-500 font-medium truncate max-w-[200px]">{meta.previewSnippet}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[9px]">{meta.enName}</span>
                         </div>
                       </div>
                     );
@@ -740,7 +744,7 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
               </div>
         </section>
 
-        <section className="min-h-0 border-t lg:border-t-0 lg:border-r border-slate-200 bg-slate-100" aria-label="پیش‌نمایش زنده فاکتور">
+        <section className="min-h-0 min-w-0 flex flex-col overflow-hidden border-t lg:border-t-0 lg:border-r border-slate-200 bg-slate-100" aria-label="پیش‌نمایش زنده فاکتور">
           <InvoicePreview
             invoice={sampleInvoiceForPreview}
             onClose={onClose}
