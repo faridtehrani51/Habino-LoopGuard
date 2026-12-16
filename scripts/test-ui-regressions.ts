@@ -334,6 +334,7 @@ assert.doesNotMatch(invoiceSettingsModal, /data-invoice-isolated="true"/);
 assert.match(invoices, /id="invoice-barcode-scan-input"/);
 assert.match(invoices, /<BarcodeCameraScannerModal/);
 assert.match(invoices, /افزودن کالا با بارکدخوان/);
+assert.match(invoices, /const defaultUnitPrice = isPurchaseContext\s*\?\s*good\.buyPrice\s*:\s*getInventorySalesPrice\(good, clients\.find\(client => client\.id === clientId\)\)/);
 assert.match(invoices, /onSave=\{async \(tmpl, dsg, invoiceNote, invoiceTerms, brandAssets\)/);
 assert.match(publicInvoiceView, /data-invoice-template=\{activeTemplate\}/);
 assert.match(publicInvoiceView, /color: headerTextColor/);

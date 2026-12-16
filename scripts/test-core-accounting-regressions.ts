@@ -200,6 +200,21 @@ assert.deepEqual(counted.accountingEntries.map(entry => [entry.accountCode, entr
   ['50101', 100, 0],
   ['10301', 0, 100]
 ], 'shortage must post a balanced debit to shrinkage cost and credit inventory');
+const surplus = applyWarehouseInventoryOperation({
+  ...warehouseBase,
+  operation: {
+    ...shortageOperation,
+    id: 'surplus-count-operation',
+    countedQuantity: 12,
+    entryIds: ['surplus-entry-debit', 'surplus-entry-credit'],
+    documentNumber: 'DOC-WHC-SURPLUS'
+  }
+});
+assert.equal(surplus.warehouses[0].stockByItem[warehouseItem.id], 12);
+assert.deepEqual(surplus.accountingEntries.map(entry => [entry.accountCode, entry.debit, entry.credit]), [
+  ['10301', 100, 0],
+  ['40101', 0, 100]
+], 'surplus must post a balanced inventory debit and excess-stock income credit');
 const transferResult = applyWarehouseInventoryOperation({
   ...warehouseBase,
   operation: {

@@ -1779,6 +1779,78 @@ assert(hasTenantScopedAtomicWarehousePipeline, {
     : 'خطا: جداسازی مستأجر، محدودیت نقش، ثبت اتمیک دفترکل یا مسیر صف عملیات چندانباره کامل نیست.'
 });
 
+const documentNotesMigrationStart = warehouseMigration.indexOf(
+  'CREATE TABLE IF NOT EXISTS public.document_notes'
+);
+const documentNotesMigration = documentNotesMigrationStart >= 0
+  ? warehouseMigration.slice(documentNotesMigrationStart)
+  : '';
+const documentNotesPanelSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'DocumentNotesPanel.tsx'),
+  'utf8'
+);
+const documentNotesAppSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'App.tsx'),
+  'utf8'
+);
+const invoicePreviewSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'InvoicePreview.tsx'),
+  'utf8'
+);
+const ledgerSource = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'components', 'Ledger.tsx'),
+  'utf8'
+);
+const documentNotesRlsIsTenantScoped =
+  documentNotesMigration.includes('ALTER TABLE public.document_notes ENABLE ROW LEVEL SECURITY') &&
+  documentNotesMigration.includes('ALTER TABLE public.document_notes FORCE ROW LEVEL SECURITY') &&
+  documentNotesMigration.includes('CREATE POLICY document_notes_tenant_select') &&
+  documentNotesMigration.includes('USING (public.has_tenant_access(tenant_id))') &&
+  documentNotesMigration.includes('CREATE POLICY document_notes_tenant_insert') &&
+  documentNotesMigration.includes('public.has_tenant_access(tenant_id)') &&
+  documentNotesMigration.includes('author_id = auth.uid()') &&
+  documentNotesMigration.includes('REVOKE UPDATE, DELETE ON public.document_notes FROM authenticated');
+const documentNotesUiIsGatedAndIntegrated =
+  documentNotesPanelSource.includes("currentUser.role !== 'super_admin'") &&
+  documentNotesPanelSource.includes('currentUser.tenantId === tenantId') &&
+  documentNotesPanelSource.includes("canMutateData('create')") &&
+  documentNotesPanelSource.includes('if (!canWrite)') &&
+  documentNotesPanelSource.includes("plan === 'professional' || plan === 'enterprise'") &&
+  documentNotesPanelSource.includes("hasAddon('addon_internal_document_notes')") &&
+  documentNotesPanelSource.includes('user.tenantId === tenantId && user.id !== currentUser?.id') &&
+  documentNotesPanelSource.includes('id="document-note-assignee"') &&
+  invoicePreviewSource.includes('DocumentNotesPanel') &&
+  ledgerSource.includes('DocumentNotesPanel');
+const documentMentionNotificationsAreTenantScoped =
+  documentNotesAppSource.includes("currentUser.role === 'super_admin'") &&
+  documentNotesAppSource.includes(".eq('tenant_id', tenantId)") &&
+  documentNotesAppSource.includes(".contains('mentions', [currentUser.id])") &&
+  documentNotesAppSource.includes("'addon_internal_document_notes'");
+
+assert(documentNotesRlsIsTenantScoped && documentNotesUiIsGatedAndIntegrated && documentMentionNotificationsAreTenantScoped, {
+  id: 'SEC-DOCUMENT-NOTES-01',
+  name: 'ایزولاسیون RLS، گیت پلن/نقش و اعلان اشاره در یادداشت اسناد',
+  category: 'RLS_ISOLATION',
+  message: documentNotesRlsIsTenantScoped && documentNotesUiIsGatedAndIntegrated && documentMentionNotificationsAreTenantScoped
+    ? 'تأیید شد: یادداشت فقط برای اعضای همان مستأجر و پلن/افزونه مجاز است؛ نوشتن در نشست فقط‌خواندنی/سوپرادمین مسدود، اشاره‌ها از کاربران همان مستأجر resolve و اعلان‌ها tenant-scoped هستند.'
+    : 'خطا: RLS، گیت نقش/پلن، اتصال یادداشت به اسناد یا جداسازی اعلان اشاره‌ها ناقص است.'
+});
+
+const documentNotesAssigneeIsResolvedFromTenantUsers =
+  documentNotesPanelSource.includes('const mentionedUser = knownUsers.find(user => user.id === mentionedUserId)') &&
+  documentNotesPanelSource.includes('mentions: mentionedUser ? [mentionedUser.id] : []') &&
+  documentNotesPanelSource.includes('disabled={knownUsers.length === 0}') &&
+  !documentNotesPanelSource.includes('قابل مشاهده فقط برای اعضای همین مستأجر') &&
+  !documentNotesPanelSource.includes('@نام');
+assert(documentNotesAssigneeIsResolvedFromTenantUsers, {
+  id: 'SEC-DOCUMENT-NOTE-ASSIGNEE-01',
+  name: 'انتخاب همکار از فهرست اعضای همان مستأجر برای پیگیری سند',
+  category: 'RLS_ISOLATION',
+  message: documentNotesAssigneeIsResolvedFromTenantUsers
+    ? 'تأیید شد: ارجاع فقط از فهرست همکاران همان مستأجر انتخاب می‌شود، شناسه انتخاب‌شده ذخیره می‌شود و متن کمکی درخواستی حذف شده است.'
+    : 'خطا: فیلد انتخاب همکار، محدودیت اعضای مستأجر یا حذف متن کمکی پیگیری ناقص است.'
+});
+
 // ------------------------------------------------------------------------------
 // SUMMARY REPORT
 // ------------------------------------------------------------------------------

@@ -31,6 +31,7 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
   const { activeTenant, currentUser, tenantUsers, canMutateData, hasAddon } = useAccounting();
   const [notes, setNotes] = useState<DocumentNote[]>([]);
   const [body, setBody] = useState('');
+  const [mentionedUserId, setMentionedUserId] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -90,15 +91,9 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
       setError('فقط عضو مجاز همان مستأجر می‌تواند یادداشت ثبت کند.');
       return;
     }
+    const mentionedUser = knownUsers.find(user => user.id === mentionedUserId);
     setIsSaving(true);
     setError('');
-    const mentions = knownUsers
-      .filter(user => {
-        const escapedName = user.fullName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp(`(^|[\\s([{])@${escapedName}(?=$|[\\s.,!?؛،:)\\]}])`, 'u').test(content);
-      })
-      .map(user => user.id)
-      .filter((id, index, all) => all.indexOf(id) === index);
     const { data, error: insertError } = await supabase
       .from('document_notes')
       .insert({
@@ -108,7 +103,7 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
         document_id: documentId,
         author_name: currentUser.fullName || currentUser.email,
         body: content,
-        mentions
+        mentions: mentionedUser ? [mentionedUser.id] : []
       })
       .select('id, author_id, author_name, body, mentions, created_at')
       .single();
@@ -117,6 +112,7 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
     } else if (data) {
       setNotes(previous => [...previous, data as DocumentNote]);
       setBody('');
+      setMentionedUserId('');
     }
     setIsSaving(false);
   };
@@ -174,6 +170,19 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
         </div>
         {error && <p role="alert" className="mx-4 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
         <form onSubmit={saveNote} className="space-y-2 border-t border-slate-200 p-4">
+          <label htmlFor="document-note-assignee" className="text-xs font-semibold text-slate-700">ارجاع به همکار (اختیاری)</label>
+          <select
+            id="document-note-assignee"
+            value={mentionedUserId}
+            onChange={event => setMentionedUserId(event.target.value)}
+            disabled={knownUsers.length === 0}
+            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm disabled:bg-slate-100"
+          >
+            <option value="">بدون ارجاع</option>
+            {knownUsers.map(user => (
+              <option key={user.id} value={user.id}>{user.fullName || user.email}</option>
+            ))}
+          </select>
           <label htmlFor="document-internal-note" className="text-xs font-semibold text-slate-700">یادداشت جدید</label>
           <textarea
             id="document-internal-note"
@@ -181,11 +190,10 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
             onChange={event => setBody(event.target.value)}
             maxLength={4000}
             rows={3}
-            placeholder={knownUsers.length ? `برای اشاره از @نام استفاده کنید؛ مانند @${knownUsers[0].fullName}` : 'یادداشت داخلی همکاران'}
+            placeholder="متن یادداشت داخلی را وارد کنید"
             className="w-full resize-y rounded-xl border border-slate-200 p-3 text-sm"
           />
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-500">قابل مشاهده فقط برای اعضای همین مستأجر</span>
             <button type="submit" disabled={isSaving || !canWrite || !body.trim()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
               <Send className="h-3.5 w-3.5" />{isSaving ? 'در حال ثبت…' : 'ثبت یادداشت'}
             </button>

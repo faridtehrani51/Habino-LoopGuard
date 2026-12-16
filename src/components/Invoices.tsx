@@ -1170,6 +1170,9 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
     if (good) {
       if (!showInvoiceCameraScanner) playScanBeep();
+      const defaultUnitPrice = isPurchaseContext
+        ? good.buyPrice
+        : getInventorySalesPrice(good, clients.find(client => client.id === clientId));
       setItems(prevItems => {
         const existingIndex = prevItems.findIndex(it => it.itemId === good.id || (it.description && it.description === good.name));
 
@@ -1177,7 +1180,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
           const updated = [...prevItems];
           const currentQty = Number(updated[existingIndex].quantity) || 0;
           const newQty = currentQty + 1;
-          const unitPrice = Number(updated[existingIndex].unitPrice) || (isPurchaseContext ? good.buyPrice : good.sellPrice);
+          const unitPrice = Number(updated[existingIndex].unitPrice) || defaultUnitPrice;
           const disc = Number(updated[existingIndex].discount) || 0;
           const tax = applyTax ? (Number(updated[existingIndex].taxRate) || (settings.defaultTaxRate || 10)) : 0;
           const base = Math.max(0, (newQty * unitPrice) - disc);
@@ -1199,7 +1202,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
         } else {
           // If the only row is empty, replace it
           const isOnlyFirstEmpty = prevItems.length === 1 && !prevItems[0].description && (prevItems[0].unitPrice === 0 || !prevItems[0].unitPrice);
-          const price = isPurchaseContext ? good.buyPrice : good.sellPrice;
+          const price = defaultUnitPrice;
           const tax = applyTax ? (settings.defaultTaxRate || 10) : 0;
           const base = (1 * price);
           const total = base + (base * (tax / 100));

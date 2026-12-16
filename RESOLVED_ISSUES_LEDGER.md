@@ -294,3 +294,23 @@
 - **ریشه دقیق:** انتخاب دفتر کل فقط موقعیت صفحه را بازنشانی می‌کرد، جدول پایین محتوای خلاصه می‌ماند و نوارهای overlay سیستم‌عامل همیشه دیده نمی‌شدند؛ شرح‌های چندخطی نیز ارتفاع ردیف‌ها را زیاد می‌کردند.
 - **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/Ledger.tsx`، `src/index.css` — جدول هنگام انتخاب نزدیک ابتدای دید قرار گیرد، پیمایش افقی با لغزندهٔ قابل‌دسترسی و لمس/درگ کار کند، ستون‌های شرح/شماره/حساب تک‌خطی بمانند و منطق ثبت مالی تغییر نکند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-LOAN-CONTRACT-01` — نبود قرارداد وام مستقل از فاکتور فروش اقساطی
+- **ریشه دقیق:** چرخه اقساط فقط به فاکتور فروش متصل بود و دریافت/پرداخت وام، برنامه اصل و سود و تسویه مستقل را مدل نمی‌کرد.
+- **فایل‌ها و قید ممنوعه:** `src/lib/loanScheduleEngine.ts`، `src/lib/atomicTransactionWrapper.ts`، `src/components/Installments.tsx`، `src/lib/store.tsx`، `src/lib/supabaseSyncEngine.ts` و مایگریشن `20261216_independent_loan_contracts.sql` — طرف‌حساب اجباری، شناسه واقعی بانک، ثبت دوبل، idempotency و صف آفلاین حفظ شوند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (زمان‌بندی اصل/سود، ثبت وام، تراز ثبت/پرداخت و جلوگیری از پرداخت تکراری)؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-INV-MULTI-WH-01` — نبود صورت‌جلسه رسمی انبارگردانی و موجودی تفکیکی انبارها
+- **ریشه دقیق:** موجودی کالا فقط به‌صورت تجمیعی نگهداری می‌شد و شمارش، اضافات/کسری مالی و انتقال داخلی قابل‌ردیابی نبود.
+- **فایل‌ها و قید ممنوعه:** `src/lib/warehouseInventory.ts`، `src/components/Inventory.tsx`، `src/lib/store.tsx`، `src/lib/supabaseSyncEngine.ts` و مایگریشن `20261217_inventory_warehouses_and_document_notes.sql` — RLS مستأجر، طرف‌حساب شمارش، تراز سند، جلوگیری از موجودی منفی و قید `BUG-INV-STOCK-SYNC-01` حفظ شوند.
+- **تست رگرسیون:** `scripts/test-core-accounting-regressions.ts` (کسری/اضافه، انتقال و ترتیب صف) و `SEC-WAREHOUSE-ATOMIC-01`؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-INV-PRICE-TIER-01` — نادیده‌گرفتن سطح قیمت طرف‌حساب هنگام افزودن کالا با بارکد
+- **ریشه دقیق:** اسکن بارکد مستقیماً `sellPrice` را می‌خواند و قیمت همکار/عمده را که در انتخاب عادی کالا اعمال می‌شد نادیده می‌گرفت.
+- **فایل‌ها و قید ممنوعه:** `src/components/Invoices.tsx`، `src/components/Clients.tsx`، `src/lib/inventoryPricing.ts` — فروش از قیمت سطح طرف‌حساب استفاده کند، خرید همچنان از بهای خرید استفاده کند و قیمت دستی/محاسبات فاکتور تغییر نکند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (قیمت مسیر بارکد) و `scripts/test-core-accounting-regressions.ts` (قیمت‌های سطحی)؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-DOC-NOTES-01` — نبود یادداشت و اشاره داخلی ایزوله‌شده روی اسناد
+- **ریشه دقیق:** فاکتور و سند حسابداری یادداشت پیگیری داخلی نداشتند و اشاره به همکار نمی‌توانست اعلان محدود به مستأجر بسازد.
+- **فایل‌ها و قید ممنوعه:** `src/components/DocumentNotesPanel.tsx`، `src/App.tsx`، `src/components/InvoicePreview.tsx`، `src/components/Ledger.tsx` و مایگریشن `20261217_inventory_warehouses_and_document_notes.sql` — RLS و عضویت همان مستأجر، پلن/افزونه، ممنوعیت نوشتن در نشست فقط‌خواندنی و اعلان فقط‌خواندنی حفظ شوند.
+- **تست رگرسیون:** `scripts/run-security-and-rls-tests.ts` (`SEC-DOCUMENT-NOTES-01` و `SEC-DOCUMENT-NOTE-ASSIGNEE-01`)؛ اجرای موفق `npm run verify:release`.
