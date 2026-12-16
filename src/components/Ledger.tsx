@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { AccountingEntry, Client, TafsiliType } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
@@ -144,6 +144,16 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     if (['ocr', 'verification'].includes(tab) && !isPlatformAdmin) return;
     setActiveTabState(tab);
     localStorage.setItem('habino_ledger_subtab', tab);
+    if (tab === 'ledger') {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          document.getElementById('general-ledger-view')?.scrollIntoView({
+            behavior: 'auto',
+            block: 'start'
+          });
+        });
+      });
+    }
   };
 
   React.useEffect(() => {
@@ -163,6 +173,8 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
   };
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const ledgerHorizontalScrollRef = useRef<HTMLDivElement>(null);
+  const [ledgerHorizontalScroll, setLedgerHorizontalScroll] = useState({ position: 0, max: 0 });
   const [isManualJournalPageOpen, setManualJournalPageOpen] = useState<boolean>(false);
   const [showFiscalClosingModal, setShowFiscalClosingModal] = useState<boolean>(false);
   const [fiscalYear, setFiscalYear] = useState<number>(() => {
@@ -310,6 +322,47 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
       item.documentNumber.includes(q)
     );
   }, [accountingEntries, selectedAccountCode, searchQuery]);
+
+  useEffect(() => {
+    const scrollElement = ledgerHorizontalScrollRef.current;
+    if (!scrollElement || activeTab !== 'ledger') {
+      setLedgerHorizontalScroll({ position: 0, max: 0 });
+      return;
+    }
+
+    const updateScrollControl = () => {
+      const max = Math.max(0, scrollElement.scrollWidth - scrollElement.clientWidth);
+      const position = Math.min(max, Math.max(0, scrollElement.scrollLeft));
+      setLedgerHorizontalScroll(current =>
+        current.max === max && current.position === position
+          ? current
+          : { position, max }
+      );
+    };
+
+    scrollElement.addEventListener('scroll', updateScrollControl, { passive: true });
+    window.addEventListener('resize', updateScrollControl);
+    const resizeObserver = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(updateScrollControl);
+    resizeObserver?.observe(scrollElement);
+    const table = scrollElement.querySelector('table');
+    if (table) resizeObserver?.observe(table);
+    updateScrollControl();
+
+    const initialScrollFrame = window.requestAnimationFrame(() => {
+      if (scrollElement.scrollWidth > scrollElement.clientWidth && scrollElement.scrollLeft === 0) {
+        scrollElement.scrollLeft = scrollElement.scrollWidth - scrollElement.clientWidth;
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(initialScrollFrame);
+      scrollElement.removeEventListener('scroll', updateScrollControl);
+      window.removeEventListener('resize', updateScrollControl);
+      resizeObserver?.disconnect();
+    };
+  }, [activeTab, ledgerEntriesWithBalance]);
 
   const selectedAccountSummary = useMemo(() => {
     if (selectedAccountCode === 'all') return null;
@@ -1236,7 +1289,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
       {/* VIEW 1: General Ledger (دفتر کل با مانده در گردش) */}
       {activeTab === 'ledger' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+        <div id="general-ledger-view" className="scroll-mt-20 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
           <div className="p-4 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-blue-600" />
@@ -1276,15 +1329,22 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse text-xs">
+          <div
+            ref={ledgerHorizontalScrollRef}
+            className="ledger-horizontal-scroll overflow-x-auto"
+            role="region"
+            aria-label="جدول دفتر کل؛ برای دیدن ستون‌های بیشتر، افقی پیمایش کنید"
+            tabIndex={0}
+            dir="ltr"
+          >
+            <table dir="rtl" className="w-full text-right border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                   <th className="p-3 w-16 text-center">ردیف</th>
-                  <th className="p-3 w-28">شماره سند</th>
+                  <th className="p-3 w-28 whitespace-nowrap">شماره سند</th>
                   <th className="p-3 w-28">تاریخ</th>
-                  <th className="p-3 w-48">کد و عنوان حساب</th>
-                  <th className="p-3">شرح آرتیکل مالی</th>
+                  <th className="p-3 w-48 whitespace-nowrap">کد و عنوان حساب</th>
+                  <th className="p-3 min-w-[18rem] whitespace-nowrap">شرح آرتیکل مالی</th>
                   <th className="p-3 text-left w-36">بدهکار</th>
                   <th className="p-3 text-left w-36">بستانکار</th>
                   <th className="p-3 w-24 text-center">پیگیری</th>
@@ -1303,16 +1363,16 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                   ledgerEntriesWithBalance.map((item, idx) => (
                     <tr key={`${item.id || 'ledger'}-${idx}`} className="hover:bg-slate-50/60 transition-colors font-mono">
                       <td className="p-3 text-center text-slate-400 font-sans">{idx + 1}</td>
-                      <td className="p-3 font-bold text-slate-800">#{item.documentNumber}</td>
+                      <td className="p-3 font-bold text-slate-800 whitespace-nowrap">#{item.documentNumber}</td>
                       <td className="p-3 text-slate-500">
                         <div>{item.date}</div>
                         <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(item.created_at)}</div>
                       </td>
-                      <td className="p-3 font-sans text-slate-800">
+                      <td className="p-3 font-sans text-slate-800 whitespace-nowrap">
                         <span className="font-mono text-blue-600 font-bold ml-1">{item.accountCode}</span>
                         <span>{item.accountTitle}</span>
                       </td>
-                      <td className="p-3 font-sans text-slate-700">{item.description}</td>
+                      <td className="p-3 font-sans text-slate-700 whitespace-nowrap">{item.description}</td>
                       <td className="p-3 text-left font-bold text-emerald-700">
                         {item.debit > 0 ? formatCurrency(item.debit, settings.currency) : '—'}
                       </td>
@@ -1336,6 +1396,30 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                 )}
               </tbody>
             </table>
+          </div>
+          <div className="flex items-center gap-3 border-t border-slate-200 px-3 py-2" dir="ltr">
+            <label
+              htmlFor="ledger-horizontal-scroll-control"
+              dir="rtl"
+              className="shrink-0 text-[11px] font-semibold text-slate-500"
+            >
+              پیمایش افقی
+            </label>
+            <input
+              id="ledger-horizontal-scroll-control"
+              type="range"
+              min={0}
+              max={ledgerHorizontalScroll.max}
+              value={Math.min(ledgerHorizontalScroll.position, ledgerHorizontalScroll.max)}
+              disabled={ledgerHorizontalScroll.max === 0}
+              onChange={event => {
+                if (ledgerHorizontalScrollRef.current) {
+                  ledgerHorizontalScrollRef.current.scrollLeft = Number(event.target.value);
+                }
+              }}
+              aria-label="پیمایش افقی جدول دفتر کل"
+              className="ledger-scroll-range min-w-0 flex-1"
+            />
           </div>
         </div>
       )}

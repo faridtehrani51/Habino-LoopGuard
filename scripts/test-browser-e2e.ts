@@ -821,6 +821,53 @@ async function run() {
         null,
         { timeout: 5_000 }
       );
+      await page.evaluate(() => {
+        document.body.style.minHeight = '250vh';
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      });
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]').waitFor();
+      await page.evaluate(() => window.scrollTo({ top: 1000, left: 0, behavior: 'auto' }));
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'دفتر کل حساب‌ها' })
+        .click();
+      await page.waitForFunction(
+        () => {
+          const view = document.getElementById('general-ledger-view');
+          const top = view?.getBoundingClientRect().top;
+          return top !== undefined && top >= 60 && top < 140;
+        },
+        null,
+        { timeout: 5_000 }
+      );
+      assert.equal(
+        await page.locator('#general-ledger-view').evaluate(element => Math.round(element.getBoundingClientRect().top)),
+        80,
+        'Selecting General Ledger must reveal its table near the top, below the sticky header'
+      );
+      const ledgerScrollMetrics = await page.locator('#general-ledger-view .ledger-horizontal-scroll').evaluate(element => ({
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        touchAction: getComputedStyle(element).touchAction
+      }));
+      assert.ok(
+        ledgerScrollMetrics.scrollWidth > ledgerScrollMetrics.clientWidth,
+        `General Ledger must expose horizontal scrolling when its columns exceed the viewport: ${JSON.stringify(ledgerScrollMetrics)}`
+      );
+      assert.match(ledgerScrollMetrics.touchAction, /^(?:manipulation|pan-x.*pan-y)$/);
+      const ledgerScrollControl = page.locator('#ledger-horizontal-scroll-control');
+      await ledgerScrollControl.waitFor({ state: 'visible' });
+      assert.ok(Number(await ledgerScrollControl.getAttribute('max')) > 0, 'Visible horizontal scrollbar must reflect the table overflow range');
+      await ledgerScrollControl.focus();
+      await ledgerScrollControl.press('End');
+      await page.waitForFunction(() => {
+        const element = document.querySelector<HTMLElement>('#general-ledger-view .ledger-horizontal-scroll');
+        return Boolean(element && element.scrollLeft >= element.scrollWidth - element.clientWidth - 1);
+      });
+      await page.evaluate(() => {
+        document.body.style.minHeight = '';
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      });
       await page.setViewportSize({ width: 1366, height: 768 });
       await ledgerFlyoutBtn.click();
       await page.locator('[data-sidebar-flyout="ledger"]')

@@ -289,3 +289,8 @@
 - **ریشه دقیق:** در `performAutoBootSync` شاخه `resetCheckOnly` منتظر `current.fullSync` می‌ماند در حالی که `fullSync` در ادامه `await offlineOutbox.flushQueue()` را صدا می‌زد (بن‌بست ناهمگام و ماندن `isFlushing=true`)؛ همچنین `flushQueue` بلوک `try/finally` نداشت، ردِ `beforeTenantFlush` بدون پیام خطا برمی‌گشت و مسیرهای ثبت/تقسیط برای `tenant-main` غیر-UUID صف ابری می‌ساختند.
 - **فایل‌ها و قید ممنوعه:** `src/lib/store.tsx`، `src/lib/offlineOutboxQueue.ts`، `src/components/OutboxSyncBadge.tsx` — `resetCheckOnly` هرگز نباید به `current.fullSync` گره بخورد، `isFlushing` باید در `finally` آزاد شود، صف ابری فقط با `isValidUuid(currentTenant)` ساخته شود و `beforeTenantFlush` دلیل توقف را روی آیتم و در پاسخ «ارسال مجدد» نمایش دهد (قیدهای `BUG-RESET-UUID-01` و `BUG-RESET-MULTIENV-01` حفظ شوند).
 - **تست رگرسیون:** Phase 14 در `scripts/test-core-accounting-regressions.ts` (`npm run verify:release` و ممیزی ۲۱گانه موفق).
+
+### `BUG-UI-LEDGER-SCROLL-01` — فاصلهٔ زیاد تا جدول دفتر کل و نبود کنترل اسکرول افقی قابل‌مشاهده
+- **ریشه دقیق:** انتخاب دفتر کل فقط موقعیت صفحه را بازنشانی می‌کرد، جدول پایین محتوای خلاصه می‌ماند و نوارهای overlay سیستم‌عامل همیشه دیده نمی‌شدند؛ شرح‌های چندخطی نیز ارتفاع ردیف‌ها را زیاد می‌کردند.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/components/Ledger.tsx`، `src/index.css` — جدول هنگام انتخاب نزدیک ابتدای دید قرار گیرد، پیمایش افقی با لغزندهٔ قابل‌دسترسی و لمس/درگ کار کند، ستون‌های شرح/شماره/حساب تک‌خطی بمانند و منطق ثبت مالی تغییر نکند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts`؛ اجرای موفق `npm run verify:release`.

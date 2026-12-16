@@ -672,7 +672,22 @@ const MainLayout: React.FC = () => {
     }, 135);
   };
 
+  const revealGeneralLedgerView = () => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.getElementById('general-ledger-view')?.scrollIntoView({
+          behavior: 'auto',
+          block: 'start'
+        });
+      });
+    });
+  };
+
   useEffect(() => {
+    if (activeTab === 'ledger' && ledgerSubTab === 'ledger') {
+      revealGeneralLedgerView();
+      return;
+    }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     const main = document.querySelector<HTMLElement>('main');
     if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
@@ -1022,6 +1037,7 @@ const MainLayout: React.FC = () => {
       if (!validLedgerTabs.includes(subId)) return;
       if (['ocr', 'verification'].includes(subId) && !isPlatformAdmin) return;
       setLedgerSubTab(subId as typeof ledgerSubTab);
+      if (subId === 'ledger') revealGeneralLedgerView();
     } else {
       if (!visibleAdvancedStudioItems.some(item => item.id === subId)) return;
     }

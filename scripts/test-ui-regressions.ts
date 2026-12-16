@@ -175,6 +175,16 @@ const ledgerSource = fs.readFileSync(path.join(root, 'src/components/Ledger.tsx'
 assert.match(app, /صدور سند حسابداری دستی/);
 assert.match(app, /بستن حساب‌ها و سال مالی/);
 assert.match(ledgerSource, /openJournalModalNonce/);
+assert.match(ledgerSource, /id="general-ledger-view" className="scroll-mt-20/);
+assert.match(ledgerSource, /className="ledger-horizontal-scroll overflow-x-auto"[\s\S]*aria-label="جدول دفتر کل/);
+assert.match(ledgerSource, /<td className="p-3 font-bold text-slate-800 whitespace-nowrap">#\{item\.documentNumber\}<\/td>/);
+assert.match(ledgerSource, /<td className="p-3 font-sans text-slate-800 whitespace-nowrap">/);
+assert.match(ledgerSource, /<td className="p-3 font-sans text-slate-700 whitespace-nowrap">\{item\.description\}<\/td>/);
+const workspaceStyles = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
+assert.match(workspaceStyles, /\.ledger-horizontal-scroll\s*\{[^}]*scrollbar-width:\s*thin;[^}]*touch-action:\s*pan-x pan-y pinch-zoom;/s);
+assert.match(workspaceStyles, /\.ledger-horizontal-scroll::\-webkit-scrollbar\s*\{\s*height:\s*10px;/);
+assert.match(ledgerSource, /id="ledger-horizontal-scroll-control"[\s\S]*type="range"[\s\S]*aria-label="پیمایش افقی جدول دفتر کل"/);
+assert.match(workspaceStyles, /\.ledger-scroll-range::-webkit-slider-thumb\s*\{[^}]*width:\s*36px;/s);
 assert.match(ledgerSource, /fiscal-year-closing/);
 assert.match(ledgerSource, /closingConfirmed/);
 assert.match(ledgerSource, /طرف‌حساب سیستمی\/مالک/);
