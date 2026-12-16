@@ -314,3 +314,19 @@
 - **ریشه دقیق:** فاکتور و سند حسابداری یادداشت پیگیری داخلی نداشتند و اشاره به همکار نمی‌توانست اعلان محدود به مستأجر بسازد.
 - **فایل‌ها و قید ممنوعه:** `src/components/DocumentNotesPanel.tsx`، `src/App.tsx`، `src/components/InvoicePreview.tsx`، `src/components/Ledger.tsx` و مایگریشن `20261217_inventory_warehouses_and_document_notes.sql` — RLS و عضویت همان مستأجر، پلن/افزونه، ممنوعیت نوشتن در نشست فقط‌خواندنی و اعلان فقط‌خواندنی حفظ شوند.
 - **تست رگرسیون:** `scripts/run-security-and-rls-tests.ts` (`SEC-DOCUMENT-NOTES-01` و `SEC-DOCUMENT-NOTE-ASSIGNEE-01`)؛ اجرای موفق `npm run verify:release`.
+
+### `BUG-SYNC-EQUITY-RLS-01` — خطای RLS 42501 جدول سهامداری/دارایی ثابت، قفل `due_date` سند ثبت‌شده و بازیابی خودکار صف
+- **ریشه دقیق:** پالیسی‌های قدیمی `equity_*`/`fixed_assets` تنها `current_tenant_id()` را می‌پذیرفتند، `syncInvoice` فیلد `due_date` سند ثبت‌شده را تغییر می‌داد، و آیتم‌های متوقف‌شده با خطای نشست/RLS پس از ورود مجدد خودکار بازنشانی نمی‌شدند.
+- **فایل‌ها و قید ممنوعه:** `supabase/migrations/20261218_harden_equity_rls_and_factory_reset.sql`، `server.ts` (`/api/supabase/data/sync-equity`)، `src/lib/supabaseSyncEngine.ts`، `src/lib/offlineOutboxQueue.ts`، `src/lib/store.tsx`، `src/components/OutboxSyncBadge.tsx` — هرگز `20261112_equity_capital_management.sql` دستکاری نشود و پیش از هر flush پس از ورود `retryAuthDeferredItems` اجرا گردد.
+- **تست رگرسیون:** Phase 15 در `scripts/test-core-accounting-regressions.ts` و `SEC-EQUITY-RLS-20261218` در `scripts/run-security-and-rls-tests.ts` (`npm run verify:release`).
+
+### `BUG-RESET-PROMPT4-WH-SYNC-01` — جاماندن جداول قرارداد وام/انبار در ریست فکتوری و ناهماهنگی موجودی انبار پیش‌فرض
+- **ریشه دقیق:** پاکسازی محلی و ابری ریست فکتوری داده‌های `loan_contracts`، `document_notes`، `warehouse_inventory_operations` و گروه‌ها/انبارها را پوشش نمی‌داد و تغییرات فاکتور/انبار موجودی `habino_warehouses_*` را به‌روز نمی‌کردند.
+- **فایل‌ها و قید ممنوعه:** `src/lib/store.tsx` (`syncDefaultWarehouseBalancesLocally`)، `src/components/Inventory.tsx`، `server.ts` (`handleFactoryResetPurge`) و `supabase/migrations/20261218_harden_equity_rls_and_factory_reset.sql` — در ریست با حفظ کالا موجودی انبارها با کالاها همگام بماند و در ریست کامل همه جداول/کلیدهای محلی مستأجر پاک شوند.
+- **تست رگرسیون:** Phase 15 در `scripts/test-core-accounting-regressions.ts` و `SEC-EQUITY-RLS-20261218` (`npm run verify:release`).
+
+### `BUG-UI-INVOICE-TEMPLATES-01` — یکسانی ساختاری قالب‌های فاکتور، افزودن ۲ قالب جدید و کنتراست تم شب
+- **ریشه دقیق:** قالب‌های پیش‌نمایش و عمومی تنها رنگ‌بندی سطحی را تغییر می‌دادند، بخش‌های تنظیمات فاکتور به رنگ‌های روشن ثابت قفل بود و حالت hover منوی کناری در تم شب با تغییر فوری کلاس ناهماهنگی رنگی داشت.
+- **فایل‌ها و قید ممنوعه:** `src/types.ts`، `src/components/InvoicePreview.tsx`، `src/components/PublicInvoiceView.tsx`، `src/components/InvoiceSettingsModal.tsx`، `src/components/common/InvoiceTemplateThumbnail.tsx`، `src/components/Invoices.tsx`، `src/components/Settings.tsx`، `src/index.css` — ۹ قالب شامل `ledger` و `studio` با ساختار مجزا، تم روشن/شب و جداسازی چاپ سفید فاکتور حفظ شوند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (کنتراست WCAG AA دسکتاپ/تاریک و رندر ۹ قالب؛ `npm run verify:release`).
+

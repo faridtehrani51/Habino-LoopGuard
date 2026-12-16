@@ -1475,7 +1475,8 @@ async function createApp() {
     cleanUrl: string,
     serviceKey: string,
     table: string,
-    rows: Record<string, any>[]
+    rows: Record<string, any>[],
+    onConflict?: string
   ): Promise<{ count: number; error: string | null }> => {
     if (!rows.length) return { count: 0, error: null };
 
@@ -1483,9 +1484,10 @@ async function createApp() {
     const nulledColumns = new Set<string>();
     let occRetries = 0;
     let workingRows = rows.map(r => ({ ...r }));
+    const conflictQuery = onConflict ? `?on_conflict=${encodeURIComponent(onConflict)}` : '';
 
     for (let attempt = 0; attempt < 10; attempt++) {
-      const response = await fetch(`${cleanUrl}/rest/v1/${table}`, {
+      const response = await fetch(`${cleanUrl}/rest/v1/${table}${conflictQuery}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2327,6 +2329,59 @@ async function createApp() {
     res.json({ success: true, blocked: false, deletedIds: (deletedRows || []).map((r: any) => r.id) });
   });
 
+  app.post('/api/supabase/data/sync-equity', async (req, res) => {
+    const requestedTenantId = String(req.body?.tenantId || req.body?.row?.tenant_id || '').trim();
+    if (!requestedTenantId || requestedTenantId === 'all') {
+      res.status(400).json({ success: false, error: 'شناسه مستأجر معتبر برای همگام‌سازی سرمایه و دارایی الزامی است.' });
+      return;
+    }
+
+    const authCtx = await verifySupabaseBridgeTenantAccess(req, res, requestedTenantId, {
+      allowLocalDevUnauthenticated: true
+    });
+    if (!authCtx) return;
+
+    const ctx = getEffectiveSupabaseServerContext();
+    if (!ctx.cleanUrl || !ctx.serviceKey) {
+      res.status(503).json({ success: false, error: 'کلید سرویس Supabase برای همگام‌سازی در سرور تنظیم نشده است.' });
+      return;
+    }
+
+    const allowedTables = new Set([
+      'equity_company_profiles',
+      'equity_ownership_positions',
+      'equity_events',
+      'fixed_assets'
+    ]);
+    const tableName = String(req.body?.tableName || '').trim();
+    const rawRow = req.body?.row;
+    const onConflict = typeof req.body?.onConflict === 'string' ? req.body.onConflict.trim() : undefined;
+
+    if (!allowedTables.has(tableName) || !rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) {
+      res.status(400).json({ success: false, error: 'جدول یا رکورد ارسالی برای همگام‌سازی سرمایه معتبر نیست.' });
+      return;
+    }
+
+    const normalizedRow: Record<string, any> = {
+      ...rawRow,
+      tenant_id: requestedTenantId
+    };
+
+    const result = await adaptiveServerUpsert(
+      ctx.cleanUrl,
+      ctx.serviceKey,
+      tableName,
+      [normalizedRow],
+      onConflict
+    );
+    if (result.error) {
+      res.status(500).json({ success: false, error: result.error });
+      return;
+    }
+
+    res.json({ success: true, count: result.count });
+  });
+
   // -------------------------------------------------------------------------
   // Atomic Factory Reset Pipeline (Fail-Closed + Subscription Preservation)
   // IMPORTANT: Keep `const handleFactoryResetPurge` directly before both routes
@@ -2528,13 +2583,28 @@ async function createApp() {
     // Preserve active license / subscription BEFORE purging financial or metadata tables
     const cloud_verification: Record<string, number> = {};
     if (serviceClient) {
-      if (isFullTenantReset) {
-        for (const eqTable of ['equity_events', 'equity_ownership_positions', 'equity_company_profiles', 'fixed_assets']) {
-          try {
-            await serviceClient.from(eqTable).delete().eq('tenant_id', tenantId);
-          } catch {
-            // Optional table may not exist in older schemas
-          }
+      const alwaysCleanupTables = [
+        'document_notes',
+        'warehouse_inventory_operations',
+        'loan_contracts'
+      ];
+      const fullResetOnlyTables = [
+        'warehouses',
+        'warehouse_groups',
+        'inventory_groups',
+        'equity_events',
+        'equity_ownership_positions',
+        'equity_company_profiles',
+        'fixed_assets'
+      ];
+      const extraResetTables = isFullTenantReset
+        ? [...alwaysCleanupTables, ...fullResetOnlyTables]
+        : alwaysCleanupTables;
+      for (const extraTable of extraResetTables) {
+        try {
+          await serviceClient.from(extraTable).delete().eq('tenant_id', tenantId);
+        } catch {
+          // Optional table may not exist in older schemas
         }
       }
       const stampErrors: string[] = [];

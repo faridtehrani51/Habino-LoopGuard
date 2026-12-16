@@ -3181,10 +3181,41 @@ export class SupabaseSyncEngine {
     }
 
     const result = await adaptiveUpsert(client, tableName, [row], { onConflict });
-    if (result.error && throwOnError) {
+    if (!result.error) return true;
+
+    if (typeof fetch === 'function') {
+      const initialAuth = await getFreshSupabaseAccessToken(client);
+      let accessToken = initialAuth.accessToken;
+      if (accessToken || isLocalSupabaseBridgeAllowed()) {
+        const sendBridge = async (token?: string) => {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          return fetch('/api/supabase/data/sync-equity', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ tenantId: tId, tableName, row, onConflict })
+          });
+        };
+        try {
+          let res = await sendBridge(accessToken);
+          if (res.status === 401) {
+            const refreshed = await getFreshSupabaseAccessToken(client, true);
+            if (refreshed.accessToken) {
+              accessToken = refreshed.accessToken;
+              res = await sendBridge(accessToken);
+            }
+          }
+          if (res.ok) return true;
+        } catch {
+          // Fall through to structured error reporting below
+        }
+      }
+    }
+
+    if (throwOnError) {
       throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || `خطا در همگام‌سازی ${tableName}`);
     }
-    return !result.error;
+    return false;
   }
 
   static async syncFixedAsset(asset: FixedAssetRecord, tenantId?: string, throwOnError = false): Promise<boolean> {
@@ -3193,9 +3224,10 @@ export class SupabaseSyncEngine {
       if (throwOnError) throw new Error('کلاینت Supabase در دسترس نیست.');
       return false;
     }
+    const tId = tenantId || asset.tenantId || 'tenant-main';
     const row = {
       id: ensureValidUuid(asset.id, 'fixed-asset'),
-      tenant_id: tenantId || asset.tenantId || 'tenant-main',
+      tenant_id: tId,
       asset_tag: asset.assetTag,
       title: asset.title,
       asset_class: asset.assetClass,
@@ -3214,10 +3246,41 @@ export class SupabaseSyncEngine {
       updated_at: asset.updatedAt || new Date().toISOString()
     };
     const result = await adaptiveUpsert(client, 'fixed_assets', [row]);
-    if (result.error && throwOnError) {
+    if (!result.error) return true;
+
+    if (typeof fetch === 'function') {
+      const initialAuth = await getFreshSupabaseAccessToken(client);
+      let accessToken = initialAuth.accessToken;
+      if (accessToken || isLocalSupabaseBridgeAllowed()) {
+        const sendBridge = async (token?: string) => {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          return fetch('/api/supabase/data/sync-equity', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ tenantId: tId, tableName: 'fixed_assets', row, onConflict: 'id' })
+          });
+        };
+        try {
+          let res = await sendBridge(accessToken);
+          if (res.status === 401) {
+            const refreshed = await getFreshSupabaseAccessToken(client, true);
+            if (refreshed.accessToken) {
+              accessToken = refreshed.accessToken;
+              res = await sendBridge(accessToken);
+            }
+          }
+          if (res.ok) return true;
+        } catch {
+          // Fall through to structured error reporting below
+        }
+      }
+    }
+
+    if (throwOnError) {
       throw new Error([result.error.code, result.error.message, result.error.details].filter(Boolean).join(': ') || 'خطا در همگام‌سازی دارایی ثابت');
     }
-    return !result.error;
+    return false;
   }
 
   /**
@@ -4155,7 +4218,9 @@ export class SupabaseSyncEngine {
         ),
         template: effectiveInvoice.template || 'professional',
         date: toPostgresDate(effectiveInvoice.date) || new Date().toISOString().split('T')[0],
-        dueDate: toPostgresDate(effectiveInvoice.dueDate),
+        dueDate: remoteIsPosted && existingRawRow && existingRawRow.due_date !== undefined
+          ? existingRawRow.due_date
+          : toPostgresDate(effectiveInvoice.dueDate),
         clientId: ensureUuidOrNull(effectiveInvoice.clientId, 'client'),
         clientName: clientName,
         projectId: effectiveInvoice.projectId ? ensureUuidOrNull(effectiveInvoice.projectId, 'project') : null,

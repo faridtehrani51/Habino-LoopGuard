@@ -56,7 +56,9 @@ const isInvoiceTemplate = (value: string): value is InvoiceTemplate =>
   value === 'classic' ||
   value === 'executive' ||
   value === 'atelier' ||
-  value === 'nordic';
+  value === 'nordic' ||
+  value === 'ledger' ||
+  value === 'studio';
 
 interface InvoicePreviewProps {
   invoice: Invoice;
@@ -286,19 +288,22 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
     tableHeader: string;
     partyCard: string;
     totalsCard: string;
+    splitParties?: boolean;
+    signatureLineOnly?: boolean;
   }> = {
     professional: {
       label: 'قالب حرفه‌ای',
       frame: 'border border-slate-200 rounded-2xl',
-      ribbon: 'bg-blue-50 text-blue-800 border-blue-100',
+      ribbon: 'bg-blue-50 text-blue-800 border-blue-100 rounded-xl',
       tableHeader: 'bg-slate-100 text-slate-700 border-slate-200',
-      partyCard: 'bg-slate-50 border-slate-100',
-      totalsCard: 'bg-slate-50 border-slate-200'
+      partyCard: 'bg-slate-50 border-slate-200 rounded-xl',
+      totalsCard: 'bg-slate-50 border-slate-200 rounded-xl',
+      splitParties: true
     },
     modern: {
       label: 'طراحی مدرن',
       frame: 'border border-indigo-100 rounded-[2rem] shadow-sm',
-      ribbon: 'bg-indigo-50 text-indigo-800 border-indigo-100',
+      ribbon: 'bg-indigo-50 text-indigo-800 border-indigo-100 rounded-xl',
       tableHeader: 'bg-indigo-50 text-indigo-900 border-indigo-100',
       partyCard: 'bg-indigo-50/50 border-indigo-100 rounded-2xl',
       totalsCard: 'bg-indigo-50/50 border-indigo-100 rounded-2xl'
@@ -308,31 +313,33 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       frame: 'border-y border-slate-300 rounded-none shadow-none',
       ribbon: 'bg-slate-50 text-slate-700 border-slate-200 rounded-none',
       tableHeader: 'bg-white text-slate-700 border-slate-300 border-y-2',
-      partyCard: 'bg-white border-slate-200 rounded-none',
-      totalsCard: 'bg-white border-slate-300 rounded-none'
+      partyCard: 'bg-white border-y border-slate-200 rounded-none',
+      totalsCard: 'bg-white border-t-2 border-slate-900 border-x-0 border-b-0 rounded-none',
+      signatureLineOnly: true
     },
     classic: {
       label: 'قالب کلاسیک بازار',
       frame: 'border-[3px] border-double border-amber-700 rounded-none',
       ribbon: 'bg-amber-50 text-amber-900 border-amber-200 rounded-none',
       tableHeader: 'bg-amber-50 text-amber-950 border-amber-300 border-y-2',
-      partyCard: 'bg-amber-50/50 border-amber-200 rounded-none',
-      totalsCard: 'bg-amber-50/50 border-amber-300 rounded-none'
+      partyCard: 'bg-amber-50/50 border-amber-300 rounded-none',
+      totalsCard: 'bg-amber-50/50 border-amber-400 rounded-none',
+      splitParties: true
     },
     executive: {
       label: 'امپریال مدیریتی',
       frame: 'border border-slate-300 border-t-8 rounded-lg shadow-lg',
       ribbon: 'bg-slate-900 text-amber-200 border-slate-800 rounded-md',
       tableHeader: 'bg-slate-900 text-white border-slate-800',
-      partyCard: 'bg-slate-50 border-slate-200 rounded-lg',
-      totalsCard: 'bg-slate-50 border-slate-300 rounded-lg'
+      partyCard: 'bg-slate-50 border-slate-200 border-r-4 border-r-[#d4af37] rounded-lg',
+      totalsCard: 'bg-slate-50 border-slate-300 border-r-4 border-r-[#d4af37] rounded-lg'
     },
     atelier: {
       label: 'آتلیه گرم',
       frame: 'border border-rose-200 rounded-[2rem] bg-[#fffdf8]',
       ribbon: 'bg-rose-50 text-rose-900 border-rose-100 rounded-xl',
       tableHeader: 'bg-rose-50 text-rose-900 border-rose-200',
-      partyCard: 'bg-[#fff9f5] border-rose-100 rounded-2xl',
+      partyCard: 'bg-[#fff9f5] border-rose-200/80 rounded-2xl',
       totalsCard: 'bg-[#fff9f5] border-rose-200 rounded-2xl'
     },
     nordic: {
@@ -341,7 +348,26 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       ribbon: 'bg-teal-50 text-teal-900 border-teal-100 rounded-xl',
       tableHeader: 'bg-teal-50 text-teal-900 border-teal-100',
       partyCard: 'bg-teal-50/40 border-teal-100 rounded-2xl',
-      totalsCard: 'bg-teal-50/40 border-teal-100 rounded-2xl'
+      totalsCard: 'bg-teal-50/40 border-teal-100 rounded-2xl',
+      signatureLineOnly: true
+    },
+    ledger: {
+      label: 'دفتر رسمی مالیاتی',
+      frame: 'border border-slate-500 rounded-xs bg-white',
+      ribbon: 'bg-slate-100 text-slate-900 border-slate-400 rounded-xs',
+      tableHeader: 'bg-slate-800 text-white border-slate-600',
+      partyCard: 'bg-white border-slate-400 rounded-xs',
+      totalsCard: 'bg-slate-50 border-2 border-slate-400 rounded-xs',
+      splitParties: true
+    },
+    studio: {
+      label: 'استودیو معاصر',
+      frame: 'border border-slate-200 rounded-2xl bg-white shadow-sm',
+      ribbon: 'bg-slate-900 text-white border-slate-900 rounded-lg',
+      tableHeader: 'bg-slate-50 text-slate-950 border-slate-900 border-b-2',
+      partyCard: 'bg-transparent border-y border-slate-300 border-x-0 rounded-none',
+      totalsCard: 'bg-slate-50 border-slate-200 rounded-xl',
+      signatureLineOnly: true
     }
   };
   const presentation = templatePresentation[activeTemplate];
@@ -979,9 +1005,15 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
             </div>
           )}
           <div
-            className="invoice-document-header flex justify-between items-start gap-4 border-b pb-6"
+            className={`invoice-document-header flex gap-4 pb-6 ${
+              activeTemplate === 'classic'
+                ? 'flex-col items-center text-center'
+                : activeTemplate === 'studio'
+                  ? 'flex-row-reverse justify-between items-end'
+                  : 'justify-between items-start'
+            } border-b`}
             style={{
-              borderColor: primaryHex,
+              borderColor: activeTemplate === 'ledger' || activeTemplate === 'studio' ? '#0f172a' : primaryHex,
               ...(activeTemplate === 'modern'
                 ? {
                     background: `linear-gradient(120deg, ${modernHeaderPalette.startColor}, ${modernHeaderPalette.endColor})`,
@@ -990,7 +1022,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 : {})
             }}
           >
-            <div className="flex flex-1 min-w-0 items-start gap-3">
+            <div className={`flex flex-1 min-w-0 gap-3 ${activeTemplate === 'classic' ? 'flex-col items-center text-center' : 'items-start'}`}>
               {design.showLogo && (
                 safeLogoUrl
                   ? <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-16 h-16 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-2xs shrink-0" />
@@ -999,23 +1031,38 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
               <div className="min-w-0 flex-1">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ color: headerTextColor, fontSize: `${getHeaderFontSize(settings.name || '', 24, 0.54)}px` }}
+                  style={{
+                    color: activeTemplate === 'modern' || activeTemplate === 'executive' ? headerTextColor : '#0f172a',
+                    fontSize: `${getHeaderFontSize(settings.name || '', activeTemplate === 'studio' ? 22 : 24, 0.54)}px`
+                  }}
                 >
                   {settings.name}
                 </h1>
-                {settings.legalName && <p className="text-xs text-slate-700 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{settings.legalName}</p>}
-                <p className="invoice-company-address text-xs text-slate-700 mt-1 whitespace-nowrap overflow-hidden text-ellipsis">{settings.address}</p>
-                <div className="flex items-center gap-3 text-xs text-slate-700 mt-0.5 whitespace-nowrap">
+                {settings.legalName && (
+                  <p className={`text-xs font-semibold whitespace-nowrap overflow-hidden text-ellipsis ${activeTemplate === 'modern' || activeTemplate === 'executive' ? 'opacity-90' : 'text-slate-700'}`}>{settings.legalName}</p>
+                )}
+                <p className={`invoice-company-address text-xs mt-1 whitespace-nowrap overflow-hidden text-ellipsis ${activeTemplate === 'modern' || activeTemplate === 'executive' ? 'opacity-85' : 'text-slate-700'}`}>{settings.address}</p>
+                <div className={`flex items-center gap-3 text-xs mt-0.5 whitespace-nowrap ${activeTemplate === 'classic' ? 'justify-center flex-wrap' : ''} ${activeTemplate === 'modern' || activeTemplate === 'executive' ? 'opacity-90' : 'text-slate-700'}`}>
                   <span>تلفن: {toPersianDigits(settings.phone)}</span>
                   {settings.economicCode && <span>کد اقتصادی: {toPersianDigits(settings.economicCode)}</span>}
                 </div>
               </div>
             </div>
 
-            <div className="text-left shrink-0 max-w-[43%]">
+            <div className={`${activeTemplate === 'classic' ? 'w-full border-t border-amber-300/80 pt-3 text-center' : activeTemplate === 'studio' ? 'text-right shrink-0 max-w-[45%] border-l-4 pl-4' : activeTemplate === 'ledger' ? 'text-left shrink-0 max-w-[43%] border border-slate-400 p-2.5 bg-slate-50/70' : 'text-left shrink-0 max-w-[43%]'}`}
+              style={activeTemplate === 'studio' ? { borderColor: primaryHex } : undefined}
+            >
+              {activeTemplate === 'studio' && (
+                <div className="text-[11px] font-mono font-bold tracking-wider mb-0.5" style={{ color: primaryHex }}>
+                  #{invoice.invoiceNumber}
+                </div>
+              )}
               <span
                 className="font-bold block text-slate-950 whitespace-nowrap overflow-hidden text-ellipsis"
-                style={{ color: headerTextColor, fontSize: `${getHeaderFontSize(documentTitle, 20)}px` }}
+                style={{
+                  color: activeTemplate === 'modern' || activeTemplate === 'executive' ? headerTextColor : '#0f172a',
+                  fontSize: `${getHeaderFontSize(documentTitle, activeTemplate === 'studio' ? 22 : 20)}px`
+                }}
               >
                 {documentTitle}
               </span>
@@ -1025,26 +1072,75 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   ? { color: headerTextColor }
                   : undefined}
               >
-                <p className="whitespace-nowrap">شماره سند: <span className="font-mono font-bold text-slate-900">#{invoice.invoiceNumber}</span></p>
-                <p className="whitespace-nowrap">تاریخ صدور: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.date)}</span></p>
-                <p className="whitespace-nowrap">ساعت ثبت: <span className="font-semibold text-slate-800">{formatDocumentTime(invoice.created_at)}</span></p>
+                <p className="whitespace-nowrap">شماره سند: <span className={`font-mono font-bold ${activeTemplate === 'modern' || activeTemplate === 'executive' ? '' : 'text-slate-900'}`}>#{invoice.invoiceNumber}</span></p>
+                <p className="whitespace-nowrap">تاریخ صدور: <span className={`font-semibold ${activeTemplate === 'modern' || activeTemplate === 'executive' ? '' : 'text-slate-800'}`}>{toPersianDigits(invoice.date)}</span></p>
+                <p className="whitespace-nowrap">ساعت ثبت: <span className={`font-semibold ${activeTemplate === 'modern' || activeTemplate === 'executive' ? '' : 'text-slate-800'}`}>{formatDocumentTime(invoice.created_at)}</span></p>
                 {invoice.dueDate && (
-                  <p className="whitespace-nowrap">تاریخ سررسید: <span className="font-semibold text-slate-800">{toPersianDigits(invoice.dueDate)}</span></p>
+                  <p className="whitespace-nowrap">تاریخ سررسید: <span className={`font-semibold ${activeTemplate === 'modern' || activeTemplate === 'executive' ? '' : 'text-slate-800'}`}>{toPersianDigits(invoice.dueDate)}</span></p>
                 )}
               </div>
             </div>
           </div>
 
           <div className={`invoice-document-parties p-4 text-xs border ${presentation.partyCard}`}>
-            <span className="font-bold block mb-1" style={{ color: primaryHex }}>
-              {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / کارفرما:'}
-            </span>
-            <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
-            {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
-            {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
-            {client?.address && <p className="invoice-client-address text-slate-500">نشانی: {client.address}</p>}
-            {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
-            {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
+            {presentation.splitParties ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:border-l sm:pl-4 border-slate-200/80 space-y-1">
+                  <span className="font-bold block mb-1" style={{ color: primaryHex }}>
+                    {isPurchaseType ? 'مشخصات خریدار / کارفرما:' : 'مشخصات فروشنده / صادرکننده:'}
+                  </span>
+                  <p className="font-bold text-slate-900 text-sm">{settings.name}</p>
+                  {settings.phone && <p className="text-slate-600">تلفن: {toPersianDigits(settings.phone)}</p>}
+                  {settings.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(settings.economicCode)}</p>}
+                  {settings.address && <p className="text-slate-500 leading-relaxed">{settings.address}</p>}
+                </div>
+                <div className="space-y-1">
+                  <span className="font-bold block mb-1" style={{ color: primaryHex }}>
+                    {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / طرف‌حساب:'}
+                  </span>
+                  <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
+                  {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
+                  {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
+                  {client?.address && <p className="invoice-client-address text-slate-500">نشانی: {client.address}</p>}
+                  {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
+                  {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
+                </div>
+              </div>
+            ) : activeTemplate === 'studio' || activeTemplate === 'modern' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                <div>
+                  <span className="font-bold block mb-1 text-[11px]" style={{ color: primaryHex }}>
+                    {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / کارفرما:'}
+                  </span>
+                  <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
+                  {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
+                </div>
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-slate-500 block text-[11px]">اطلاعات تماس و هویتی</span>
+                  {client?.phone ? <p className="text-slate-700">تلفن: {toPersianDigits(client.phone)}</p> : <p className="text-slate-400">—</p>}
+                  {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
+                  {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-500 block text-[11px]">نشانی تحویل / اقامتگاه</span>
+                  {client?.address
+                    ? <p className="invoice-client-address text-slate-600 leading-relaxed">{client.address}</p>
+                    : <p className="invoice-client-address text-slate-400">ثبت نشده</p>}
+                </div>
+              </div>
+            ) : (
+              <div>
+                <span className="font-bold block mb-1" style={{ color: primaryHex }}>
+                  {isPurchaseType ? 'مشخصات فروشنده / تأمین‌کننده:' : 'مشخصات خریدار / کارفرما:'}
+                </span>
+                <p className="font-bold text-slate-900 text-sm">{invoice.clientName}</p>
+                {client?.companyName && <p className="text-slate-600">شرکت: {client.companyName}</p>}
+                {client?.phone && <p className="text-slate-500">شماره تماس: {toPersianDigits(client.phone)}</p>}
+                {client?.address && <p className="invoice-client-address text-slate-500">نشانی: {client.address}</p>}
+                {client?.economicCode && <p className="text-slate-500">کد اقتصادی: {toPersianDigits(client.economicCode)}</p>}
+                {client?.nationalCode && <p className="text-slate-500">کد ملی: {toPersianDigits(client.nationalCode)}</p>}
+              </div>
+            )}
           </div>
 
           <table className="invoice-document-items w-full text-right text-xs border-collapse table-fixed">
@@ -1062,7 +1158,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 className={`${presentation.tableHeader} border-b font-bold`}
                 style={activeTemplate === 'minimal'
                   ? { color: headerTextColor, borderColor: primaryHex }
-                  : { color: '#ffffff', backgroundColor: primaryHex, borderColor: primaryHex }}
+                  : activeTemplate === 'studio'
+                    ? { color: '#0f172a', backgroundColor: '#f8fafc', borderColor: '#0f172a' }
+                    : activeTemplate === 'executive'
+                      ? { color: '#ffffff', backgroundColor: '#0f172a', borderColor: '#d4af37' }
+                      : activeTemplate === 'ledger'
+                        ? { color: '#ffffff', backgroundColor: '#1e293b', borderColor: '#475569' }
+                        : { color: '#ffffff', backgroundColor: primaryHex, borderColor: primaryHex }}
               >
                 <th className="p-2 w-10 text-center">ردیف</th>
                 <th className="p-2 invoice-item-description">شرح کالا یا خدمات</th>
@@ -1101,9 +1203,25 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           <div className="flex flex-col sm:flex-row sm:justify-between items-end gap-4 pt-4 border-t border-slate-100">
             <div className="w-full sm:flex-1 space-y-3">
               {resolvedNotes && (
-                <div className="text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-slate-700">
+                <div className={`text-xs p-3.5 border ${
+                  activeTemplate === 'minimal' || activeTemplate === 'studio'
+                    ? 'bg-transparent border-r-2 border-y-0 border-l-0 rounded-none border-slate-400 text-slate-700'
+                    : activeTemplate === 'ledger' || activeTemplate === 'classic'
+                      ? 'bg-white border-slate-300 rounded-xs text-slate-700'
+                      : 'bg-slate-50 rounded-xl border-slate-200 text-slate-700'
+                }`}>
                   <span className="font-bold block mb-1 text-slate-900">{design.notesTitle}</span>
                   <p className="whitespace-pre-line leading-relaxed">{resolvedNotes}</p>
+                </div>
+              )}
+              {resolvedTerms && (
+                <div className={`text-xs p-3 border ${
+                  activeTemplate === 'minimal'
+                    ? 'bg-transparent border-slate-200 rounded-none text-slate-600'
+                    : 'bg-amber-50/50 border-amber-200/80 rounded-xl text-slate-700'
+                }`}>
+                  <span className="font-bold block mb-1 text-slate-900">شرایط پرداخت و تسویه:</span>
+                  <p className="whitespace-pre-line leading-relaxed">{resolvedTerms}</p>
                 </div>
               )}
             </div>
@@ -1133,7 +1251,14 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                     : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 text-base font-bold border-t pt-2 border-slate-200" style={{ color: primaryHex }}>
+              <div
+                className={`flex justify-between gap-3 text-base font-bold border-t pt-2 ${
+                  activeTemplate === 'studio'
+                    ? 'bg-slate-900 text-white px-3 py-2 rounded-lg border-t-0 mt-1'
+                    : 'border-slate-200'
+                }`}
+                style={activeTemplate === 'studio' ? undefined : { color: primaryHex }}
+              >
                 <span>
                   {hasVat
                     ? isProforma ? 'جمع کل برآورد پیش‌فاکتور (با مالیات ارزش افزوده):' : 'جمع کل فاکتور (با مالیات ارزش افزوده):'
@@ -1196,7 +1321,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                       )}
                     </div>
                   ) : (
-                    <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
+                    <div className={`h-16 flex items-center justify-center text-slate-400 text-xs px-4 ${
+                      presentation.signatureLineOnly
+                        ? 'border-b border-slate-400 rounded-none'
+                        : 'border border-dashed border-slate-300 rounded-xl'
+                    }`}>
                       (فاقد امضا)
                     </div>
                   )}
@@ -1209,7 +1338,11 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                   {safeStampUrl ? (
                     <img src={safeStampUrl} alt="مهر شرکت" className="max-h-20 object-contain mx-auto opacity-90" />
                   ) : (
-                    <div className="h-16 flex items-center justify-center text-slate-400 text-xs border border-dashed border-slate-300 rounded-xl px-4">
+                    <div className={`h-16 flex items-center justify-center text-slate-400 text-xs px-4 ${
+                      presentation.signatureLineOnly
+                        ? 'border-b border-slate-400 rounded-none'
+                        : 'border border-dashed border-slate-300 rounded-xl'
+                    }`}>
                       (محل مهر)
                     </div>
                   )}

@@ -6360,6 +6360,86 @@ await (async () => {
     console.log('✔ Phase 14 outbox deadlock prevention, finally-safe flush lock, and block-reason visibility verified');
   })();
 
+  // Phase 15: Outbox auth-recovery retry, posted invoice due_date preservation, factory reset completeness, and default warehouse balance sync
+  await (async () => {
+    const storeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
+    const outboxSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'offlineOutboxQueue.ts'), 'utf8');
+    const syncSource = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseSyncEngine.ts'), 'utf8');
+    const badgeSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OutboxSyncBadge.tsx'), 'utf8');
+
+    assert.match(storeSource, /offlineOutbox\.retryAuthDeferredItems\(syncContext\.tenantId\)/);
+    assert.match(storeSource, /syncDefaultWarehouseBalancesLocally/);
+    assert.match(storeSource, /habino_loan_contracts/);
+    assert.match(storeSource, /habino_warehouses_\$\{targetTenant\}/);
+    assert.match(storeSource, /habino_warehouse_groups_\$\{targetTenant\}/);
+    assert.match(storeSource, /habino_inventory_groups_\$\{targetTenant\}/);
+    assert.match(outboxSource, /public retryAuthDeferredItems\(/);
+    assert.match(syncSource, /dueDate:\s*remoteIsPosted && existingRawRow && existingRawRow\.due_date !== undefined/);
+    assert.match(syncSource, /\/api\/supabase\/data\/sync-equity/);
+    assert.match(badgeSource, /مایگریشن دسترسی RLS/);
+
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    const authTestTenant = 'aaaa1111-1111-4111-8111-111111111111';
+    const values = new Map<string, string>();
+    const storage: Storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+      clear: () => values.clear(),
+      key: (idx: number) => Array.from(values.keys())[idx] ?? null,
+      get length() { return values.size; }
+    };
+    (globalThis as any).window = { localStorage: storage };
+    (globalThis as any).localStorage = storage;
+
+    const previousSyncEquity = SupabaseSyncEngine.syncEquityRecord;
+    const previousSyncClient = SupabaseSyncEngine.syncClient;
+
+    try {
+      storage.setItem('habino_active_tenant_id', authTestTenant);
+      await offlineOutbox.clearTenant('all');
+      const authItem = offlineOutbox.enqueue('equityProfile', { id: 'ep-1', companyName: 'Test' }, authTestTenant);
+      const otherErrItem = offlineOutbox.enqueue('client', { id: 'c-other', name: 'Other' }, authTestTenant);
+
+      // Simulate RLS 42501 on equityProfile and permanent schema/payload error on client
+      const items = offlineOutbox.getPendingItems().filter(i => i.tenantId === authTestTenant);
+      const liveAuth = items.find(i => i.id === authItem.id);
+      const liveOther = items.find(i => i.id === otherErrItem.id);
+      if (liveAuth) {
+        liveAuth.status = 'failed';
+        liveAuth.attempts = 5;
+        liveAuth.errorMessage = 'نیاز به ورود مجدد با حساب کاربری معتبر یا اجرای مایگریشن دسترسی RLS جدول پروفایل سهامداری';
+      }
+      if (liveOther) {
+        liveOther.status = 'failed';
+        liveOther.attempts = 5;
+        liveOther.errorMessage = 'INVALID_PAYLOAD';
+      }
+
+      const resetCount = offlineOutbox.retryAuthDeferredItems(authTestTenant);
+      assert.equal(resetCount, 1);
+      const pendingAfter = offlineOutbox.getPendingItems().filter(item => item.tenantId === authTestTenant);
+      const resetAuthItem = pendingAfter.find(item => item.id === authItem.id);
+      const untouchedOtherItem = pendingAfter.find(item => item.id === otherErrItem.id);
+      assert.equal(resetAuthItem?.status, 'pending');
+      assert.equal(resetAuthItem?.attempts, 0);
+      assert.equal(resetAuthItem?.errorMessage, undefined);
+      assert.equal(untouchedOtherItem?.status, 'failed');
+      assert.equal(untouchedOtherItem?.attempts, 5);
+    } finally {
+      SupabaseSyncEngine.syncEquityRecord = previousSyncEquity;
+      SupabaseSyncEngine.syncClient = previousSyncClient;
+      await offlineOutbox.clearTenant('all');
+      if (originalWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = originalWindow;
+      if (originalLocalStorage === undefined) delete (globalThis as any).localStorage;
+      else (globalThis as any).localStorage = originalLocalStorage;
+    }
+
+    console.log('✔ Phase 15 outbox auth-recovery retry, reset completeness, and sync bridge checks verified');
+  })();
+
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {
   console.error(err);

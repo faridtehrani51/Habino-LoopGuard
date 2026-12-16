@@ -794,6 +794,16 @@
   color: var(--habino-brand-ink) !important;
 }
 
+:root[data-habino-view='workspace'] #accounting-sidebar-nav [data-accounting-nav]:not([aria-current='page']) {
+  transition-property: background-color, border-color !important;
+  color: var(--habino-ink-body) !important;
+}
+
+:root[data-habino-view='workspace'] #accounting-sidebar-nav [data-accounting-nav]:not([aria-current='page']):hover {
+  background-color: var(--habino-accent-soft) !important;
+  color: var(--habino-ink) !important;
+}
+
 .habino-impersonation-banner {
   border-color: var(--habino-brand-border);
   background-color: var(--habino-brand-soft);
@@ -949,11 +959,11 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  height: 94px;
+  height: 98px;
   overflow: hidden;
   padding: 8px;
   border: 1px solid #dbe2ea;
-  border-radius: 9px;
+  border-radius: 10px;
   background: #fff;
 }
 
@@ -990,23 +1000,188 @@
 .invoice-template-thumb-footer { display: flex; justify-content: space-between; margin-top: auto; }
 .invoice-template-thumb-footer span:first-child { width: 32%; height: 8px; }
 .invoice-template-thumb-footer span:last-child { width: 24%; height: 8px; background: var(--invoice-thumb-brand); }
-.invoice-template-thumb-modern { border: 0; box-shadow: 0 2px 8px #0f172a18; }
-.invoice-template-thumb-modern .invoice-template-thumb-header { border: 0; }
-.invoice-template-thumb-modern .invoice-template-thumb-parties span { border: 0; border-radius: 5px; background: #f1f5f9; }
-.invoice-template-thumb-minimal { border-color: transparent; border-radius: 0; }
-.invoice-template-thumb-minimal .invoice-template-thumb-header { border-bottom-color: #94a3b8; }
-.invoice-template-thumb-minimal .invoice-template-thumb-parties span { border: 0; background: transparent; }
-.invoice-template-thumb-classic { border: 3px double #475569; border-radius: 2px; }
-.invoice-template-thumb-classic .invoice-template-thumb-header { border-bottom: 2px solid #475569; }
-.invoice-template-thumb-executive { padding-top: 13px; }
-.invoice-template-thumb-executive .invoice-template-thumb-header { position: absolute; inset: 0 0 auto; padding: 5px 8px 4px; background: #0f172a; }
-.invoice-template-thumb-executive .invoice-template-thumb-header span { background: #d4af37 !important; }
-.invoice-template-thumb-atelier { background: #fffaf3; border-color: #f2d9cb; }
-.invoice-template-thumb-atelier::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--invoice-thumb-brand); }
-.invoice-template-thumb-atelier .invoice-template-thumb-parties span { border-color: #f2d9cb; background: #fff4eb; }
-.invoice-template-thumb-nordic::before { content: ''; position: absolute; inset: 0 0 0 auto; width: 3px; background: var(--invoice-thumb-brand); }
-.invoice-template-thumb-nordic .invoice-template-thumb-header { border-bottom-style: dashed; }
-.invoice-template-thumb-nordic .invoice-template-thumb-parties span { border: 0; border-bottom: 1px solid #dce8e7; border-radius: 0; background: transparent; }
+
+.invoice-template-thumb-professional {
+  border-top: 3px solid var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-professional .invoice-template-thumb-parties span {
+  border-inline-start: 2px solid var(--invoice-thumb-brand);
+}
+
+.invoice-template-thumb-modern {
+  border: 0;
+  padding-top: 24px;
+  box-shadow: 0 2px 10px #0f172a18;
+}
+.invoice-template-thumb-modern .invoice-template-thumb-header {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 5px 8px;
+  border: 0;
+  background: linear-gradient(120deg, var(--invoice-thumb-brand), color-mix(in srgb, var(--invoice-thumb-brand) 65%, #0f172a));
+}
+.invoice-template-thumb-modern .invoice-template-thumb-header span {
+  background: rgba(255, 255, 255, 0.85) !important;
+}
+.invoice-template-thumb-modern .invoice-template-thumb-parties span {
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 8%, #f8fafc);
+}
+.invoice-template-thumb-modern .invoice-template-thumb-parties span:last-child {
+  display: none;
+}
+
+.invoice-template-thumb-minimal {
+  border-color: #e2e8f0;
+  border-radius: 0;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-header {
+  border-bottom: 1px solid #94a3b8;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-parties span {
+  border: 0;
+  border-bottom: 1px solid #e2e8f0;
+  background: transparent;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-table span:first-child {
+  background: transparent !important;
+  border-bottom: 2px solid var(--invoice-thumb-brand);
+  border-radius: 0;
+}
+
+.invoice-template-thumb-classic {
+  border: 3px double #475569;
+  border-radius: 2px;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-header {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  border-bottom: 2px solid #475569;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-logo {
+  display: none;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-table span {
+  border: 1px solid #94a3b8;
+  border-radius: 0;
+}
+
+.invoice-template-thumb-executive {
+  padding-top: 24px;
+  border-color: #cbd5e1;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-header {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 5px 8px 4px;
+  background: #0f172a;
+  border-bottom: 2px solid #d4af37;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-header span {
+  background: #d4af37 !important;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-parties span {
+  border-inline-start: 2px solid #d4af37;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-table span:first-child {
+  background: #0f172a !important;
+}
+
+.invoice-template-thumb-atelier {
+  background: #fffaf3;
+  border-color: #f2d9cb;
+}
+.invoice-template-thumb-atelier::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 5px;
+  background: var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-atelier .invoice-template-thumb-header {
+  border-bottom-style: double;
+  border-bottom-color: #d6b4a1;
+}
+.invoice-template-thumb-atelier .invoice-template-thumb-parties span {
+  border-color: #f2d9cb;
+  background: #fff4eb;
+  border-radius: 6px;
+}
+
+.invoice-template-thumb-nordic::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 4px;
+  background: var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-nordic .invoice-template-thumb-header {
+  border-bottom-style: dashed;
+}
+.invoice-template-thumb-nordic .invoice-template-thumb-parties span {
+  border: 0;
+  border-bottom: 1px solid #99f6e4;
+  border-radius: 0;
+  background: #f0fdfa;
+}
+
+.invoice-template-thumb-ledger {
+  border: 1px solid #64748b;
+  border-radius: 3px;
+  background: #ffffff;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-header {
+  grid-template-columns: 28% 1fr 28%;
+  border: 1px solid #94a3b8;
+  padding: 3px 5px;
+  background: #f8fafc;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-parties span {
+  border: 1px solid #94a3b8;
+  border-radius: 0;
+  background: #ffffff;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-table span {
+  border: 1px solid #cbd5e1;
+  border-radius: 0;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-table span:first-child {
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 22%, #f1f5f9);
+}
+
+.invoice-template-thumb-studio {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-header {
+  grid-template-columns: 1fr 42%;
+  border-bottom: 2px solid #0f172a;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-logo {
+  display: none;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-title {
+  width: 80%;
+  height: 7px;
+  background: #0f172a !important;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-meta {
+  height: 11px;
+  border-radius: 4px !important;
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 16%, #f8fafc) !important;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-parties span {
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+  background: transparent;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-footer span:last-child {
+  background: #0f172a;
+  height: 10px;
+}
 
 .invoice-toolbar-menu-item {
   display: flex;
@@ -1085,6 +1260,7 @@
 
 [data-invoice-template='minimal'] .invoice-document-header {
   border-bottom-width: 1px;
+  border-bottom-color: #cbd5e1;
 }
 
 [data-invoice-template='minimal'] .invoice-document-parties,
@@ -1127,6 +1303,7 @@
 [data-invoice-template='atelier'] {
   background: #fffaf3;
   border-color: #f1d8c8;
+  border-inline-end: 6px solid var(--invoice-brand-color);
 }
 
 [data-invoice-template='atelier'] .invoice-document-header {
@@ -1144,6 +1321,10 @@
   color: var(--invoice-brand-color);
 }
 
+[data-invoice-template='nordic'] {
+  border-inline-start: 4px solid var(--invoice-brand-color);
+}
+
 [data-invoice-template='nordic'] .invoice-document-header {
   border-bottom-style: dashed;
 }
@@ -1156,6 +1337,46 @@
 [data-invoice-template='nordic'] .invoice-document-meta {
   letter-spacing: .03em;
   font-size: .68rem;
+}
+
+[data-invoice-template='ledger'] {
+  border: 1px solid #64748b;
+  border-radius: 4px;
+}
+
+[data-invoice-template='ledger'] .invoice-document-header {
+  border-bottom: 2px solid #0f172a;
+}
+
+[data-invoice-template='ledger'] .invoice-document-parties {
+  border-radius: 2px;
+  border-color: #94a3b8;
+}
+
+[data-invoice-template='ledger'] .invoice-document-items th,
+[data-invoice-template='ledger'] .invoice-document-items td {
+  border: 1px solid #cbd5e1;
+}
+
+[data-invoice-template='studio'] {
+  border: 1px solid #e2e8f0;
+  border-radius: 1.25rem;
+}
+
+[data-invoice-template='studio'] .invoice-document-header {
+  border-bottom: 3px solid #0f172a;
+}
+
+[data-invoice-template='studio'] .invoice-document-parties {
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-invoice-template='studio'] .invoice-document-items thead tr {
+  border-bottom: 2px solid #0f172a;
 }
 
 [data-habino-public-invoice] {

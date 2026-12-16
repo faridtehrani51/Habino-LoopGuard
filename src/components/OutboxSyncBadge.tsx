@@ -375,7 +375,10 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                   const isLogicErr = Boolean(item.errorMessage && isPermanentLogicError(item.errorMessage));
                   const needsSupabaseLogin = Boolean(item.errorMessage && isAuthDeferredSyncError(item.errorMessage));
                   const needsDbMigrationHint = Boolean(
-                    item.errorMessage && item.errorMessage.includes('LEDGER_UNBALANCED')
+                    item.errorMessage && (
+                      item.errorMessage.includes('LEDGER_UNBALANCED') ||
+                      item.errorMessage.includes('مایگریشن دسترسی RLS')
+                    )
                   );
 
                   return (

@@ -2696,6 +2696,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
                         <option value="executive">امپریال مدیریتی (Executive)</option>
                         <option value="atelier">آتلیه گرم (Atelier)</option>
                         <option value="nordic">نوردیک آرام (Nordic)</option>
+                        <option value="ledger">دفتر رسمی و تراز تجاری (Ledger)</option>
+                        <option value="studio">استودیویی مجله‌ای (Editorial Studio)</option>
                       </select>
                     </div>
                     <div>

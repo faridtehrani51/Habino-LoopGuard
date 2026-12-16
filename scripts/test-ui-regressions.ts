@@ -366,13 +366,19 @@ assert.equal(sanitizeInvoiceImageUrl('http://cdn.example.com/logo.png'), '');
 assert.equal(sanitizeInvoiceImageUrl('javascript:alert(1)'), '');
 assert.equal(sanitizeInvoiceImageUrl(`data:image/png;base64,${'A'.repeat(500_001)}`), '');
 
-const invoiceTemplates = ['professional', 'modern', 'minimal', 'classic', 'executive', 'atelier', 'nordic'] as const;
+const invoiceTemplates = ['professional', 'modern', 'minimal', 'classic', 'executive', 'atelier', 'nordic', 'ledger', 'studio'] as const;
 for (const template of invoiceTemplates) {
   const thumbnail = renderToStaticMarkup(createElement(InvoiceTemplateThumbnail, { template, primaryColor: '#123456' }));
   assert.match(thumbnail, new RegExp(`data-template-thumb="${template}"`));
   if (template === 'executive') assert.doesNotMatch(thumbnail, /invoice-template-thumb-stats/);
   assert.match(css, new RegExp(`data-invoice-template=['"]${template}['"]|invoice-template-thumb-${template}`));
 }
+assert.match(invoicePreview, /value === 'ledger'/);
+assert.match(invoicePreview, /value === 'studio'/);
+assert.match(publicInvoiceView, /value === 'ledger'/);
+assert.match(publicInvoiceView, /value === 'studio'/);
+assert.match(invoiceSettingsModal, /انتخاب یکی از ۹ قالب استاندارد هابینو/);
+assert.match(invoiceSettingsModal, /bg-\[var\(--habino-surface-secondary\)\]/);
 assert.match(css, /\[class\*='bg-linear-to-'\]/);
 assert.match(checks, /<ModalPortal onClose=\{\(\) => setShowModal\(false\)\}/);
 assert.match(checks, /max-w-2xl/);

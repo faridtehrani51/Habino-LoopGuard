@@ -147,7 +147,9 @@ export type InvoiceTemplate =
   | 'classic'
   | 'executive'
   | 'atelier'
-  | 'nordic';
+  | 'nordic'
+  | 'ledger'
+  | 'studio';
 
 export interface InvoiceDesignConfig {
   primaryColor?: string; // Hex color or preset e.g. #1e40af, #047857, #b91c1c, #4f46e5, #0f172a

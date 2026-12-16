@@ -1851,6 +1851,31 @@ assert(documentNotesAssigneeIsResolvedFromTenantUsers, {
     : 'خطا: فیلد انتخاب همکار، محدودیت اعضای مستأجر یا حذف متن کمکی پیگیری ناقص است.'
 });
 
+const equity20261218Migration = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261218_harden_equity_rls_and_factory_reset.sql'),
+  'utf8'
+);
+const equityHardeningSecured =
+  equity20261218Migration.includes('public.has_tenant_access(tenant_id::text)') &&
+  equity20261218Migration.includes('REVOKE ALL ON public.equity_company_profiles FROM PUBLIC, anon') &&
+  equity20261218Migration.includes('REVOKE ALL ON public.fixed_assets FROM PUBLIC, anon') &&
+  equity20261218Migration.includes("'loan_contracts'") &&
+  equity20261218Migration.includes("'warehouse_inventory_operations'") &&
+  equity20261218Migration.includes("'document_notes'") &&
+  serverCode.includes("app.post('/api/supabase/data/sync-equity'") &&
+  serverCode.includes('verifySupabaseBridgeTenantAccess') &&
+  serverCode.includes("'loan_contracts'") &&
+  serverCode.includes("'document_notes'");
+
+assert(equityHardeningSecured, {
+  id: 'SEC-EQUITY-RLS-20261218',
+  name: 'ایمن‌سازی RLS سهامداری/دارایی ثابت، پل سروری sync-equity و پوشش کامل ریست فکتوری',
+  category: 'RLS_ISOLATION',
+  message: equityHardeningSecured
+    ? 'تأیید شد: جداول سهامداری و دارایی ثابت با has_tenant_access و سلب دسترسی anon ایمن شدند و پل سروری با بررسی مستأجر همراه با ریست فکتوری کامل فعال است.'
+    : 'خطا: مهاجرت 20261218، پل سروری /api/supabase/data/sync-equity یا پوشش ریست فکتوری در سرور ناقص است.'
+});
+
 // ------------------------------------------------------------------------------
 // SUMMARY REPORT
 // ------------------------------------------------------------------------------

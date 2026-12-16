@@ -1211,7 +1211,9 @@ export const Settings: React.FC<SettingsProps> = ({
                 { id: 'classic', name: 'قالب کلاسیک (Classic)', desc: 'فاکتور سنتی شرکتی با دو خط مشکی و تفکیک سنتی بدهکار/بستانکار' },
                 { id: 'executive', name: 'قالب مدیریتی (Executive)', desc: 'سرمه‌ای و طلایی برای ارائه رسمی و ممتاز' },
                 { id: 'atelier', name: 'قالب آتلیه (Atelier)', desc: 'زمینه گرم و قاب ظریف برای برندهای خلاق' },
-                { id: 'nordic', name: 'قالب نوردیک (Nordic)', desc: 'چیدمان روشن و خلوت با نشانه‌های سبزآبی' }
+                { id: 'nordic', name: 'قالب نوردیک (Nordic)', desc: 'چیدمان روشن و خلوت با نشانه‌های سبزآبی' },
+                { id: 'ledger', name: 'سند رسمی و تراز (Ledger)', desc: 'جدول رسمی فروشنده/خریدار با ساختار تراز بازرگانی' },
+                { id: 'studio', name: 'استودیویی مجله‌ای (Studio)', desc: 'سربرگ نامتقارن معاصر با شماره‌گذاری درشت و کنتراست بالا' }
               ] as const).map(tmpl => {
                 const isSelected = (settings.defaultInvoiceTemplate || 'professional') === tmpl.id;
                 return (

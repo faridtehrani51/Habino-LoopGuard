@@ -41,7 +41,9 @@ const isPublicInvoiceTemplate = (value: unknown): value is InvoiceTemplate =>
   value === 'classic' ||
   value === 'executive' ||
   value === 'atelier' ||
-  value === 'nordic';
+  value === 'nordic' ||
+  value === 'ledger' ||
+  value === 'studio';
 
 interface PublicInvoiceViewProps {
   token: string;
@@ -496,28 +498,50 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         id="printable-public-invoice"
         data-invoice-isolated="true"
         data-invoice-template={activeTemplate}
-        className="max-w-4xl mx-auto bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden p-6 sm:p-10 space-y-8"
+        className={`max-w-4xl mx-auto bg-white shadow-xl border overflow-hidden p-6 sm:p-10 space-y-8 ${
+          activeTemplate === 'classic' || activeTemplate === 'minimal'
+            ? 'rounded-none border-slate-300'
+            : activeTemplate === 'ledger'
+              ? 'rounded-xs border-slate-500'
+              : activeTemplate === 'atelier'
+                ? 'rounded-[2rem] border-rose-200 bg-[#fffdf8]'
+                : activeTemplate === 'nordic'
+                  ? 'rounded-[1.75rem] border-teal-100'
+                  : activeTemplate === 'executive'
+                    ? 'rounded-lg border-slate-300 border-t-8'
+                    : 'rounded-3xl border-slate-200'
+        }`}
         style={{ '--invoice-brand-color': primaryColor } as React.CSSProperties}
       >
         {/* Invoice Top Header */}
         <div
-          className="invoice-document-header flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b-2 border-slate-900 pb-6"
+          className={`invoice-document-header flex gap-4 border-b-2 pb-6 ${
+            activeTemplate === 'classic'
+              ? 'flex-col items-center text-center'
+              : activeTemplate === 'studio'
+                ? 'flex-col sm:flex-row-reverse justify-between items-start sm:items-end'
+                : 'flex-col sm:flex-row justify-between items-start sm:items-center'
+          }`}
           style={activeTemplate === 'modern'
             ? {
                 background: `linear-gradient(120deg, ${modernHeaderPalette.startColor}, ${modernHeaderPalette.endColor})`,
-                color: modernHeaderPalette.textColor
+                color: modernHeaderPalette.textColor,
+                borderColor: primaryColor
               }
-            : undefined}
+            : { borderColor: activeTemplate === 'ledger' || activeTemplate === 'studio' ? '#0f172a' : primaryColor }}
         >
           <div className="space-y-1.5 min-w-0 flex-1">
-            <div className="flex items-center gap-3">
+            <div className={`flex items-center gap-3 ${activeTemplate === 'classic' ? 'flex-col justify-center' : ''}`}>
               {showLogo && (safeLogoUrl
                 ? <img src={safeLogoUrl} alt={settings.name || 'لوگوی شرکت'} className="w-14 h-14 object-contain rounded-xl border border-slate-200 bg-white p-1 shrink-0" />
                 : <HabinoBrandLogo className="w-14 h-14 shrink-0" alt="لوگوی رسمی هابینو" />)}
               <div className="min-w-0">
                 <h1
                   className="font-black text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ color: headerTextColor, fontSize: `${getPublicHeaderFontSize(settings.name || 'شرکت ارائه‌دهنده خدمات', 24, 350)}px` }}
+                  style={{
+                    color: activeTemplate === 'modern' || activeTemplate === 'executive' ? headerTextColor : '#0f172a',
+                    fontSize: `${getPublicHeaderFontSize(settings.name || 'شرکت ارائه‌دهنده خدمات', 24, 350)}px`
+                  }}
                 >
                   {settings.name || 'شرکت ارائه‌دهنده خدمات'}
                 </h1>
@@ -529,16 +553,16 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 pt-1">
+            <div className={`flex flex-wrap items-center gap-3 text-xs pt-1 ${activeTemplate === 'classic' ? 'justify-center' : ''} ${activeTemplate === 'modern' || activeTemplate === 'executive' ? 'opacity-90' : 'text-slate-700'}`}>
               {settings.phone && (
                 <span className="flex items-center gap-1 whitespace-nowrap">
-                  <Phone className="w-3.5 h-3.5 text-slate-400" />
+                  <Phone className="w-3.5 h-3.5 opacity-60" />
                   {toPersianDigits(settings.phone)}
                 </span>
               )}
               {settings.address && (
                 <span className="invoice-company-address flex items-center gap-1 whitespace-nowrap overflow-hidden text-ellipsis">
-                  <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                  <MapPin className="w-3.5 h-3.5 opacity-60" />
                   {settings.address}
                 </span>
               )}
@@ -550,8 +574,16 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
 
           {/* Invoice Document Metadata */}
           <div
-            className="invoice-document-meta bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5 w-full sm:w-auto sm:min-w-[220px] sm:shrink-0 text-right"
-            style={{ color: '#0f172a' }}
+            className={`invoice-document-meta p-4 text-xs space-y-1.5 w-full sm:w-auto sm:min-w-[220px] sm:shrink-0 ${
+              activeTemplate === 'classic'
+                ? 'bg-amber-50/70 border border-amber-300 rounded-none text-center'
+                : activeTemplate === 'ledger'
+                  ? 'bg-slate-50 border border-slate-400 rounded-xs text-right'
+                  : activeTemplate === 'studio'
+                    ? 'bg-transparent border-l-4 pl-4 pr-0 rounded-none text-right'
+                    : 'bg-slate-50 border border-slate-200 rounded-2xl text-right'
+            }`}
+            style={{ color: '#0f172a', ...(activeTemplate === 'studio' ? { borderColor: primaryColor } : {}) }}
           >
             <h2
               className="font-black whitespace-nowrap overflow-hidden text-ellipsis text-center"
@@ -583,8 +615,20 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         </div>
 
         {/* Client (Counterparty) Details */}
-        <div className="invoice-document-parties bg-slate-50/70 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-2">
-          <span className="text-xs font-black text-slate-400 tracking-wider uppercase block">
+        <div className={`invoice-document-parties p-4 sm:p-5 space-y-2 border ${
+          activeTemplate === 'studio'
+            ? 'bg-transparent border-y border-x-0 border-slate-300 rounded-none'
+            : activeTemplate === 'minimal'
+              ? 'bg-white border-y border-slate-200 rounded-none'
+              : activeTemplate === 'classic'
+                ? 'bg-amber-50/50 border-amber-300 rounded-none'
+                : activeTemplate === 'ledger'
+                  ? 'bg-white border-slate-400 rounded-xs'
+                  : activeTemplate === 'executive'
+                    ? 'bg-slate-50 border-slate-200 border-r-4 border-r-[#d4af37] rounded-lg'
+                    : 'bg-slate-50/70 border-slate-200 rounded-2xl'
+        }`}>
+          <span className="text-xs font-black tracking-wider uppercase block" style={{ color: primaryColor }}>
             مشخصات خریدار / کارفرما
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -619,10 +663,16 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
             </colgroup>
             <thead>
             <tr
-              className={`font-bold ${activeTemplate === 'minimal' ? '' : 'text-white'}`}
+              className={`font-bold ${activeTemplate === 'minimal' || activeTemplate === 'studio' ? '' : 'text-white'}`}
               style={activeTemplate === 'minimal'
                 ? { color: headerTextColor, borderColor: primaryColor }
-                : { color: '#ffffff', backgroundColor: primaryColor }}
+                : activeTemplate === 'studio'
+                  ? { color: '#0f172a', backgroundColor: '#f8fafc', borderColor: '#0f172a' }
+                  : activeTemplate === 'executive'
+                    ? { color: '#ffffff', backgroundColor: '#0f172a', borderColor: '#d4af37' }
+                    : activeTemplate === 'ledger'
+                      ? { color: '#ffffff', backgroundColor: '#1e293b', borderColor: '#475569' }
+                      : { color: '#ffffff', backgroundColor: primaryColor }}
             >
                 <th className="p-2 rounded-r-xl w-10 text-center">ردیف</th>
                 <th className="p-2 invoice-item-description">شرح کالا یا خدمات</th>
@@ -690,7 +740,17 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
           </div>
 
           {/* Totals Table */}
-          <div className="invoice-document-total w-full sm:w-80 sm:shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
+          <div className={`invoice-document-total w-full sm:w-80 sm:shrink-0 border p-4 text-xs space-y-2.5 ${
+            activeTemplate === 'ledger'
+              ? 'bg-slate-50 border-2 border-slate-400 rounded-xs'
+              : activeTemplate === 'minimal'
+                ? 'bg-white border-t-2 border-slate-900 border-x-0 border-b-0 rounded-none'
+                : activeTemplate === 'classic'
+                  ? 'bg-amber-50/50 border-amber-400 rounded-none'
+                  : activeTemplate === 'executive'
+                    ? 'bg-slate-50 border-slate-300 border-r-4 border-r-[#d4af37] rounded-lg'
+                    : 'bg-slate-50 border-slate-200 rounded-2xl'
+          }`}>
             <div className="flex justify-between items-center gap-3 text-slate-600">
               <span>جمع اقلام:</span>
               <span className="font-mono font-semibold tabular-nums">{formatCurrency(financialSummary.subtotal, settings.currency)}</span>
@@ -715,7 +775,14 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
                   : `${formatCurrency(0, settings.currency)} (بدون مالیات / معاف)`}
               </span>
             </div>
-            <div className="border-t border-slate-300 pt-2 flex justify-between items-center gap-3 font-black text-sm" style={{ color: primaryColor }}>
+            <div
+              className={`border-t pt-2 flex justify-between items-center gap-3 font-black text-sm ${
+                activeTemplate === 'studio'
+                  ? 'bg-slate-900 text-white px-3 py-2 rounded-lg border-t-0 mt-1'
+                  : 'border-slate-300'
+              }`}
+              style={activeTemplate === 'studio' ? undefined : { color: primaryColor }}
+            >
               <span>
                 {hasVat
                   ? isInvoiceProforma

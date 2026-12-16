@@ -2218,6 +2218,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
       nextState.inventory = inventoryChanges.inventory;
       await persistInventoryLocally(nextState.inventory);
+      syncDefaultWarehouseBalancesLocally(currentTenant, nextState.inventory);
     }
 
     financialStateRef.current = {
@@ -2398,6 +2399,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
       nextState.inventory = inventoryChanges.inventory;
       await persistInventoryLocally(nextState.inventory);
+      syncDefaultWarehouseBalancesLocally(currentTenant, nextState.inventory);
     }
 
     financialStateRef.current = {
@@ -2504,6 +2506,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (nextState.inventory && inventoryChanges.changedItems.length > 0) {
       nextState.inventory = inventoryChanges.inventory;
       await persistInventoryLocally(nextState.inventory);
+      syncDefaultWarehouseBalancesLocally(currentTenant, nextState.inventory);
     }
 
     financialStateRef.current = {
@@ -3303,6 +3306,52 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
   };
 
+  const syncDefaultWarehouseBalancesLocally = (
+    tenantId: string,
+    nextInventory: InventoryItem[],
+    removedItemIds: string[] = []
+  ) => {
+    if (typeof localStorage === 'undefined' || !tenantId || tenantId === 'all') return;
+    const storageKey = `habino_warehouses_${tenantId}`;
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) return;
+      const warehouses = parsed as InventoryWarehouse[];
+      const tenantWarehouses = warehouses.filter(w => (w.tenantId || tenantId) === tenantId);
+      const defaultWarehouse = tenantWarehouses.find(w => w.isDefault) || tenantWarehouses[0];
+      if (!defaultWarehouse) return;
+
+      const tenantItems = nextInventory.filter(item =>
+        (item.tenantId || 'tenant-main') === tenantId && item.type !== 'service'
+      );
+      const nonDefaultWarehouses = tenantWarehouses.filter(w => w.id !== defaultWarehouse.id);
+      const nextStockByItem: Record<string, number> = { ...(defaultWarehouse.stockByItem || {}) };
+      for (const removedId of removedItemIds) {
+        delete nextStockByItem[removedId];
+      }
+      for (const item of tenantItems) {
+        const nonDefaultSum = nonDefaultWarehouses.reduce((sum, w) => {
+          const val = Number(w.stockByItem?.[item.id] ?? 0);
+          return sum + (Number.isFinite(val) ? val : 0);
+        }, 0);
+        const totalStock = Math.max(0, Number(item.stock ?? 0));
+        nextStockByItem[item.id] = Math.max(0, totalStock - nonDefaultSum);
+      }
+
+      const updatedWarehouses = warehouses.map(w =>
+        w.id === defaultWarehouse.id ? { ...w, stockByItem: nextStockByItem } : w
+      );
+      localStorage.setItem(storageKey, JSON.stringify(updatedWarehouses));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('habino_warehouses_updated', { detail: { tenantId } }));
+      }
+    } catch (error) {
+      console.warn('[Warehouse] Could not align default warehouse stock balances:', error);
+    }
+  };
+
   const syncInventoryMutation = async (
     tenantId: string,
     payload: { operation: 'upsert'; item: InventoryItem } | { operation: 'delete'; id: string; item: InventoryItem }
@@ -3518,7 +3567,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const nextEntries = hasOpeningBalance
       ? replaceInventoryOpeningEntries(previousEntries, newItem, currentTenant, resolvedOpeningSource)
       : previousEntries;
-    await persistInventoryLocally([...currentInventory, newItem], nextEntries);
+    const nextInventory = [...currentInventory, newItem];
+    await persistInventoryLocally(nextInventory, nextEntries);
+    syncDefaultWarehouseBalancesLocally(currentTenant, nextInventory);
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'upsert', item: newItem });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
@@ -3633,6 +3684,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       : previousEntries;
     const nextInventory = currentInventory.map(item => item.id === id ? nextItem : item);
     await persistInventoryLocally(nextInventory, nextEntries);
+    syncDefaultWarehouseBalancesLocally(currentTenant, nextInventory);
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'upsert', item: nextItem });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
@@ -3711,10 +3763,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       entry.documentNumber !== openingDocNumber ||
       (entry.tenantId || 'tenant-main') !== currentTenant
     );
+    const nextInventory = currentInventory.filter(existing => existing.id !== id);
     await persistInventoryLocally(
-      currentInventory.filter(existing => existing.id !== id),
+      nextInventory,
       nextEntries
     );
+    syncDefaultWarehouseBalancesLocally(currentTenant, nextInventory, [item.id]);
     await syncEquityCapitalForOpening30101Delta(currentTenant, previousEntries, nextEntries);
     await syncInventoryMutation(currentTenant, { operation: 'delete', id: item.id, item });
     await syncOpeningInventoryEntries(currentTenant, previousEntries, nextEntries);
@@ -5114,7 +5168,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       entries: 'accountingEntries',
       installment: 'installments',
       bankAccount: 'bankAccounts',
-      inventory: 'inventory'
+      inventory: 'inventory',
+      loanContract: 'loanContracts'
     };
     const collectionByPayloadKey: Record<string, string> = {
       invoice: 'invoices',
@@ -5134,7 +5189,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       bankAccounts: 'bankAccounts',
       project: 'projects',
       projects: 'projects',
-      inventory: 'inventory'
+      inventory: 'inventory',
+      loanContract: 'loanContracts',
+      loanContracts: 'loanContracts'
     };
     const parseStrictCreatedAt = (value: unknown): number => {
       if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -5268,6 +5325,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const remainingEntries = retainPostResetRows(financialStateRef.current.accountingEntries, 'accountingEntries');
     const remainingClients = retainPostResetRows(financialStateRef.current.clients, 'clients');
     const remainingBanks = retainPostResetRows(financialStateRef.current.bankAccounts, 'bankAccounts');
+    const remainingLoanContracts = retainPostResetRows(loanContractsRef.current, 'loanContracts');
     removeInvoiceSignatures(filterRowsForTenant(financialStateRef.current.invoices, targetTenant));
     const remainingInventory = preserveInventory
       ? financialStateRef.current.inventory
@@ -5276,6 +5334,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     clearStoredPayrollDataForTenant(targetTenant);
     clearSavedFloatingTafsiliForTenant(targetTenant);
     await clearEquityRecordsForTenant(targetTenant);
+    if (!preserveInventory) {
+      localStorage.removeItem(`habino_warehouses_${targetTenant}`);
+      localStorage.removeItem(`habino_warehouse_groups_${targetTenant}`);
+      localStorage.removeItem(`habino_inventory_groups_${targetTenant}`);
+    } else {
+      syncDefaultWarehouseBalancesLocally(targetTenant, remainingInventory);
+    }
     await offlineOutbox.clearTenant(targetTenant);
     HabinoOfflineQueue.clearQueue(targetTenant);
     clearTenantQueueStorage('habino_offline_queue', targetTenant);
@@ -5305,6 +5370,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     localStorage.setItem('habino_installments', JSON.stringify(remainingInstallments));
     localStorage.setItem('habino_entries', JSON.stringify(remainingEntries));
     localStorage.setItem('habino_projects', JSON.stringify(remainingProjects));
+    localStorage.setItem('habino_loan_contracts', JSON.stringify(remainingLoanContracts));
     clearOcrDocumentsForTenant(targetTenant);
     if (mode === 'full') {
       HabinoConflictResolutionEngine.clearHistory();
@@ -5366,6 +5432,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     setClients(remainingClients);
     setBankAccounts(remainingBanks);
     setInventory(remainingInventory);
+    loanContractsRef.current = remainingLoanContracts;
+    setLoanContracts(remainingLoanContracts);
 
     financialStateRef.current = {
       invoices: remainingInvoices,
@@ -6366,6 +6434,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         authSyncInProgress = true;
         void (async () => {
           try {
+            offlineOutbox.retryAuthDeferredItems(syncContext.tenantId);
             await offlineOutbox.flushQueue({ tenantId: syncContext.tenantId });
             await performAutoBootSyncRef.current?.(syncContext.tenantId);
           } catch (error) {

@@ -217,7 +217,8 @@ export const isAuthDeferredSyncError = (errorOrMessage: unknown): boolean => {
     msg.includes('AUTH_TENANT_MISSING') ||
     msg.includes('42501') ||
     normalized.includes('row-level security policy') ||
-    normalized.includes('نیاز به ورود مجدد با حساب کاربری معتبر یا اجرای مایگریشن rls جدول طرف‌های حساب')
+    msg.includes('نیاز به ورود مجدد با حساب کاربری معتبر') ||
+    msg.includes('مایگریشن دسترسی RLS')
   );
 };
 
@@ -843,6 +844,33 @@ class OfflineOutboxQueue {
         continue;
       }
 
+      if (
+        ['equityProfile', 'equityOwnership', 'equityEvent', 'fixedAsset', 'loanContract', 'warehouse', 'warehouseOperation', 'inventoryStructure'].includes(item.type)
+      ) {
+        const config = getSupabaseConfig();
+        if (!config.isConfigured) {
+          item.errorMessage = 'برای همگام‌سازی خودکار اسناد با ابر، اتصال Supabase پیکربندی نشده است.';
+          this.saveToStorage();
+          continue;
+        }
+        try {
+          const auth = await getFreshSupabaseAccessToken(getSupabaseClient());
+          if ((!auth.accessToken || !auth.session?.user) && !isLocalSupabaseBridgeAllowed()) {
+            item.errorMessage = [
+              'نیازمند ورود مجدد برای همگام‌سازی ابری؛ نشست احراز‌شده Supabase در دسترس نیست یا تمدید نشد.',
+              auth.error,
+              'پس از ورود، صف خودکار دوباره تلاش می‌کند.'
+            ].filter(Boolean).join(' ');
+            this.saveToStorage();
+            continue;
+          }
+        } catch (error) {
+          item.errorMessage = `بررسی نشست Supabase ناموفق بود: ${error instanceof Error ? error.message : 'خطای نامشخص'}`;
+          this.saveToStorage();
+          continue;
+        }
+      }
+
       item.status = 'syncing';
       item.attempts += 1;
       item.lastAttemptAt = Date.now();
@@ -952,6 +980,24 @@ class OfflineOutboxQueue {
     } finally {
       this.isFlushing = false;
     }
+  }
+
+  public retryAuthDeferredItems(tenantId?: string): number {
+    if (this.isReadOnlySupportMode) return 0;
+    let resetCount = 0;
+    for (const item of this.items) {
+      if (tenantId && item.tenantId !== tenantId) continue;
+      if (item.status === 'synced') continue;
+      if (!isAuthDeferredSyncError(item.errorMessage)) continue;
+      item.status = 'pending';
+      item.attempts = 0;
+      item.errorMessage = undefined;
+      resetCount += 1;
+    }
+    if (resetCount > 0) {
+      this.saveToStorage();
+    }
+    return resetCount;
   }
 
   public async retryItem(id: string): Promise<{ synced: boolean; error?: string }> {

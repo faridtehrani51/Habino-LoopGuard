@@ -194,6 +194,17 @@ export const INITIAL_ADRS: ArchitectureDecisionRecord[] = [
     consequences: 'پایداری ۱۰۰٪ نسخه اول و امکان ارتقای ماژولار هر کسب‌وکار مطابق نیاز واقعی بدون شلوغ‌شدن محیط پایه.',
     technicalOwner: 'شورای معماری محصول هابینو حسابداری',
     updatedAt: '1405/09/18'
+  },
+  {
+    id: 'adr-008',
+    code: 'ADR-008',
+    title: 'اصلاح استاندارد پیش‌فرض‌های RBAC، تفویض مجوز با تأیید کارفرما، پنهان‌سازی مطلق منو و داشبوردهای شخصی‌سازی‌شده',
+    status: 'accepted',
+    context: 'پیش‌فرض‌های اولیه نقش‌ها (دسترسی صندوق‌دار به موجودی انبار و بانک، دسترسی انباردار به فاکتور مالی، و نبود مجوز سود/دفتر کل برای حسابرس) با اصل تفکیک وظایف سازگار نبود و منوها و ویجت‌های سود داشبورد بر اساس مجوز واقعی کاربر فیلتر نمی‌شدند.',
+    decision: 'تنظیم خط مبنای ایمن برای ۵ نقش مستأجر با قابلیت اعطا و سفارشی‌سازی نهایی توسط کارفرما (tenant_owner)، اتصال صددرصدی سایدبار به مجوز واقعی بدون رندر آیتم غیرمجاز (Zero Visual Leak)، و ارائه کاتالوگ ویجت/نمودار داشبورد اختصاصی و شخصی‌سازی‌شده برای هر نقش.',
+    consequences: 'تضمین کنترل داخلی، حذف کامل نشت دیداری ارقام سود و خزانه کل به پرسنل اجرایی، و حفظ انعطاف کسب‌وکار با تأیید آگاهانه کارفرما.',
+    technicalOwner: 'شورای امنیت، کنترل دسترسی و تجربه کاربری هابینو',
+    updatedAt: '1405/09/16'
   }
 ];
 
@@ -795,6 +806,48 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Stocktake Reconciliation', 'Price Tiers', 'Tenant Notes & Mentions'],
     dependencies: ['m-fut-201'],
     assigneeRole: 'تیم محصول و هسته عملیات',
+    progressPercent: 0
+  },
+  {
+    id: 'm-fut-206',
+    phaseId: 'phase-future-accounting',
+    phaseTitle: 'فاز ۴ (آینده): ماژول‌های تخصصی حسابداری و بسته‌های اصناف پیشرفته',
+    day: 113,
+    targetQuarter: 'نسخه V1.1',
+    title: 'اصلاح پیش‌فرض‌های RBAC نقش‌ها، اعطای مجوز با تأیید کارفرما و پنهان‌سازی مطلق منوها',
+    description: 'اصلاح ماتریس دسترسی صندوق‌دار، انباردار، حسابدار و حسابرس طبق تفکیک وظایف، فعال‌سازی سفارشی‌سازی مجوز هر نقش/کاربر با تأیید کارفرما و اتصال سایدبار/اعلان‌ها به مجوز واقعی (Zero Visual Leak).',
+    status: 'planned',
+    category: 'multitenancy',
+    priority: 'P0',
+    complexity: 'high',
+    riskLevel: 'medium',
+    kpiMetric: 'صفر دسترسی غیرمجاز بین فروش، انبار و خزانه و عدم رندر منوهای فاقد مجوز',
+    technicalRationale: 'اجرای مصوبه جلسه ۱۶ آذر بنیان‌گذار و مشاور ارشد برای حاکمیت کامل کارفرما و کنترل داخلی.',
+    adrRef: 'ADR-008',
+    techStack: ['HabinoAuthEngine', 'UserManagementView', 'Tenant RLS Audit'],
+    dependencies: ['m-baz-03'],
+    assigneeRole: 'تیم امنیت و کنترل دسترسی',
+    progressPercent: 0
+  },
+  {
+    id: 'm-fut-207',
+    phaseId: 'phase-future-accounting',
+    phaseTitle: 'فاز ۴ (آینده): ماژول‌های تخصصی حسابداری و بسته‌های اصناف پیشرفته',
+    day: 114,
+    targetQuarter: 'نسخه V1.1',
+    title: 'داشبورد، نمودارها و مانیتورهای اختصاصی و شخصی‌سازی‌شده برای هر نقش',
+    description: 'حذف کامل نمایش سود، بهای تمام‌شده و خزانه کل برای نقش‌های فاقد مجوز، ارائه ویجت‌ها و نمودارهای عملیاتی اختصاصی هر نقش و امکان شخصی‌سازی چیدمان داشبورد با تایید کارفرما.',
+    status: 'planned',
+    category: 'bazaar_market',
+    priority: 'P1',
+    complexity: 'medium',
+    riskLevel: 'low',
+    kpiMetric: 'جداسازی ۱۰۰٪ ویجت‌های مالی از نمای انباردار و صندوق‌دار در تست مرورگر',
+    technicalRationale: 'تکمیل تجربه کاربری اختصاصی هر نقش و حفظ محرمانگی داده‌های سود کسب‌وکار.',
+    adrRef: 'ADR-008',
+    techStack: ['Dashboard Widgets Registry', 'Role-Scoped Analytics', 'ModalPortal'],
+    dependencies: ['m-fut-206'],
+    assigneeRole: 'تیم رابط کاربری و تحلیل مالی',
     progressPercent: 0
   },
   {

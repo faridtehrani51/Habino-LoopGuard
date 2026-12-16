@@ -192,7 +192,25 @@ export const Inventory: React.FC = () => {
       }
     };
     void loadStructure();
-    return () => { active = false; };
+    const handleWarehousesUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ tenantId?: string }>).detail;
+      if (detail?.tenantId && detail.tenantId !== tenantId) return;
+      try {
+        const saved = localStorage.getItem(`habino_warehouses_${tenantId}`);
+        if (!saved) return;
+        const parsed = JSON.parse(saved) as InventoryWarehouse[];
+        if (Array.isArray(parsed) && active) {
+          setWarehouses(parsed);
+        }
+      } catch {
+        // Ignore invalid local storage JSON
+      }
+    };
+    window.addEventListener('habino_warehouses_updated', handleWarehousesUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('habino_warehouses_updated', handleWarehousesUpdated);
+    };
   }, [tenantId]);
 
   const [showModal, setShowModal] = useState(false);
