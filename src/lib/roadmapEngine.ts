@@ -497,7 +497,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'V1.0',
     title: 'تکمیل اسکنر بارکد کالا و شناسه صیاد چک با دوربین موبایل',
     description: 'اسکن سریع بارکد ۱ بعدی کالا در فاکتور و انبار به همراه خواندن بارکد دوبعدی چک‌های صیادی و درج خودکار شناسه ۱۶ رقمی.',
-    status: 'in_progress',
+    status: 'completed',
     category: 'accounting_ledger',
     priority: 'P1',
     complexity: 'medium',
@@ -508,7 +508,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Barcode Detection API', 'ZXing Scanner'],
     dependencies: ['m-103', 'm-106'],
     assigneeRole: 'مهندس پردازش تصویر وب',
-    progressPercent: 85
+    progressPercent: 100
   },
   {
     id: 'm-baz-07',
@@ -711,7 +711,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'آینده - گام ۳',
     title: 'انبارداری چندانباره و کاردکس حواله انتقال بین انبارها',
     description: 'تعریف انبارهای مجزا (اصلی، شعبه، ضایعات، امانی)، ثبت سند انتقال بین‌انباری بدون مغایرت ارزش ریالی و کنترل نقطه سفارش هر انبار.',
-    status: 'planned',
+    status: 'completed',
     category: 'accounting_ledger',
     priority: 'P1',
     complexity: 'epic',
@@ -722,7 +722,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Multi-Warehouse Ledger', 'Stock Transfer Engine'],
     dependencies: ['m-106'],
     assigneeRole: 'معمار ماژول انبار پیشرفته',
-    progressPercent: 0
+    progressPercent: 100
   },
   {
     id: 'm-fut-202',
@@ -774,7 +774,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'نسخه V1.1',
     title: 'تفکیک فروش اقساطی از ماژول مستقل قراردادهای وام و تسهیلات (دریافتی / پرداختی)',
     description: 'ارائه دو زیربخش مجزا در اقساط و تسهیلات با دفترچه قسط مستقل برای وام‌های بانکی/صندوقی (تفکیک اصل وام و سود تسهیلات) بدون آسیب به اقساط فاکتورمحور V1.0.',
-    status: 'planned',
+    status: 'completed',
     category: 'accounting_ledger',
     priority: 'P1',
     complexity: 'high',
@@ -785,7 +785,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Loan Amortization Engine', 'Atomic Ledger Sync'],
     dependencies: ['m-103'],
     assigneeRole: 'مهندس ماژول‌های مالی',
-    progressPercent: 0
+    progressPercent: 100
   },
   {
     id: 'm-fut-205',
@@ -795,7 +795,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'نسخه V1.1',
     title: 'انبارگردانی رسمی با سند تعدیل کسری/اضافات، تیپ قیمتی فروش و یادداشت/@اشاره سند',
     description: 'فرآیند رسمی شمارش انبار و صدور سند خودکار تعدیل موجودی، تعریف چند تیپ قیمتی فروش (همکار/مصرف‌کننده/عمده) و بخش یادداشت داخلی با @اشاره کاربران روی اسناد.',
-    status: 'planned',
+    status: 'completed',
     category: 'accounting_ledger',
     priority: 'P1',
     complexity: 'high',
@@ -806,7 +806,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Stocktake Reconciliation', 'Price Tiers', 'Tenant Notes & Mentions'],
     dependencies: ['m-fut-201'],
     assigneeRole: 'تیم محصول و هسته عملیات',
-    progressPercent: 0
+    progressPercent: 100
   },
   {
     id: 'm-fut-206',
@@ -816,7 +816,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'نسخه V1.1',
     title: 'اصلاح پیش‌فرض‌های RBAC نقش‌ها، اعطای مجوز با تأیید کارفرما و پنهان‌سازی مطلق منوها',
     description: 'اصلاح ماتریس دسترسی صندوق‌دار، انباردار، حسابدار و حسابرس طبق تفکیک وظایف، فعال‌سازی سفارشی‌سازی مجوز هر نقش/کاربر با تأیید کارفرما و اتصال سایدبار/اعلان‌ها به مجوز واقعی (Zero Visual Leak).',
-    status: 'planned',
+    status: 'completed',
     category: 'multitenancy',
     priority: 'P0',
     complexity: 'high',
@@ -827,7 +827,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['HabinoAuthEngine', 'UserManagementView', 'Tenant RLS Audit'],
     dependencies: ['m-baz-03'],
     assigneeRole: 'تیم امنیت و کنترل دسترسی',
-    progressPercent: 0
+    progressPercent: 100
   },
   {
     id: 'm-fut-207',
@@ -837,7 +837,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     targetQuarter: 'نسخه V1.1',
     title: 'داشبورد، نمودارها و مانیتورهای اختصاصی و شخصی‌سازی‌شده برای هر نقش',
     description: 'حذف کامل نمایش سود، بهای تمام‌شده و خزانه کل برای نقش‌های فاقد مجوز، ارائه ویجت‌ها و نمودارهای عملیاتی اختصاصی هر نقش و امکان شخصی‌سازی چیدمان داشبورد با تایید کارفرما.',
-    status: 'planned',
+    status: 'completed',
     category: 'bazaar_market',
     priority: 'P1',
     complexity: 'medium',
@@ -848,7 +848,27 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     techStack: ['Dashboard Widgets Registry', 'Role-Scoped Analytics', 'ModalPortal'],
     dependencies: ['m-fut-206'],
     assigneeRole: 'تیم رابط کاربری و تحلیل مالی',
-    progressPercent: 0
+    progressPercent: 100
+  },
+  {
+    id: 'm-601',
+    phaseId: 'phase-future-scale',
+    phaseTitle: 'فاز ۵ (آینده): حسابداری چندارزی منطقه‌ای و استقرار محلی دفتر',
+    day: 114,
+    targetQuarter: 'آینده - گام ۵',
+    title: 'زیرساخت پایه MENA، Currency Provider و پروفایل انطباق کشورها',
+    description: 'تعریف IHabinoDataProvider با پیاده‌سازی ابری، ارزهای منطقه‌ای با دقت ۰/۲/۳ رقم و پروفایل‌های تقویم/مالیات؛ بدون تغییر در محاسبات دوبل نسخه ایران.',
+    status: 'completed',
+    category: 'architecture',
+    priority: 'P1',
+    complexity: 'medium',
+    riskLevel: 'low',
+    kpiMetric: 'حفظ رفتار ایران و پشتیبانی type-safe از ۸ پروفایل منطقه‌ای بدون نرخ VAT تأییدنشده',
+    technicalRationale: 'ایجاد لایه سازگاری برای بازارهای همسایه پیش از افزودن تسعیر و استقرار محلی.',
+    techStack: ['IHabinoDataProvider', 'Currency Precision', 'Country Compliance Profiles'],
+    dependencies: ['m-102'],
+    assigneeRole: 'معمار زیرساخت منطقه‌ای',
+    progressPercent: 100
   },
   {
     id: 'm-fut-301',
@@ -867,9 +887,29 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     technicalRationale: 'آماده‌سازی هسته حسابداری برای کسب‌وکارهای بازرگانی ارزی و بازارهای همسایه.',
     adrRef: 'ADR-002',
     techStack: ['Multi-Currency Ledger', 'FX Revaluation Engine', 'i18n'],
-    dependencies: ['m-102'],
+    dependencies: ['m-102', 'm-601'],
     assigneeRole: 'معمار حسابداری بین‌الملل',
     progressPercent: 0
+  },
+  {
+    id: 'm-602',
+    phaseId: 'phase-future-scale',
+    phaseTitle: 'فاز ۵ (آینده): حسابداری چندارزی منطقه‌ای و استقرار محلی دفتر',
+    day: 116,
+    targetQuarter: 'آینده - گام ۵',
+    title: 'ارائه‌دهنده محلی SQLite و همگام‌سازی ترکیبی LAN',
+    description: 'تکمیل پیاده‌سازی runtimeهای local_sqlite و hybrid_lan روی قرارداد داده مشترک، با حفظ جداسازی tenant و صف همگام‌سازی اختیاری.',
+    status: 'in_progress',
+    category: 'architecture',
+    priority: 'P2',
+    complexity: 'epic',
+    riskLevel: 'high',
+    kpiMetric: 'سازگاری داده و tenant در runtime محلی و LAN بدون تغییر در موتور مالی',
+    technicalRationale: 'توسعه گام بعدی پس از ایجاد قرارداد داده و آداپتور ابری.',
+    techStack: ['SQLite Data Provider', 'Hybrid LAN Bridge', 'Tenant Isolation'],
+    dependencies: ['m-601'],
+    assigneeRole: 'معمار زیرساخت و شبکه داخلی',
+    progressPercent: 10
   },
   {
     id: 'm-fut-302',
@@ -888,7 +928,7 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     technicalRationale: 'پاسخ به نیاز شرکت‌های صنعتی و حسابداری با چند کاربر در شبکه داخلی.',
     adrRef: 'ADR-003',
     techStack: ['StorageAdapter', 'On-Premise Sync Bridge', 'Encrypted Backup'],
-    dependencies: ['m-104'],
+    dependencies: ['m-104', 'm-602'],
     assigneeRole: 'معمار زیرساخت و شبکه داخلی',
     progressPercent: 0
   }

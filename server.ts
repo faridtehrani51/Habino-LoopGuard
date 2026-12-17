@@ -10,6 +10,7 @@ import { GoogleGenAI } from '@google/genai';
 import { toPostgresDate } from './src/lib/dateUtils';
 import { resolveInvoiceFinancialSummary } from './src/lib/calculations';
 import { getInvoiceBalanceDelta } from './src/lib/invoiceBalance';
+import { ROLE_DEFAULT_PERMISSIONS } from './src/lib/authEngine';
 import {
   isValidUuid,
   ensureValidUuid,
@@ -2767,6 +2768,110 @@ async function createApp() {
   // Auth, Tenant Registration, Profiles & Team Members
   // -------------------------------------------------------------------------
 
+  const EDITABLE_ROLE_TEMPLATES = [
+    'tenant_accountant',
+    'tenant_cashier',
+    'tenant_inventory',
+    'tenant_auditor'
+  ] as const;
+  const DASHBOARD_WIDGET_IDS = new Set([
+    'role_summary',
+    'frequent_tools',
+    'sales',
+    'cost_of_sales',
+    'profit',
+    'treasury',
+    'financial_health',
+    'monthly_analytics',
+    'bank_accounts',
+    'projects',
+    'inventory_monitor',
+    'checks_monitor',
+    'cashier_sales_monitor',
+    'audit_monitor'
+  ]);
+  const TENANT_PERMISSION_IDS = new Set([
+    'tenant:manage_users',
+    'tenant:manage_settings',
+    'tenant:manage_license',
+    'accounting:access_ledger',
+    'accounting:manage_invoices',
+    'accounting:manage_checks',
+    'accounting:manage_installments',
+    'accounting:manage_payroll',
+    'accounting:view_reports',
+    'accounting:view_profit',
+    'accounting:delete_records',
+    'inventory:manage_stock',
+    'tax:submit_mowadian',
+    'ai:use_synapse_cfo'
+  ]);
+  const normalizeTenantPermissions = (value: unknown): string[] | null => {
+    if (!Array.isArray(value) || value.some(permission =>
+      typeof permission !== 'string' || !TENANT_PERMISSION_IDS.has(permission)
+    )) {
+      return null;
+    }
+    return [...new Set(value as string[])];
+  };
+  const resolveRolePermissionTemplates = (metadata: any): Record<string, string[]> => {
+    const rawTemplates = metadata?.rolePermissionTemplates;
+    if (!rawTemplates || typeof rawTemplates !== 'object' || Array.isArray(rawTemplates)) return {};
+
+    return Object.fromEntries(EDITABLE_ROLE_TEMPLATES.flatMap(role => {
+      const permissions = normalizeTenantPermissions(rawTemplates[role]);
+      return permissions ? [[role, permissions]] : [];
+    }));
+  };
+  const resolveRoleDashboardWidgetTemplates = (metadata: any): Record<string, string[]> => {
+    const rawTemplates = metadata?.roleDashboardWidgetTemplates;
+    if (!rawTemplates || typeof rawTemplates !== 'object' || Array.isArray(rawTemplates)) return {};
+
+    return Object.fromEntries(EDITABLE_ROLE_TEMPLATES.flatMap(role => {
+      const widgetIds = rawTemplates[role];
+      if (!Array.isArray(widgetIds) || widgetIds.some(id => typeof id !== 'string' || !DASHBOARD_WIDGET_IDS.has(id))) {
+        return [];
+      }
+      return [[role, [...new Set(widgetIds as string[])]]];
+    }));
+  };
+  const resolveTenantUserPermissions = (row: any, roleTemplates: Record<string, string[]>): string[] => {
+    if (row.permissions_customized === true) {
+      return normalizeTenantPermissions(row.permissions) || [];
+    }
+    const roleTemplate = roleTemplates[row.role];
+    if (roleTemplate) return roleTemplate;
+    const roleDefaults = ROLE_DEFAULT_PERMISSIONS[row.role as keyof typeof ROLE_DEFAULT_PERMISSIONS];
+    return roleDefaults ? [...roleDefaults] : [];
+  };
+  const requireTenantOwnerForMembers = async (
+    auth: VerifiedBridgeAuthResult,
+    tenantId: string,
+    serviceClient: SupabaseClient,
+    res: Response
+  ): Promise<boolean> => {
+    if (!auth.userId || auth.isLocalDevBypass || auth.role === 'super_admin') {
+      res.status(403).json({ success: false, error: 'مدیریت اعضا فقط برای مالک فعال همان مستأجر مجاز است.' });
+      return false;
+    }
+
+    const { data: actor, error } = await serviceClient
+      .from('tenant_users')
+      .select('id, role, status')
+      .eq('id', auth.userId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (error) {
+      res.status(500).json({ success: false, error: 'اعتبارسنجی مالک مستأجر ناموفق بود.' });
+      return false;
+    }
+    if (!actor || actor.role !== 'tenant_owner' || actor.status !== 'active') {
+      res.status(403).json({ success: false, error: 'فقط مالک فعال همین مستأجر می‌تواند اعضا یا مجوزهای آنان را مدیریت کند.' });
+      return false;
+    }
+    return true;
+  };
+
   app.post('/api/auth/register-tenant', async (req, res) => {
     const serviceClient = createServiceSupabaseClient();
     if (!serviceClient) {
@@ -2909,6 +3014,10 @@ async function createApp() {
     }
 
     const authUser = authData.user;
+    if (!authUser.email_confirmed_at && !authUser.confirmed_at) {
+      res.status(403).json({ success: false, error: 'ایمیل حساب هنوز تأیید نشده است؛ تأیید ایمیل یا تأیید دستی مدیر الزامی است.' });
+      return;
+    }
     const role = String(authUser.app_metadata?.role || '');
     const tenantId = String(authUser.app_metadata?.tenant_id || '');
     if (!role || !tenantId) {
@@ -2956,6 +3065,7 @@ async function createApp() {
         full_name: String(tenantRow.owner_name || authUser.user_metadata?.full_name || authEmailNormalized),
         role: 'tenant_owner',
         status: 'active',
+        permissions_customized: false,
         permissions: [
           'tenant:manage_users',
           'tenant:manage_settings',
@@ -2976,6 +3086,10 @@ async function createApp() {
       res.status(404).json({ success: false, error: 'پروفایل کاربر در فضای کاری پیدا نشد.' });
       return;
     }
+    if (profile.status !== 'active') {
+      res.status(403).json({ success: false, error: 'حساب کاربری غیرفعال است؛ برای فعال‌سازی با مدیر سازمان تماس بگیرید.' });
+      return;
+    }
 
     if (profile.role !== role) {
       res.status(403).json({ success: false, error: 'عدم انطباق نقش پروفایل با نشست امنیتی کاربر.' });
@@ -2983,6 +3097,8 @@ async function createApp() {
     }
 
     const reconciledSub = await reconcileTenantSubscriptionWithPlatformLicenses(serviceClient, tenantId, tenantRow);
+    const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
+    const roleDashboardWidgetTemplates = resolveRoleDashboardWidgetTemplates(tenantRow.metadata);
 
     res.json({
       success: true,
@@ -2993,7 +3109,8 @@ async function createApp() {
         phone: profile.phone || '',
         fullName: profile.full_name,
         role: profile.role,
-        permissions: profile.permissions || [],
+        permissions: resolveTenantUserPermissions(profile, rolePermissionTemplates),
+        permissionsCustomized: profile.permissions_customized === true,
         status: profile.status || 'active',
         avatarUrl: profile.avatar_url || undefined,
         themePreset: profile.theme_preset || undefined,
@@ -3178,6 +3295,19 @@ async function createApp() {
       return;
     }
 
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+    const { data: tenantRow, error: tenantError } = await serviceClient
+      .from('tenants')
+      .select('metadata')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (tenantError || !tenantRow) {
+      res.status(500).json({ success: false, error: 'الگوی دسترسی مستأجر قابل دریافت نیست.' });
+      return;
+    }
+    const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
+    const roleDashboardWidgetTemplates = resolveRoleDashboardWidgetTemplates(tenantRow.metadata);
+
     const { data, error } = await serviceClient
       .from('tenant_users')
       .select('*')
@@ -3196,13 +3326,14 @@ async function createApp() {
       phone: row.phone || '',
       fullName: row.full_name,
       role: row.role,
-      permissions: row.permissions || [],
+      permissions: resolveTenantUserPermissions(row, rolePermissionTemplates),
+      permissionsCustomized: row.permissions_customized === true,
       status: row.status || 'active',
       notes: row.notes || undefined,
       createdAt: row.created_at
     }));
 
-    res.json({ success: true, users });
+    res.json({ success: true, users, rolePermissionTemplates, roleDashboardWidgetTemplates });
   });
 
   app.post('/api/auth/tenant-users/invitations', async (req, res) => {
@@ -3212,11 +3343,23 @@ async function createApp() {
     const phone = String(req.body?.phone || '').trim();
     const role = String(req.body?.role || 'tenant_cashier').trim();
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    const creationMode = req.body?.creationMode === 'manual' ? 'manual' : 'invite';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!tenantId || !email || !fullName) {
       res.status(400).json({ success: false, error: 'اطلاعات دعوت عضو ناقص است.' });
       return;
     }
+    if (!EDITABLE_ROLE_TEMPLATES.includes(role as typeof EDITABLE_ROLE_TEMPLATES[number])) {
+      res.status(400).json({ success: false, error: 'نقش سازمانی انتخاب‌شده معتبر نیست.' });
+      return;
+    }
+    const requestedPermissions = normalizeTenantPermissions(req.body?.permissions);
+    if (req.body?.permissions !== undefined && !requestedPermissions) {
+      res.status(400).json({ success: false, error: 'فهرست مجوزها شامل مقدار نامعتبر یا مجوز پلتفرمی است.' });
+      return;
+    }
+    const permissionsCustomized = req.body?.permissionsCustomized === true;
 
     const auth = await verifySupabaseBridgeTenantAccess(req, res, tenantId);
     if (!auth) return;
@@ -3227,25 +3370,69 @@ async function createApp() {
       return;
     }
 
-    const appOrigin = resolveSafePublicAppOrigin(req);
-    const redirectTo = appOrigin ? `${appOrigin}/?auth=invite` : undefined;
-    const inviteRes = await serviceClient.auth.admin.inviteUserByEmail(email, {
-      ...(redirectTo ? { redirectTo } : {}),
-      data: { full_name: fullName, phone }
-    });
-
-    if (inviteRes.error || !inviteRes.data?.user) {
-      res.status(400).json({ success: false, error: inviteRes.error?.message || 'ارسال دعوت‌نامه ناموفق بود.' });
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+    const { data: tenantRow, error: tenantError } = await serviceClient
+      .from('tenants')
+      .select('metadata')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (tenantError || !tenantRow) {
+      res.status(500).json({ success: false, error: 'الگوی دسترسی مستأجر قابل دریافت نیست.' });
+      return;
+    }
+    const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
+    const rolePermissions = permissionsCustomized
+      ? requestedPermissions
+      : (rolePermissionTemplates[role] || [...(ROLE_DEFAULT_PERMISSIONS[role as keyof typeof ROLE_DEFAULT_PERMISSIONS] || [])]);
+    if (!rolePermissions) {
+      res.status(400).json({ success: false, error: 'برای مجوزهای سفارشی، فهرست مجوز معتبر ارسال کنید.' });
       return;
     }
 
-    const invitedUserId = inviteRes.data.user.id;
-    await serviceClient.auth.admin.updateUserById(invitedUserId, {
+    const appOrigin = resolveSafePublicAppOrigin(req);
+    const redirectTo = appOrigin ? `${appOrigin}/?auth=invite` : undefined;
+    let invitedUserId = '';
+    if (creationMode === 'manual') {
+      if (password.length < 8) {
+        res.status(400).json({ success: false, error: 'رمز ورود دستی باید حداقل ۸ کاراکتر باشد.' });
+        return;
+      }
+      const createRes = await serviceClient.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName, phone },
+        app_metadata: { role, tenant_id: tenantId }
+      });
+      if (createRes.error || !createRes.data?.user) {
+        res.status(400).json({ success: false, error: createRes.error?.message || 'تعریف کاربر ناموفق بود.' });
+        return;
+      }
+      invitedUserId = createRes.data.user.id;
+    } else {
+      const inviteRes = await serviceClient.auth.admin.inviteUserByEmail(email, {
+        ...(redirectTo ? { redirectTo } : {}),
+        data: { full_name: fullName, phone }
+      });
+      if (inviteRes.error || !inviteRes.data?.user) {
+        res.status(400).json({ success: false, error: inviteRes.error?.message || 'ارسال دعوت‌نامه ناموفق بود.' });
+        return;
+      }
+      invitedUserId = inviteRes.data.user.id;
+    }
+    const metadataUpdateRes = await serviceClient.auth.admin.updateUserById(invitedUserId, {
       app_metadata: {
         role,
         tenant_id: tenantId
       }
     });
+    if (metadataUpdateRes.error) {
+      if (creationMode === 'manual') {
+        await serviceClient.auth.admin.deleteUser(invitedUserId);
+      }
+      res.status(400).json({ success: false, error: metadataUpdateRes.error.message || 'ثبت نقش کاربر ناموفق بود.' });
+      return;
+    }
 
     const { data: memberData, error: memberError } = await serviceClient.rpc('rpc_create_tenant_member', {
       p_tenant_id: tenantId,
@@ -3254,11 +3441,15 @@ async function createApp() {
       p_phone: phone,
       p_full_name: fullName,
       p_role: role,
-      p_permissions: [],
-      p_notes: notes
+      p_permissions: rolePermissions,
+      p_notes: notes,
+      p_permissions_customized: permissionsCustomized
     });
 
     if (memberError) {
+      if (creationMode === 'manual') {
+        await serviceClient.auth.admin.deleteUser(invitedUserId);
+      }
       res.status(400).json({ success: false, error: memberError.message });
       return;
     }
@@ -3272,7 +3463,8 @@ async function createApp() {
         phone: memberData.phone || '',
         fullName: memberData.full_name,
         role: memberData.role,
-        permissions: memberData.permissions || [],
+        permissions: resolveTenantUserPermissions(memberData, rolePermissionTemplates),
+        permissionsCustomized: memberData.permissions_customized === true,
         status: memberData.status || 'active',
         notes: memberData.notes || undefined,
         createdAt: memberData.created_at
@@ -3280,10 +3472,183 @@ async function createApp() {
     });
   });
 
+  app.post('/api/auth/tenant-users/:id/resend-invitation', async (req, res) => {
+    const memberId = String(req.params.id || '').trim();
+    const tenantId = String(req.body?.tenantId || '').trim();
+    if (!memberId || !tenantId) {
+      res.status(400).json({ success: false, error: 'شناسه عضو و مستأجر الزامی است.' });
+      return;
+    }
+    const auth = await verifySupabaseBridgeTenantAccess(req, res, tenantId);
+    if (!auth) return;
+    const serviceClient = createServiceSupabaseClient();
+    if (!serviceClient) {
+      res.status(503).json({ success: false, error: 'سرویس دیتابیس در دسترس نیست.' });
+      return;
+    }
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+
+    const { data: member, error: memberError } = await serviceClient
+      .from('tenant_users')
+      .select('id,email,tenant_id')
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (memberError || !member?.email) {
+      res.status(404).json({ success: false, error: 'عضو سازمان یافت نشد.' });
+      return;
+    }
+
+    const appOrigin = resolveSafePublicAppOrigin(req);
+    const inviteRedirectTo = appOrigin ? `${appOrigin}/?auth=invite` : undefined;
+    const recoveryRedirectTo = appOrigin ? `${appOrigin}/?auth=recovery` : undefined;
+    const authUserRes = await serviceClient.auth.admin.getUserById(memberId);
+    if (authUserRes.error || !authUserRes.data?.user) {
+      res.status(404).json({
+        success: false,
+        error: authUserRes.error?.message || 'حساب احراز هویت مرتبط با این عضو یافت نشد.'
+      });
+      return;
+    }
+
+    const authUser = authUserRes.data.user;
+    const emailConfirmed = Boolean(authUser.email_confirmed_at || authUser.confirmed_at);
+    const emailRes = emailConfirmed
+      ? await serviceClient.auth.resetPasswordForEmail(member.email, {
+          ...(recoveryRedirectTo ? { redirectTo: recoveryRedirectTo } : {})
+        })
+      : await serviceClient.auth.admin.inviteUserByEmail(member.email, {
+          ...(inviteRedirectTo ? { redirectTo: inviteRedirectTo } : {})
+        });
+    if (emailRes.error) {
+      console.error('Tenant member email resend failed', {
+        tenantId,
+        memberId,
+        emailConfirmed,
+        error: emailRes.error
+      });
+      const linkRes = await serviceClient.auth.admin.generateLink({
+        type: emailConfirmed ? 'recovery' : 'signup',
+        email: member.email,
+        options: {
+          redirectTo: emailConfirmed ? recoveryRedirectTo : inviteRedirectTo
+        }
+      });
+      if (!linkRes.error && linkRes.data?.properties?.action_link) {
+        res.status(200).json({
+          success: true,
+          emailSent: false,
+          kind: emailConfirmed ? 'recovery' : 'invitation',
+          fallbackLink: linkRes.data.properties.action_link,
+          warning: `ارسال ایمیل ناموفق بود: ${emailRes.error.message}`
+        });
+        return;
+      }
+      res.status(emailRes.error.status === 429 ? 429 : 400).json({
+        success: false,
+        error: `${emailRes.error.message || 'ارسال مجدد ایمیل ناموفق بود.'}${linkRes.error?.message ? ` fallback: ${linkRes.error.message}` : ''}`
+      });
+      return;
+    }
+    res.json({ success: true, emailConfirmed, kind: emailConfirmed ? 'recovery' : 'invitation' });
+  });
+
+  app.post('/api/auth/tenant-users/:id/confirm', async (req, res) => {
+    const memberId = String(req.params.id || '').trim();
+    const tenantId = String(req.body?.tenantId || '').trim();
+    if (!memberId || !tenantId) {
+      res.status(400).json({ success: false, error: 'شناسه عضو و مستأجر الزامی است.' });
+      return;
+    }
+    const auth = await verifySupabaseBridgeTenantAccess(req, res, tenantId);
+    if (!auth) return;
+    const serviceClient = createServiceSupabaseClient();
+    if (!serviceClient) {
+      res.status(503).json({ success: false, error: 'سرویس دیتابیس در دسترس نیست.' });
+      return;
+    }
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+
+    const { data: member, error: memberError } = await serviceClient
+      .from('tenant_users')
+      .select('id,tenant_id,email,status')
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (memberError || !member) {
+      res.status(404).json({ success: false, error: memberError?.message || 'عضو سازمان یافت نشد.' });
+      return;
+    }
+
+    const confirmRes = await serviceClient.auth.admin.updateUserById(memberId, {
+      email_confirm: true,
+      password: crypto.randomBytes(12).toString('base64url'),
+      ban_duration: 'none'
+    });
+    if (confirmRes.error) {
+      console.error('Manual tenant member confirmation failed', {
+        tenantId,
+        memberId,
+        error: confirmRes.error
+      });
+      res.status(400).json({
+        success: false,
+        error: confirmRes.error.message || 'تأیید دستی حساب کاربری ناموفق بود.'
+      });
+      return;
+    }
+
+    const { data: updatedMember, error: updateError } = await serviceClient
+      .from('tenant_users')
+      .update({ status: 'active', updated_at: new Date().toISOString() })
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .select('*')
+      .maybeSingle();
+    if (updateError || !updatedMember) {
+      res.status(500).json({
+        success: false,
+        error: updateError?.message || 'حساب احراز هویت تأیید شد، اما وضعیت عضویت به‌روزرسانی نشد.'
+      });
+      return;
+    }
+    const temporaryPassword = confirmRes.data?.user ? crypto.randomBytes(12).toString('base64url') : '';
+    // Supabase update above must use the password actually returned to the owner.
+    if (temporaryPassword) {
+      const passwordSetRes = await serviceClient.auth.admin.updateUserById(memberId, {
+        password: temporaryPassword,
+        email_confirm: true,
+        ban_duration: 'none'
+      });
+      if (passwordSetRes.error) {
+        res.status(400).json({ success: false, error: passwordSetRes.error.message || 'تنظیم رمز اولیه ناموفق بود.' });
+        return;
+      }
+    }
+    res.json({ success: true, userId: memberId, status: 'active', temporaryPassword });
+  });
+
   app.patch('/api/auth/tenant-users/:id/status', async (req, res) => {
     const memberId = String(req.params.id || '').trim();
     const tenantId = String(req.body?.tenantId || '').trim();
-    const status = req.body?.status === 'disabled' ? 'disabled' : 'active';
+    const status = ['active', 'disabled', 'suspended'].includes(String(req.body?.status))
+      ? String(req.body.status)
+      : null;
+    const profilePatch = {
+      ...(typeof req.body?.fullName === 'string' ? { full_name: req.body.fullName.trim() } : {}),
+      ...(typeof req.body?.phone === 'string' ? { phone: req.body.phone.trim() } : {}),
+      ...(typeof req.body?.notes === 'string' ? { notes: req.body.notes.trim() } : {})
+    };
+    const requestedRole = typeof req.body?.role === 'string' ? req.body.role.trim() : undefined;
+    const editableRoles = new Set(['tenant_accountant', 'tenant_cashier', 'tenant_inventory', 'tenant_auditor']);
+    if (status === null && !requestedRole && Object.keys(profilePatch).length === 0) {
+      res.status(400).json({ success: false, error: 'وضعیت، نقش یا اطلاعات پروفایل جدید الزامی است.' });
+      return;
+    }
+    if (requestedRole && !editableRoles.has(requestedRole)) {
+      res.status(400).json({ success: false, error: 'نقش سازمانی انتخاب‌شده قابل تغییر نیست.' });
+      return;
+    }
     if (!memberId || !tenantId) {
       res.status(400).json({ success: false, error: 'شناسه عضو و مستأجر الزامی است.' });
       return;
@@ -3298,15 +3663,102 @@ async function createApp() {
       return;
     }
 
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+    const { data: tenantRow, error: tenantError } = await serviceClient
+      .from('tenants')
+      .select('metadata')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (tenantError || !tenantRow) {
+      res.status(500).json({ success: false, error: 'الگوی دسترسی مستأجر قابل دریافت نیست.' });
+      return;
+    }
+    const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
+
+    const { data: targetMember, error: targetMemberError } = await serviceClient
+      .from('tenant_users')
+      .select('id,role')
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (targetMemberError || !targetMember) {
+      res.status(404).json({ success: false, error: targetMemberError?.message || 'عضو یافت نشد.' });
+      return;
+    }
+    if (targetMember.role === 'tenant_owner') {
+      res.status(403).json({ success: false, error: 'نقش یا وضعیت مالک اصلی مستأجر قابل تغییر نیست.' });
+      return;
+    }
+
+    if (requestedRole) {
+      const authUserRes = await serviceClient.auth.admin.getUserById(memberId);
+      if (authUserRes.error || !authUserRes.data?.user) {
+        res.status(404).json({ success: false, error: authUserRes.error?.message || 'حساب احراز هویت عضو یافت نشد.' });
+        return;
+      }
+      const roleUpdateRes = await serviceClient.auth.admin.updateUserById(memberId, {
+        app_metadata: {
+          ...(authUserRes.data.user.app_metadata || {}),
+          role: requestedRole,
+          tenant_id: tenantId
+        }
+      });
+      if (roleUpdateRes.error) {
+        res.status(400).json({ success: false, error: roleUpdateRes.error.message || 'به‌روزرسانی نقش در نشست کاربر ناموفق بود.' });
+        return;
+      }
+    }
+
+    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (status !== null) updates.status = status;
+    if (requestedRole) updates.role = requestedRole;
+    Object.assign(updates, profilePatch);
+    if (status === 'active' || status === 'disabled' || status === 'suspended') {
+      const banDuration = status === 'suspended' || status === 'disabled' ? '876000h' : 'none';
+      const banRes = await serviceClient.auth.admin.updateUserById(memberId, { ban_duration: banDuration });
+      if (banRes.error) {
+        res.status(400).json({ success: false, error: banRes.error.message || 'به‌روزرسانی وضعیت ورود کاربر ناموفق بود.' });
+        return;
+      }
+    }
+    if (typeof profilePatch.full_name === 'string' || typeof profilePatch.phone === 'string') {
+      const authUserRes = await serviceClient.auth.admin.getUserById(memberId);
+      if (authUserRes.error || !authUserRes.data?.user) {
+        res.status(404).json({ success: false, error: authUserRes.error?.message || 'حساب احراز هویت عضو یافت نشد.' });
+        return;
+      }
+      const metadataRes = await serviceClient.auth.admin.updateUserById(memberId, {
+        user_metadata: {
+          ...(authUserRes.data.user.user_metadata || {}),
+          ...(typeof profilePatch.full_name === 'string' ? { full_name: profilePatch.full_name } : {}),
+          ...(typeof profilePatch.phone === 'string' ? { phone: profilePatch.phone } : {})
+        }
+      });
+      if (metadataRes.error) {
+        res.status(400).json({ success: false, error: metadataRes.error.message || 'به‌روزرسانی metadata کاربر ناموفق بود.' });
+        return;
+      }
+    }
     const { data, error } = await serviceClient
       .from('tenant_users')
-      .update({ status, updated_at: new Date().toISOString() })
+      .update(updates)
       .eq('id', memberId)
       .eq('tenant_id', tenantId)
       .select('*')
       .maybeSingle();
-
     if (error || !data) {
+      if (requestedRole) {
+        const authUserRes = await serviceClient.auth.admin.getUserById(memberId);
+        if (!authUserRes.error && authUserRes.data?.user) {
+          await serviceClient.auth.admin.updateUserById(memberId, {
+            app_metadata: {
+              ...(authUserRes.data.user.app_metadata || {}),
+              role: targetMember.role,
+              tenant_id: tenantId
+            }
+          });
+        }
+      }
       res.status(404).json({ success: false, error: error?.message || 'عضو یافت نشد.' });
       return;
     }
@@ -3320,10 +3772,176 @@ async function createApp() {
         phone: data.phone || '',
         fullName: data.full_name,
         role: data.role,
-        permissions: data.permissions || [],
+        permissions: resolveTenantUserPermissions(data, rolePermissionTemplates),
+        permissionsCustomized: data.permissions_customized === true,
         status: data.status,
         createdAt: data.created_at
       }
+    });
+  });
+
+  app.patch('/api/auth/tenant-users/:id/permissions', async (req, res) => {
+    const memberId = String(req.params.id || '').trim();
+    const tenantId = String(req.body?.tenantId || '').trim();
+    const permissionsCustomized = req.body?.permissionsCustomized !== false;
+    const requestedPermissions = normalizeTenantPermissions(req.body?.permissions);
+    if (!memberId || !tenantId || (permissionsCustomized && !requestedPermissions)) {
+      res.status(400).json({ success: false, error: 'شناسه عضو، مستأجر و فهرست مجوز معتبر الزامی است.' });
+      return;
+    }
+
+    const auth = await verifySupabaseBridgeTenantAccess(req, res, tenantId);
+    if (!auth) return;
+    const serviceClient = createServiceSupabaseClient();
+    if (!serviceClient) {
+      res.status(503).json({ success: false, error: 'سرویس دیتابیس در دسترس نیست.' });
+      return;
+    }
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+
+    const { data: target, error: targetError } = await serviceClient
+      .from('tenant_users')
+      .select('id, role')
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (targetError || !target) {
+      res.status(404).json({ success: false, error: targetError?.message || 'عضو یافت نشد.' });
+      return;
+    }
+    if (target.role === 'tenant_owner') {
+      res.status(403).json({ success: false, error: 'مجوزهای مالک اصلی مستأجر از این مسیر قابل تغییر نیست.' });
+      return;
+    }
+
+    const { data: tenantRow, error: tenantError } = await serviceClient
+      .from('tenants')
+      .select('metadata')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (tenantError || !tenantRow) {
+      res.status(500).json({ success: false, error: 'الگوی دسترسی مستأجر قابل دریافت نیست.' });
+      return;
+    }
+    const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
+    const permissions = permissionsCustomized
+      ? requestedPermissions!
+      : (rolePermissionTemplates[target.role] || [...(ROLE_DEFAULT_PERMISSIONS[target.role as keyof typeof ROLE_DEFAULT_PERMISSIONS] || [])]);
+
+    const { data, error } = await serviceClient
+      .from('tenant_users')
+      .update({
+        permissions,
+        permissions_customized: permissionsCustomized,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .select('*')
+      .maybeSingle();
+    if (error || !data) {
+      res.status(500).json({ success: false, error: error?.message || 'ذخیره مجوزهای عضو ناموفق بود.' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      user: {
+        id: data.id,
+        tenantId: data.tenant_id,
+        email: data.email,
+        phone: data.phone || '',
+        fullName: data.full_name,
+        role: data.role,
+        permissions: resolveTenantUserPermissions(data, rolePermissionTemplates),
+        permissionsCustomized: data.permissions_customized === true,
+        status: data.status,
+        createdAt: data.created_at
+      }
+    });
+  });
+
+  app.patch('/api/auth/tenant-role-permissions', async (req, res) => {
+    const tenantId = String(req.body?.tenantId || '').trim();
+    const rawTemplates = req.body?.rolePermissionTemplates;
+    const rawDashboardTemplates = req.body?.roleDashboardWidgetTemplates;
+    const hasPermissionTemplates = rawTemplates && typeof rawTemplates === 'object' && !Array.isArray(rawTemplates);
+    const hasDashboardTemplates = rawDashboardTemplates && typeof rawDashboardTemplates === 'object' && !Array.isArray(rawDashboardTemplates);
+    if (!tenantId || (!hasPermissionTemplates && !hasDashboardTemplates)) {
+      res.status(400).json({ success: false, error: 'شناسه مستأجر و دست‌کم یک الگوی نقش معتبر الزامی است.' });
+      return;
+    }
+
+    const rolePermissionTemplates: Record<string, string[]> = {};
+    if (hasPermissionTemplates) {
+      for (const [role, permissionsValue] of Object.entries(rawTemplates)) {
+        if (!EDITABLE_ROLE_TEMPLATES.includes(role as typeof EDITABLE_ROLE_TEMPLATES[number])) {
+          res.status(400).json({ success: false, error: 'الگوی نقش ارسال‌شده قابل ویرایش نیست.' });
+          return;
+        }
+        const permissions = normalizeTenantPermissions(permissionsValue);
+        if (!permissions) {
+          res.status(400).json({ success: false, error: 'الگوی نقش شامل مجوز نامعتبر یا مجوز پلتفرمی است.' });
+          return;
+        }
+        rolePermissionTemplates[role] = permissions;
+      }
+    }
+
+    const roleDashboardWidgetTemplates: Record<string, string[]> = {};
+    if (hasDashboardTemplates) {
+      for (const [role, widgetIdsValue] of Object.entries(rawDashboardTemplates)) {
+        if (!EDITABLE_ROLE_TEMPLATES.includes(role as typeof EDITABLE_ROLE_TEMPLATES[number])) {
+          res.status(400).json({ success: false, error: 'الگوی داشبورد نقش ارسال‌شده قابل ویرایش نیست.' });
+          return;
+        }
+        if (!Array.isArray(widgetIdsValue) || widgetIdsValue.some(id => typeof id !== 'string' || !DASHBOARD_WIDGET_IDS.has(id))) {
+          res.status(400).json({ success: false, error: 'الگوی داشبورد شامل شناسه ویجت نامعتبر است.' });
+          return;
+        }
+        roleDashboardWidgetTemplates[role] = [...new Set(widgetIdsValue as string[])];
+      }
+    }
+
+    const auth = await verifySupabaseBridgeTenantAccess(req, res, tenantId);
+    if (!auth) return;
+    const serviceClient = createServiceSupabaseClient();
+    if (!serviceClient) {
+      res.status(503).json({ success: false, error: 'سرویس دیتابیس در دسترس نیست.' });
+      return;
+    }
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+
+    const { data: tenantRow, error: readError } = await serviceClient
+      .from('tenants')
+      .select('metadata')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (readError || !tenantRow) {
+      res.status(404).json({ success: false, error: readError?.message || 'مستأجر یافت نشد.' });
+      return;
+    }
+
+    const metadata = { ...(tenantRow.metadata || {}) };
+    if (hasPermissionTemplates) metadata.rolePermissionTemplates = rolePermissionTemplates;
+    if (hasDashboardTemplates) metadata.roleDashboardWidgetTemplates = roleDashboardWidgetTemplates;
+    const { error: updateError } = await serviceClient
+      .from('tenants')
+      .update({ metadata, updated_at: new Date().toISOString() })
+      .eq('id', tenantId);
+    if (updateError) {
+      res.status(500).json({ success: false, error: updateError.message });
+      return;
+    }
+
+    res.json({
+      success: true,
+      rolePermissionTemplates: hasPermissionTemplates
+        ? rolePermissionTemplates
+        : resolveRolePermissionTemplates(metadata),
+      roleDashboardWidgetTemplates: hasDashboardTemplates
+        ? roleDashboardWidgetTemplates
+        : resolveRoleDashboardWidgetTemplates(metadata)
     });
   });
 
@@ -3344,6 +3962,36 @@ async function createApp() {
       return;
     }
 
+    if (!await requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)) return;
+    if (auth.userId === memberId) {
+      res.status(403).json({ success: false, error: 'کاربر نمی‌تواند حساب خود را از این مسیر حذف کند.' });
+      return;
+    }
+    const { data: target, error: targetError } = await serviceClient
+      .from('tenant_users')
+      .select('id,email,role')
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (targetError || !target) {
+      res.status(404).json({ success: false, error: targetError?.message || 'عضو یافت نشد.' });
+      return;
+    }
+    if (target.role === 'tenant_owner') {
+      res.status(403).json({ success: false, error: 'حساب مالک اصلی از این مسیر قابل حذف نیست.' });
+      return;
+    }
+
+    const { data: otherMemberships, error: membershipError } = await serviceClient
+      .from('tenant_users')
+      .select('id')
+      .eq('id', memberId)
+      .neq('tenant_id', tenantId);
+    if (membershipError) {
+      res.status(500).json({ success: false, error: membershipError.message });
+      return;
+    }
+
     const { error } = await serviceClient
       .from('tenant_users')
       .delete()
@@ -3355,7 +4003,23 @@ async function createApp() {
       return;
     }
 
-    res.json({ success: true });
+    if (!otherMemberships || otherMemberships.length === 0) {
+      const deleteAuthRes = await serviceClient.auth.admin.deleteUser(memberId);
+      if (deleteAuthRes.error) {
+        console.error('Tenant member membership deleted but auth user deletion failed', {
+          tenantId,
+          memberId,
+          error: deleteAuthRes.error
+        });
+        res.status(500).json({
+          success: false,
+          error: `عضویت حذف شد اما حذف حساب احراز هویت ناموفق بود: ${deleteAuthRes.error.message}`
+        });
+        return;
+      }
+    }
+
+    res.json({ success: true, authDeleted: !otherMemberships || otherMemberships.length === 0 });
   });
 
   // -------------------------------------------------------------------------

@@ -57,6 +57,7 @@ export const Inventory: React.FC = () => {
     isSupabaseLive,
     activeTenantId,
     currentUser,
+    hasPermission,
     canMutateData,
     postWarehouseInventoryOperation
   } = useAccounting();
@@ -103,8 +104,9 @@ export const Inventory: React.FC = () => {
   const [warehouseOperationFeedback, setWarehouseOperationFeedback] = useState('');
   const flatWarehouseGroups = useMemo(() => flattenInventoryGroupTree(warehouseGroups), [warehouseGroups]);
   const flatInventoryGroups = useMemo(() => flattenInventoryGroupTree(inventoryGroups), [inventoryGroups]);
-  const canManageWarehouse = canMutateData('create').allowed &&
-    ['tenant_owner', 'tenant_accountant', 'tenant_inventory'].includes(currentUser?.role || '');
+  const canManageWarehouse = hasPermission('inventory:manage_stock') && canMutateData('create').allowed;
+  const canManageInventoryItems = hasPermission('inventory:manage_stock') && canMutateData('create').allowed;
+  const canViewInventoryPrices = hasPermission('accounting:view_reports') || hasPermission('accounting:view_profit');
   const canApproveInventoryCount = canMutateData('create').allowed &&
     ['tenant_owner', 'tenant_accountant'].includes(currentUser?.role || '');
 
@@ -459,6 +461,7 @@ export const Inventory: React.FC = () => {
     : parsedStockPreview * unitBuyPricePreview;
 
   const openCreateModal = () => {
+    if (!canManageInventoryItems) return;
     setEditingItem(null);
     setName('');
     setCode(`SKU-${Date.now().toString().slice(-4)}`);
@@ -482,6 +485,7 @@ export const Inventory: React.FC = () => {
   };
 
   const openEditModal = (item: InventoryItem) => {
+    if (!canManageInventoryItems) return;
     setEditingItem(item);
     setName(item.name);
     setCode(item.code);
@@ -528,6 +532,10 @@ export const Inventory: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageInventoryItems) {
+      setFormError('برای تعریف یا ویرایش کالا، مجوز مدیریت انبار لازم است.');
+      return;
+    }
     if (submitLockRef.current) return;
     const parsedBuyPrice = parseInventoryNumberInput(buyPrice);
     const parsedSellPrice = parseInventoryNumberInput(sellPrice);
@@ -643,8 +651,8 @@ export const Inventory: React.FC = () => {
 
   const createGroup = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canMutateData('create').allowed) {
-      setWarehouseOperationError('نشست جاری فقط‌خواندنی است و اجازه ساخت گروه ندارد.');
+    if (!canManageWarehouse) {
+      setWarehouseOperationError('برای ساخت گروه انبار یا کالا، مجوز مدیریت انبار لازم است.');
       return;
     }
     const groupName = newGroupName.trim();
@@ -687,8 +695,8 @@ export const Inventory: React.FC = () => {
 
   const createWarehouse = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canMutateData('create').allowed) {
-      setWarehouseOperationError('نشست جاری فقط‌خواندنی است و اجازه ساخت انبار ندارد.');
+    if (!canManageWarehouse) {
+      setWarehouseOperationError('برای ساخت انبار، مجوز مدیریت انبار لازم است.');
       return;
     }
     const nameValue = warehouseName.trim();
@@ -867,14 +875,14 @@ export const Inventory: React.FC = () => {
             <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
             <span>اسکن بارکد</span>
           </button>
-          <button
+          {canManageInventoryItems && <button
             id="open-create-item-modal-btn"
             onClick={openCreateModal}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-semibold border border-slate-200 transition-colors cursor-pointer shadow-2xs"
           >
             <Plus className="w-4 h-4 text-slate-600" />
             تعریف کالای جدید
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -992,7 +1000,7 @@ export const Inventory: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-2xl">
+        {canViewInventoryPrices && <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-2xl">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-emerald-600" />
@@ -1005,7 +1013,7 @@ export const Inventory: React.FC = () => {
           <div className="mt-2 text-lg font-bold text-emerald-900">
             {formatCurrency(stats.totalGoodsValue, settings.currency)}
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Filter and Search Bar */}
@@ -1069,23 +1077,25 @@ export const Inventory: React.FC = () => {
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
-        <table className="w-full min-w-[980px] text-right border-collapse text-sm">
+        <table className="w-full min-w-[760px] text-right border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-600 text-xs font-semibold border-b border-slate-200">
               <th className="p-4">نوع</th>
               <th className="p-4">کد کالا (SKU)</th>
               <th className="p-4">عنوان خدمت / کالا</th>
               <th className="p-4">واحد سنجش</th>
-              <th className="p-4">قیمت خرید کالا / هزینه پایه خدمت</th>
-              <th className="p-4">قیمت فروش / تعرفه</th>
+              {canViewInventoryPrices && <>
+                <th className="p-4">قیمت خرید کالا / هزینه پایه خدمت</th>
+                <th className="p-4">قیمت فروش / تعرفه</th>
+              </>}
               <th className="p-4">موجودی / ظرفیت</th>
-              <th className="p-4 text-center">عملیات</th>
+              {canManageInventoryItems && <th className="p-4 text-center">عملیات</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredInventory.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center text-slate-400 text-xs">
+                <td colSpan={5 + (canViewInventoryPrices ? 2 : 0) + (canManageInventoryItems ? 1 : 0)} className="p-8 text-center text-slate-400 text-xs">
                   موردی با شرایط فیلتر و جستجوی کنونی یافت نشد.
                   {(searchQuery || typeFilter !== 'all') && (
                     <button
@@ -1129,12 +1139,12 @@ export const Inventory: React.FC = () => {
                     )}
                   </td>
                   <td className="p-4 text-slate-500 text-xs">{item.unit}</td>
-                  <td className="p-4 text-slate-600 font-mono">
+                  {canViewInventoryPrices && <td className="p-4 text-slate-600 font-mono">
                     {item.type === 'service' && !item.buyPrice
                       ? '—'
                       : formatCurrency(item.buyPrice, settings.currency)}
-                  </td>
-                  <td className="p-4 font-bold text-slate-900 font-mono">{formatCurrency(item.sellPrice, settings.currency)}</td>
+                  </td>}
+                  {canViewInventoryPrices && <td className="p-4 font-bold text-slate-900 font-mono">{formatCurrency(item.sellPrice, settings.currency)}</td>}
                   <td className="p-4 font-mono text-slate-700">
                     {item.type === 'good' ? (
                       <span className={getWarehouseStock(item) <= 5 ? 'text-rose-600 font-bold' : ''}>
@@ -1144,7 +1154,7 @@ export const Inventory: React.FC = () => {
                       <span className="text-slate-400 text-xs">نامحدود</span>
                     )}
                   </td>
-                  <td className="p-4 text-center">
+                  {canManageInventoryItems && <td className="p-4 text-center">
                     <div className="flex items-center justify-center gap-1">
                       {isOpeningPeriod && item.type === 'good' && (
                         <button
@@ -1179,7 +1189,7 @@ export const Inventory: React.FC = () => {
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </td>
+                  </td>}
                 </tr>
               ))
             )}

@@ -9,6 +9,31 @@ export const BASE_FINANCIAL_CURRENCY: CurrencyType = 'IRR';
 export const IRT_TO_IRR_MULTIPLIER = 10;
 export const USD_TO_IRR_MULTIPLIER = 600000; // مبنای پیش‌فرض تسعیر ارز دلار
 
+export function getCurrencyDecimals(currency: CurrencyType): 0 | 2 | 3 {
+  switch (currency) {
+    case 'IRT':
+    case 'IRR':
+    case 'IQD':
+      return 0;
+    case 'OMR':
+    case 'KWD':
+    case 'BHD':
+      return 3;
+    default:
+      return 2;
+  }
+}
+
+export function toMinorUnits(amount: number, currency: CurrencyType): number {
+  if (!Number.isFinite(amount)) throw new Error('مبلغ برای تبدیل به واحد خرد باید عدد متناهی باشد.');
+  return Math.round(amount * (10 ** getCurrencyDecimals(currency)));
+}
+
+export function fromMinorUnits(minorAmount: number, currency: CurrencyType): number {
+  if (!Number.isFinite(minorAmount)) throw new Error('مبلغ خرد باید عدد متناهی باشد.');
+  return minorAmount / (10 ** getCurrencyDecimals(currency));
+}
+
 export function getExchangeRateToBase(currency: CurrencyType = 'IRT'): number {
   switch (currency) {
     case 'IRT':
@@ -18,7 +43,7 @@ export function getExchangeRateToBase(currency: CurrencyType = 'IRT'): number {
     case 'USD':
       return USD_TO_IRR_MULTIPLIER;
     default:
-      return IRT_TO_IRR_MULTIPLIER;
+      throw new Error(`نرخ تسعیر ارز ${currency} به واحد پایه تعریف نشده است.`);
   }
 }
 
@@ -54,20 +79,21 @@ export function convertCurrency(
   return fromBaseCurrency(inBase, toCurrency);
 }
 
-export function formatCurrency(amount: number | undefined | null, currency: CurrencyType = 'IRT'): string {
+export function formatCurrency(amount: number | undefined | null, currency: CurrencyType = 'IRT', locale?: string): string {
   if (amount === undefined || amount === null || isNaN(amount)) return '۰ تومان';
-  
-  const formattedNumber = Math.round(amount).toLocaleString('fa-IR');
-  
+
   switch (currency) {
     case 'IRT':
-      return `${formattedNumber} تومان`;
+      return `${new Intl.NumberFormat(locale || 'fa-IR', { maximumFractionDigits: 0 }).format(Math.round(amount))} تومان`;
     case 'IRR':
-      return `${formattedNumber} ریال`;
-    case 'USD':
-      return `$${amount.toLocaleString('en-US')}`;
+      return `${new Intl.NumberFormat(locale || 'fa-IR', { maximumFractionDigits: 0 }).format(Math.round(amount))} ریال`;
     default:
-      return `${formattedNumber} تومان`;
+      return new Intl.NumberFormat(locale || (currency === 'USD' || currency === 'EUR' ? 'en-US' : 'fa-IR'), {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: getCurrencyDecimals(currency),
+        maximumFractionDigits: getCurrencyDecimals(currency)
+      }).format(amount);
   }
 }
 

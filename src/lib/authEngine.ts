@@ -386,22 +386,53 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'accounting:manage_payroll',
     'accounting:view_reports',
     'accounting:view_profit',
-    'inventory:manage_stock',
     'tax:submit_mowadian',
     'ai:use_synapse_cfo'
   ],
   tenant_cashier: [
     'accounting:manage_invoices',
-    'accounting:manage_checks',
-    'inventory:manage_stock'
+    'accounting:manage_checks'
   ],
   tenant_inventory: [
-    'inventory:manage_stock',
-    'accounting:manage_invoices'
+    'inventory:manage_stock'
   ],
   tenant_auditor: [
-    'accounting:view_reports'
+    'accounting:view_reports',
+    'accounting:view_profit',
+    'accounting:access_ledger'
   ]
+};
+
+const MODULE_ACCESS_PERMISSIONS: Partial<Record<string, UserPermission[]>> = {
+  invoices: ['accounting:manage_invoices'],
+  checks: ['accounting:manage_checks'],
+  installments: ['accounting:manage_installments'],
+  banks: ['accounting:access_ledger', 'accounting:view_reports'],
+  ledger: ['accounting:access_ledger'],
+  projects: ['accounting:access_ledger'],
+  reports: ['accounting:view_reports'],
+  financial_analytics: ['accounting:view_reports'],
+  analytics: ['accounting:view_reports'],
+  payroll: ['accounting:manage_payroll'],
+  inventory: ['inventory:manage_stock'],
+  barcode_scanner: ['inventory:manage_stock'],
+  transactions: ['accounting:access_ledger'],
+  equity: ['accounting:access_ledger'],
+  clients: ['accounting:manage_invoices', 'accounting:access_ledger', 'accounting:view_reports'],
+  mowadian: ['tax:submit_mowadian'],
+  synapse: ['ai:use_synapse_cfo'],
+  settings: ['tenant:manage_settings'],
+  license: ['tenant:manage_license'],
+  user_management: ['tenant:manage_users'],
+  backup: ['tenant:manage_settings'],
+  did_protocol: ['tenant:manage_settings']
+};
+
+const AUDITOR_READ_ONLY_MODULES: Partial<Record<string, UserPermission>> = {
+  invoices: 'accounting:view_reports',
+  checks: 'accounting:view_reports',
+  installments: 'accounting:view_reports',
+  payroll: 'accounting:view_reports'
 };
 
 export const ROLE_DETAILS_FA: Record<UserRole, { title: string; badgeColor: string; description: string; tierLevel: 'platform' | 'tenant_admin' | 'tenant_staff' }> = {
@@ -630,12 +661,13 @@ export class HabinoAuthEngine {
   public static hasPermission(user: AppUser | null, permission: UserPermission): boolean {
     if (!user) return false;
     if (user.role === 'super_admin') return true;
-    if (user.permissions?.includes(permission)) return true;
-
-    // Older persisted user profiles predate this feature permission; honor the
-    // existing role defaults until the profile is explicitly migrated.
-    return permission === 'accounting:manage_installments' &&
-      ROLE_DEFAULT_PERMISSIONS[user.role]?.includes(permission) === true;
+    if (user.permissionsCustomized === true || user.permissionsCustomized === false) {
+      return user.permissions.includes(permission) || (user.permissions as string[]).includes('*');
+    }
+    if (user.permissions?.length) {
+      return user.permissions.includes(permission) || (user.permissions as string[]).includes('*');
+    }
+    return ROLE_DEFAULT_PERMISSIONS[user.role]?.includes(permission) === true;
   }
 
   /**
@@ -781,74 +813,28 @@ export class HabinoAuthEngine {
       }
     }
 
-    // LEVEL 3: Check Tenant Internal User Role
-    // Tenant Owner has access to all modules allowed by their subscription plan
-    if (user.role === 'tenant_owner') {
+    if (isPlatformUser && isReadOnlyImpersonation && PLATFORM_FINANCIAL_MODULES.has(moduleId)) {
       return { allowed: true };
     }
 
-    // Tenant Accountant restrictions
-    if (user.role === 'tenant_accountant') {
-      if (moduleId === 'settings' || moduleId === 'license' || moduleId === 'user_management') {
-        return {
-          allowed: false,
-          reasonFa: 'تنظیمات ساختاری شرکت، لایسنس و مدیریت پرسنل منحصراً در اختیار کارفرما (ادمین مستأجر) است.',
-          gateType: 'role'
-        };
+    const requiredPermissions = MODULE_ACCESS_PERMISSIONS[moduleId];
+    if (requiredPermissions) {
+      if (requiredPermissions.some(permission => HabinoAuthEngine.hasPermission(user, permission))) {
+        return { allowed: true };
       }
-      return { allowed: true };
-    }
 
-    // Tenant Cashier restrictions
-    if (user.role === 'tenant_cashier') {
-      const allowedForCashier = [
-        'dashboard',
-        'invoices',
-        'checks',
-        'clients',
-        'inventory',
-        'barcode_scanner',
-        'banks'
-      ];
-      if (!allowedForCashier.includes(moduleId)) {
-        return {
-          allowed: false,
-          reasonFa: 'نقش صندوق‌دار صرفاً مجاز به صدور فاکتور، اسکن بارکد، ثبت چک و وصول نقد/کارتخوان است.',
-          gateType: 'role'
-        };
+      const readOnlyPermission = user.role === 'tenant_auditor'
+        ? AUDITOR_READ_ONLY_MODULES[moduleId]
+        : undefined;
+      if (readOnlyPermission && HabinoAuthEngine.hasPermission(user, readOnlyPermission)) {
+        return { allowed: true };
       }
-      return { allowed: true };
-    }
 
-    // Tenant Inventory restrictions
-    if (user.role === 'tenant_inventory') {
-      const allowedForInventory = [
-        'dashboard',
-        'inventory',
-        'barcode_scanner',
-        'invoices'
-      ];
-      if (!allowedForInventory.includes(moduleId)) {
-        return {
-          allowed: false,
-          reasonFa: 'نقش انباردار صرفاً به ماژول انبارداری، بارکدخوان و تحویل کالای فاکتورها دسترسی دارد.',
-          gateType: 'role'
-        };
-      }
-      return { allowed: true };
-    }
-
-    // Tenant Auditor (Read-Only)
-    if (user.role === 'tenant_auditor') {
-      const restrictedForAuditor = ['settings', 'license', 'backup', 'user_management', 'barcode_scanner'];
-      if (restrictedForAuditor.includes(moduleId)) {
-        return {
-          allowed: false,
-          reasonFa: 'حسابرس مستقل صرفاً به دفاتر مالی، ترازها، فاکتورها و گزارشات تحلیلی دسترسی دارد.',
-          gateType: 'role'
-        };
-      }
-      return { allowed: true };
+      return {
+        allowed: false,
+        reasonFa: 'مجوز لازم برای مشاهده این بخش به حساب کاربری تخصیص داده نشده است.',
+        gateType: 'role'
+      };
     }
 
     return { allowed: true };
@@ -886,6 +872,13 @@ export class HabinoAuthEngine {
       return {
         allowed: false,
         reasonFa: 'دسترسی حسابرس رسمی به صورت کاملاً فقط‌خواندنی (Read-Only) پیکربندی شده است.'
+      };
+    }
+
+    if (action === 'delete' && !HabinoAuthEngine.hasPermission(user, 'accounting:delete_records')) {
+      return {
+        allowed: false,
+        reasonFa: 'حذف دائمی اسناد نیازمند مجوز صریح حذف سوابق است؛ برای اصلاح، سند اصلاحی ثبت کنید.'
       };
     }
 

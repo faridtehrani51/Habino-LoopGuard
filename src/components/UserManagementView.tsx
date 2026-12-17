@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../lib/store';
+import { supabase } from '../lib/supabase';
 import {
   ROLE_DETAILS_FA,
   ROLE_DEFAULT_PERMISSIONS,
@@ -7,6 +8,7 @@ import {
 } from '../lib/authEngine';
 import { UserRole, UserPermission, AppUser } from '../types';
 import { ConfirmDialog } from './common/ConfirmDialog';
+import { ModalPortal } from './common/ModalPortal';
 import {
   Users,
   ShieldCheck,
@@ -26,7 +28,8 @@ import {
   Lock,
   Check,
   Trash2,
-  Sliders
+  Sliders,
+  Mail
 } from 'lucide-react';
 
 export const UserManagementView: React.FC = () => {
@@ -38,10 +41,19 @@ export const UserManagementView: React.FC = () => {
     createTenantUser,
     refreshTenantUsers,
     updateTenantUser,
+    updateTenantUserPermissions,
+    updateTenantRolePermissionTemplates,
     deleteTenantUser,
     loginAsPredefined
   } = useAccounting();
 
+  type EditableRoleTemplate = 'tenant_accountant' | 'tenant_cashier' | 'tenant_inventory' | 'tenant_auditor';
+  const editableTemplateRoles: EditableRoleTemplate[] = [
+    'tenant_accountant',
+    'tenant_cashier',
+    'tenant_inventory',
+    'tenant_auditor'
+  ];
   const [activeSubTab, setActiveSubTab] = useState<'users' | 'matrix'>('users');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
@@ -53,20 +65,61 @@ export const UserManagementView: React.FC = () => {
   const [newUserEmail, setNewUserEmail] = useState<string>('');
   const [newUserPhone, setNewUserPhone] = useState<string>('');
   const [newUserRole, setNewUserRole] = useState<UserRole>('tenant_cashier');
+  const [newUserPermissions, setNewUserPermissions] = useState<UserPermission[]>(ROLE_DEFAULT_PERMISSIONS.tenant_cashier);
+  const [newUserPermissionsCustomized, setNewUserPermissionsCustomized] = useState(false);
   const [newUserTenantId, setNewUserTenantId] = useState<string>(activeTenant.id);
   const [newUserNotes, setNewUserNotes] = useState<string>('');
+  const [creationMode, setCreationMode] = useState<'invite' | 'manual'>('invite');
+  const [manualPassword, setManualPassword] = useState<string>('');
   const [isInvitingUser, setIsInvitingUser] = useState<boolean>(false);
+  const [resendingUserId, setResendingUserId] = useState<string | null>(null);
+  const [confirmingUserId, setConfirmingUserId] = useState<string | null>(null);
+  const [temporaryPassword, setTemporaryPassword] = useState<string | null>(null);
+  const [permissionEditorUser, setPermissionEditorUser] = useState<AppUser | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<UserPermission[]>([]);
+  const [permissionDraftCustomized, setPermissionDraftCustomized] = useState(true);
+  const [permissionSaving, setPermissionSaving] = useState(false);
+  const [permissionRiskAcknowledged, setPermissionRiskAcknowledged] = useState(false);
+  const initialRoleTemplates = activeTenant.metadata.rolePermissionTemplates || {};
+  const [rolePermissionDrafts, setRolePermissionDrafts] = useState<Partial<Record<EditableRoleTemplate, UserPermission[]>>>({
+    tenant_accountant: [...(initialRoleTemplates.tenant_accountant || ROLE_DEFAULT_PERMISSIONS.tenant_accountant)],
+    tenant_cashier: [...(initialRoleTemplates.tenant_cashier || ROLE_DEFAULT_PERMISSIONS.tenant_cashier)],
+    tenant_inventory: [...(initialRoleTemplates.tenant_inventory || ROLE_DEFAULT_PERMISSIONS.tenant_inventory)],
+    tenant_auditor: [...(initialRoleTemplates.tenant_auditor || ROLE_DEFAULT_PERMISSIONS.tenant_auditor)]
+  });
+  const [roleTemplatesSaving, setRoleTemplatesSaving] = useState(false);
+  const [roleTemplateRiskAcknowledged, setRoleTemplateRiskAcknowledged] = useState(false);
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const isOwner = currentUser?.role === 'tenant_owner' || isSuperAdmin;
+  const isOwner = currentUser?.role === 'tenant_owner';
+
+  const isRiskyPermissionSet = (permissions: UserPermission[]): boolean =>
+    permissions.includes('accounting:delete_records') ||
+    (permissions.includes('accounting:manage_invoices') && permissions.includes('inventory:manage_stock'));
+  const getRoleTemplatePermissions = (role: EditableRoleTemplate): UserPermission[] =>
+    rolePermissionDrafts[role] || activeTenant.metadata.rolePermissionTemplates?.[role] || ROLE_DEFAULT_PERMISSIONS[role];
+
+  useEffect(() => {
+    const templates = activeTenant.metadata.rolePermissionTemplates || {};
+    setRolePermissionDrafts({
+      tenant_accountant: [...(templates.tenant_accountant || ROLE_DEFAULT_PERMISSIONS.tenant_accountant)],
+      tenant_cashier: [...(templates.tenant_cashier || ROLE_DEFAULT_PERMISSIONS.tenant_cashier)],
+      tenant_inventory: [...(templates.tenant_inventory || ROLE_DEFAULT_PERMISSIONS.tenant_inventory)],
+      tenant_auditor: [...(templates.tenant_auditor || ROLE_DEFAULT_PERMISSIONS.tenant_auditor)]
+    });
+  }, [activeTenant.id, activeTenant.metadata.rolePermissionTemplates]);
 
   useEffect(() => {
     let active = true;
     refreshTenantUsers(activeTenant.id).catch(error => {
       if (active) {
+        const rawMessage = error instanceof Error ? error.message : '';
+        const userFacingMessage = rawMessage && rawMessage !== 'Failed to fetch'
+          ? rawMessage
+          : 'ارتباط با سرور برای دریافت اعضای سازمان برقرار نشد. اتصال اینترنت و اجرای سامانه را بررسی کنید.';
         setFeedbackMsg({
           type: 'error',
-          text: error instanceof Error ? error.message : 'دریافت اعضای پایدار سازمان ناموفق بود.'
+          text: userFacingMessage
         });
       }
     });
@@ -123,10 +176,100 @@ export const UserManagementView: React.FC = () => {
   const activeTenantUsersCount = tenantUsers.filter(u => u.tenantId === activeTenant.id).length;
   const isSeatLimitReached = activeTenantUsersCount >= planLimits.maxUsers && !isSuperAdmin;
 
+  const togglePermission = (
+    permissions: UserPermission[],
+    permission: UserPermission,
+    checked: boolean
+  ): UserPermission[] => checked
+    ? [...new Set([...permissions, permission])]
+    : permissions.filter(item => item !== permission);
+
+  const defaultPermissionsForRole = (role: UserRole): UserPermission[] =>
+    editableTemplateRoles.includes(role as EditableRoleTemplate)
+      ? getRoleTemplatePermissions(role as EditableRoleTemplate)
+      : ROLE_DEFAULT_PERMISSIONS[role];
+
+  const toggleRoleTemplatePermission = (
+    role: EditableRoleTemplate,
+    permission: UserPermission,
+    checked: boolean
+  ) => {
+    setRolePermissionDrafts(current => ({
+      ...current,
+      [role]: togglePermission(
+        current[role] || activeTenant.metadata.rolePermissionTemplates?.[role] || ROLE_DEFAULT_PERMISSIONS[role],
+        permission,
+        checked
+      )
+    }));
+    setRoleTemplateRiskAcknowledged(false);
+  };
+
+  const openPermissionEditor = (user: AppUser) => {
+    setPermissionEditorUser(user);
+    setPermissionDraft([...user.permissions]);
+    setPermissionDraftCustomized(user.permissionsCustomized === true);
+    setPermissionRiskAcknowledged(false);
+  };
+
+  const handleSaveMemberPermissions = async () => {
+    if (!permissionEditorUser) return;
+    if (isRiskyPermissionSet(permissionDraft) && !permissionRiskAcknowledged) {
+      setFeedbackMsg({ type: 'error', text: 'برای اعمال ترکیب مجوز پرریسک، تأیید آگاهانه مالک الزامی است.' });
+      return;
+    }
+
+    setPermissionSaving(true);
+    try {
+      await updateTenantUserPermissions(
+        permissionEditorUser.id,
+        permissionDraft,
+        permissionDraftCustomized
+      );
+      setFeedbackMsg({ type: 'success', text: `مجوزهای «${permissionEditorUser.fullName}» ذخیره شد.` });
+      setPermissionEditorUser(null);
+    } catch (error) {
+      setFeedbackMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'ذخیره مجوزهای عضو ناموفق بود.'
+      });
+    } finally {
+      setPermissionSaving(false);
+    }
+  };
+
+  const handleSaveRoleTemplates = async () => {
+    const hasRiskyTemplate = editableTemplateRoles.some(role =>
+      isRiskyPermissionSet(rolePermissionDrafts[role] || [])
+    );
+    if (hasRiskyTemplate && !roleTemplateRiskAcknowledged) {
+      setFeedbackMsg({ type: 'error', text: 'برای ذخیره الگوی پرریسک، تأیید آگاهانه مالک الزامی است.' });
+      return;
+    }
+
+    setRoleTemplatesSaving(true);
+    try {
+      await updateTenantRolePermissionTemplates(rolePermissionDrafts);
+      setFeedbackMsg({ type: 'success', text: 'الگوهای مجوز نقش‌ها در فضای ابری ذخیره شد.' });
+      setRoleTemplateRiskAcknowledged(false);
+    } catch (error) {
+      setFeedbackMsg({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'ذخیره الگوهای نقش ناموفق بود.'
+      });
+    } finally {
+      setRoleTemplatesSaving(false);
+    }
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserFullName.trim() || !newUserEmail.trim()) {
       setFeedbackMsg({ type: 'error', text: 'نام کامل و ایمیل کاربر الزامی است.' });
+      return;
+    }
+    if (creationMode === 'manual' && manualPassword.length < 8) {
+      setFeedbackMsg({ type: 'error', text: 'رمز ورود دستی باید حداقل ۸ کاراکتر باشد.' });
       return;
     }
 
@@ -135,6 +278,10 @@ export const UserManagementView: React.FC = () => {
         type: 'error',
         text: `سقف تعداد مجاز کاربران در ${planLimits.planNameFa} تکمیل است (${planLimits.maxUsers} کاربر). لطفاً جهت تعریف کاربر جدید، پکیج خود را ارتقا دهید.`
       });
+      return;
+    }
+    if (isRiskyPermissionSet(newUserPermissions) && !permissionRiskAcknowledged) {
+      setFeedbackMsg({ type: 'error', text: 'برای اعطای ترکیب مجوز پرریسک، تأیید آگاهانه مالک الزامی است.' });
       return;
     }
 
@@ -146,20 +293,30 @@ export const UserManagementView: React.FC = () => {
         phone: newUserPhone.trim() || '۰۹۱۲۰۰۰۰۰۰۰',
         fullName: newUserFullName.trim(),
         role: newUserRole,
-        permissions: ROLE_DEFAULT_PERMISSIONS[newUserRole],
+        permissions: newUserPermissions,
+        permissionsCustomized: newUserPermissionsCustomized,
         status: 'active',
-        notes: newUserNotes.trim()
+        notes: newUserNotes.trim(),
+        creationMode,
+        password: creationMode === 'manual' ? manualPassword : undefined
       });
 
       setFeedbackMsg({
         type: 'success',
-        text: `دعوت‌نامه برای «${newUserFullName}» ارسال شد؛ پس از تعیین رمز با ایمیل خود وارد می‌شود.`
+        text: creationMode === 'manual'
+          ? `کاربر «${newUserFullName}» دستی تعریف شد و می‌تواند با رمز تعیین‌شده وارد شود.`
+          : `دعوت‌نامه برای «${newUserFullName}» ارسال شد؛ پس از تعیین رمز با ایمیل خود وارد می‌شود.`
       });
       setShowAddModal(false);
       setNewUserFullName('');
       setNewUserEmail('');
       setNewUserPhone('');
       setNewUserNotes('');
+      setNewUserPermissions(ROLE_DEFAULT_PERMISSIONS.tenant_cashier);
+      setNewUserPermissionsCustomized(false);
+      setManualPassword('');
+      setCreationMode('invite');
+      setPermissionRiskAcknowledged(false);
     } catch (error) {
       setFeedbackMsg({
         type: 'error',
@@ -170,8 +327,41 @@ export const UserManagementView: React.FC = () => {
     }
   };
 
+  const handleResendInvitation = async (user: AppUser) => {
+    setResendingUserId(user.id);
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) throw new Error('نشست مدیر معتبر نیست.');
+      const response = await fetch(`/api/auth/tenant-users/${encodeURIComponent(user.id)}/resend-invitation`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ tenantId: activeTenant.id })
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.success !== true) throw new Error(data?.error || data?.warning || 'ارسال مجدد دعوت‌نامه ناموفق بود.');
+      if (data?.fallbackLink) {
+        setFeedbackMsg({ type: 'error', text: `${data.warning || 'SMTP ناموفق بود.'} لینک fallback آماده است.` });
+        window.prompt('لینک fallback امن (کپی کنید):', data.fallbackLink);
+        return;
+      }
+      setFeedbackMsg({
+        type: 'success',
+        text: data?.kind === 'recovery'
+          ? `ایمیل بازیابی رمز برای «${user.fullName}» ارسال شد.`
+          : `دعوت‌نامه جدید برای «${user.fullName}» ارسال شد.`
+      });
+    } catch (error) {
+      setFeedbackMsg({ type: 'error', text: error instanceof Error ? error.message : 'ارسال مجدد دعوت‌نامه ناموفق بود.' });
+    } finally {
+      setResendingUserId(null);
+    }
+  };
+
   const handleToggleUserStatus = async (user: AppUser) => {
-    const nextStatus = user.status === 'active' ? 'disabled' : 'active';
+    const nextStatus = user.status === 'active' ? 'suspended' : 'active';
     try {
       await updateTenantUser(user.id, { status: nextStatus });
       setFeedbackMsg({
@@ -183,6 +373,57 @@ export const UserManagementView: React.FC = () => {
         type: 'error',
         text: error instanceof Error ? error.message : 'تغییر وضعیت ورود عضو ناموفق بود.'
       });
+    }
+  };
+
+  const handleChangeUserRole = async (user: AppUser, role: UserRole) => {
+    if (!editableTemplateRoles.includes(role as EditableRoleTemplate) || role === user.role) return;
+    try {
+      await updateTenantUser(user.id, { role });
+      setFeedbackMsg({ type: 'success', text: `نقش «${user.fullName}» به «${ROLE_DETAILS_FA[role]?.title.split('(')[0]}» تغییر یافت.` });
+    } catch (error) {
+      setFeedbackMsg({ type: 'error', text: error instanceof Error ? error.message : 'تغییر نقش عضو ناموفق بود.' });
+    }
+  };
+
+  const handleConfirmUser = async (user: AppUser) => {
+    setConfirmingUserId(user.id);
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) throw new Error('نشست مدیر معتبر نیست.');
+      const response = await fetch(`/api/auth/tenant-users/${encodeURIComponent(user.id)}/confirm`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ tenantId: activeTenant.id })
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.success !== true) throw new Error(data?.error || 'تأیید دستی حساب ناموفق بود.');
+      await refreshTenantUsers(activeTenant.id);
+      setTemporaryPassword(data.temporaryPassword || null);
+      setFeedbackMsg({ type: 'success', text: `حساب «${user.fullName}» تأیید و فعال شد.` });
+    } catch (error) {
+      setFeedbackMsg({ type: 'error', text: error instanceof Error ? error.message : 'تأیید دستی حساب ناموفق بود.' });
+    } finally {
+      setConfirmingUserId(null);
+    }
+  };
+
+  const handleEditProfile = async (user: AppUser) => {
+    const fullName = window.prompt('نام کامل:', user.fullName);
+    if (fullName === null) return;
+    const phone = window.prompt('شماره تماس:', user.phone);
+    if (phone === null) return;
+    const notes = window.prompt('یادداشت:', user.notes || '');
+    if (notes === null) return;
+    try {
+      await updateTenantUser(user.id, { fullName: fullName.trim(), phone: phone.trim(), notes: notes.trim() });
+      await refreshTenantUsers(activeTenant.id);
+      setFeedbackMsg({ type: 'success', text: `پروفایل «${user.fullName}» ذخیره شد.` });
+    } catch (error) {
+      setFeedbackMsg({ type: 'error', text: error instanceof Error ? error.message : 'ویرایش پروفایل ناموفق بود.' });
     }
   };
 
@@ -277,6 +518,17 @@ export const UserManagementView: React.FC = () => {
         </div>
       )}
 
+      {temporaryPassword && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <div className="font-bold">رمز موقت قابل ورود:</div>
+          <div className="mt-1 flex items-center gap-2">
+            <code dir="ltr" className="rounded bg-white px-2 py-1 font-mono">{temporaryPassword}</code>
+            <button type="button" onClick={() => void navigator.clipboard?.writeText(temporaryPassword)} className="font-bold">کپی</button>
+            <button type="button" onClick={() => setTemporaryPassword(null)} className="mr-auto font-bold">بستن</button>
+          </div>
+        </div>
+      )}
+
       {/* Navigation Sub-Tabs */}
       <div className="flex border-b border-slate-200 bg-white rounded-2xl p-1.5 shadow-xs gap-1 overflow-x-auto">
         <button
@@ -339,7 +591,10 @@ export const UserManagementView: React.FC = () => {
 
             {isOwner && (
               <button
-                onClick={() => setShowAddModal(true)}
+                onClick={() => {
+                  setFeedbackMsg(null);
+                  setShowAddModal(true);
+                }}
                 className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
@@ -395,9 +650,22 @@ export const UserManagementView: React.FC = () => {
                   <div>
                     {/* Top status */}
                     <div className="flex items-center justify-between mb-3">
-                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full border font-bold ${roleMeta.badgeColor}`}>
-                        {roleMeta.title.split('(')[0]}
-                      </span>
+                      {isOwner && user.role !== 'tenant_owner' ? (
+                        <select
+                          aria-label={`نقش ${user.fullName}`}
+                          value={user.role}
+                          onChange={event => void handleChangeUserRole(user, event.target.value as UserRole)}
+                          className="max-w-36 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-700"
+                        >
+                          {editableTemplateRoles.map(role => (
+                            <option key={role} value={role}>{ROLE_DETAILS_FA[role].title.split('(')[0]}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`text-[10px] px-2.5 py-0.5 rounded-full border font-bold ${roleMeta.badgeColor}`}>
+                          {roleMeta.title.split('(')[0]}
+                        </span>
+                      )}
 
                       <div className="flex items-center gap-1.5">
                         {isCurrent && (
@@ -461,6 +729,42 @@ export const UserManagementView: React.FC = () => {
                     {isOwner && !isCurrent && (
                       <div className="flex items-center gap-1">
                         <button
+                          type="button"
+                          onClick={() => void handleEditProfile(user)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          title="ویرایش پروفایل"
+                        >
+                          ویرایش
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmUser(user)}
+                          disabled={confirmingUserId === user.id}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                          title="تأیید دستی حساب"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {confirmingUserId === user.id ? 'در حال تأیید...' : 'تأیید دستی'}
+                        </button>
+                        {user.role !== 'tenant_owner' && <button
+                          type="button"
+                          onClick={() => openPermissionEditor(user)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[var(--habino-accent)] hover:bg-[var(--habino-surface-secondary)]"
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                          مجوزها
+                        </button>}
+                        <button
+                          type="button"
+                          onClick={() => void handleResendInvitation(user)}
+                          disabled={resendingUserId === user.id}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-blue-600 hover:bg-blue-50 disabled:opacity-60"
+                          title="ارسال دوباره ایمیل"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          {resendingUserId === user.id ? 'در حال ارسال...' : 'ارسال دوباره ایمیل'}
+                        </button>
+                        <button
                           onClick={() => handleToggleUserStatus(user)}
                           className={`p-1.5 rounded-lg text-xs transition-colors ${
                             user.status === 'active'
@@ -490,59 +794,101 @@ export const UserManagementView: React.FC = () => {
 
       {/* TAB 2: TENANT STAFF RBAC PERMISSIONS MATRIX */}
       {activeSubTab === 'matrix' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+        <div className="overflow-hidden rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-xs">
+          <div className="flex items-center justify-between border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-4">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">ماتریس مجوزهای دسترسی نقش‌های داخلی کسب‌وکار</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="text-sm font-bold text-[var(--habino-ink)]">ماتریس مجوزهای دسترسی نقش‌های داخلی کسب‌وکار</h2>
+              <p className="mt-0.5 text-xs text-[var(--habino-ink-muted)]">
                 حدود دسترسی هر یک از نقش‌های کارکنان برای تفکیک وظایف و کنترل‌های داخلی
               </p>
             </div>
-            <span className="text-xs bg-blue-50 text-blue-800 px-3 py-1 rounded-xl font-bold border border-blue-200">
+            <span className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-1 text-xs font-bold">
               ۵ نقش سازمانی
             </span>
           </div>
 
+          {isOwner && (
+            <div className="space-y-3 border-b border-[var(--habino-border)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[var(--habino-ink-muted)]">مالک می‌تواند الگوی پیش‌فرض نقش‌های کارکنان را برای همین مستأجر تنظیم کند.</p>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveRoleTemplates()}
+                  disabled={roleTemplatesSaving}
+                  className="rounded-xl bg-[var(--habino-brand)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+                >
+                  {roleTemplatesSaving ? 'در حال ذخیره...' : 'ذخیره الگوهای نقش'}
+                </button>
+              </div>
+              {editableTemplateRoles.some(role => isRiskyPermissionSet(getRoleTemplatePermissions(role))) && (
+                <label role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={roleTemplateRiskAcknowledged}
+                    onChange={event => setRoleTemplateRiskAcknowledged(event.target.checked)}
+                    className="mt-0.5 accent-amber-600"
+                  />
+                  <span>حداقل یک الگوی نقش شامل مجوز پرریسک است. ریسک تفکیک وظایف را بررسی کرده‌ام و ذخیره آن را تأیید می‌کنم.</span>
+                </label>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {editableTemplateRoles.map(role => (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => {
+                      setRolePermissionDrafts(current => ({ ...current, [role]: [...ROLE_DEFAULT_PERMISSIONS[role]] }));
+                      setRoleTemplateRiskAcknowledged(false);
+                    }}
+                    className="rounded-lg border border-[var(--habino-border)] px-3 py-1.5 text-[11px] font-semibold text-[var(--habino-ink)] hover:bg-[var(--habino-surface-secondary)]"
+                  >
+                    بازنشانی {ROLE_DETAILS_FA[role].title.split('(')[0].trim()} به پیش‌فرض استاندارد
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+              <thead className="border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] font-bold text-[var(--habino-ink)]">
                 <tr>
                   <th className="p-3.5">دسته‌بندی و عنوان دسترسی</th>
-                  <th className="p-3.5 text-center bg-blue-50 text-blue-900">مالک کسب‌وکار</th>
-                  <th className="p-3.5 text-center bg-emerald-50 text-emerald-900">حسابدار ارشد</th>
-                  <th className="p-3.5 text-center bg-amber-50 text-amber-900">صندوق‌دار</th>
-                  <th className="p-3.5 text-center bg-sky-50 text-sky-900">انباردار</th>
-                  <th className="p-3.5 text-center bg-slate-200/60 text-slate-900">حسابرس مستقل</th>
+                  <th className="p-3.5 text-center">مالک کسب‌وکار</th>
+                  <th className="p-3.5 text-center">حسابدار ارشد</th>
+                  <th className="p-3.5 text-center">صندوق‌دار</th>
+                  <th className="p-3.5 text-center">انباردار</th>
+                  <th className="p-3.5 text-center">حسابرس مستقل</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[var(--habino-border)]">
                 {permissionsList.map(perm => {
                   const hasOwner = ROLE_DEFAULT_PERMISSIONS.tenant_owner.includes(perm.id);
-                  const hasAccountant = ROLE_DEFAULT_PERMISSIONS.tenant_accountant.includes(perm.id);
-                  const hasCashier = ROLE_DEFAULT_PERMISSIONS.tenant_cashier.includes(perm.id);
-                  const hasInventory = ROLE_DEFAULT_PERMISSIONS.tenant_inventory.includes(perm.id);
-                  const hasAuditor = ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes(perm.id);
+                  const hasAccountant = getRoleTemplatePermissions('tenant_accountant').includes(perm.id);
+                  const hasCashier = getRoleTemplatePermissions('tenant_cashier').includes(perm.id);
+                  const hasInventory = getRoleTemplatePermissions('tenant_inventory').includes(perm.id);
+                  const hasAuditor = getRoleTemplatePermissions('tenant_auditor').includes(perm.id);
 
                   return (
-                    <tr key={perm.id} className="hover:bg-slate-50/80">
+                    <tr key={perm.id} className="hover:bg-[var(--habino-surface-secondary)]">
                       <td className="p-3.5">
-                        <div className="font-bold text-slate-800">{perm.labelFa}</div>
-                        <div className="text-[10px] text-slate-400">{perm.category}</div>
+                        <div className="font-bold">{perm.labelFa}</div>
+                        <div className="text-[10px] text-[var(--habino-ink-muted)]">{perm.category}</div>
                       </td>
-                      <td className="p-3.5 text-center bg-blue-50/30">
-                        {hasOwner ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      <td className="p-3.5 text-center">
+                        {hasOwner ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span className="text-[var(--habino-ink-muted)]">-</span>}
                       </td>
-                      <td className="p-3.5 text-center bg-emerald-50/30">
-                        {hasAccountant ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      <td className="p-3.5 text-center">
+                        {isOwner ? <input aria-label={`حسابدار: ${perm.labelFa}`} type="checkbox" checked={hasAccountant} onChange={event => toggleRoleTemplatePermission('tenant_accountant', perm.id, event.target.checked)} /> : hasAccountant ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
-                      <td className="p-3.5 text-center bg-amber-50/30">
-                        {hasCashier ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      <td className="p-3.5 text-center">
+                        {isOwner ? <input aria-label={`صندوق‌دار: ${perm.labelFa}`} type="checkbox" checked={hasCashier} onChange={event => toggleRoleTemplatePermission('tenant_cashier', perm.id, event.target.checked)} /> : hasCashier ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
-                      <td className="p-3.5 text-center bg-sky-50/30">
-                        {hasInventory ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      <td className="p-3.5 text-center">
+                        {isOwner ? <input aria-label={`انباردار: ${perm.labelFa}`} type="checkbox" checked={hasInventory} onChange={event => toggleRoleTemplatePermission('tenant_inventory', perm.id, event.target.checked)} /> : hasInventory ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
-                      <td className="p-3.5 text-center bg-slate-100/40">
-                        {hasAuditor ? <Check className="w-4 h-4 text-emerald-600 mx-auto" /> : <span className="text-slate-300">-</span>}
+                      <td className="p-3.5 text-center">
+                        {isOwner ? <input aria-label={`حسابرس: ${perm.labelFa}`} type="checkbox" checked={hasAuditor} onChange={event => toggleRoleTemplatePermission('tenant_auditor', perm.id, event.target.checked)} /> : hasAuditor ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
                     </tr>
                   );
@@ -555,19 +901,40 @@ export const UserManagementView: React.FC = () => {
 
       {/* CREATE NEW USER MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs font-sans" dir="rtl">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+        <ModalPortal onClose={() => {
+          setFeedbackMsg(null);
+          setShowAddModal(false);
+        }} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-xs font-sans">
+          <div role="dialog" aria-modal="true" aria-labelledby="create-tenant-user-title" className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl" dir="rtl">
             <div className="bg-gradient-to-r from-slate-900 to-blue-900 p-5 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-blue-300" />
-                <h3 className="font-bold text-sm text-white">تعریف کاربر سازمانی جدید</h3>
+                <h3 id="create-tenant-user-title" className="font-bold text-sm text-white">تعریف کاربر سازمانی جدید</h3>
               </div>
-              <button onClick={() => setShowAddModal(false)} className="p-1 text-white/80 hover:text-white">
+              <button onClick={() => {
+                setFeedbackMsg(null);
+                setShowAddModal(false);
+              }} className="p-1 text-white/80 hover:text-white">
                 <XCircle className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleCreateUser} className="p-6 space-y-4">
+              {feedbackMsg && (
+                <div
+                  role={feedbackMsg.type === 'error' ? 'alert' : 'status'}
+                  className={`flex items-start gap-2 rounded-xl border p-3 text-[11px] leading-relaxed ${
+                    feedbackMsg.type === 'success'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                  }`}
+                >
+                  {feedbackMsg.type === 'success'
+                    ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                    : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+                  <span>{feedbackMsg.text}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">نام و نام خانوادگی:</label>
                 <input
@@ -608,19 +975,56 @@ export const UserManagementView: React.FC = () => {
                 <label className="block text-xs font-bold text-slate-700 mb-1">نقش سازمانی و سطح دسترسی:</label>
                 <select
                   value={newUserRole}
-                  onChange={e => setNewUserRole(e.target.value as UserRole)}
+                  onChange={e => {
+                    const role = e.target.value as UserRole;
+                    setNewUserRole(role);
+                    setNewUserPermissions(defaultPermissionsForRole(role));
+                    setNewUserPermissionsCustomized(false);
+                    setPermissionRiskAcknowledged(false);
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white"
                 >
                   <option value="tenant_cashier">صندوق‌دار و متصدی فروش (ثبت سریع فاکتور و چک)</option>
                   <option value="tenant_inventory">انباردار و مجری خدمات (موجودی کالا، بارکد و فرم اصناف)</option>
                   <option value="tenant_accountant">حسابدار ارشد مستأجر (دفتر کل دوبل، تراز و حقوق)</option>
-                  {isSuperAdmin && <option value="tenant_owner">مدیر ارشد و مالک مستأجر (دسترسی کامل شرکتی)</option>}
                   <option value="tenant_auditor">حسابرس و ناظر مالی (فقط‌خواندنی)</option>
                 </select>
                 <p className="text-[10px] text-slate-400 mt-1">
                   {ROLE_DETAILS_FA[newUserRole]?.description}
                 </p>
               </div>
+
+              <fieldset className="max-h-56 overflow-y-auto rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3">
+                <legend className="px-1 text-xs font-bold text-[var(--habino-ink)]">مجوزهای این عضو</legend>
+                <div className="space-y-2">
+                  {permissionsList.map(permission => (
+                    <label key={permission.id} className="flex items-start gap-2 text-xs text-[var(--habino-ink)]">
+                      <input
+                        type="checkbox"
+                        checked={newUserPermissions.includes(permission.id)}
+                        onChange={event => {
+                          setNewUserPermissions(current => togglePermission(current, permission.id, event.target.checked));
+                          setNewUserPermissionsCustomized(true);
+                          setPermissionRiskAcknowledged(false);
+                        }}
+                        className="mt-0.5 accent-[var(--habino-brand)]"
+                      />
+                      <span>{permission.labelFa}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {isRiskyPermissionSet(newUserPermissions) && (
+                <label role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={permissionRiskAcknowledged}
+                    onChange={event => setPermissionRiskAcknowledged(event.target.checked)}
+                    className="mt-0.5 accent-amber-600"
+                  />
+                  <span>این ترکیب مجوز می‌تواند تفکیک وظایف را تضعیف کند. ریسک آن را بررسی کرده‌ام و اعطای آن را تأیید می‌کنم.</span>
+                </label>
+              )}
 
               {isSuperAdmin && (
                 <div>
@@ -648,8 +1052,36 @@ export const UserManagementView: React.FC = () => {
                 />
               </div>
 
+              <fieldset className="rounded-xl border border-slate-200 p-3">
+                <legend className="px-1 text-xs font-bold text-slate-700">روش تعریف حساب ورود</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className={`rounded-xl border p-3 text-xs cursor-pointer ${creationMode === 'invite' ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}>
+                    <input type="radio" name="creationMode" value="invite" checked={creationMode === 'invite'} onChange={() => setCreationMode('invite')} className="ml-2" />
+                    ارسال دعوت با ایمیل
+                  </label>
+                  <label className={`rounded-xl border p-3 text-xs cursor-pointer ${creationMode === 'manual' ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}>
+                    <input type="radio" name="creationMode" value="manual" checked={creationMode === 'manual'} onChange={() => setCreationMode('manual')} className="ml-2" />
+                    تعریف دستی با رمز ورود
+                  </label>
+                </div>
+                {creationMode === 'manual' && (
+                  <div className="mt-3">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">رمز ورود اولیه (حداقل ۸ کاراکتر):</label>
+                    <input
+                      type="password"
+                      value={manualPassword}
+                      onChange={e => setManualPassword(e.target.value)}
+                      minLength={8}
+                      required
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs ltr text-left"
+                    />
+                  </div>
+                )}
+              </fieldset>
               <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-[11px] leading-relaxed text-blue-800">
-                پس از ثبت، پیوند دعوت به ایمیل عضو ارسال می‌شود. عضو خودش رمز ورود را تعیین می‌کند و سپس با ایمیل و رمز شخصی وارد نرم‌افزار می‌شود؛ رمز او برای مدیر نمایش داده نمی‌شود.
+                {creationMode === 'manual'
+                  ? 'حساب به صورت دستی و تأییدشده ایجاد می‌شود و کاربر با ایمیل و رمز تعیین‌شده وارد می‌شود.'
+                  : 'پس از ثبت، پیوند دعوت به ایمیل عضو ارسال می‌شود. عضو خودش رمز ورود را تعیین می‌کند.'}
               </p>
               <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
                 ارسال ایمیل از تنظیمات مشترک پروژه Supabase انجام می‌شود، نه از تنظیمات مستأجر. مدیر فنی باید SMTP را در مسیر Authentication → SMTP Settings تنظیم کند؛ اطلاعات SMTP را در این فرم وارد نکنید.
@@ -658,7 +1090,10 @@ export const UserManagementView: React.FC = () => {
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setFeedbackMsg(null);
+                    setShowAddModal(false);
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
                 >
                   انصراف
@@ -668,12 +1103,81 @@ export const UserManagementView: React.FC = () => {
                   disabled={isInvitingUser}
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-60"
                 >
-                  {isInvitingUser ? 'در حال ارسال دعوت‌نامه...' : 'ثبت عضو و ارسال دعوت‌نامه'}
+                  {isInvitingUser
+                    ? 'در حال ثبت...'
+                    : creationMode === 'manual'
+                      ? 'تعریف دستی کاربر'
+                      : 'ثبت عضو و ارسال دعوت‌نامه'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
+      )}
+      {permissionEditorUser && (
+        <ModalPortal onClose={() => setPermissionEditorUser(null)} className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-xs">
+          <section role="dialog" aria-modal="true" aria-labelledby="member-permissions-title" dir="rtl" className="max-h-[92dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 text-[var(--habino-ink)] shadow-2xl">
+            <header className="flex items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
+              <div>
+                <h2 id="member-permissions-title" className="text-sm font-bold">مجوزهای {permissionEditorUser.fullName}</h2>
+                <p className="mt-1 text-[11px] text-[var(--habino-ink-muted)]">نقش: {ROLE_DETAILS_FA[permissionEditorUser.role]?.title.split('(')[0]}</p>
+              </div>
+              <button type="button" onClick={() => setPermissionEditorUser(null)} aria-label="بستن" className="rounded-lg p-1 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)]">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </header>
+            <div className="max-h-[55dvh] space-y-2 overflow-y-auto">
+              {permissionsList.map(permission => (
+                <label key={permission.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={permissionDraft.includes(permission.id)}
+                    onChange={event => {
+                      setPermissionDraft(current => togglePermission(current, permission.id, event.target.checked));
+                      setPermissionDraftCustomized(true);
+                      setPermissionRiskAcknowledged(false);
+                    }}
+                    className="mt-0.5 accent-[var(--habino-brand)]"
+                  />
+                  <span>{permission.labelFa}</span>
+                </label>
+              ))}
+            </div>
+            {isRiskyPermissionSet(permissionDraft) && (
+              <label role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
+                <input
+                  type="checkbox"
+                  checked={permissionRiskAcknowledged}
+                  onChange={event => setPermissionRiskAcknowledged(event.target.checked)}
+                  className="mt-0.5 accent-amber-600"
+                />
+                <span>این مجوزها تفکیک وظایف را تضعیف می‌کنند. ریسک آن را بررسی کرده‌ام و اعطای آن را تأیید می‌کنم.</span>
+              </label>
+            )}
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--habino-border)] pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const role = permissionEditorUser.role as EditableRoleTemplate;
+                  setPermissionDraft([...getRoleTemplatePermissions(role)]);
+                  setPermissionDraftCustomized(false);
+                  setPermissionRiskAcknowledged(false);
+                }}
+                className="text-xs font-semibold text-[var(--habino-accent)] hover:underline"
+              >
+                بازنشانی به پیش‌فرض استاندارد نقش
+              </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setPermissionEditorUser(null)} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold">
+                  انصراف
+                </button>
+                <button type="button" onClick={() => void handleSaveMemberPermissions()} disabled={permissionSaving} className="rounded-xl bg-[var(--habino-brand)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60">
+                  {permissionSaving ? 'در حال ذخیره...' : 'ذخیره مجوزها'}
+                </button>
+              </div>
+            </footer>
+          </section>
+        </ModalPortal>
       )}
       <ConfirmDialog
         isOpen={Boolean(userToDelete)}

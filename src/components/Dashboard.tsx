@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import {
@@ -40,7 +40,16 @@ import { resolveExpenseCategoryColors } from '../lib/expenseChartAppearance';
 import { validateFixedAssetOpeningRegister } from '../lib/openingPeriodValidation';
 import { getTimeOfDayGreeting } from '../lib/timeGreeting';
 import { FieldHelpTooltip } from './common/FieldHelpTooltip';
-import { FixedAssetRecord } from '../types';
+import { FixedAssetRecord, TenantUserRole } from '../types';
+import {
+  DASHBOARD_WIDGET_REGISTRY,
+  DashboardLayout,
+  DashboardWidgetId,
+  calculateCashierSalesSummary,
+  createDefaultDashboardLayout,
+  resolveDashboardWidgets,
+  sanitizeDashboardLayout
+} from '../lib/dashboardWidgetsEngine';
 import {
   FREQUENT_TOOL_CATALOG,
   MAX_FREQUENT_TOOLS,
@@ -62,6 +71,8 @@ import {
   Cell
 } from 'recharts';
 import { BankLogo } from './common/BankLogo';
+import { ModalPortal } from './common/ModalPortal';
+import { computeMultiColumnTrialBalance } from '../lib/trialBalanceEngine';
 
 export const Dashboard: React.FC<{
   onNavigate: (tab: string) => void;
@@ -83,6 +94,7 @@ export const Dashboard: React.FC<{
     impersonationSession,
     canAccessModule,
     hasPermission,
+    updateTenantRoleDashboardWidgetTemplates,
     updateSettings,
     reconcileLedgerAndOpeningBalances,
     executeFactoryReset
@@ -121,6 +133,94 @@ export const Dashboard: React.FC<{
   const [resetProgressStep, setResetProgressStep] = useState<string>('');
   const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(false);
   const [isPostResetGuide, setIsPostResetGuide] = useState<boolean>(false);
+  const [showDashboardCustomizer, setShowDashboardCustomizer] = useState(false);
+  const [dashboardLayoutError, setDashboardLayoutError] = useState<string | null>(null);
+  const [dashboardPolicyRole, setDashboardPolicyRole] = useState<TenantUserRole>('tenant_cashier');
+  const [dashboardPolicyDraft, setDashboardPolicyDraft] = useState<DashboardWidgetId[]>([]);
+  const [dashboardPolicySaving, setDashboardPolicySaving] = useState(false);
+  const [dashboardPolicyError, setDashboardPolicyError] = useState<string | null>(null);
+  const dashboardWidgets = useMemo(
+    () => resolveDashboardWidgets(currentUser, activeTenant?.metadata?.roleDashboardWidgetTemplates),
+    [currentUser, activeTenant?.metadata?.roleDashboardWidgetTemplates]
+  );
+  const dashboardLayoutKey = `habino_dashboard_layout:${activeTenant?.id || 'unknown'}:${currentUser?.id || 'anonymous'}`;
+  const [dashboardLayout, setDashboardLayout] = useState<DashboardLayout>(() =>
+    createDefaultDashboardLayout(dashboardWidgets)
+  );
+  const dashboardWidgetIds = useMemo(
+    () => new Set(dashboardWidgets.map(widget => widget.id)),
+    [dashboardWidgets]
+  );
+  const roleDashboardTemplates = activeTenant?.metadata?.roleDashboardWidgetTemplates || {};
+  const defaultPolicyWidgetIds = (role: TenantUserRole) => DASHBOARD_WIDGET_REGISTRY
+    .filter(widget => widget.defaultRoles.includes(role))
+    .map(widget => widget.id);
+
+  useEffect(() => {
+    let storedLayout: Partial<DashboardLayout> | null = null;
+    try {
+      const saved = window.localStorage.getItem(dashboardLayoutKey);
+      storedLayout = saved ? JSON.parse(saved) as Partial<DashboardLayout> : null;
+    } catch {
+      setDashboardLayoutError('تنظیمات چیدمان داشبورد خوانده نشد؛ چیدمان پیش‌فرض نمایش داده می‌شود.');
+    }
+    setDashboardLayout(sanitizeDashboardLayout(storedLayout, dashboardWidgets));
+  }, [dashboardLayoutKey, dashboardWidgets]);
+
+  useEffect(() => {
+    const savedPolicy = roleDashboardTemplates[dashboardPolicyRole];
+    setDashboardPolicyDraft(savedPolicy
+      ? savedPolicy.filter((id): id is DashboardWidgetId => DASHBOARD_WIDGET_REGISTRY.some(widget => widget.id === id))
+      : defaultPolicyWidgetIds(dashboardPolicyRole));
+  }, [dashboardPolicyRole, activeTenant?.metadata?.roleDashboardWidgetTemplates]);
+
+  const persistDashboardLayout = (nextLayout: DashboardLayout) => {
+    const safeLayout = sanitizeDashboardLayout(nextLayout, dashboardWidgets);
+    try {
+      window.localStorage.setItem(dashboardLayoutKey, JSON.stringify(safeLayout));
+      setDashboardLayout(safeLayout);
+      setDashboardLayoutError(null);
+    } catch {
+      setDashboardLayoutError('ذخیره تنظیمات چیدمان داشبورد انجام نشد.');
+    }
+  };
+  const isDashboardWidgetVisible = (widgetId: DashboardWidgetId): boolean =>
+    dashboardWidgetIds.has(widgetId) && dashboardLayout.visibleWidgetIds.includes(widgetId);
+  const dashboardWidgetOrder = (widgetId: DashboardWidgetId): number => {
+    const index = dashboardLayout.order.indexOf(widgetId);
+    return index < 0 ? DASHBOARD_WIDGET_REGISTRY.findIndex(widget => widget.id === widgetId) : index;
+  };
+  const moveDashboardWidget = (widgetId: DashboardWidgetId, offset: -1 | 1) => {
+    const orderedVisible = dashboardLayout.order.filter(id =>
+      dashboardWidgetIds.has(id) && dashboardLayout.visibleWidgetIds.includes(id)
+    );
+    const from = orderedVisible.indexOf(widgetId);
+    const to = from + offset;
+    if (from < 0 || to < 0 || to >= orderedVisible.length) return;
+    [orderedVisible[from], orderedVisible[to]] = [orderedVisible[to], orderedVisible[from]];
+    const hiddenIds = dashboardLayout.order.filter(id => !orderedVisible.includes(id));
+    persistDashboardLayout({ ...dashboardLayout, order: [...orderedVisible, ...hiddenIds] });
+  };
+  const toggleDashboardWidget = (widgetId: DashboardWidgetId) => {
+    const visible = new Set(dashboardLayout.visibleWidgetIds);
+    if (visible.has(widgetId)) visible.delete(widgetId);
+    else visible.add(widgetId);
+    persistDashboardLayout({ ...dashboardLayout, visibleWidgetIds: [...visible] });
+  };
+  const saveDashboardPolicy = async () => {
+    setDashboardPolicySaving(true);
+    setDashboardPolicyError(null);
+    try {
+      await updateTenantRoleDashboardWidgetTemplates({
+        ...roleDashboardTemplates,
+        [dashboardPolicyRole]: dashboardPolicyDraft
+      });
+    } catch (error) {
+      setDashboardPolicyError(error instanceof Error ? error.message : 'ذخیره الگوی داشبورد ناموفق بود.');
+    } finally {
+      setDashboardPolicySaving(false);
+    }
+  };
   const openingStartInitiatedRef = useRef(false);
 
   useEffect(() => {
@@ -310,6 +410,14 @@ export const Dashboard: React.FC<{
   }, [invoices, transactions, inventory, projects, checks, bankAccounts, clients, installments, accountingEntries]);
 
   const { pnl, balanceSheet, ratios, cashFlow } = accounting;
+  const cashierSalesSummary = useMemo(
+    () => calculateCashierSalesSummary(invoices),
+    [invoices]
+  );
+  const auditTrialBalance = useMemo(
+    () => computeMultiColumnTrialBalance({ entries: accountingEntries, mode: '6_col', level: 'group' }),
+    [accountingEntries]
+  );
 
   const lowStockInventory = React.useMemo(() => inventory
     .filter(item => (item.type || 'good') === 'good' &&
@@ -515,7 +623,19 @@ export const Dashboard: React.FC<{
               </p>
             </div>
           </div>
-
+          {dashboardWidgets.length > 0 && !isReadOnlyImpersonation && <button
+            type="button"
+            id="customize-dashboard-btn"
+            onClick={() => {
+              setDashboardLayoutError(null);
+              setDashboardPolicyError(null);
+              setShowDashboardCustomizer(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-2 text-xs font-bold text-[var(--habino-ink)] transition-colors hover:border-[var(--habino-accent)] cursor-pointer"
+          >
+            <SlidersHorizontal className="h-4 w-4 text-[var(--habino-accent)]" />
+            شخصی‌سازی داشبورد من
+          </button>}
         </div>
 
         {(canShowModule('analytics') || canShowModule('reports') || canManageWorkspace) && (
@@ -558,8 +678,10 @@ export const Dashboard: React.FC<{
         )}
       </div>
 
-      {currentUser?.role && (
+      {currentUser?.role && isDashboardWidgetVisible('role_summary') && (
         <section
+          data-dashboard-widget-id="role_summary"
+          style={{ order: dashboardWidgetOrder('role_summary') }}
           aria-label="نمای اختصاصی نقش"
           className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 sm:grid-cols-2 xl:grid-cols-4"
         >
@@ -573,13 +695,11 @@ export const Dashboard: React.FC<{
             </p>
           </div>
           {currentUser.role === 'tenant_inventory' ? (
+            isDashboardWidgetVisible('inventory_monitor') &&
             <>
               <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">تعداد اقلام: <strong>{toPersianDigits(inventory.length)}</strong></div>
               <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">زیر حداقل موجودی: <strong>{toPersianDigits(inventory.filter(item => (item.type || 'good') === 'good' && Number(item.stock) <= Math.max(0, Number(item.minStock) || 0)).length)}</strong></div>
-              {hasPermission('accounting:view_reports') && (
-                <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">ارزش موجودی: <strong>{formatCurrency(balanceSheet.inventoryValuation, settings.currency)}</strong></div>
-              )}
-              <div className="sm:col-span-2 xl:col-span-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
+              <div data-dashboard-widget-id="inventory_monitor" style={{ order: dashboardWidgetOrder('inventory_monitor') }} className="sm:col-span-2 xl:col-span-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
                 <section className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-3" aria-label="۵ کالای نیازمند شارژ فوری">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="text-xs font-bold text-[var(--habino-ink)]">۵ کالای نیازمند شارژ فوری</h3>
@@ -615,12 +735,27 @@ export const Dashboard: React.FC<{
             </>
           ) : currentUser.role === 'tenant_cashier' ? (
             <>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">موجودی نقد و بانک: <strong>{formatCurrency(cashFlow.actualAvailableCash, settings.currency)}</strong></div>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">چک‌های در جریان: <strong>{toPersianDigits(checks.filter(check => check.status === 'pending').length)}</strong></div>
-              <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">اقساط معوق: <strong>{toPersianDigits(installments.filter(item => item.status !== 'paid').length)}</strong></div>
+              {isDashboardWidgetVisible('cashier_sales_monitor') && hasPermission('accounting:manage_invoices') && (
+                <div data-dashboard-widget-id="cashier_sales_monitor" style={{ order: dashboardWidgetOrder('cashier_sales_monitor') }} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
+                  <span>فروش امروز: <strong>{formatCurrency(cashierSalesSummary.todayTotal, settings.currency)}</strong></span>
+                  <span className="mx-2 text-[var(--habino-border)]">|</span>
+                  <span>فروش هفت روز اخیر: <strong>{formatCurrency(cashierSalesSummary.sevenDayTotal, settings.currency)}</strong></span>
+                  <span className="ms-2 text-[var(--habino-ink-muted)]">({toPersianDigits(cashierSalesSummary.todayInvoiceCount)} فاکتور امروز)</span>
+                </div>
+              )}
+              {hasPermission('accounting:view_reports') && (
+                <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">موجودی نقد و بانک: <strong>{formatCurrency(cashFlow.actualAvailableCash, settings.currency)}</strong></div>
+              )}
+              {isDashboardWidgetVisible('checks_monitor') && hasPermission('accounting:manage_checks') && (
+                <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">چک‌های در جریان: <strong>{toPersianDigits(checks.filter(check => check.status === 'pending').length)}</strong></div>
+              )}
+              {isDashboardWidgetVisible('checks_monitor') && hasPermission('accounting:manage_installments') && (
+                <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">اقساط معوق: <strong>{toPersianDigits(installments.filter(item => item.status !== 'paid').length)}</strong></div>
+              )}
             </>
           ) : currentUser.role === 'tenant_accountant' || currentUser.role === 'tenant_auditor' ? (
             <>
+              {hasPermission('accounting:view_reports') && <>
               <div className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
                 <span className="inline-flex items-center gap-1">جمع مطالبات تجاری (۱۰۲xx)
                   <FieldHelpTooltip content="مانده بدهکار حساب‌های دریافتنی تجاری از دفتر کل؛ ارزش زنده این کارت با تغییر اسناد به‌روز می‌شود." />
@@ -636,18 +771,36 @@ export const Dashboard: React.FC<{
                   <FieldHelpTooltip content="اختلاف بر اساس مجموع بدهکار و بستانکار دفتر کل محاسبه می‌شود؛ اختلاف غیرصفر را پیش از بستن دوره بررسی کنید." />
                 </span>: <strong>{tradeLedgerSummary.difference === 0 ? 'تراز کامل' : `اختلاف ${formatCurrency(Math.abs(tradeLedgerSummary.difference), settings.currency)} (${tradeLedgerSummary.difference > 0 ? 'بدهکار' : 'بستانکار'})`}</strong>
               </div>
+              </>}
               <div className="sm:col-span-2 xl:col-span-4 flex flex-wrap gap-2">
                 {canShowModule('reports') && <button type="button" onClick={() => onNavigate('reports')} className="rounded-xl bg-[var(--habino-canvas)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">تراز آزمایشی</button>}
                 {canShowModule('clients') && <button type="button" onClick={() => onNavigate('clients')} className="rounded-xl bg-[var(--habino-canvas)] px-3 py-2 text-xs font-bold text-[var(--habino-accent)]">مرور حساب اشخاص</button>}
               </div>
+              {isDashboardWidgetVisible('audit_monitor') && hasPermission('accounting:view_reports') && hasPermission('accounting:access_ledger') && (
+                <div data-dashboard-widget-id="audit_monitor" style={{ order: dashboardWidgetOrder('audit_monitor') }} className="sm:col-span-2 xl:col-span-4 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">سلامت تراز آزمایشی شش‌ستونی</span>
+                    <span className={auditTrialBalance.isBalanced ? 'font-bold text-[var(--habino-positive)]' : 'font-bold text-rose-600'}>
+                      {auditTrialBalance.isBalanced ? 'متوازن' : `اختلاف ${formatCurrency(Math.abs(auditTrialBalance.difference), settings.currency)}`}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[var(--habino-ink-muted)]">
+                    فاکتورهای پرداخت‌شده: {toPersianDigits(invoices.filter(invoice => invoice.status === 'paid' && !invoice.is_deleted).length)}
+                    {' · '}
+                    در انتظار پرداخت: {toPersianDigits(invoices.filter(invoice => invoice.status === 'pending' && !invoice.is_deleted).length)}
+                  </p>
+                </div>
+              )}
             </>
           ) : null}
         </section>
       )}
 
       {/* ابزارهای پرکاربرد من */}
-      <section
+      {isDashboardWidgetVisible('frequent_tools') && <section
         id="frequent-tools-bar"
+        data-dashboard-widget-id="frequent_tools"
+        style={{ order: dashboardWidgetOrder('frequent_tools') }}
         aria-labelledby="frequent-tools-title"
         className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 space-y-3"
       >
@@ -789,7 +942,7 @@ export const Dashboard: React.FC<{
             </div>
           </div>
         )}
-      </section>
+      </section>}
 
       {/* اعلان نتیجه بازنشانی کارخانه */}
       {resetNotice && (
@@ -824,8 +977,8 @@ export const Dashboard: React.FC<{
         </div>
       )}
 
-      {canShowModule('projects') && activeProjects.length > 0 && (
-        <section className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4" aria-labelledby="dashboard-projects-title">
+      {isDashboardWidgetVisible('projects') && canShowModule('projects') && activeProjects.length > 0 && (
+        <section data-dashboard-widget-id="projects" style={{ order: dashboardWidgetOrder('projects') }} className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4" aria-labelledby="dashboard-projects-title">
           <div className="mb-3 flex items-center justify-between">
             <h2 id="dashboard-projects-title" className="text-sm font-bold text-[var(--habino-ink)]">پروژه‌های جاری</h2>
             <button type="button" onClick={() => onNavigate('projects')} className="text-xs font-bold text-[var(--habino-accent)] hover:underline cursor-pointer">
@@ -861,20 +1014,29 @@ export const Dashboard: React.FC<{
       )}
 
       {/* Metric Cards Grid */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4" id="dashboard-metrics-grid">
+      {(isDashboardWidgetVisible('sales') || isDashboardWidgetVisible('cost_of_sales') ||
+        isDashboardWidgetVisible('profit') || isDashboardWidgetVisible('treasury')) && <div
+        className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4"
+        id="dashboard-metrics-grid"
+      >
         {/* ۱. فروش و درآمدهای عملیاتی */}
-        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+        {isDashboardWidgetVisible('sales') && (hasPermission('accounting:view_reports') || hasPermission('accounting:manage_invoices')) && <div data-dashboard-widget-id="sales" style={{ order: dashboardWidgetOrder('sales') }} className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
             <span className="inline-flex items-center gap-1 font-semibold text-[var(--habino-ink)]">
-              فروش و درآمد دوره
-              <FieldHelpTooltip content="جمع فروش خالص و سایر درآمدهای ثبت‌شده در دوره جاری؛ تخفیف فروش در ردیف جداگانه دیده می‌شود." />
+              {hasPermission('accounting:view_reports') ? 'فروش و درآمد دوره' : 'فروش دوره'}
+              <FieldHelpTooltip content={hasPermission('accounting:view_reports')
+                ? 'جمع فروش خالص و سایر درآمدهای ثبت‌شده در دوره جاری؛ تخفیف فروش در ردیف جداگانه دیده می‌شود.'
+                : 'جمع فروش خالص دوره جاری؛ تخفیف فروش در ردیف جداگانه دیده می‌شود.'} />
             </span>
             <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-lg">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
           <p className="text-xl sm:text-2xl font-black text-[var(--habino-ink)] tabular-nums">
-            {formatCurrency(pnl.netSales + pnl.otherIncomes, settings.currency)}
+            {formatCurrency(
+              hasPermission('accounting:view_reports') ? pnl.netSales + pnl.otherIncomes : pnl.netSales,
+              settings.currency
+            )}
           </p>
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)] pt-2 border-t border-[var(--habino-border)]">
             <span className="flex items-center gap-1 text-[var(--habino-positive)] font-medium">
@@ -885,10 +1047,11 @@ export const Dashboard: React.FC<{
               {pnl.salesDiscounts > 0 ? `تخفیف: ${formatCurrency(pnl.salesDiscounts, settings.currency)}` : 'بدون تخفیف'}
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* ۲. بهای تمام‌شده کالا و خدمات */}
-        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+        {isDashboardWidgetVisible('cost_of_sales') && hasPermission('accounting:view_profit') && <>
+        <div data-dashboard-widget-id="cost_of_sales" style={{ order: dashboardWidgetOrder('cost_of_sales') }} className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
             <span className="font-semibold text-[var(--habino-ink)]">بهای تمام‌شده فروش</span>
             <div className="p-2 bg-[var(--habino-surface-secondary)] text-[var(--habino-chart-amber)] rounded-lg">
@@ -905,9 +1068,10 @@ export const Dashboard: React.FC<{
             <span className="text-[11px]">کالا و خدمات</span>
           </div>
         </div>
+        </>}
 
         {/* ۳. سود خالص دوره */}
-        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+        {isDashboardWidgetVisible('profit') && hasPermission('accounting:view_profit') && <div data-dashboard-widget-id="profit" style={{ order: dashboardWidgetOrder('profit') }} className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
             <span className="inline-flex items-center gap-1 font-semibold text-[var(--habino-ink)]">
               سود خالص دوره
@@ -937,10 +1101,10 @@ export const Dashboard: React.FC<{
               {showPnlDetails ? 'بستن فرمول' : 'فرمول محاسبه'}
             </button>}
           </div>
-        </div>
+        </div>}
 
         {/* ۴. موجودی نقد و بانک‌ها */}
-        <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
+        {isDashboardWidgetVisible('treasury') && hasPermission('accounting:view_reports') && <div data-dashboard-widget-id="treasury" style={{ order: dashboardWidgetOrder('treasury') }} className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] space-y-2">
           <div className="flex items-center justify-between text-xs text-[var(--habino-ink-muted)]">
             <span className="font-semibold text-[var(--habino-ink)]">موجودی صندوق و بانک‌ها</span>
             <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-lg">
@@ -956,11 +1120,11 @@ export const Dashboard: React.FC<{
               {formatCurrency(cashFlow.predictive30DayCash, settings.currency)}
             </span>
           </div>
-        </div>
-      </div>
+        </div>}
+      </div>}
 
       {/* P&L Step-by-Step Chain Indicator */}
-      {showPnlDetails && canShowModule('reports') && (
+      {showPnlDetails && canShowModule('reports') && hasPermission('accounting:view_profit') && (
         <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--habino-border)] pb-3">
             <div className="flex items-center gap-2">
@@ -997,7 +1161,7 @@ export const Dashboard: React.FC<{
       )}
 
       {/* Financial Health Ratios Bar */}
-      {canShowModule('reports') && <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="cfo-financial-health-bar">
+      {isDashboardWidgetVisible('financial_health') && hasPermission('accounting:view_reports') && hasPermission('accounting:view_profit') && canShowModule('reports') && <div data-dashboard-widget-id="financial_health" style={{ order: dashboardWidgetOrder('financial_health') }} className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="cfo-financial-health-bar">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--habino-border)] pb-3">
           <div className="flex items-center gap-2.5">
             <Activity className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
@@ -1044,7 +1208,7 @@ export const Dashboard: React.FC<{
             </p>
           </div>
 
-          <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
+          {hasPermission('accounting:view_profit') && <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
             <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
               <span>حاشیه سود ناخالص</span>
               <Percent className="w-3 h-3" />
@@ -1052,7 +1216,7 @@ export const Dashboard: React.FC<{
             <p className="text-lg font-black text-[var(--habino-ink)] tabular-nums">
               {pnl.grossMarginPercent.toFixed(1)}%
             </p>
-          </div>
+          </div>}
 
           <div className="bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)] p-3 rounded-xl space-y-1">
             <div className="flex items-center justify-between text-[var(--habino-ink-muted)]">
@@ -1121,8 +1285,8 @@ export const Dashboard: React.FC<{
       </div>}
 
       {/* Core dashboard composition: central trend chart + bank balance rail */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4" id="dashboard-main-grid">
-      {canShowModule('analytics') && <div className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
+      {(isDashboardWidgetVisible('monthly_analytics') || isDashboardWidgetVisible('bank_accounts')) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-4" id="dashboard-main-grid">
+      {isDashboardWidgetVisible('monthly_analytics') && canShowModule('analytics') && hasPermission('accounting:view_reports') && hasPermission('accounting:view_profit') && <div data-dashboard-widget-id="monthly_analytics" style={{ order: dashboardWidgetOrder('monthly_analytics') }} className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
           <div className="flex items-center gap-2.5">
             <BarChart3 className="w-4 h-4 text-[var(--habino-accent)] shrink-0" />
@@ -1224,7 +1388,7 @@ export const Dashboard: React.FC<{
         </div>
       </div>}
 
-        <section className="xl:col-span-4 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="dashboard-bank-accounts-widget" aria-labelledby="dashboard-bank-accounts-title">
+        {isDashboardWidgetVisible('bank_accounts') && hasPermission('accounting:view_reports') && <section data-dashboard-widget-id="bank_accounts" style={{ order: dashboardWidgetOrder('bank_accounts') }} className="xl:col-span-4 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="dashboard-bank-accounts-widget" aria-labelledby="dashboard-bank-accounts-title">
           <div className="flex items-center justify-between pb-2 border-b border-[var(--habino-border)]">
             <h3 id="dashboard-bank-accounts-title" className="font-bold text-sm text-[var(--habino-ink)] flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-[var(--habino-accent)]" />
@@ -1264,8 +1428,8 @@ export const Dashboard: React.FC<{
               </div>
             )}
           </div>
-        </section>
-      </div>
+        </section>}
+      </div>}
 
       {/* Recent Invoices & expense composition */}
       {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
@@ -1595,6 +1759,87 @@ export const Dashboard: React.FC<{
       )}
 
       {/* مودال راهنما و خوش‌آمدگویی گردش کار اولیه هابینو */}
+      {showDashboardCustomizer && (
+        <ModalPortal onClose={() => setShowDashboardCustomizer(false)} className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-5">
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-[var(--habino-ink)] shadow-2xl sm:p-6" dir="rtl">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-black">شخصی‌سازی داشبورد من</h2>
+                <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">ویجت‌ها و ترتیب نمایش فقط برای این کاربر ذخیره می‌شود.</p>
+              </div>
+              <button type="button" onClick={() => setShowDashboardCustomizer(false)} className="rounded-lg p-2 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)]" aria-label="بستن شخصی‌سازی داشبورد">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {dashboardLayoutError && <p role="alert" className="mb-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">{dashboardLayoutError}</p>}
+            <div className="space-y-2">
+              {dashboardWidgets.map(widget => {
+                const visible = isDashboardWidgetVisible(widget.id);
+                const orderIndex = dashboardLayout.order.filter(id => dashboardWidgetIds.has(id) && dashboardLayout.visibleWidgetIds.includes(id)).indexOf(widget.id);
+                return (
+                  <div key={widget.id} data-dashboard-widget-setting={widget.id} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3">
+                    <label className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                      <input type="checkbox" checked={visible} onChange={() => toggleDashboardWidget(widget.id)} />
+                      <span className="truncate">{widget.titleFa}</span>
+                      <span className="text-[10px] font-medium text-[var(--habino-ink-muted)]">{widget.category}</span>
+                    </label>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" disabled={!visible || orderIndex <= 0} onClick={() => moveDashboardWidget(widget.id, -1)} className="rounded-md border border-[var(--habino-border)] px-2 py-1 text-xs disabled:opacity-40" aria-label={`بالا بردن ${widget.titleFa}`}>↑</button>
+                      <button type="button" disabled={!visible || orderIndex < 0 || orderIndex >= dashboardLayout.visibleWidgetIds.length - 1} onClick={() => moveDashboardWidget(widget.id, 1)} className="rounded-md border border-[var(--habino-border)] px-2 py-1 text-xs disabled:opacity-40" aria-label={`پایین بردن ${widget.titleFa}`}>↓</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {currentUser?.role === 'tenant_owner' && currentUser.tenantId === activeTenant?.id && !isReadOnlyImpersonation && (
+              <section className="mt-6 border-t border-[var(--habino-border)] pt-5" aria-labelledby="dashboard-role-policy-title">
+                <h3 id="dashboard-role-policy-title" className="text-sm font-black">کاتالوگ مجاز هر نقش</h3>
+                <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">مالک می‌تواند قالب نقش را محدود کند؛ مجوزهای پایه همچنان اعمال می‌شوند و این تنظیم نمی‌تواند دسترسی مالی اعطا کند.</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <label htmlFor="dashboard-policy-role" className="text-xs font-bold">نقش سازمانی</label>
+                  <select
+                    id="dashboard-policy-role"
+                    value={dashboardPolicyRole}
+                    onChange={event => {
+                      setDashboardPolicyRole(event.target.value as TenantUserRole);
+                      setDashboardPolicyError(null);
+                    }}
+                    className="rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-2 text-xs text-[var(--habino-ink)]"
+                  >
+                    <option value="tenant_accountant">حسابدار</option>
+                    <option value="tenant_cashier">صندوقدار</option>
+                    <option value="tenant_inventory">انباردار</option>
+                    <option value="tenant_auditor">حسابرس</option>
+                  </select>
+                </div>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {DASHBOARD_WIDGET_REGISTRY.map(widget => {
+                    const selected = dashboardPolicyDraft.includes(widget.id);
+                    return (
+                      <label key={widget.id} className="flex items-center gap-2 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-2.5 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => setDashboardPolicyDraft(previous => selected
+                            ? previous.filter(id => id !== widget.id)
+                            : [...previous, widget.id])}
+                        />
+                        <span>{widget.titleFa}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {dashboardPolicyError && <p role="alert" className="mt-3 text-xs font-semibold text-rose-700 dark:text-rose-300">{dashboardPolicyError}</p>}
+                <button type="button" disabled={dashboardPolicySaving} onClick={() => void saveDashboardPolicy()} className="mt-3 rounded-xl bg-[var(--habino-accent)] px-4 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] disabled:opacity-50">
+                  {dashboardPolicySaving ? 'در حال ذخیره…' : 'ذخیره الگوی نقش'}
+                </button>
+              </section>
+            )}
+          </div>
+        </ModalPortal>
+      )}
       {canManageWorkspace && <TenantWorkflowWelcomeModal
         isOpen={showWelcomeGuide}
         onClose={() => setShowWelcomeGuide(false)}

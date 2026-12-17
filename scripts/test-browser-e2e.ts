@@ -89,7 +89,10 @@ const startTestServer = async (port: number): Promise<ChildProcess> => {
   return child;
 };
 
-const seedTenantWorkspaceStorage = async (page: Page) => {
+const seedTenantWorkspaceStorage = async (
+  page: Page,
+  role: 'tenant_owner' | 'tenant_cashier' | 'tenant_inventory' | 'tenant_auditor' = 'tenant_owner'
+) => {
   const tenantId = 'tenant-main';
   const client: Client = {
     id: HabinoAccountingKernel.generateUUID(),
@@ -181,7 +184,10 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
     entries: paymentResult.nextState.accountingEntries
   };
 
-  await page.addInitScript((scenario) => {
+  await page.addInitScript(({ scenario, role }: {
+    scenario: typeof installmentScenario;
+    role: 'tenant_owner' | 'tenant_cashier' | 'tenant_inventory' | 'tenant_auditor';
+  }) => {
     if (window.sessionStorage.getItem('habino_e2e_seeded')) return;
     window.sessionStorage.setItem('habino_e2e_seeded', '1');
 
@@ -218,9 +224,15 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
       id: userId,
       fullName: 'کاربر آزمایشی E2E',
       email: 'owner-e2e@habino.local',
-      role: 'tenant_owner',
+      role,
       tenantId,
-      permissions: [
+      permissions: role === 'tenant_cashier'
+        ? ['accounting:manage_invoices', 'accounting:manage_checks']
+        : role === 'tenant_inventory'
+          ? ['inventory:manage_stock']
+          : role === 'tenant_auditor'
+            ? ['accounting:view_reports', 'accounting:view_profit', 'accounting:access_ledger']
+          : [
         'tenant:manage_users',
         'tenant:manage_settings',
         'tenant:manage_license',
@@ -232,6 +244,7 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
         'accounting:view_profit',
         'inventory:manage_stock'
       ],
+      permissionsCustomized: true,
       themePreset: 'turquoise-gold',
       themeMode: 'light'
     }));
@@ -351,7 +364,7 @@ const seedTenantWorkspaceStorage = async (page: Page) => {
       }
       localStorage.setItem(key, JSON.stringify(current));
     }
-  }, installmentScenario);
+  }, { scenario: installmentScenario, role });
   return installmentScenario;
 };
 
@@ -410,7 +423,73 @@ async function run() {
       console.log('✓ 1. Landing copy accurately positions V1.0 for general stores (no pharmacy overclaim)');
     }
 
-    // 2. Desktop E2E: Single Scroll, Frequent Tools (Pin/Persist/Alt+1), Enter Nav, Thermal 80/58mm + 2nd Print, Isolation
+    // 2. Dashboard financial visibility: operational roles must not see protected financial summaries.
+    {
+      for (const role of ['tenant_cashier', 'tenant_inventory', 'tenant_auditor'] as const) {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await context.newPage();
+        await seedTenantWorkspaceStorage(page, role);
+        await page.goto(baseUrl, { waitUntil: 'networkidle' });
+        await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+
+        const dashboardText = await page.locator('main').innerText();
+        if (role === 'tenant_cashier') {
+          assert.doesNotMatch(dashboardText, /بهای تمام‌شده فروش|سود خالص دوره|موجودی صندوق و بانک‌ها/);
+          assert.match(dashboardText, /فروش دوره/);
+          assert.match(dashboardText, /فروش امروز/);
+          assert.match(dashboardText, /فروش هفت روز اخیر/);
+          assert.doesNotMatch(dashboardText, /سایر درآمدها/);
+        }
+        if (role === 'tenant_inventory') {
+          assert.doesNotMatch(dashboardText, /بهای تمام‌شده فروش|سود خالص دوره|موجودی صندوق و بانک‌ها/);
+          assert.ok(await page.locator('[data-dashboard-widget-id="inventory_monitor"]').count() > 0);
+        }
+        if (role === 'tenant_auditor') {
+          assert.ok(await page.locator('[data-dashboard-widget-id="audit_monitor"]').count() > 0);
+        }
+        if (role === 'tenant_auditor') {
+          assert.ok(
+            await page.locator('#monthly-analytics-preview-widget').count() > 0,
+            'tenant_auditor must see the authorized financial analytics preview'
+          );
+        } else {
+          assert.equal(
+            await page.locator('#monthly-analytics-preview-widget').count(),
+            0,
+            `${role} must not see the financial analytics preview`
+          );
+        }
+        const roleNavigationText = await page.locator('#accounting-sidebar-nav').innerText();
+        if (role === 'tenant_cashier') {
+          assert.doesNotMatch(roleNavigationText, /انبار|حساب‌های بانکی|بانک‌ها/);
+        } else if (role === 'tenant_inventory') {
+          assert.doesNotMatch(roleNavigationText, /فاکتورها|بانک‌ها|صورت سود و زیان/);
+        }
+        await context.close();
+      }
+      console.log('✓ 2. Cashier and inventory dashboards hide protected financial summaries');
+    }
+
+    // 3. Dashboard preferences persist per user and never expose unavailable widgets.
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await seedTenantWorkspaceStorage(page);
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+      await page.locator('#customize-dashboard-btn').click();
+      const summarySetting = page.locator('[data-dashboard-widget-setting="role_summary"] input[type="checkbox"]');
+      await summarySetting.uncheck();
+      await page.locator('[aria-label="بستن شخصی‌سازی داشبورد"]').click();
+      assert.equal(await page.locator('[aria-label="نمای اختصاصی نقش"]').count(), 0);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+      assert.equal(await page.locator('[aria-label="نمای اختصاصی نقش"]').count(), 0, 'Personal dashboard layout must persist across reloads');
+      await context.close();
+      console.log('✓ 3. Dashboard widget visibility persists for the user');
+    }
+
+    // 4. Desktop E2E: Single Scroll, Frequent Tools (Pin/Persist/Alt+1), Enter Nav, Thermal 80/58mm + 2nd Print, Isolation
     {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await context.newPage();
@@ -1060,10 +1139,10 @@ async function run() {
       assert.equal(await openCheckFormButton.evaluate(element => element === document.activeElement), true, 'Closing a modal must restore focus to its opener');
 
       await context.close();
-      console.log('✓ 2. Desktop E2E: single scroll, contrast, modal portals/focus, compact forms, print isolation, and navigation flyouts passed');
+      console.log('✓ 4. Desktop E2E: single scroll, contrast, modal portals/focus, compact forms, print isolation, and navigation flyouts passed');
     }
 
-    // 3. Mobile (390x844): Installment Persian Digits + (N/2)+1 Formula, Transaction Simplification
+    // 5. Mobile (390x844): Installment Persian Digits + (N/2)+1 Formula, Transaction Simplification
     {
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },

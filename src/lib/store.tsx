@@ -230,9 +230,18 @@ interface AccountingContextType {
     tenantId: string,
     updates: Pick<Tenant, 'name' | 'ownerName' | 'ownerEmail' | 'ownerPhone' | 'guildType' | 'status'>
   ) => Promise<{ success: boolean; message: string }>;
-  createTenantUser: (user: Omit<AppUser, 'id' | 'createdAt'>) => Promise<AppUser>;
+  createTenantUser: (
+    user: Omit<AppUser, 'id' | 'createdAt'> & { creationMode?: 'invite' | 'manual'; password?: string }
+  ) => Promise<AppUser>;
   refreshTenantUsers: (tenantId?: string) => Promise<AppUser[]>;
   updateTenantUser: (id: string, updates: Partial<AppUser>) => Promise<void>;
+  updateTenantUserPermissions: (id: string, permissions: UserPermission[], customized: boolean) => Promise<void>;
+  updateTenantRolePermissionTemplates: (
+    templates: NonNullable<Tenant['metadata']['rolePermissionTemplates']>
+  ) => Promise<void>;
+  updateTenantRoleDashboardWidgetTemplates: (
+    templates: NonNullable<Tenant['metadata']['roleDashboardWidgetTemplates']>
+  ) => Promise<void>;
   deleteTenantUser: (id: string) => Promise<void>;
   hasPermission: (permission: UserPermission) => boolean;
   canAccessModule: (moduleId: string, options?: { isImpersonatingReadOnly?: boolean }) => { allowed: boolean; reasonFa?: string; gateType?: 'plan' | 'role' | 'platform' | 'release'; requiredPlan?: SubscriptionPlanType };
@@ -1143,9 +1152,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         password: password || ''
       });
       if (signInError || !signInData.user || !signInData.session) {
+        const signInMessage = signInError?.message || '';
+        const needsConfirmation = /email not confirmed|confirm your email|not confirmed/i.test(signInMessage);
         return {
           success: false,
-          message: signInError?.code === 'invalid_credentials' ||
+          message: needsConfirmation
+            ? 'ایمیل این حساب هنوز تأیید نشده است. لینک تأیید را بررسی کنید یا از مدیر سازمان درخواست تأیید دستی دهید.'
+            : signInError?.code === 'invalid_credentials' ||
             /invalid login credentials/i.test(signInError?.message || '')
             ? 'ایمیل یا رمز عبور صحیح نیست. اگر حساب را اخیراً ثبت کرده‌اید یا رمز را به خاطر ندارید، از «فراموشی رمز عبور؟» برای تعیین رمز جدید استفاده کنید.'
             : signInError?.message || 'ورود به حساب احراز هویت ناموفق بود.'
@@ -1337,7 +1350,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         };
       }
 
-      if (foundUser.status === 'disabled') {
+      if (foundUser.status === 'disabled' || foundUser.status === 'suspended') {
         return {
           success: false,
           message: 'حساب کاربری شما غیرفعال است؛ لطفاً با مدیر سیستم تماس بگیرید.'
@@ -1692,9 +1705,17 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (sessionError) throw new Error(`بررسی نشست مدیریت اعضا ناموفق بود: ${sessionError.message}`);
     if (!session?.access_token) throw new Error('برای دریافت اعضای سازمان ابتدا با حساب مدیر وارد شوید.');
 
-    const response = await fetch(`/api/auth/tenant-users?tenantId=${encodeURIComponent(tenantId)}`, {
-      headers: { Authorization: `Bearer ${session.access_token}` }
-    });
+    let response: Response;
+    try {
+      response = await fetch(`/api/auth/tenant-users?tenantId=${encodeURIComponent(tenantId)}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` }
+      });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error('ارتباط با سرور برای دریافت اعضای سازمان برقرار نشد. اتصال اینترنت و اجرای سامانه را بررسی کنید.');
+      }
+      throw error;
+    }
     const responseData = await response.json().catch(() => null);
     if (!response.ok || responseData?.success !== true || !Array.isArray(responseData.users)) {
       throw new Error(responseData?.error || 'دریافت اعضای پایدار سازمان ناموفق بود.');
@@ -1704,11 +1725,34 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const updatedUsers = [...tenantUsers.filter(user => user.tenantId !== tenantId), ...remoteUsers];
     setTenantUsers(updatedUsers);
     HabinoAuthEngine.saveUsers(updatedUsers);
+    if (tenantId === activeTenantId && (responseData.rolePermissionTemplates || responseData.roleDashboardWidgetTemplates)) {
+      const updatedTenants = availableTenants.map(tenant => tenant.id === tenantId
+        ? {
+            ...tenant,
+            metadata: {
+              ...tenant.metadata,
+              ...(responseData.rolePermissionTemplates
+                ? { rolePermissionTemplates: responseData.rolePermissionTemplates }
+                : {}),
+              ...(responseData.roleDashboardWidgetTemplates
+                ? { roleDashboardWidgetTemplates: responseData.roleDashboardWidgetTemplates }
+                : {})
+            }
+          }
+        : tenant);
+      setAvailableTenants(updatedTenants);
+      HabinoAuthEngine.saveTenants(updatedTenants);
+    }
     return remoteUsers;
   };
 
-  const createTenantUser = async (userData: Omit<AppUser, 'id' | 'createdAt'>): Promise<AppUser> => {
+  const createTenantUser = async (
+    userData: Omit<AppUser, 'id' | 'createdAt'> & { creationMode?: 'invite' | 'manual'; password?: string }
+  ): Promise<AppUser> => {
     assertCanMutateData('create');
+    if (currentUser?.role !== 'tenant_owner' || currentUser.tenantId !== userData.tenantId) {
+      throw new Error('فقط مالک همان مستأجر می‌تواند عضو جدید ایجاد کند.');
+    }
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError) throw new Error(`بررسی نشست دعوت عضو ناموفق بود: ${sessionError.message}`);
     if (!session?.access_token) throw new Error('برای دعوت عضو، ابتدا با حساب مدیر سازمان وارد شوید.');
@@ -1725,7 +1769,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         phone: userData.phone,
         fullName: userData.fullName,
         role: userData.role,
-        notes: userData.notes
+        permissions: userData.permissions,
+        permissionsCustomized: userData.permissionsCustomized === true,
+        notes: userData.notes,
+        creationMode: userData.creationMode || 'invite',
+        password: userData.password
       })
     });
     const responseData = await response.json().catch(() => null);
@@ -1764,7 +1812,24 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const updateTenantUser = async (id: string, updates: Partial<AppUser>): Promise<void> => {
     assertCanMutateData('update');
     const targetUser = tenantUsers.find(user => user.id === id);
-    if (!targetUser || (updates.status !== 'active' && updates.status !== 'disabled')) {
+    const editableRoles = new Set<UserRole>([
+      'tenant_accountant',
+      'tenant_cashier',
+      'tenant_inventory',
+      'tenant_auditor'
+    ]);
+    const statusUpdate = updates.status;
+    const roleUpdate = updates.role;
+    const profileUpdateRequested = updates.fullName !== undefined || updates.phone !== undefined || updates.notes !== undefined;
+    if (
+      currentUser?.role !== 'tenant_owner' ||
+      !targetUser ||
+      targetUser.tenantId !== currentUser.tenantId ||
+      targetUser.role === 'tenant_owner' ||
+      (statusUpdate !== undefined && statusUpdate !== 'active' && statusUpdate !== 'disabled' && statusUpdate !== 'suspended') ||
+      (roleUpdate !== undefined && (!editableRoles.has(roleUpdate) || roleUpdate === targetUser.role)) ||
+      (!statusUpdate && !roleUpdate && !profileUpdateRequested)
+    ) {
       throw new Error('عضو یا وضعیت جدید معتبر نیست.');
     }
 
@@ -1778,7 +1843,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         Authorization: `Bearer ${session.access_token}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ tenantId: targetUser.tenantId, status: updates.status })
+      body: JSON.stringify({
+        tenantId: targetUser.tenantId,
+        ...(statusUpdate !== undefined ? { status: statusUpdate } : {}),
+        ...(roleUpdate !== undefined ? { role: roleUpdate } : {}),
+        ...(updates.fullName !== undefined ? { fullName: updates.fullName } : {}),
+        ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+        ...(updates.notes !== undefined ? { notes: updates.notes } : {})
+      })
     });
     const responseData = await response.json().catch(() => null);
     if (!response.ok || responseData?.success !== true || !responseData.user) {
@@ -1796,10 +1868,151 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
   };
 
+  const updateTenantUserPermissions = async (
+    id: string,
+    permissions: UserPermission[],
+    customized: boolean
+  ): Promise<void> => {
+    const targetUser = tenantUsers.find(user => user.id === id);
+    if (
+      currentUser?.role !== 'tenant_owner' ||
+      !targetUser ||
+      targetUser.tenantId !== currentUser.tenantId ||
+      targetUser.role === 'tenant_owner'
+    ) {
+      throw new Error('فقط مالک همان مستأجر می‌تواند مجوزهای این عضو را تغییر دهد.');
+    }
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw new Error(`بررسی نشست تغییر مجوزهای عضو ناموفق بود: ${sessionError.message}`);
+    if (!session?.access_token) throw new Error('برای تغییر مجوزهای اعضا ابتدا با حساب مالک وارد شوید.');
+
+    const response = await fetch(`/api/auth/tenant-users/${encodeURIComponent(id)}/permissions`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        tenantId: targetUser.tenantId,
+        permissions,
+        permissionsCustomized: customized
+      })
+    });
+    const responseData = await response.json().catch(() => null);
+    if (!response.ok || responseData?.success !== true || !responseData.user) {
+      throw new Error(responseData?.error || 'ذخیره مجوزهای عضو ناموفق بود.');
+    }
+
+    const updatedUser = responseData.user as AppUser;
+    const updatedUsers = tenantUsers.map(user => user.id === id ? updatedUser : user);
+    setTenantUsers(updatedUsers);
+    HabinoAuthEngine.saveUsers(updatedUsers);
+    void recordSystemAuditEvent({
+      action: 'USER_PERMISSIONS_UPDATED',
+      tenantId: targetUser.tenantId,
+      resourceType: 'user',
+      resourceId: targetUser.id,
+      reasonCode: customized ? 'CUSTOM_PERMISSIONS' : 'ROLE_DEFAULTS',
+      outcome: 'succeeded'
+    });
+  };
+
+  const updateTenantRolePermissionTemplates = async (
+    templates: NonNullable<Tenant['metadata']['rolePermissionTemplates']>
+  ): Promise<void> => {
+    if (currentUser?.role !== 'tenant_owner' || currentUser.tenantId !== activeTenantId) {
+      throw new Error('فقط مالک همان مستأجر می‌تواند الگوهای نقش را تغییر دهد.');
+    }
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw new Error(`بررسی نشست ذخیره الگوهای نقش ناموفق بود: ${sessionError.message}`);
+    if (!session?.access_token) throw new Error('برای ذخیره الگوهای نقش ابتدا با حساب مالک وارد شوید.');
+
+    const response = await fetch('/api/auth/tenant-role-permissions', {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ tenantId: activeTenantId, rolePermissionTemplates: templates })
+    });
+    const responseData = await response.json().catch(() => null);
+    if (!response.ok || responseData?.success !== true || !responseData.rolePermissionTemplates) {
+      throw new Error(responseData?.error || 'ذخیره الگوهای نقش ناموفق بود.');
+    }
+
+    const savedTemplates = responseData.rolePermissionTemplates as NonNullable<Tenant['metadata']['rolePermissionTemplates']>;
+    const updatedTenants = availableTenants.map(tenant => tenant.id === activeTenantId
+      ? { ...tenant, metadata: { ...tenant.metadata, rolePermissionTemplates: savedTemplates } }
+      : tenant);
+    setAvailableTenants(updatedTenants);
+    HabinoAuthEngine.saveTenants(updatedTenants);
+    const updatedUsers = tenantUsers.map(user => (
+      user.tenantId === activeTenantId && user.permissionsCustomized !== true && user.role !== 'tenant_owner'
+        ? { ...user, permissions: savedTemplates[user.role as keyof typeof savedTemplates] || user.permissions }
+        : user
+    ));
+    setTenantUsers(updatedUsers);
+    HabinoAuthEngine.saveUsers(updatedUsers);
+    void recordSystemAuditEvent({
+      action: 'ROLE_PERMISSION_TEMPLATE_UPDATED',
+      tenantId: activeTenantId,
+      resourceType: 'tenant',
+      resourceId: activeTenantId,
+      reasonCode: 'OWNER_APPROVED_ROLE_TEMPLATE',
+      outcome: 'succeeded'
+    });
+  };
+
+  const updateTenantRoleDashboardWidgetTemplates = async (
+    templates: NonNullable<Tenant['metadata']['roleDashboardWidgetTemplates']>
+  ): Promise<void> => {
+    if (currentUser?.role !== 'tenant_owner' || currentUser.tenantId !== activeTenantId) {
+      throw new Error('فقط مالک همان مستأجر می‌تواند الگوی داشبورد نقش‌ها را تغییر دهد.');
+    }
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw new Error(`بررسی نشست ذخیره داشبورد ناموفق بود: ${sessionError.message}`);
+    if (!session?.access_token) throw new Error('برای ذخیره چیدمان نقش‌ها ابتدا با حساب مالک وارد شوید.');
+
+    const response = await fetch('/api/auth/tenant-role-permissions', {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ tenantId: activeTenantId, roleDashboardWidgetTemplates: templates })
+    });
+    const responseData = await response.json().catch(() => null);
+    if (!response.ok || responseData?.success !== true || !responseData.roleDashboardWidgetTemplates) {
+      throw new Error(responseData?.error || 'ذخیره الگوی داشبورد نقش‌ها ناموفق بود.');
+    }
+
+    const savedTemplates = responseData.roleDashboardWidgetTemplates as NonNullable<Tenant['metadata']['roleDashboardWidgetTemplates']>;
+    const updatedTenants = availableTenants.map(tenant => tenant.id === activeTenantId
+      ? { ...tenant, metadata: { ...tenant.metadata, roleDashboardWidgetTemplates: savedTemplates } }
+      : tenant);
+    setAvailableTenants(updatedTenants);
+    HabinoAuthEngine.saveTenants(updatedTenants);
+    void recordSystemAuditEvent({
+      action: 'ROLE_DASHBOARD_TEMPLATE_UPDATED',
+      tenantId: activeTenantId,
+      resourceType: 'tenant',
+      resourceId: activeTenantId,
+      reasonCode: 'OWNER_APPROVED_DASHBOARD_TEMPLATE',
+      outcome: 'succeeded'
+    });
+  };
+
   const deleteTenantUser = async (id: string): Promise<void> => {
     assertCanMutateData('delete');
     const targetUser = tenantUsers.find(user => user.id === id);
-    if (!targetUser) throw new Error('عضو موردنظر در فهرست کاربران پیدا نشد.');
+    if (
+      currentUser?.role !== 'tenant_owner' ||
+      !targetUser ||
+      targetUser.tenantId !== currentUser.tenantId ||
+      targetUser.role === 'tenant_owner'
+    ) {
+      throw new Error('فقط مالک همان مستأجر می‌تواند این عضو را حذف کند.');
+    }
 
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError) throw new Error(`بررسی نشست حذف عضو ناموفق بود: ${sessionError.message}`);
@@ -3515,6 +3728,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     openingSource?: InventoryOpeningSource
   ): Promise<InventoryItem> => {
     assertCanMutateData('create');
+    if (!hasPermission('inventory:manage_stock')) {
+      throw new Error('برای تعریف کالا یا خدمت، مجوز مدیریت انبار لازم است.');
+    }
     const currentTenant = resolveTenantId();
     const stock = Number(itemData.stock ?? 0);
     const buyPrice = Number(itemData.buyPrice ?? 0);
@@ -3583,6 +3799,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     openingSource?: InventoryOpeningSource
   ) => {
     assertCanMutateData('update');
+    if (!hasPermission('inventory:manage_stock')) {
+      throw new Error('برای ویرایش کالا یا خدمت، مجوز مدیریت انبار لازم است.');
+    }
     const currentTenant = resolveTenantId();
     const currentInventory = financialStateRef.current.inventory;
     const existingItem = currentInventory.find(item => item.id === id);
@@ -3697,13 +3916,19 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   ): Promise<{ warehouses: InventoryWarehouse[]; operation: WarehouseInventoryOperation }> => {
     assertCanMutateData('create');
     const currentTenant = resolveTenantId();
-    const allowedRoles = operation.kind === 'count'
-      ? new Set(['tenant_owner', 'tenant_accountant'])
-      : new Set(['tenant_owner', 'tenant_accountant', 'tenant_inventory']);
-    if (!currentUser || !allowedRoles.has(currentUser.role)) {
-      throw new Error(operation.kind === 'count'
-        ? 'صورت‌جلسه انبارگردانی فقط با تأیید مدیر یا حسابدار ثبت می‌شود.'
-        : 'نقش کاربری مجاز به ثبت حواله انتقال انبار نیست.');
+    if (!currentUser) throw new Error('نشست کاربری برای عملیات انبار معتبر نیست.');
+    if (
+      operation.kind === 'count' &&
+      !['tenant_owner', 'tenant_accountant'].includes(currentUser.role)
+    ) {
+      throw new Error('صورت‌جلسه انبارگردانی فقط با تأیید مدیر یا حسابدار ثبت می‌شود.');
+    }
+    if (
+      operation.kind !== 'count' &&
+      (!['tenant_owner', 'tenant_accountant', 'tenant_cashier', 'tenant_inventory'].includes(currentUser.role) ||
+        !hasPermission('inventory:manage_stock'))
+    ) {
+      throw new Error('برای ثبت حواله انبار، مجوز مدیریت انبار لازم است.');
     }
     const party = financialStateRef.current.clients.find(client =>
       client.id === operation.counterpartyId && (client.tenantId || currentTenant) === currentTenant
@@ -3743,6 +3968,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
   const deleteInventoryItem = async (id: string) => {
     assertCanMutateData('delete');
+    if (!hasPermission('inventory:manage_stock')) {
+      throw new Error('برای حذف کالا یا خدمت، مجوز مدیریت انبار لازم است.');
+    }
     const currentTenant = resolveTenantId();
     const currentInventory = financialStateRef.current.inventory;
     const item = currentInventory.find(existing => existing.id === id);
@@ -7246,6 +7474,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     createTenantUser,
     refreshTenantUsers,
     updateTenantUser,
+    updateTenantUserPermissions,
+    updateTenantRolePermissionTemplates,
+    updateTenantRoleDashboardWidgetTemplates,
     deleteTenantUser,
     hasPermission,
     canAccessModule,

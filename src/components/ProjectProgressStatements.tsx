@@ -3,6 +3,7 @@ import { ModalPortal } from './common/ModalPortal';
 import { printElementInPortal } from '../lib/printPortal';
 import { FileText, Plus, Printer, Send, Trash2, X } from 'lucide-react';
 import {
+  CurrencyType,
   Project,
   ProjectProgressStatement,
   ProjectProgressStatementDeduction,
@@ -20,7 +21,7 @@ import { ConfirmDialog } from './common/ConfirmDialog';
 
 type Props = {
   project: Project;
-  currency: 'IRT' | 'IRR' | 'USD';
+  currency: CurrencyType;
   selectedMonth?: string;
   onUpdate: (id: string, updated: Partial<Project>) => Promise<void>;
 };

@@ -13,6 +13,13 @@ import { getInvoiceItemColumnWidths } from '../src/lib/invoiceItemColumnWidths';
 import { BankLogo } from '../src/components/common/BankLogo';
 import { InvoiceTemplateThumbnail } from '../src/components/common/InvoiceTemplateThumbnail';
 import { MAX_SYNC_IMAGE_DATA_URL_LENGTH, sanitizeInvoiceImageUrl } from '../src/lib/imageAssets';
+import { ROLE_DEFAULT_PERMISSIONS } from '../src/lib/authEngine';
+import {
+  calculateCashierSalesSummary,
+  resolveDashboardWidgets,
+  sanitizeDashboardLayout
+} from '../src/lib/dashboardWidgetsEngine';
+import type { Invoice } from '../src/types';
 
 const root = process.cwd();
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -86,6 +93,99 @@ const bankLogo = read('src/components/common/BankLogo.tsx');
 const css = read('src/index.css');
 const printPortal = read('src/lib/printPortal.ts');
 
+const cashierWidgets = resolveDashboardWidgets({
+  id: 'cashier-test',
+  tenantId: 'tenant-test',
+  email: 'cashier@example.test',
+  phone: '',
+  fullName: 'Cashier',
+  role: 'tenant_cashier',
+  permissions: [...ROLE_DEFAULT_PERMISSIONS.tenant_cashier],
+  status: 'active',
+  createdAt: ''
+});
+const inventoryWidgets = resolveDashboardWidgets({
+  id: 'inventory-test',
+  tenantId: 'tenant-test',
+  email: 'inventory@example.test',
+  phone: '',
+  fullName: 'Inventory',
+  role: 'tenant_inventory',
+  permissions: [...ROLE_DEFAULT_PERMISSIONS.tenant_inventory],
+  status: 'active',
+  createdAt: ''
+});
+const auditorWidgets = resolveDashboardWidgets({
+  id: 'auditor-test',
+  tenantId: 'tenant-test',
+  email: 'auditor@example.test',
+  phone: '',
+  fullName: 'Auditor',
+  role: 'tenant_auditor',
+  permissions: [...ROLE_DEFAULT_PERMISSIONS.tenant_auditor],
+  status: 'active',
+  createdAt: ''
+});
+const cashierWidgetIds = cashierWidgets.map(widget => widget.id);
+assert.ok(cashierWidgetIds.includes('sales'));
+assert.ok(cashierWidgetIds.includes('checks_monitor'));
+assert.ok(cashierWidgetIds.includes('cashier_sales_monitor'));
+assert.ok(!cashierWidgetIds.includes('profit'));
+assert.ok(!cashierWidgetIds.includes('treasury'));
+assert.deepEqual(inventoryWidgets.map(widget => widget.id).filter(id =>
+  ['sales', 'profit', 'treasury', 'bank_accounts'].includes(id)
+), []);
+assert.ok(inventoryWidgets.some(widget => widget.id === 'inventory_monitor'));
+assert.ok(auditorWidgets.some(widget => widget.id === 'profit'));
+assert.ok(auditorWidgets.some(widget => widget.id === 'monthly_analytics'));
+assert.ok(auditorWidgets.some(widget => widget.id === 'audit_monitor'));
+assert.equal(
+  resolveDashboardWidgets({
+    id: 'cashier-policy-test',
+    tenantId: 'tenant-test',
+    email: 'cashier@example.test',
+    phone: '',
+    fullName: 'Cashier',
+    role: 'tenant_cashier',
+    permissions: [...ROLE_DEFAULT_PERMISSIONS.tenant_cashier],
+    status: 'active',
+    createdAt: ''
+  }, { tenant_cashier: ['profit'] }).length,
+  0,
+  'Owner widget templates must not override a user’s missing base permissions'
+);
+const sanitizedDashboardLayout = sanitizeDashboardLayout({
+  visibleWidgetIds: ['profit', 'sales'],
+  order: ['sales', 'profit']
+}, cashierWidgets);
+assert.deepEqual(sanitizedDashboardLayout.visibleWidgetIds, ['sales']);
+const testInvoice = (id: string, date: string, grandTotal: number, status: Invoice['status'] = 'paid'): Invoice => ({
+  id,
+  invoiceNumber: id,
+  clientId: 'client-test',
+  type: 'sale',
+  status,
+  template: 'modern',
+  date,
+  items: [],
+  subtotal: grandTotal,
+  totalDiscount: 0,
+  totalTax: 0,
+  grandTotal,
+  amountPaid: grandTotal,
+  remainingAmount: 0
+});
+assert.deepEqual(
+  calculateCashierSalesSummary([
+    testInvoice('today', '2026-03-20', 100),
+    testInvoice('week', '2026-03-14', 200),
+    testInvoice('outside-week', '2026-03-13', 300),
+    testInvoice('cancelled', '2026-03-20', 400, 'cancelled'),
+    testInvoice('draft', '2026-03-20', 500, 'draft')
+  ], new Date(2026, 2, 20, 12)),
+  { todayTotal: 100, sevenDayTotal: 300, todayInvoiceCount: 1 }
+);
+
 assert.doesNotMatch(app, /<main[^>]*\bz-10\b/);
 assert.match(app, /grid-cols-\[minmax\(0,1fr\)_auto_minmax\(0,1fr\)\]/);
 assert.match(app, /<HabinoBrandLogo className="h-15 w-15 shrink-0"(?: variant="raster")? \/>/);
@@ -98,6 +198,10 @@ assert.match(dashboard, /id="dashboard-recent-invoices"/);
 assert.match(dashboard, /id="dashboard-expense-widget"/);
 assert.match(dashboard, /id="frequent-tools-bar"/);
 assert.match(dashboard, /id="customize-frequent-tools-btn"/);
+assert.match(dashboard, /id="customize-dashboard-btn"/);
+assert.match(dashboard, /شخصی‌سازی داشبورد من/);
+assert.match(dashboard, /data-dashboard-widget-setting=/);
+assert.match(dashboard, /updateTenantRoleDashboardWidgetTemplates/);
 assert.match(dashboard, /const lowStockInventory = React\.useMemo/);
 assert.match(dashboard, /lowStockInventory\.map/);
 assert.match(dashboard, /recentInventoryTurnover\.map/);
@@ -591,5 +695,21 @@ assert.match(habinoLogo, /CLOUD_PATH/);
 assert.match(read('src/components/HabinoDesktop.tsx'), /variant="lockup"/);
 assert.match(read('public/icon.svg'), /habinoSvgClipH/);
 assert.match(read('public/habino-desktop-logo.svg'), /habinoDeskClipH/);
+
+// Tenant user invitation feedback must stay visible inside the create-user modal.
+const userManagementView = read('src/components/UserManagementView.tsx');
+assert.match(userManagementView, /role=\{feedbackMsg\.type === 'error' \? 'alert' : 'status'\}/);
+assert.match(userManagementView, /create-tenant-user-title[\s\S]*feedbackMsg &&/);
+assert.match(userManagementView, /setFeedbackMsg\(null\);[\s\S]*setShowAddModal\(true\)/);
+assert.match(userManagementView, /rawMessage !== 'Failed to fetch'/);
+const tenantUserStore = read('src/lib/store.tsx');
+assert.match(tenantUserStore, /ارتباط با سرور برای دریافت اعضای سازمان برقرار نشد/);
+assert.match(tenantUserStore, /let response: Response;/);
+const authServer = read('server.ts');
+assert.match(
+  authServer,
+  /app\.get\('\/api\/auth\/tenant-users',[\s\S]*resolveRoleDashboardWidgetTemplates\(tenantRow\.metadata\)[\s\S]*res\.json\(\{ success: true, users, rolePermissionTemplates, roleDashboardWidgetTemplates \}\)/,
+  'tenant user response includes resolved dashboard templates'
+);
 
 console.log('UI, BankLogoRegression.test, and ExpenseChartRegression.test passed.');

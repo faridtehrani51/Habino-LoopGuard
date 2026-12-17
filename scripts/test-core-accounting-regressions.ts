@@ -29,6 +29,16 @@ import {
 } from '../src/lib/projectProgressStatements';
 import { affectsProfitAndLoss, getTransactionPartyBalanceDelta } from '../src/lib/transactionAccounting';
 import { formatDocumentTime } from '../src/lib/documentTime';
+import {
+  formatCurrency,
+  fromMinorUnits,
+  getCurrencyDecimals,
+  getExchangeRateToBase,
+  toMinorUnits
+} from '../src/lib/currencyUtils';
+import { getComplianceProfile } from '../src/lib/compliancePack';
+import { INITIAL_ROADMAP_MILESTONES } from '../src/lib/roadmapEngine';
+import { HabinoAuthEngine, ROLE_DEFAULT_PERMISSIONS } from '../src/lib/authEngine';
 import { orderOutboxItemsForSync } from '../src/lib/offlineOutboxOrdering';
 import {
   formatRlsSyncErrorMessage,
@@ -124,6 +134,65 @@ import {
 } from '../src/lib/payrollEngine';
 import fs from 'node:fs';
 import path from 'node:path';
+
+assert.equal(getCurrencyDecimals('IRR'), 0);
+assert.equal(getCurrencyDecimals('IQD'), 0);
+assert.equal(getCurrencyDecimals('USD'), 2);
+assert.equal(getCurrencyDecimals('KWD'), 3);
+assert.equal(toMinorUnits(12.345, 'KWD'), 12345);
+assert.equal(fromMinorUnits(12345, 'KWD'), 12.345);
+assert.match(formatCurrency(12.345, 'KWD', 'en-US'), /12\.345/);
+assert.throws(() => getExchangeRateToBase('AFN'), /نرخ تسعیر ارز AFN/);
+assert.equal(getComplianceProfile('IR').defaultVatRate, 10);
+assert.equal(getComplianceProfile('AF').defaultVatRate, 0);
+assert.equal(getComplianceProfile('SA').vatScheme, 'gcc_zatca');
+assert.equal(getComplianceProfile('unknown').countryCode, 'IR');
+const roadmapStatusById = new Map(INITIAL_ROADMAP_MILESTONES.map(milestone => [milestone.id, milestone]));
+assert.equal(roadmapStatusById.get('m-601')?.status, 'completed');
+assert.equal(roadmapStatusById.get('m-601')?.progressPercent, 100);
+assert.equal(roadmapStatusById.get('m-602')?.status, 'in_progress');
+for (const milestoneId of ['m-baz-06', 'm-fut-201', 'm-fut-204', 'm-fut-205']) {
+  assert.equal(roadmapStatusById.get(milestoneId)?.status, 'completed', `${milestoneId} should be completed`);
+}
+assert.equal(roadmapStatusById.get('m-fut-206')?.status, 'completed');
+assert.equal(roadmapStatusById.get('m-fut-207')?.status, 'completed');
+console.log('✔ regional currency precision and compliance defaults preserve Iran and keep unapproved MENA VAT rates at zero');
+
+assert.ok(!ROLE_DEFAULT_PERMISSIONS.tenant_accountant.includes('inventory:manage_stock'));
+assert.deepEqual(ROLE_DEFAULT_PERMISSIONS.tenant_cashier, [
+  'accounting:manage_invoices',
+  'accounting:manage_checks'
+]);
+assert.deepEqual(ROLE_DEFAULT_PERMISSIONS.tenant_inventory, ['inventory:manage_stock']);
+assert.ok(ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes('accounting:view_profit'));
+assert.ok(ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes('accounting:access_ledger'));
+const cashierAccessUser = {
+  id: 'cashier-rbac-regression',
+  tenantId: 'tenant-rbac-regression',
+  email: 'cashier@example.invalid',
+  phone: '',
+  fullName: 'Cashier',
+  role: 'tenant_cashier' as const,
+  permissions: [],
+  status: 'active' as const,
+  createdAt: new Date(0).toISOString()
+};
+assert.equal(HabinoAuthEngine.canAccessModule(cashierAccessUser, 'invoices').allowed, true);
+assert.equal(HabinoAuthEngine.canAccessModule(cashierAccessUser, 'banks').allowed, false);
+assert.equal(HabinoAuthEngine.canAccessModule(cashierAccessUser, 'inventory').allowed, false);
+assert.equal(HabinoAuthEngine.hasPermission({
+  ...cashierAccessUser,
+  permissions: [],
+  permissionsCustomized: true
+}, 'accounting:manage_invoices'), false);
+const auditorAccessUser = {
+  ...cashierAccessUser,
+  role: 'tenant_auditor' as const,
+  permissions: []
+};
+assert.equal(HabinoAuthEngine.canAccessModule(auditorAccessUser, 'invoices').allowed, true);
+assert.equal(HabinoAuthEngine.canMutateData(auditorAccessUser, 'update').allowed, false);
+console.log('✔ role-based permission defaults, module gates, auditor read-only access, and explicit empty custom grants');
 
 const tenantId = 'tenant-core-accounting-regression';
 

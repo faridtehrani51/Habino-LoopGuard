@@ -1,4 +1,16 @@
-export type CurrencyType = 'IRT' | 'IRR' | 'USD';
+export type CurrencyType =
+  | 'IRT'
+  | 'IRR'
+  | 'USD'
+  | 'AFN'
+  | 'TJS'
+  | 'SAR'
+  | 'AED'
+  | 'IQD'
+  | 'OMR'
+  | 'KWD'
+  | 'BHD'
+  | 'EUR';
 
 export interface Client {
   id: string;
@@ -830,6 +842,10 @@ export interface CompanySettings {
   signatureUrl?: string;
   currency: CurrencyType;
   defaultTaxRate: number;
+  countryCode?: 'IR' | 'AF' | 'TJ' | 'SA' | 'AE' | 'IQ' | 'OM' | 'INTL';
+  locale?: 'fa-IR' | 'fa-AF' | 'tg-TJ' | 'ar-SA' | 'ar-AE' | 'ar-IQ' | 'en-US';
+  calendarSystem?: 'jalali_ir' | 'jalali_af' | 'hijri_gregorian' | 'gregorian';
+  decimalPrecision?: 0 | 2 | 3;
   invoiceNote?: string;
   invoiceTerms?: string;
   defaultInvoiceTemplate?: InvoiceTemplate;
@@ -1264,6 +1280,8 @@ export interface TenantMetadata {
   autoDoubleEntryEnabled?: boolean;
   allowSupportReadOnlyAccess?: boolean;
   supportAccessGrantedUntil?: string;
+  rolePermissionTemplates?: Partial<Record<TenantUserRole, UserPermission[]>>;
+  roleDashboardWidgetTemplates?: Partial<Record<TenantUserRole, string[]>>;
 }
 
 export interface Tenant {
@@ -1296,7 +1314,8 @@ export interface AppUser {
   role: UserRole;
   adminTier?: AdminTier;
   permissions: UserPermission[];
-  status: 'active' | 'disabled';
+  permissionsCustomized?: boolean;
+  status: 'active' | 'disabled' | 'suspended';
   avatarUrl?: string;
   themePreset?: 'midnight-amber' | 'turquoise-gold' | 'royal-navy' | 'monochrome-slate';
   themeMode?: 'auto' | 'light' | 'dark';

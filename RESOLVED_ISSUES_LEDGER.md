@@ -232,8 +232,8 @@
 
 ### `BUG-UI-CONTEXTUAL-HELP-01` — نبود راهنمای زمینه‌ای در فرم‌های اصلی
 - **ریشه دقیق:** کاربر در فرم‌های انبار، طرف‌حساب، دفتر کل و فاکتور راهنمای کوتاه و در دسترس برای فیلدها نداشت.
-- **فایل‌ها و قید ممنوعه:** `src/components/common/FieldHelpTooltip.tsx`، `src/components/Inventory.tsx`، `src/components/Clients.tsx`، `src/components/Ledger.tsx`، `src/components/Invoices.tsx` — راهنما باید hover/touch، کلید Escape و Portal را پشتیبانی کند و جای هشدارها و خطاهای حیاتی را نگیرد.
-- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (تعاملات Tooltip و وجود پیام‌های راهنمای فرم) در `npm run verify:release`.
+- **فایل‌ها و قید ممنوعه:** `FieldHelpTooltip.tsx` و ماژول‌های `Inventory`، `Clients`، `Banks`، `Checks`، `Installments`، `Transactions`، `EquityCapitalManagement`، `PayrollStudio`، `Settings`، `Dashboard`، `Ledger` و `Invoices` — متن راهنمای ایستا کنار فیلد قرار گیرد؛ هشدار/خطا، مقدار زنده و پیام‌های `role="alert"` هرگز به Tooltip منتقل یا پنهان نشوند.
+- **تست رگرسیون:** `scripts/test-ui-regressions.ts` (Portal، hover/touch، Escape، جلوگیری از انتشار کلیک و حضور در ۱۰ ماژول)؛ `npm run test:ui-regressions` موفق است و این تست در `npm run verify:release` اجرا می‌شود.
 
 ### `BUG-UI-LEDGER-NAV-01` — اعمال‌نشدن انتخاب زیرتب دفتر کل از منوی مالی
 - **ریشه دقیق:** `Ledger` مقدار `initialSubTab` را فقط هنگام mount می‌خواند؛ انتخاب زیرتب بعدی از Flyout در رابط داخلی دفتر کل منعکس نمی‌شد.
@@ -329,4 +329,9 @@
 - **ریشه دقیق:** قالب‌های پیش‌نمایش و عمومی تنها رنگ‌بندی سطحی را تغییر می‌دادند، بخش‌های تنظیمات فاکتور به رنگ‌های روشن ثابت قفل بود و حالت hover منوی کناری در تم شب با تغییر فوری کلاس ناهماهنگی رنگی داشت.
 - **فایل‌ها و قید ممنوعه:** `src/types.ts`، `src/components/InvoicePreview.tsx`، `src/components/PublicInvoiceView.tsx`، `src/components/InvoiceSettingsModal.tsx`، `src/components/common/InvoiceTemplateThumbnail.tsx`، `src/components/Invoices.tsx`، `src/components/Settings.tsx`، `src/index.css` — ۹ قالب شامل `ledger` و `studio` با ساختار مجزا، تم روشن/شب و جداسازی چاپ سفید فاکتور حفظ شوند.
 - **تست رگرسیون:** `scripts/test-ui-regressions.ts` و `scripts/test-browser-e2e.ts` (کنتراست WCAG AA دسکتاپ/تاریک و رندر ۹ قالب؛ `npm run verify:release`).
+
+### `BUG-RBAC-DASHBOARD-01` — نشت خلاصه‌های مالی نقش‌محور و نبود چیدمان/کاتالوگ داشبورد قابل مدیریت
+- **ریشه دقیق:** نمایش و ترتیب ویجت‌ها یک‌پارچه با مجوزهای مؤثر کاربر، الگوی مالک و ترجیحات شخصی کنترل نمی‌شد.
+- **فایل‌ها و قید ممنوعه:** `Dashboard.tsx`، `dashboardWidgetsEngine.ts`، `authEngine.ts`، `server.ts`، `store.tsx` و مایگریشن `20261218_owner_approved_rbac.sql` — الگوی نقش فقط به‌دست مالک همان مستأجر تغییر کند و هیچ ویجت/قالبی نتواند مجوز پایه را دور بزند.
+- **تست رگرسیون:** `test-ui-regressions.ts`، `test-browser-e2e.ts` و `run-security-and-rls-tests.ts`؛ اجرای موفق `npm run verify:release`.
 

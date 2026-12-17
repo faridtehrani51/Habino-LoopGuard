@@ -1552,6 +1552,31 @@ assert(hasVerifiedOwnerProfileRecovery, {
     : 'خطا: بازیابی ایمن پروفایل مالک سازمان یا کنترل هم‌خوانی نقش در /api/auth/profile کامل نیست!'
 });
 
+const ownerRbacMigration = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261218_owner_approved_rbac.sql'),
+  'utf8'
+);
+const ownerDashboardTemplateRouteStart = serverSourceForAuth.indexOf("app.patch('/api/auth/tenant-role-permissions'");
+const ownerDashboardTemplateRouteEnd = serverSourceForAuth.indexOf("app.delete('/api/auth/tenant-users/:id'", ownerDashboardTemplateRouteStart);
+const ownerDashboardTemplateRoute = serverSourceForAuth.slice(ownerDashboardTemplateRouteStart, ownerDashboardTemplateRouteEnd);
+const hasOwnerProtectedDashboardTemplates =
+  ownerDashboardTemplateRouteStart >= 0 &&
+  ownerDashboardTemplateRouteEnd > ownerDashboardTemplateRouteStart &&
+  ownerDashboardTemplateRoute.includes('requireTenantOwnerForMembers(auth, tenantId, serviceClient, res)') &&
+  ownerDashboardTemplateRoute.includes('DASHBOARD_WIDGET_IDS.has(id)') &&
+  ownerDashboardTemplateRoute.includes('metadata.roleDashboardWidgetTemplates') &&
+  ownerRbacMigration.includes('REVOKE ALL ON TABLE public.tenant_users FROM anon, authenticated') &&
+  ownerRbacMigration.includes('permissions_customized BOOLEAN NOT NULL DEFAULT FALSE');
+
+assert(hasOwnerProtectedDashboardTemplates, {
+  id: 'SEC-OWNER-RBAC-DASHBOARD-TEMPLATE-01',
+  name: 'الگوهای داشبورد فقط با مجوز مالک همان مستأجر ذخیره می‌شوند و دسترسی مستقیم به مجوز کاربران مسدود است',
+  category: 'RLS_ISOLATION',
+  message: hasOwnerProtectedDashboardTemplates
+    ? 'تایید شد: مسیر ذخیره الگوی داشبورد مالک‌محور است، شناسه ویجت‌ها اعتبارسنجی می‌شوند و تغییر مستقیم مجوز tenant_users از نقش‌های کلاینت لغو شده است.'
+    : 'خطا: گیت مالک، اعتبارسنجی ویجت یا قفل دسترسی مستقیم tenant_users ناقص است!'
+});
+
 const storeSourceForLegacySync = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'store.tsx'), 'utf8');
 const securityGatesSourceForNav = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'common', 'SecurityGates.tsx'), 'utf8');
 const bannerSourceForNav = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'PlatformImpersonationBanner.tsx'), 'utf8');
