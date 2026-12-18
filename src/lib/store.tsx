@@ -2392,7 +2392,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const correlationId = createDiagnosticCorrelationId();
     const sanitizedData = {
       ...invoiceData,
-      tenantId: currentTenant
+      tenantId: currentTenant,
+      createdByUserId: invoiceData.createdByUserId || currentUser?.id,
+      createdByName: invoiceData.createdByName || currentUser?.fullName,
+      metadata: {
+        ...(invoiceData.metadata || {}),
+        createdByUserId: invoiceData.createdByUserId || currentUser?.id,
+        createdByName: invoiceData.createdByName || currentUser?.fullName
+      }
     };
 
     const clientMap = new Map<string, Client>();

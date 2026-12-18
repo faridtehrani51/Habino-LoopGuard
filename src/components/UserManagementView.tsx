@@ -75,6 +75,15 @@ export const UserManagementView: React.FC = () => {
   const [resendingUserId, setResendingUserId] = useState<string | null>(null);
   const [confirmingUserId, setConfirmingUserId] = useState<string | null>(null);
   const [temporaryPassword, setTemporaryPassword] = useState<string | null>(null);
+  const [fallbackInviteLink, setFallbackInviteLink] = useState<{ fullName: string; link: string } | null>(null);
+  const [fallbackLinkCopied, setFallbackLinkCopied] = useState(false);
+  const [editingProfileUser, setEditingProfileUser] = useState<AppUser | null>(null);
+  const [profileDraft, setProfileDraft] = useState<{ fullName: string; phone: string; notes: string }>({
+    fullName: '',
+    phone: '',
+    notes: ''
+  });
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [permissionEditorUser, setPermissionEditorUser] = useState<AppUser | null>(null);
   const [permissionDraft, setPermissionDraft] = useState<UserPermission[]>([]);
   const [permissionDraftCustomized, setPermissionDraftCustomized] = useState(true);
@@ -343,8 +352,9 @@ export const UserManagementView: React.FC = () => {
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.success !== true) throw new Error(data?.error || data?.warning || 'ارسال مجدد دعوت‌نامه ناموفق بود.');
       if (data?.fallbackLink) {
-        setFeedbackMsg({ type: 'error', text: `${data.warning || 'SMTP ناموفق بود.'} لینک fallback آماده است.` });
-        window.prompt('لینک fallback امن (کپی کنید):', data.fallbackLink);
+        setFeedbackMsg({ type: 'error', text: `${data.warning || 'ارسال ایمیل با SMTP انجام نشد.'} لینک جایگزین امن آماده کپی است.` });
+        setFallbackInviteLink({ fullName: user.fullName, link: data.fallbackLink });
+        setFallbackLinkCopied(false);
         return;
       }
       setFeedbackMsg({
@@ -411,19 +421,37 @@ export const UserManagementView: React.FC = () => {
     }
   };
 
-  const handleEditProfile = async (user: AppUser) => {
-    const fullName = window.prompt('نام کامل:', user.fullName);
-    if (fullName === null) return;
-    const phone = window.prompt('شماره تماس:', user.phone);
-    if (phone === null) return;
-    const notes = window.prompt('یادداشت:', user.notes || '');
-    if (notes === null) return;
+  const openProfileEditor = (user: AppUser) => {
+    setEditingProfileUser(user);
+    setProfileDraft({
+      fullName: user.fullName || '',
+      phone: user.phone || '',
+      notes: user.notes || ''
+    });
+  };
+
+  const handleSaveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingProfileUser) return;
+    const trimmedName = profileDraft.fullName.trim();
+    if (!trimmedName) {
+      setFeedbackMsg({ type: 'error', text: 'نام کامل عضو نمی‌تواند خالی باشد.' });
+      return;
+    }
+    setIsSavingProfile(true);
     try {
-      await updateTenantUser(user.id, { fullName: fullName.trim(), phone: phone.trim(), notes: notes.trim() });
+      await updateTenantUser(editingProfileUser.id, {
+        fullName: trimmedName,
+        phone: profileDraft.phone.trim(),
+        notes: profileDraft.notes.trim()
+      });
       await refreshTenantUsers(activeTenant.id);
-      setFeedbackMsg({ type: 'success', text: `پروفایل «${user.fullName}» ذخیره شد.` });
+      setFeedbackMsg({ type: 'success', text: `پروفایل «${trimmedName}» ذخیره شد.` });
+      setEditingProfileUser(null);
     } catch (error) {
       setFeedbackMsg({ type: 'error', text: error instanceof Error ? error.message : 'ویرایش پروفایل ناموفق بود.' });
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
@@ -478,7 +506,7 @@ export const UserManagementView: React.FC = () => {
         {/* Current User & Workspace Card */}
         <div className="bg-white/10 border border-white/15 rounded-2xl p-4 flex items-center gap-3 backdrop-blur-xs shrink-0">
           <div className="w-11 h-11 rounded-2xl bg-blue-600 flex items-center justify-center text-white font-bold text-base shadow-md">
-            {currentUser?.fullName ? currentUser.fullName[0] : 'هـ'}
+            {(currentUser?.fullName || 'کاربر').trim().charAt(0)}
           </div>
           <div>
             <div className="flex items-center gap-1.5">
@@ -727,10 +755,10 @@ export const UserManagementView: React.FC = () => {
                     </button>}
 
                     {isOwner && !isCurrent && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => void handleEditProfile(user)}
+                          onClick={() => openProfileEditor(user)}
                           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                           title="ویرایش پروفایل"
                         >
@@ -1026,20 +1054,6 @@ export const UserManagementView: React.FC = () => {
                 </label>
               )}
 
-              {isSuperAdmin && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">تخصیص به مستأجر:</label>
-                  <select
-                    value={newUserTenantId}
-                    onChange={e => setNewUserTenantId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white"
-                  >
-                    {availableTenants.map(t => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.slug})</option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">یادداشت سازمانی (اختیاری):</label>
@@ -1175,6 +1189,100 @@ export const UserManagementView: React.FC = () => {
                   {permissionSaving ? 'در حال ذخیره...' : 'ذخیره مجوزها'}
                 </button>
               </div>
+            </footer>
+          </section>
+        </ModalPortal>
+      )}
+      {editingProfileUser && (
+        <ModalPortal onClose={() => !isSavingProfile && setEditingProfileUser(null)} className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-xs">
+          <section role="dialog" aria-modal="true" aria-labelledby="edit-member-profile-title" dir="rtl" className="max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 text-[var(--habino-ink)] shadow-2xl">
+            <header className="flex items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
+              <div>
+                <h2 id="edit-member-profile-title" className="text-sm font-bold">ویرایش مشخصات عضو</h2>
+                <p className="mt-1 text-[11px] text-[var(--habino-ink-muted)]">{editingProfileUser.email}</p>
+              </div>
+              <button type="button" onClick={() => !isSavingProfile && setEditingProfileUser(null)} aria-label="بستن" className="rounded-lg p-1 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)]">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </header>
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold">نام و نام خانوادگی *</label>
+                <input
+                  type="text"
+                  required
+                  value={profileDraft.fullName}
+                  onChange={event => setProfileDraft(current => ({ ...current, fullName: event.target.value }))}
+                  className="w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-3 py-2 text-xs text-[var(--habino-ink)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold">شماره تماس</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={profileDraft.phone}
+                  onChange={event => setProfileDraft(current => ({ ...current, phone: event.target.value }))}
+                  className="w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-3 py-2 text-left text-xs text-[var(--habino-ink)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold">یادداشت سازمانی</label>
+                <textarea
+                  rows={2}
+                  value={profileDraft.notes}
+                  onChange={event => setProfileDraft(current => ({ ...current, notes: event.target.value }))}
+                  className="w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-3 py-2 text-xs text-[var(--habino-ink)]"
+                />
+              </div>
+              <footer className="flex justify-end gap-2 border-t border-[var(--habino-border)] pt-3">
+                <button type="button" disabled={isSavingProfile} onClick={() => setEditingProfileUser(null)} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold">
+                  انصراف
+                </button>
+                <button type="submit" disabled={isSavingProfile} className="rounded-xl bg-[var(--habino-brand)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60">
+                  {isSavingProfile ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
+                </button>
+              </footer>
+            </form>
+          </section>
+        </ModalPortal>
+      )}
+      {fallbackInviteLink && (
+        <ModalPortal onClose={() => setFallbackInviteLink(null)} className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-xs">
+          <section role="dialog" aria-modal="true" aria-labelledby="fallback-invite-link-title" dir="rtl" className="w-full max-w-lg space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5 text-[var(--habino-ink)] shadow-2xl">
+            <header className="flex items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
+              <div>
+                <h2 id="fallback-invite-link-title" className="text-sm font-bold">لینک امن دعوت / بازیابی ورود</h2>
+                <p className="mt-1 text-[11px] text-[var(--habino-ink-muted)]">کاربر: {fallbackInviteLink.fullName}</p>
+              </div>
+              <button type="button" onClick={() => setFallbackInviteLink(null)} aria-label="بستن" className="rounded-lg p-1 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-secondary)]">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </header>
+            <p className="text-xs leading-relaxed text-[var(--habino-ink-muted)]">
+              ارسال ایمیل از مسیر SMTP انجام نشد. می‌توانید این لینک یک‌بارمصرف را کپی کرده و به‌صورت امن در اختیار همکار قرار دهید.
+            </p>
+            <input
+              type="text"
+              readOnly
+              dir="ltr"
+              value={fallbackInviteLink.link}
+              onFocus={event => event.currentTarget.select()}
+              className="w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-canvas)] px-3 py-2 text-left font-mono text-[11px] text-[var(--habino-ink)]"
+            />
+            <footer className="flex items-center justify-end gap-2 border-t border-[var(--habino-border)] pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(fallbackInviteLink.link).then(() => setFallbackLinkCopied(true)).catch(() => {});
+                }}
+                className="rounded-xl bg-[var(--habino-brand)] px-4 py-2 text-xs font-bold text-white"
+              >
+                {fallbackLinkCopied ? 'کپی شد ✓' : 'کپی لینک'}
+              </button>
+              <button type="button" onClick={() => setFallbackInviteLink(null)} className="rounded-xl border border-[var(--habino-border)] px-4 py-2 text-xs font-bold">
+                بستن
+              </button>
             </footer>
           </section>
         </ModalPortal>

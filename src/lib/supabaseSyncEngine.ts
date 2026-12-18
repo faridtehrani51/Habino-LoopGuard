@@ -320,6 +320,10 @@ export function normalizeSupabaseInvoiceRow(
   return {
     id: row.id,
     tenantId: row.tenant_id || tenantId,
+    createdByUserId: row.created_by_user_id || meta.createdByUserId,
+    createdByName: row.created_by_name || meta.createdByName,
+    paymentMethod: row.payment_method === 'paid' ? (meta.paymentMethod || 'cash') : (row.payment_method || meta.paymentMethod),
+    bankAccountId: row.bank_account_id || meta.bankAccountId,
     invoiceNumber: row.invoice_number || row.number || row.tracking_number || String(row.id),
     clientId: row.client_id || row.clientId || '',
     clientName: row.client_name || row.customer_name || row.clientName || 'مشتری نامشخص',
@@ -1908,9 +1912,13 @@ export class SupabaseSyncEngine {
               shareToken: i.shareToken || null,
               signatureMetadata: i.signatureMetadata || null,
               previousBalance: prevBal,
-              totalDebt: debt
+              totalDebt: debt,
+              createdByUserId: i.createdByUserId || i.metadata?.createdByUserId,
+              createdByName: i.createdByName || i.metadata?.createdByName,
+              bankAccountId: i.bankAccountId,
+              paymentMethod: i.paymentMethod
             },
-            payment_method: amountPaid >= grand && grand > 0 ? 'paid' : 'cash'
+            payment_method: amountPaid >= grand && grand > 0 ? 'paid' : (i.paymentMethod || 'cash')
           };
         });
 

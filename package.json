@@ -25,8 +25,11 @@
     "test:appearance-cloud": "tsx scripts/test-appearance-cloud-regressions.ts",
     "test:ui-regressions": "tsx scripts/test-ui-regressions.ts",
     "test:browser-e2e": "tsx scripts/test-browser-e2e.ts",
+    "test:schema-drift": "tsx scripts/test-migrations-and-schema-drift.ts",
+    "test:api-negative-rbac": "tsx scripts/test-api-negative-rbac.ts",
+    "qa:report": "tsx scripts/qa-flaky-reporter.ts",
     "audit:system": "tsx scripts/audit-cross-module-drift.ts",
-    "verify:release": "npm run typecheck && npm run build && npm run test:accounting && npm run test:core-accounting && npm run test:equity-capital && npm run test:formulas && npm run test:fault-engine && npm run test:factory-reset && npm run test:license-entitlements && npm run test:omniroute && npm run test:security && npm run test:support-workspace && npm run test:tenant-isolation && npm run test:appearance-cloud && npm run test:ui-regressions && npm run test:browser-e2e && npm run audit:system",
+    "verify:release": "npm run typecheck && npm run build && npm run test:schema-drift && npm run test:api-negative-rbac && npm run test:accounting && npm run test:core-accounting && npm run test:equity-capital && npm run test:formulas && npm run test:fault-engine && npm run test:factory-reset && npm run test:license-entitlements && npm run test:omniroute && npm run test:security && npm run test:support-workspace && npm run test:tenant-isolation && npm run test:appearance-cloud && npm run test:ui-regressions && npm run test:browser-e2e && npm run audit:system && npm run qa:report",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "tsc --noEmit -p tsconfig.json"
   },
@@ -58,6 +61,7 @@
     "uuid": "^14.0.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/express": "^4.17.21",
     "@types/node": "^22.13.1",

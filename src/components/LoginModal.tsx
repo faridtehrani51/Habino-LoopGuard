@@ -66,7 +66,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     login,
     logout,
     registerTenant,
-    license
+    license,
+    impersonationSession
   } = useAccounting();
 
   // If user is already logged in, show 'profile' view by default, else 'login' or initialMode
@@ -81,6 +82,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [recoveryEmail, setRecoveryEmail] = useState<string>('');
   const [newPassword, setNewPassword] = useState<string>('');
   const [confirmNewPassword, setConfirmNewPassword] = useState<string>('');
+  const [profileFullName, setProfileFullName] = useState<string>(currentUser?.fullName || '');
+  const [profilePhone, setProfilePhone] = useState<string>(currentUser?.phone || '');
+  const [profileJobTitle, setProfileJobTitle] = useState<string>(currentUser?.jobTitle || '');
+  const [profileNationalCode, setProfileNationalCode] = useState<string>(currentUser?.nationalCode || '');
+  const [profileBio, setProfileBio] = useState<string>(currentUser?.bio || '');
+  const [profileSaving, setProfileSaving] = useState<boolean>(false);
+  const [profileFeedback, setProfileFeedback] = useState<string>('');
+  const [avatarPreview, setAvatarPreview] = useState<string>(currentUser?.avatarUrl || '');
+  const [avatarUploading, setAvatarUploading] = useState<boolean>(false);
 
   // 4-Step Registration Stepper
   const [regStep, setRegStep] = useState<1 | 2 | 3 | 4>(1);
@@ -317,6 +327,81 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setErrorMsg(`تغییر رمز ناموفق بود: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveMyProfile = async () => {
+    setProfileSaving(true);
+    setProfileFeedback('');
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) throw new Error('نشست ورود معتبر نیست.');
+      const response = await fetch('/api/auth/my-profile', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+          'x-habino-readonly-impersonation': impersonationSession?.isActive && impersonationSession.readOnly ? 'true' : 'false'
+        },
+        body: JSON.stringify({
+          fullName: profileFullName,
+          phone: profilePhone,
+          jobTitle: profileJobTitle,
+          nationalCode: profileNationalCode,
+          bio: profileBio
+        })
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.success !== true) throw new Error(data?.error || 'ذخیره پروفایل ناموفق بود.');
+      setProfileFeedback('پروفایل کاربر با موفقیت ذخیره شد.');
+    } catch (error) {
+      setProfileFeedback(error instanceof Error ? error.message : 'ذخیره پروفایل ناموفق بود.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleAvatarFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setProfileFeedback('فرمت عکس باید JPG، PNG یا WebP باشد.');
+      return;
+    }
+    setAvatarUploading(true);
+    setProfileFeedback('');
+    try {
+      const bitmap = await createImageBitmap(file);
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('پردازش تصویر در مرورگر پشتیبانی نمی‌شود.');
+      const sourceSize = Math.min(bitmap.width, bitmap.height);
+      const sx = (bitmap.width - sourceSize) / 2;
+      const sy = (bitmap.height - sourceSize) / 2;
+      context.drawImage(bitmap, sx, sy, sourceSize, sourceSize, 0, 0, size, size);
+      const dataUrl = canvas.toDataURL('image/webp', 0.82);
+      setAvatarPreview(dataUrl);
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) throw new Error('نشست ورود معتبر نیست.');
+      const response = await fetch('/api/auth/my-avatar', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+          'x-habino-readonly-impersonation': impersonationSession?.isActive && impersonationSession.readOnly ? 'true' : 'false'
+        },
+        body: JSON.stringify({ dataUrl })
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.success !== true) throw new Error(data?.error || 'آپلود آواتار ناموفق بود.');
+      setAvatarPreview(data.avatarUrl || dataUrl);
+      setProfileFeedback('آواتار ذخیره شد.');
+    } catch (error) {
+      setProfileFeedback(error instanceof Error ? error.message : 'آپلود آواتار ناموفق بود.');
+    } finally {
+      setAvatarUploading(false);
     }
   };
 
@@ -1200,6 +1285,31 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </div>
                 </div>
               )}
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="flex items-center gap-3 sm:col-span-2">
+                  {avatarPreview ? (
+                    <img src={avatarPreview} alt="" className="h-16 w-16 rounded-full object-cover" />
+                  ) : (
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--habino-accent)] text-lg font-black text-[var(--habino-accent-contrast)]">
+                      {(profileFullName || currentUser?.fullName || 'کاربر').trim().charAt(0)}
+                    </div>
+                  )}
+                  <label className="cursor-pointer rounded-lg border border-[var(--habino-border)] px-3 py-2 text-xs font-bold">
+                    {avatarUploading ? 'در حال بهینه‌سازی...' : 'انتخاب/تغییر عکس'}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={event => void handleAvatarFile(event.target.files?.[0])} />
+                  </label>
+                </div>
+                <input value={profileFullName} onChange={e => setProfileFullName(e.target.value)} placeholder="نام و نام خانوادگی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                <input value={profilePhone} onChange={e => setProfilePhone(e.target.value)} placeholder="شماره تماس" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                <input value={profileJobTitle} onChange={e => setProfileJobTitle(e.target.value)} placeholder="عنوان شغلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                <input value={profileNationalCode} onChange={e => setProfileNationalCode(e.target.value)} placeholder="کد ملی / پرسنلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                <textarea value={profileBio} onChange={e => setProfileBio(e.target.value)} placeholder="شرح کوتاه شغلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs sm:col-span-2" rows={3} />
+                <button type="button" onClick={() => void handleSaveMyProfile()} disabled={profileSaving} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white sm:col-span-2 disabled:opacity-60">
+                  {profileSaving ? 'در حال ذخیره...' : 'ذخیره مشخصات من'}
+                </button>
+                {profileFeedback && <p role="status" className="text-xs text-slate-600 sm:col-span-2">{profileFeedback}</p>}
+              </div>
 
               {/* Upgrade Trigger Button */}
               {onOpenUpgradeModal && (

@@ -382,6 +382,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
   const [terms, setTerms] = useState<string>(settings.invoiceTerms || '');
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [amountPaidDraft, setAmountPaidDraft] = useState<string | null>(null);
+  const [settlementMethod, setSettlementMethod] = useState<'cash' | 'bank' | 'credit' | 'check'>('cash');
+  const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('');
   const [quickInventoryDraft, setQuickInventoryDraft] = useState<{
     index: number;
     name: string;
@@ -1399,6 +1401,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
           notes,
           terms,
           projectId: projectId || undefined,
+          paymentMethod: settlementMethod,
+          bankAccountId: settlementMethod === 'bank' ? selectedBankAccountId || undefined : undefined,
           designConfig: currentDesignConfig
         });
         invoicePersisted = true;
@@ -1433,6 +1437,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
           notes,
           terms,
           projectId: projectId || undefined,
+          paymentMethod: settlementMethod,
+          bankAccountId: settlementMethod === 'bank' ? selectedBankAccountId || undefined : undefined,
           designConfig: currentDesignConfig
         });
         invoicePersisted = true;
@@ -3173,6 +3179,58 @@ export const Invoices: React.FC<InvoicesProps> = ({
 
               {/* Payments & Live Invoice Financial Summary Bar */}
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 space-y-2">
+                {!(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma' || invoiceType === 'sale_return' || invoiceType === 'purchase_return') && (
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-semibold text-slate-600">نوع تسویه حساب</label>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {([
+                        ['cash', 'نقدی صندوق'],
+                        ['bank', 'کارتخوان / بانکی'],
+                        ['credit', 'نسیه'],
+                        ['check', 'چک / ترکیبی']
+                      ] as const).map(([value, label]) => (
+                        <button
+                          type="button"
+                          key={value}
+                          onClick={() => {
+                            setSettlementMethod(value);
+                            if (value === 'credit') {
+                              setAmountPaid(0);
+                              setAmountPaidDraft(null);
+                            }
+                            if (value === 'cash') setSelectedBankAccountId('');
+                          }}
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-bold ${settlementMethod === value ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {settlementMethod === 'bank' && (
+                      <select
+                        value={selectedBankAccountId}
+                        onChange={e => setSelectedBankAccountId(e.target.value)}
+                        className="min-h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                        aria-label="حساب بانکی مقصد"
+                      >
+                        <option value="">انتخاب حساب بانکی / پوز مقصد</option>
+                        {bankAccounts.map(account => (
+                          <option key={account.id} value={account.id}>
+                            {account.accountTitle || account.bankName || account.accountNumber || account.id}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {settlementMethod === 'cash' && (
+                      <button type="button" onClick={() => setAmountPaid(draftGrandTotal)} className="rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white">
+                        تسویه کامل
+                      </button>
+                    )}
+                    {settlementMethod === 'check' && amountPaid < draftGrandTotal && (
+                      <p className="text-[11px] text-amber-700">برای مانده فاکتور، ثبت چک صیادی معتبر الزامی است.</p>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-end">
                   {!(invoiceType === 'proforma_sale' || invoiceType === 'proforma_purchase' || invoiceType === 'proforma') && (
                     <div className="lg:col-span-4 min-w-0">

@@ -460,7 +460,7 @@ export const DataSourceSyncBadge: React.FC<DataSourceSyncBadgeProps> = ({
                       dir="ltr"
                       value={inputKey}
                       onChange={e => setInputKey(e.target.value)}
-                      placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                      placeholder="توکن نشست Supabase..."
                       className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-blue-500 outline-none"
                     />
                   </div>

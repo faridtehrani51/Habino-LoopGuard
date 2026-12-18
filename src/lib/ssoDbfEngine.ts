@@ -354,7 +354,13 @@ export function generateSSOVorDbf(
     const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : slip.employeeName;
 
     // فرمت تاریخ بدون خط فاصله (14030101)
-    const startDateFormatted = `${period.year}${String(period.month).padStart(2, '0')}01`;
+    const compactDate = (raw?: string): string => {
+      if (!raw) return '';
+      const digits = String(raw).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\D/g, '');
+      return digits.length === 8 ? digits : '';
+    };
+    const startDateFormatted = compactDate(slip.hireDate) || `${period.year}${String(period.month).padStart(2, '0')}01`;
+    const endDateFormatted = compactDate(slip.terminationDate);
     const benefitsAmount = slip.housingAllowance + slip.groceryAllowance + slip.positionAllowance;
 
     const row: Record<string, string | number> = {
@@ -370,7 +376,7 @@ export function generateSSOVorDbf(
       DSK_DOB: '13700101',
       DSK_SHNO: (slip.identityNumber || slip.nationalId || '').slice(0, 10),
       DSK_SDATE: startDateFormatted,
-      DSK_EDATE: '',
+      DSK_EDATE: endDateFormatted,
       DSK_ROOZ: slip.daysWorked,
       DSK_DROOZ: slip.dailyWage,
       DSK_DMAH: slip.baseSalary,
@@ -516,7 +522,8 @@ export function validateSSOPackage(
   }
 
   const seenNationalIds = new Set<string>();
-  const maxDaysInMonth = period.month <= 6 ? 31 : period.month <= 11 ? 30 : 29;
+  const isEsfandLeap = period.month === 12 && (period.workDaysInMonth === 30 || [1399, 1403, 1408, 1412].includes(period.year));
+  const maxDaysInMonth = period.month <= 6 ? 31 : period.month <= 11 ? 30 : (isEsfandLeap ? 30 : 29);
 
   slips.forEach((slip, idx) => {
     const rowNum = idx + 1;
@@ -640,7 +647,13 @@ export function generateSSOTextFormat(
     const firstName = nameParts.length > 1 ? nameParts[0] : slip.employeeName;
     const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : slip.employeeName;
     const benefits = slip.housingAllowance + slip.groceryAllowance + slip.positionAllowance;
-    const startDate = `${period.year}${formattedMonth}01`;
+    const compactDate = (raw?: string): string => {
+      if (!raw) return '';
+      const digits = String(raw).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\D/g, '');
+      return digits.length === 8 ? digits : '';
+    };
+    const startDate = compactDate(slip.hireDate) || `${period.year}${formattedMonth}01`;
+    const endDate = compactDate(slip.terminationDate);
 
     const row = [
       config.workshopCode.padEnd(10, '0').slice(0, 10),
@@ -655,7 +668,7 @@ export function generateSSOTextFormat(
       '13700101',
       (slip.identityNumber || slip.nationalId || '').slice(0, 10),
       startDate,
-      '',
+      endDate,
       slip.daysWorked,
       slip.dailyWage,
       slip.baseSalary,

@@ -111,6 +111,8 @@ export function calculateEmployeePayrollSlip(
     bonuses?: number;
     advancePaymentDeduction?: number;
     otherDeductions?: number;
+    hireDate?: string;
+    terminationDate?: string;
     ssoRates?: {
       employeeRate?: number;
       employerRate?: number;
@@ -261,6 +263,8 @@ export function calculateEmployeePayrollSlip(
     overtimeHours,
     absenceDays,
     leaveDays,
+    hireDate: input.hireDate || employee.hireDate,
+    terminationDate: input.terminationDate || (employee.status === 'terminated' ? employee.contractEndDate : undefined),
     dailyWage,
     baseSalary,
     housingAllowance,

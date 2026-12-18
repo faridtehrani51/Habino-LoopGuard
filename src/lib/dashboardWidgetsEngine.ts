@@ -16,6 +16,8 @@ export type DashboardWidgetId =
   | 'inventory_monitor'
   | 'checks_monitor'
   | 'cashier_sales_monitor'
+  | 'my_today_sales'
+  | 'recent_invoices'
   | 'audit_monitor';
 
 export interface DashboardWidgetDefinition {
@@ -49,6 +51,8 @@ export const DASHBOARD_WIDGET_REGISTRY: DashboardWidgetDefinition[] = [
   { id: 'inventory_monitor', titleFa: 'موجودی و کمبود کالا', category: 'monitor', requiredPermissions: ['inventory:manage_stock'], defaultRoles: ['tenant_owner', 'tenant_inventory'] },
   { id: 'checks_monitor', titleFa: 'چک‌های در جریان', category: 'monitor', requiredPermissions: ['accounting:manage_checks', 'accounting:view_reports'], defaultRoles: ['tenant_owner', 'tenant_accountant', 'tenant_cashier', 'tenant_auditor'], permissionMode: 'any' },
   { id: 'cashier_sales_monitor', titleFa: 'فروش روزانه و هفتگی', category: 'monitor', requiredPermissions: ['accounting:manage_invoices'], defaultRoles: ['tenant_owner', 'tenant_cashier'] },
+  { id: 'my_today_sales', titleFa: 'فروش امروز من', category: 'operations', requiredPermissions: ['accounting:manage_invoices'], defaultRoles: ['tenant_cashier'] },
+  { id: 'recent_invoices', titleFa: 'آخرین فاکتورها', category: 'operations', requiredPermissions: ['accounting:manage_invoices'], defaultRoles: ['tenant_owner', 'tenant_accountant', 'tenant_cashier'] },
   { id: 'audit_monitor', titleFa: 'سلامت تراز و اسناد', category: 'monitor', requiredPermissions: ['accounting:view_reports', 'accounting:access_ledger'], defaultRoles: ['tenant_accountant', 'tenant_auditor'] }
 ];
 
@@ -138,5 +142,28 @@ export const calculateCashierSalesSummary = (
     todayTotal: todayInvoices.reduce((total, invoice) => total + Math.max(0, Number(invoice.grandTotal) || 0), 0),
     sevenDayTotal: weekInvoices.reduce((total, invoice) => total + Math.max(0, Number(invoice.grandTotal) || 0), 0),
     todayInvoiceCount: todayInvoices.length
+  };
+};
+
+export const calculateMyTodaySales = (
+  invoices: Invoice[],
+  userId: string,
+  referenceDate: Date = new Date()
+) => {
+  const todayKey = toJalaliDateKey(referenceDate);
+  const mine = invoices.filter(invoice =>
+    !invoice.is_deleted &&
+    invoice.status !== 'cancelled' &&
+    invoice.status !== 'draft' &&
+    (invoice.type === 'sale' || invoice.type === 'service') &&
+    (invoice.createdByUserId || invoice.metadata?.createdByUserId) === userId &&
+    fromPostgresDate(invoice.date || invoice.created_at || invoice.updated_at) === todayKey
+  );
+  return {
+    invoices: mine,
+    count: mine.length,
+    total: mine.reduce((sum, invoice) => sum + Math.max(0, Number(invoice.grandTotal) || 0), 0),
+    paid: mine.reduce((sum, invoice) => sum + Math.max(0, Number(invoice.amountPaid) || 0), 0),
+    credit: mine.reduce((sum, invoice) => sum + Math.max(0, Number(invoice.remainingAmount) || 0), 0)
   };
 };

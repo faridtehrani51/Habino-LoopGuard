@@ -205,10 +205,42 @@ export const INITIAL_ADRS: ArchitectureDecisionRecord[] = [
     consequences: 'تضمین کنترل داخلی، حذف کامل نشت دیداری ارقام سود و خزانه کل به پرسنل اجرایی، و حفظ انعطاف کسب‌وکار با تأیید آگاهانه کارفرما.',
     technicalOwner: 'شورای امنیت، کنترل دسترسی و تجربه کاربری هابینو',
     updatedAt: '1405/09/16'
+  },
+  {
+    id: 'adr-009',
+    code: 'ADR-009',
+    title: 'تجربه کاربری نقش‌محور شیفت فروش، انحصار تجاری Hub به مالک، انتخاب تسویه در فاکتور سریع و پروفایل سلف‌سرویس کاربر',
+    status: 'accepted',
+    context: 'صندوق‌داران و فروشندگان به مشاهده ریز فروش روزانه خود و انتخاب سریع نوع تسویه (نقد/بانک/نسیه/چک) در فاکتور نیاز دارند، در حالی که فروشگاه ماژولار نباید در منوی پرسنل غیرمالک نمایش یابد و همه کارکنان باید بتوانند پروفایل و تصویر خود را ایمن تکمیل کنند.',
+    decision: 'اتصال خوشامدگویی داشبورد به ماتریس زمان و نقش، انحصار ماژول hub به tenant_owner، ثبت شناسه صادرکننده فاکتور برای ویجت «فروش امروز من»، اتصال انتخابگر paymentMethod و bankAccountId به فرم فاکتور سریع بدون تغییر هسته، و ارائه مسیر سروری PUT /api/auth/my-profile با ذخیره تصویر بهینه.',
+    consequences: 'کاهش خطای ثبت صندوق/بانک، حفظ محرمانگی کامل تجاری و مالی در محیط کارکنان و امکان تکمیل پروفایل برای تمام نقش‌ها بدون اعطای مجوز تنظیمات.',
+    technicalOwner: 'شورای معماری محصول، پرداخت و RBAC هابینو',
+    updatedAt: '1405/09/17'
   }
 ];
 
 export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
+  {
+    id: 'm-fut-attendance-pwa',
+    phaseId: 'phase-future-addons',
+    phaseTitle: 'فاز آینده پس از V1.1: کیوسک حضوروغیاب PWA',
+    day: 180,
+    targetQuarter: 'پس از انتشار V1.1',
+    title: 'کیوسک حضوروغیاب PWA برای حضور و غیاب',
+    description: 'جایگزین اقتصادی موبایل/تبلت به جای سخت‌افزار اختصاصی؛ API attendance_events به حقوق و دستمزد، QR چرخشی/پین، عکس اختیاری، صف IndexedDB آفلاین، توکن دستگاهی قابل ابطال و ایزوله tenant_id. سخت‌افزار ESP32 در موج دوم باقی می‌ماند.',
+    status: 'planned',
+    category: 'pwa_devops',
+    priority: 'P2',
+    complexity: 'high',
+    riskLevel: 'medium',
+    kpiMetric: 'آماده‌سازی طراحی PWA حضوروغیاب پس از انتشار V1.1',
+    technicalRationale: 'انتشار سریع کیوسک حضوروغیاب مبتنی بر PWA بدون ورود به اسکوپ نسخه 1.1.',
+    adrRef: 'ADR-FUTURE-ATTENDANCE-PWA',
+    techStack: ['PWA', 'IndexedDB', 'attendance_events', 'Supabase'],
+    dependencies: [],
+    assigneeRole: 'معمار محصول و سیستم حضور و غیاب',
+    progressPercent: 0
+  },
   // =========================================================================
   // V1.0 — فاز ۱: هسته حسابداری دوبل
   // =========================================================================
@@ -849,6 +881,48 @@ export const INITIAL_ROADMAP_MILESTONES: Milestone[] = [
     dependencies: ['m-fut-206'],
     assigneeRole: 'تیم رابط کاربری و تحلیل مالی',
     progressPercent: 100
+  },
+  {
+    id: 'm-fut-208',
+    phaseId: 'phase-future-accounting',
+    phaseTitle: 'فاز ۴ (آینده): ماژول‌های تخصصی حسابداری و بسته‌های اصناف پیشرفته',
+    day: 114,
+    targetQuarter: 'نسخه V1.1',
+    title: 'خوشامدگویی زمان/نقش‌محور، Hub انحصاری مالک، ویجت «فروش امروز من» و پالایش ناوبری حسابرس',
+    description: 'جایگزینی پیام ثابت خوشامدگویی با پیام اوقات و نقش‌محور همراه آواتار، حذف کامل مرکز افزونه‌ها و فروشگاه ماژولار از منوی غیرمالک، ثبت صادرکننده فاکتور برای نمایش ریز «فروش امروز من» بدون نشت سود و مخفی‌سازی عملیات نوشتنی منوی مالی برای حسابرس.',
+    status: 'planned',
+    category: 'bazaar_market',
+    priority: 'P1',
+    complexity: 'medium',
+    riskLevel: 'low',
+    kpiMetric: 'تفکیک ۱۰۰٪ فروش روزانه هر فروشنده/صندوق‌دار و صفر دسترسی دیداری غیرمالک به Hub',
+    technicalRationale: 'اجرای مصوبه جلسه ۱۷ آذر بنیان‌گذار و مشاور ارشد برای شخصی‌سازی عملیاتی و تمرکز محیط کاری نقش‌ها.',
+    adrRef: 'ADR-009',
+    techStack: ['Role/Time Greeting', 'Invoice Attribution', 'Zero Visual Leak'],
+    dependencies: ['m-fut-206', 'm-fut-207'],
+    assigneeRole: 'تیم محصول و کنترل دسترسی',
+    progressPercent: 0
+  },
+  {
+    id: 'm-fut-209',
+    phaseId: 'phase-future-accounting',
+    phaseTitle: 'فاز ۴ (آینده): ماژول‌های تخصصی حسابداری و بسته‌های اصناف پیشرفته',
+    day: 115,
+    targetQuarter: 'نسخه V1.1',
+    title: 'انتخاب نوع تسویه در فاکتورنویسی سریع و تکمیل سلف‌سرویس پروفایل و آواتار کاربر',
+    description: 'افزودن انتخابگر نوع تسویه حساب (نقدی/بانکی/نسیه/چک) و حساب بانکی مقصد در فرم فاکتورنویسی سریع مطابق قوانین چک صیادی و حسابداری، همراه با مودال و مسیر امن سروری تکمیل پروفایل و بارگذاری آواتار فشرده برای تمام نقش‌ها.',
+    status: 'planned',
+    category: 'accounting_ledger',
+    priority: 'P1',
+    complexity: 'medium',
+    riskLevel: 'medium',
+    kpiMetric: 'هدایت دقیق تسویه نقد به صندوق ۱۰۱۰۱ و کارتخوان به بانک منتخب ۱۰۱۰۲ و آپلود ایمن آواتار برای همه نقش‌ها',
+    technicalRationale: 'کاهش خطای ثبت دریافتی‌ها در صندوق سریع و تکمیل هویت کاربری پرسنل با رعایت قفل هسته حسابداری.',
+    adrRef: 'ADR-009',
+    techStack: ['Quick Invoice Settlement', 'PUT /api/auth/my-profile', 'Supabase Storage'],
+    dependencies: ['m-fut-208'],
+    assigneeRole: 'تیم پرداخت، فاکتور و احراز هویت',
+    progressPercent: 0
   },
   {
     id: 'm-601',

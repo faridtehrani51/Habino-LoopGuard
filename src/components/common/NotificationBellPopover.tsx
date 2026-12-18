@@ -51,13 +51,13 @@ export const NotificationBellPopover: React.FC<{
       <button
         type="button"
         onClick={() => setOpen(current => !current)}
-        aria-label="اعلان‌ها و یادآورها"
         aria-expanded={open}
         className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] transition-colors hover:text-[var(--habino-accent)]"
       >
-        <Bell className="h-4 w-4" />
+        <Bell className="h-4 w-4" aria-hidden="true" />
+        <span className="sr-only">اعلان‌ها و یادآورها</span>
         {badgeCount > 0 && (
-          <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+          <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
             {badgeCount > 99 ? '99+' : badgeCount}
           </span>
         )}

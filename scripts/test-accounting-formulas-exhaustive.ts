@@ -35,6 +35,7 @@ import {
 } from '../src/lib/payrollEngine';
 import {
   generateSSODbfPackage,
+  generateSSOTextFormat,
   validateIranianNationalCode,
   validateSSOPackage
 } from '../src/lib/ssoDbfEngine';
@@ -72,7 +73,9 @@ import {
 import {
   convertCurrency,
   fromBaseCurrency,
-  toBaseCurrency
+  fromMinorUnits,
+  toBaseCurrency,
+  toMinorUnits
 } from '../src/lib/currencyUtils';
 import { AccountingStressTestEngine } from '../src/lib/accountingStressTestEngine';
 
@@ -1021,6 +1024,221 @@ async function main() {
     assert.equal(report.ruleValidations.every(r => r.passed), true);
     assert.ok(report.throughputTps >= 500, `Expected throughputTps >= 500, got ${report.throughputTps}`);
     console.log(`   ↳ Stress benchmark: ${report.totalDocumentsProcessed} docs | ${report.totalLedgerEntriesGenerated} entries | ${report.totalDurationMs}ms | ${report.throughputTps} TPS | p95=${report.latencyDistribution.p95Ms}ms`);
+  });
+
+  // 11. Prompt 09 Payroll Edge Cases: mid-month hire/termination, DSK_EDATE, 29/30/31-day months, min/max insured wage caps, overtime/leave, GL parity
+  await runSuite('11. Payroll edge cases: mid-month hire/termination (DSK_EDATE), 29/30/31-day months, floor/ceiling caps & DBF/GL parity', () => {
+    const ssoConfig: SSODisketteConfig = {
+      workshopCode: '1234567890',
+      workshopName: 'شرکت آزمون حقوق و بیمه',
+      employerName: 'مدیر آزمون',
+      workshopAddress: 'تهران',
+      subContractCode: '001',
+      insuranceBranch: 'شعبه ۱ تهران',
+      employerRate: 20,
+      unemploymentRate: 3,
+      employeeRate: 7,
+      extraHardLaborRate: 0,
+      isExemptWorkshop5Persons: false,
+      exemptionPercentage: 0
+    };
+
+    const empFloor: Employee = {
+      id: 'emp-p09-floor',
+      tenantId: TENANT,
+      nationalId: '0018493021',
+      firstName: 'رضا',
+      lastName: 'احمدی',
+      gender: 'male',
+      maritalStatus: 'married',
+      childrenCount: 1,
+      ssoInsuranceNumber: '1234567890',
+      jobTitle: 'کارمند اداری',
+      employmentType: 'full_time',
+      hireDate: '1404/01/15',
+      contractEndDate: '1404/01/27',
+      bankName: 'ملی',
+      bankAccountNumber: '100',
+      shabaNumber: 'IR820120000000000000000001',
+      baseDailyWage: IRAN_LABOR_LAW_RATES.MIN_DAILY_WAGE,
+      monthlyBaseSalary: IRAN_LABOR_LAW_RATES.MIN_DAILY_WAGE * 30,
+      hasHousingAllowance: true,
+      hasGroceryAllowance: true,
+      positionAllowance: 0,
+      isTaxExempt: false,
+      workshopCode: ssoConfig.workshopCode,
+      status: 'terminated',
+      createdAt: '1404/01/15'
+    };
+
+    const empCeiling: Employee = {
+      ...empFloor,
+      id: 'emp-p09-cap',
+      nationalId: '0452910382',
+      firstName: 'مریم',
+      lastName: 'کریمی',
+      ssoInsuranceNumber: '9876543210',
+      hireDate: '1400/01/01',
+      contractEndDate: undefined,
+      status: 'active',
+      baseDailyWage: IRAN_LABOR_LAW_RATES.MAX_DAILY_INSURED_WAGE + 5_000_000,
+      monthlyBaseSalary: (IRAN_LABOR_LAW_RATES.MAX_DAILY_INSURED_WAGE + 5_000_000) * 30,
+      positionAllowance: 50_000_000
+    };
+
+    for (const [month, days, name] of [
+      [1, 31, 'فروردین'],
+      [7, 30, 'مهر'],
+      [12, 29, 'اسفند']
+    ] as const) {
+      const period: PayrollPeriod = {
+        id: `p09-${month}`,
+        tenantId: TENANT,
+        year: 1404,
+        month,
+        monthName: name,
+        workDaysInMonth: days,
+        status: 'calculated',
+        ssoDisketteGenerated: false,
+        totalGrossSalary: 0,
+        totalNetSalary: 0,
+        totalEmployeeInsurance7Percent: 0,
+        totalEmployerInsurance23Percent: 0,
+        totalSocialSecurityInsurance30Percent: 0,
+        totalPayrollTax: 0,
+        slipsCount: 2,
+        createdAt: `1404/${String(month).padStart(2, '0')}/01`
+      };
+
+      const midMonthWorked = Math.min(13, days);
+      const slipMid = calculateEmployeePayrollSlip(empFloor, period.id, {
+        daysWorked: midMonthWorked,
+        overtimeHours: 10,
+        leaveDays: 2,
+        hireDate: `1404/${String(month).padStart(2, '0')}/15`,
+        terminationDate: `1404/${String(month).padStart(2, '0')}/27`
+      });
+      const slipCap = calculateEmployeePayrollSlip(empCeiling, period.id, {
+        daysWorked: days,
+        overtimeHours: 15,
+        leaveDays: 1
+      });
+
+      // Floor / ceiling assertions
+      assert.equal(slipMid.dailyWage, IRAN_LABOR_LAW_RATES.MIN_DAILY_WAGE);
+      assert.equal(slipCap.insuredGrossSalary, IRAN_LABOR_LAW_RATES.MAX_DAILY_INSURED_WAGE * days);
+      assert.equal(slipMid.terminationDate, `1404/${String(month).padStart(2, '0')}/27`);
+      assert.ok(slipMid.overtimePay > 0);
+      assert.equal(
+        slipCap.employeeInsurance7Percent + slipCap.totalEmployerInsurance23Percent,
+        slipCap.totalInsurance30Percent
+      );
+
+      const slips = [slipMid, slipCap];
+      const ssoReport = validateSSOPackage(ssoConfig, period, slips);
+      assert.equal(ssoReport.isValid, true, `SSO validation failed for month ${month}: ${ssoReport.errors.join(', ')}`);
+
+      const pkg = generateSSODbfPackage(ssoConfig, period, slips);
+      assert.ok(pkg.karDbf.byteLength > 0 && pkg.vorDbf.byteLength > 0);
+      const vorAscii = Buffer.from(pkg.vorDbf).toString('latin1');
+      assert.ok(vorAscii.includes(`1404${String(month).padStart(2, '0')}27`), 'DSKVOR00.DBF must carry DSK_EDATE');
+      const txt = generateSSOTextFormat(ssoConfig, period, slips);
+      assert.ok(txt.vorText.includes(`1404${String(month).padStart(2, '0')}27`), 'DSKVOR.txt must carry DSK_EDATE');
+
+      // 100% Rial parity across payslip totals, SSO, and GL payroll voucher
+      const totals = calculatePeriodTotals(slips);
+      const entries = generatePayrollAccountingEntries(period, slips, `PAY-P09-${month}`, `1404/${String(month).padStart(2, '0')}/${days}`);
+      const debitSum = entries.reduce((sum, e) => sum + e.debit, 0);
+      const creditSum = entries.reduce((sum, e) => sum + e.credit, 0);
+      assert.equal(debitSum, creditSum, `Payroll GL unbalanced for month ${month}`);
+      assert.equal(ssoReport.metrics.totalInsurance30Percent, totals.totalSocialSecurityInsurance30Percent);
+      assert.equal(ssoReport.metrics.totalEmployeeShare7, totals.totalEmployeeInsurance7Percent);
+      assert.equal(ssoReport.metrics.totalEmployerShare23, totals.totalEmployerInsurance23Percent);
+    }
+
+    // Over-days rejection check (30 days in non-leap Esfand must error)
+    const esfandNonLeap: PayrollPeriod = {
+      id: 'p09-esfand-bad', tenantId: TENANT, year: 1404, month: 12, monthName: 'اسفند',
+      workDaysInMonth: 29, status: 'draft', ssoDisketteGenerated: false,
+      totalGrossSalary: 0, totalNetSalary: 0, totalEmployeeInsurance7Percent: 0,
+      totalEmployerInsurance23Percent: 0, totalSocialSecurityInsurance30Percent: 0,
+      totalPayrollTax: 0, slipsCount: 1, createdAt: '1404/12/01'
+    };
+    const badSlip = calculateEmployeePayrollSlip(empFloor, esfandNonLeap.id, { daysWorked: 30 });
+    assert.equal(validateSSOPackage(ssoConfig, esfandNonLeap, [badSlip]).isValid, false);
+  });
+
+  // 12. Minor-unit currency precision + corrective reversal voucher (zero history deletion) + zero/mixed fiscal close
+  await runSuite('12. Minor-unit currency precision, corrective reversal voucher without history loss & mixed fiscal close', () => {
+    // 0.1 + 0.2 in USD/SAR (2 decimals) and OMR (3 decimals) with zero float drift
+    assert.equal(fromMinorUnits(toMinorUnits(0.1, 'USD') + toMinorUnits(0.2, 'USD'), 'USD'), 0.3);
+    assert.equal(fromMinorUnits(toMinorUnits(12.345, 'OMR') + toMinorUnits(0.655, 'OMR'), 'OMR'), 13);
+    assert.equal(fromMinorUnits(toMinorUnits(1_250_000, 'IRR'), 'IRR'), 1_250_000);
+
+    // Corrective reversal entry preserves original voucher untouched
+    const client: Client = { id: 'cli-rev-1', tenantId: TENANT, name: 'مشتری اصلاحی', type: 'individual', balance: 0 };
+    const state: FinancialStateSnapshot = {
+      invoices: [],
+      accountingEntries: [],
+      clients: [client],
+      transactions: [],
+      installments: [],
+      checks: [],
+      projects: [],
+      inventory: [],
+      bankAccounts: []
+    };
+    const orig = HabinoAtomicTransactionWrapper.atomicRegisterJournalEntries(state, [
+      { id: 'orig-1', tenantId: TENANT, documentNumber: 'DOC-ORIG-1', date: '1404/05/01', description: 'درآمد اشتباه', accountCode: '10201', accountTitle: 'دریافتنی', debit: 500_000, credit: 0, clientId: client.id, clientName: client.name },
+      { id: 'orig-2', tenantId: TENANT, documentNumber: 'DOC-ORIG-1', date: '1404/05/01', description: 'درآمد اشتباه', accountCode: '40101', accountTitle: 'فروش', debit: 0, credit: 500_000, clientId: client.id, clientName: client.name }
+    ]);
+    const reversed = HabinoAtomicTransactionWrapper.atomicRegisterJournalEntries(orig.nextState, [
+      { id: 'rev-1', tenantId: TENANT, documentNumber: 'DOC-REV-1', date: '1404/05/02', description: 'سند اصلاحی معکوس DOC-ORIG-1', accountCode: '40101', accountTitle: 'فروش', debit: 500_000, credit: 0, clientId: client.id, clientName: client.name },
+      { id: 'rev-2', tenantId: TENANT, documentNumber: 'DOC-REV-1', date: '1404/05/02', description: 'سند اصلاحی معکوس DOC-ORIG-1', accountCode: '10201', accountTitle: 'دریافتنی', debit: 0, credit: 500_000, clientId: client.id, clientName: client.name }
+    ]);
+    assert.equal(reversed.nextState.accountingEntries.filter(e => e.documentNumber === 'DOC-ORIG-1').length, 2, 'Original voucher history must stay intact');
+    assert.equal(reversed.nextState.accountingEntries.reduce((s, e) => s + e.debit - e.credit, 0), 0);
+    const tb = computeMultiColumnTrialBalance({ entries: reversed.nextState.accountingEntries, mode: '6_col', level: 'moein' });
+    assert.equal(tb.isBalanced, true);
+    assert.equal(tb.difference, 0);
+
+    // Zero-balance fiscal close after exact reversal
+    const closedZero = HabinoAtomicTransactionWrapper.atomicCloseFiscalYear(
+      reversed.nextState,
+      {
+        fiscalYear: 1404,
+        counterpartyClientId: client.id,
+        closingDate: '1404/12/29'
+      },
+      TENANT
+    );
+    assert.equal(closedZero.result.netProfitOrLoss, 0);
+    const zeroClosing = closedZero.nextState.accountingEntries.filter(e => e.documentNumber === closedZero.result.closingDocumentNumber);
+    const zeroOpening = closedZero.nextState.accountingEntries.filter(e => e.documentNumber === closedZero.result.openingDocumentNumber);
+    assert.equal(zeroClosing.reduce((s, e) => s + e.debit - e.credit, 0), 0);
+    assert.equal(zeroOpening.reduce((s, e) => s + e.debit - e.credit, 0), 0);
+
+    // Mixed revenue/expense fiscal close keeps closing and opening entries balanced
+    const mixedState = HabinoAtomicTransactionWrapper.atomicRegisterJournalEntries(state, [
+      { id: 'mx-1', tenantId: TENANT, documentNumber: 'DOC-MX-1', date: '1404/06/01', description: 'درآمد فروش', accountCode: '10201', accountTitle: 'دریافتنی', debit: 800_000, credit: 0, clientId: client.id, clientName: client.name },
+      { id: 'mx-2', tenantId: TENANT, documentNumber: 'DOC-MX-1', date: '1404/06/01', description: 'درآمد فروش', accountCode: '40101', accountTitle: 'فروش', debit: 0, credit: 800_000, clientId: client.id, clientName: client.name },
+      { id: 'mx-3', tenantId: TENANT, documentNumber: 'DOC-MX-2', date: '1404/06/02', description: 'هزینه عملیاتی', accountCode: '60101', accountTitle: 'هزینه اجاره', debit: 300_000, credit: 0, clientId: client.id, clientName: client.name },
+      { id: 'mx-4', tenantId: TENANT, documentNumber: 'DOC-MX-2', date: '1404/06/02', description: 'هزینه عملیاتی', accountCode: '10201', accountTitle: 'دریافتنی', debit: 0, credit: 300_000, clientId: client.id, clientName: client.name }
+    ]);
+    const closedMixed = HabinoAtomicTransactionWrapper.atomicCloseFiscalYear(
+      mixedState.nextState,
+      {
+        fiscalYear: 1404,
+        counterpartyClientId: client.id,
+        closingDate: '1404/12/29'
+      },
+      TENANT
+    );
+    assert.equal(closedMixed.result.netProfitOrLoss, 500_000);
+    const mixedClosing = closedMixed.nextState.accountingEntries.filter(e => e.documentNumber === closedMixed.result.closingDocumentNumber);
+    const mixedOpening = closedMixed.nextState.accountingEntries.filter(e => e.documentNumber === closedMixed.result.openingDocumentNumber);
+    assert.equal(mixedClosing.reduce((s, e) => s + e.debit - e.credit, 0), 0);
+    assert.equal(mixedOpening.reduce((s, e) => s + e.debit - e.credit, 0), 0);
   });
 
   console.log(`\n✅ All ${passedSuites} exhaustive formula & fuzz suites passed cleanly (0 errors).`);

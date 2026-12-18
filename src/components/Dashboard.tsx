@@ -38,7 +38,7 @@ import { getTransactionPurpose } from '../lib/transactionAccounting';
 import { loadEquityRecords } from '../lib/equityRepository';
 import { resolveExpenseCategoryColors } from '../lib/expenseChartAppearance';
 import { validateFixedAssetOpeningRegister } from '../lib/openingPeriodValidation';
-import { getTimeOfDayGreeting } from '../lib/timeGreeting';
+import { getRoleAwareDashboardSubtitle, getTimeOfDayGreeting } from '../lib/timeGreeting';
 import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { FixedAssetRecord, TenantUserRole } from '../types';
 import {
@@ -46,6 +46,7 @@ import {
   DashboardLayout,
   DashboardWidgetId,
   calculateCashierSalesSummary,
+  calculateMyTodaySales,
   createDefaultDashboardLayout,
   resolveDashboardWidgets,
   sanitizeDashboardLayout
@@ -414,6 +415,10 @@ export const Dashboard: React.FC<{
     () => calculateCashierSalesSummary(invoices),
     [invoices]
   );
+  const myTodaySales = useMemo(
+    () => calculateMyTodaySales(invoices, currentUser?.id || ''),
+    [invoices, currentUser?.id]
+  );
   const auditTrialBalance = useMemo(
     () => computeMultiColumnTrialBalance({ entries: accountingEntries, mode: '6_col', level: 'group' }),
     [accountingEntries]
@@ -606,20 +611,28 @@ export const Dashboard: React.FC<{
   }, [pnl.netProfit, cashFlow.predictive30DayCash]);
 
   return (
-    <div className="space-y-4 rounded-2xl bg-[var(--habino-canvas)] p-2 sm:p-3 pb-6 text-[var(--habino-ink)]" id="dashboard-container">
+    <div className="flex flex-col gap-4 rounded-2xl bg-[var(--habino-canvas)] p-2 sm:p-3 pb-6 text-[var(--habino-ink)]" id="dashboard-container">
       {/* Header & Primary Daily Actions */}
-      <div className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3.5 sm:px-5 sm:py-4">
+      <div style={{ order: -20 }} className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shrink-0">
-              <BarChart3 className="h-5 w-5" />
-            </div>
+            {currentUser?.avatarUrl ? (
+              <img
+                src={currentUser.avatarUrl}
+                alt=""
+                className="hidden h-10 w-10 rounded-full object-cover sm:block"
+              />
+            ) : (
+              <div className="hidden h-10 w-10 items-center justify-center rounded-full bg-[var(--habino-accent)] text-sm font-black text-[var(--habino-accent-contrast)] sm:flex">
+                {(currentUser?.fullName || 'کاربر').trim().charAt(0)}
+              </div>
+            )}
             <div>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--habino-ink)]" id="dashboard-title">
                 {getTimeOfDayGreeting(localHour)}، {currentUser?.fullName || 'کاربر هابینو'}! 👋
               </h1>
               <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
-                امروز، وضعیت مالی کسب‌وکارتان را اینجا بررسی کنید.
+                {getRoleAwareDashboardSubtitle(currentUser?.role, localHour)}
               </p>
             </div>
           </div>
@@ -735,6 +748,33 @@ export const Dashboard: React.FC<{
             </>
           ) : currentUser.role === 'tenant_cashier' ? (
             <>
+              {isDashboardWidgetVisible('my_today_sales') && hasPermission('accounting:manage_invoices') && (
+                <section data-dashboard-widget-id="my_today_sales" style={{ order: dashboardWidgetOrder('my_today_sales') }} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
+                  <div className="font-bold">فروش امروز من</div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-4">
+                    <span>تعداد: <strong>{toPersianDigits(myTodaySales.count)}</strong></span>
+                    <span>فروش: <strong>{formatCurrency(myTodaySales.total, settings.currency)}</strong></span>
+                    <span>وصول‌شده: <strong>{formatCurrency(myTodaySales.paid, settings.currency)}</strong></span>
+                    <span>نسیه: <strong>{formatCurrency(myTodaySales.credit, settings.currency)}</strong></span>
+                  </div>
+                  {myTodaySales.invoices.length > 0 && (
+                    <div className="mt-3 space-y-1">
+                      {myTodaySales.invoices.map(invoice => (
+                        <button
+                          type="button"
+                          key={invoice.id}
+                          onClick={() => onNavigate('invoices')}
+                          className="flex w-full items-center justify-between rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-2 py-1.5 text-start"
+                        >
+                          <span>{invoice.invoiceNumber}</span>
+                          <span>{invoice.clientName || 'طرف حساب'}</span>
+                          <strong>{formatCurrency(invoice.grandTotal, settings.currency)}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
               {isDashboardWidgetVisible('cashier_sales_monitor') && hasPermission('accounting:manage_invoices') && (
                 <div data-dashboard-widget-id="cashier_sales_monitor" style={{ order: dashboardWidgetOrder('cashier_sales_monitor') }} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
                   <span>فروش امروز: <strong>{formatCurrency(cashierSalesSummary.todayTotal, settings.currency)}</strong></span>
@@ -830,7 +870,7 @@ export const Dashboard: React.FC<{
               <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
               <span
                 role="tooltip"
-                className="pointer-events-none absolute right-0 top-full z-20 mt-2 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                className="pointer-events-none absolute left-0 sm:left-auto sm:right-0 top-full z-20 mt-2 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
               >
                 {showFrequentCustomizer ? 'بستن شخصی‌سازی' : 'شخصی‌سازی ابزارهای پرکاربرد'}
               </span>
@@ -948,6 +988,7 @@ export const Dashboard: React.FC<{
       {resetNotice && (
         <div
           role={resetNoticeKind === 'error' ? 'alert' : 'status'}
+          style={{ order: -10 }}
           className={`px-4 py-3 rounded-xl text-xs flex items-center justify-between gap-2 animate-fadeIn shadow-xs ${
             resetNoticeKind === 'success'
               ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
@@ -1016,6 +1057,13 @@ export const Dashboard: React.FC<{
       {/* Metric Cards Grid */}
       {(isDashboardWidgetVisible('sales') || isDashboardWidgetVisible('cost_of_sales') ||
         isDashboardWidgetVisible('profit') || isDashboardWidgetVisible('treasury')) && <div
+        style={{
+          order: Math.min(
+            ...(['sales', 'cost_of_sales', 'profit', 'treasury'] as DashboardWidgetId[])
+              .filter(isDashboardWidgetVisible)
+              .map(dashboardWidgetOrder)
+          )
+        }}
         className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4"
         id="dashboard-metrics-grid"
       >
@@ -1125,7 +1173,7 @@ export const Dashboard: React.FC<{
 
       {/* P&L Step-by-Step Chain Indicator */}
       {showPnlDetails && canShowModule('reports') && hasPermission('accounting:view_profit') && (
-        <div className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
+        <div style={{ order: dashboardWidgetOrder('profit') }} className="bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--habino-border)] pb-3">
             <div className="flex items-center gap-2">
               <Info className="w-4 h-4 text-[var(--habino-accent)]" />
@@ -1231,7 +1279,7 @@ export const Dashboard: React.FC<{
       </div>}
 
       {/* AI Synapse Advisor & Diagnostic Quick Widget */}
-      {(canShowModule('synapse') || canShowModule('diagnostics')) && <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {(canShowModule('synapse') || canShowModule('diagnostics')) && <div style={{ order: 900 }} className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {canShowModule('synapse') && <div className={`${canShowModule('diagnostics') ? 'lg:col-span-2' : 'lg:col-span-3'} bg-[var(--habino-surface)] border border-[var(--habino-border)] p-4 sm:p-5 rounded-2xl`} id="synapse-ai-card">
           <div className="flex items-start gap-3">
             <div className="p-2 bg-[var(--habino-accent-soft)] text-[var(--habino-accent)] rounded-xl shrink-0">
@@ -1285,7 +1333,17 @@ export const Dashboard: React.FC<{
       </div>}
 
       {/* Core dashboard composition: central trend chart + bank balance rail */}
-      {(isDashboardWidgetVisible('monthly_analytics') || isDashboardWidgetVisible('bank_accounts')) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-4" id="dashboard-main-grid">
+      {(isDashboardWidgetVisible('monthly_analytics') || isDashboardWidgetVisible('bank_accounts')) && <div
+        style={{
+          order: Math.min(
+            ...(['monthly_analytics', 'bank_accounts'] as DashboardWidgetId[])
+              .filter(isDashboardWidgetVisible)
+              .map(dashboardWidgetOrder)
+          )
+        }}
+        className="grid grid-cols-1 xl:grid-cols-12 gap-4"
+        id="dashboard-main-grid"
+      >
       {isDashboardWidgetVisible('monthly_analytics') && canShowModule('analytics') && hasPermission('accounting:view_reports') && hasPermission('accounting:view_profit') && <div data-dashboard-widget-id="monthly_analytics" style={{ order: dashboardWidgetOrder('monthly_analytics') }} className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-4" id="monthly-analytics-preview-widget">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-3">
           <div className="flex items-center gap-2.5">
@@ -1432,7 +1490,7 @@ export const Dashboard: React.FC<{
       </div>}
 
       {/* Recent Invoices & expense composition */}
-      {(canShowModule('invoices') || canShowModule('checks')) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      {(canShowModule('invoices') || canShowModule('checks')) && <div style={{ order: 910 }} className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Invoices */}
         {canShowModule('invoices') && <div className="xl:col-span-8 bg-[var(--habino-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--habino-border)] space-y-3" id="dashboard-recent-invoices">
           <div className="flex items-center justify-between">
@@ -1545,7 +1603,7 @@ export const Dashboard: React.FC<{
 
       {/* Quiet Workspace Maintenance Strip */}
       {canManageWorkspace && (
-        <div className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div style={{ order: 999 }} className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-[var(--habino-ink-muted)]">
             برای شروع مجدد دوره مالی یا پاکسازی داده‌های مالی این فضای کاری، از بازنشانی کارخانه استفاده کنید.
           </span>
@@ -1758,7 +1816,7 @@ export const Dashboard: React.FC<{
         </div>
       )}
 
-      {/* مودال راهنما و خوش‌آمدگویی گردش کار اولیه هابینو */}
+      {/* مودال شخصی‌سازی داشبورد و کاتالوگ نقش‌ها */}
       {showDashboardCustomizer && (
         <ModalPortal onClose={() => setShowDashboardCustomizer(false)} className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-5">
           <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4 text-[var(--habino-ink)] shadow-2xl sm:p-6" dir="rtl">

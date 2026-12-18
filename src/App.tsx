@@ -971,7 +971,9 @@ const MainLayout: React.FC = () => {
   ];
 
   const visibleCoreNavItems = coreNavItems.filter(item => canShowNavModule(item.id));
-  const visibleModularHubItems = modularHubItems.filter(item => canShowNavModule(item.id));
+  const visibleModularHubItems = currentUser?.role === 'tenant_owner'
+    ? modularHubItems.filter(item => canShowNavModule(item.id))
+    : [];
   const visibleSettingsNavItems = settingsNavItems.filter(item => canShowNavModule(item.id));
 
   // ۴. افزونه‌ها و استودیوهای پیشرفته تخصصی (Advanced Studios & Add-ons)
@@ -1047,14 +1049,18 @@ const MainLayout: React.FC = () => {
   };
 
   const ledgerAccordionSubItems: Array<{ id: typeof ledgerSubTab | 'manual'; domId?: string; label: string }> = [
-    { id: 'manual', domId: 'create-journal-entry-btn', label: 'صدور سند حسابداری دستی' },
+    ...(!isImpersonatingReadOnly && currentUser?.role !== 'tenant_auditor'
+      ? [{ id: 'manual' as const, domId: 'create-journal-entry-btn', label: 'صدور سند حسابداری دستی' }]
+      : []),
     { id: 'journal', label: 'دفتر روزنامه ترتیبی' },
     { id: 'ledger', label: 'دفتر کل حساب‌ها' },
     { id: 'tafsili', label: 'تفصیلی شناور' },
     { id: 'trial', label: 'تراز آزمایشی (۲، ۴، ۶ ستونی)' },
     { id: 'contacts', label: 'مرور حساب اشخاص' },
     { id: 'chart', label: 'کدینگ و سرفصل حساب‌ها' },
-    { id: 'closing', label: 'بستن حساب‌ها و سال مالی' },
+    ...(!isImpersonatingReadOnly && currentUser?.role !== 'tenant_auditor'
+      ? [{ id: 'closing' as const, label: 'بستن حساب‌ها و سال مالی' }]
+      : []),
     ...(isPlatformAdmin
       ? [
           { id: 'ocr' as const, label: 'اتوماسیون و OCR اسناد' },
@@ -1174,7 +1180,10 @@ const MainLayout: React.FC = () => {
               <Keyboard className="h-4 w-4" />
             </button>
             <button
-              onClick={() => setLoginModalOpen(true)}
+              onClick={() => {
+                setLoginModalInitialMode(currentUser ? 'profile' : 'login');
+                setLoginModalOpen(true);
+              }}
               aria-label={currentUser ? `پروفایل ${currentUser.fullName}` : 'ورود یا ثبت‌نام'}
               className="flex max-w-48 items-center gap-2 rounded-xl border border-[#dce8e7] dark:border-[#23454c] bg-white dark:bg-[#162d34] px-2.5 py-1.5 text-xs font-semibold text-[#172b33] dark:text-[#e7f3f1] transition-colors hover:bg-slate-50 dark:hover:bg-[#1c3942] cursor-pointer"
               title={currentUser ? 'مشاهده حساب کاربری' : 'ورود یا ثبت‌نام در سامانه'}

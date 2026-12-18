@@ -46,7 +46,11 @@ import {
   getTransactionPurpose,
   getTransactionPurposeGroups
 } from './transactionAccounting';
-import { calculateLoanSchedule } from './loanScheduleEngine';
+import {
+  calculateEarlyLoanSettlement,
+  calculateLatePaymentPenalty,
+  calculateLoanSchedule
+} from './loanScheduleEngine';
 
 export interface FinancialStateSnapshot {
   invoices: Invoice[];
@@ -89,6 +93,31 @@ export interface LoanOperationResult {
   accountingEntries: AccountingEntry[];
   client: Client;
   bankAccount: BankAccount;
+}
+
+export interface EarlySettleLoanContractInput {
+  loanContractId: string;
+  settlementDate: string;
+  idempotencyKey: string;
+  accruedInterestRatio?: number;
+  earlySettlementFee?: number;
+}
+
+export interface RecordLatePaymentPenaltyInput {
+  targetType: 'loan_installment' | 'sale_installment';
+  targetId: string; // installmentId
+  loanContractId?: string;
+  daysOverdue: number;
+  annualPenaltyRatePercent: number;
+  penaltyDate: string;
+  idempotencyKey: string;
+  daysInYear?: 365 | 366;
+}
+
+export interface LatePenaltyOperationResult {
+  nextState: FinancialStateSnapshot;
+  penaltyAmount: number;
+  accountingEntries: AccountingEntry[];
 }
 
 export interface AtomicOperationResult<T> {
@@ -610,6 +639,293 @@ export class HabinoAtomicTransactionWrapper {
     } finally {
       releaseLoanLock();
     }
+  }
+
+  /**
+   * تسویه زودهنگام قرارداد وام با بخشش سود غیرموعد باقی‌مانده و حفظ تراز دوبل
+   */
+  public static atomicSettleLoanContractEarly(
+    currentState: FinancialStateSnapshot,
+    input: EarlySettleLoanContractInput,
+    tenantId: string
+  ): LoanOperationResult {
+    const snapshot = this.createWorkingSnapshot(currentState);
+    const releaseLoanLock = HabinoRecordLockManager.tryLock([
+      `loan-contract:${tenantId}:${input.loanContractId}`
+    ]);
+    if (!releaseLoanLock) throw new Error('قرارداد وام هم‌زمان در حال به‌روزرسانی است؛ دوباره تلاش کنید.');
+
+    try {
+      if (!input.settlementDate || !input.idempotencyKey?.trim()) {
+        throw new Error('تاریخ تسویه و کلید یکتا الزامی است.');
+      }
+      const duplicate = snapshot.transactions.find(item =>
+        item.metadata?.loanEarlySettlementKey === input.idempotencyKey
+      );
+      if (duplicate) {
+        const contract = (snapshot.loanContracts || []).find(item => item.id === input.loanContractId);
+        const client = contract && snapshot.clients.find(item => item.id === contract.clientId);
+        const bankAccount = contract && snapshot.bankAccounts?.find(item => item.id === contract.bankAccountId);
+        if (!contract || !client || !bankAccount) throw new Error('تسویه زودهنگام تکراری یافت شد اما قرارداد مرتبط ناقص است.');
+        return {
+          nextState: snapshot,
+          loanContract: contract,
+          transaction: duplicate,
+          accountingEntries: snapshot.accountingEntries.filter(item =>
+            item.referenceId === contract.id && item.documentNumber === `LOAN-EARLY-${input.idempotencyKey}`
+          ),
+          client,
+          bankAccount
+        };
+      }
+
+      const contractIndex = (snapshot.loanContracts || []).findIndex(item =>
+        item.id === input.loanContractId && item.tenantId === tenantId && item.status === 'active'
+      );
+      if (contractIndex < 0) throw new Error('قرارداد وام فعال متعلق به مستأجر جاری یافت نشد.');
+      const contract = snapshot.loanContracts![contractIndex];
+      const clientIndex = snapshot.clients.findIndex(item =>
+        item.id === contract.clientId && (!item.tenantId || item.tenantId === tenantId)
+      );
+      const bankIndex = (snapshot.bankAccounts || []).findIndex(item =>
+        item.id === contract.bankAccountId && (!item.tenantId || item.tenantId === tenantId)
+      );
+      if (clientIndex < 0 || bankIndex < 0) throw new Error('طرف‌حساب یا حساب بانکی مرتبط با قرارداد یافت نشد.');
+      const client = snapshot.clients[clientIndex];
+      const bankAccount = snapshot.bankAccounts![bankIndex];
+
+      const quote = calculateEarlyLoanSettlement({
+        installments: contract.installments,
+        accruedInterestRatio: input.accruedInterestRatio,
+        earlySettlementFee: input.earlySettlementFee
+      });
+
+      if (contract.direction === 'received' && Number(bankAccount.balance || 0) < quote.payoffAmount) {
+        throw new Error('موجودی صندوق یا بانک برای تسویه زودهنگام وام کافی نیست.');
+      }
+
+      const documentNumber = `LOAN-EARLY-${input.idempotencyKey}`;
+      const cashCode = bankAccount.accountCode || (bankAccount.accountType === 'cash' ? '10101' : '10102');
+      const cashTitle = bankAccount.accountTitle || bankAccount.bankName;
+      const description = `تسویه زودهنگام قرارداد وام ${contract.id} (بخشش سود غیرموعد: ${quote.waivedFutureInterest})`;
+
+      const entries: AccountingEntry[] = contract.direction === 'received'
+        ? [
+            this.loanEntry(tenantId, documentNumber, input.settlementDate, description, '40501', 'تسهیلات و وام‌های دریافتی', quote.remainingCarryingAmount, 0, client, contract.id),
+            ...(quote.accruedInterestAmount > 0
+              ? [this.loanEntry(tenantId, documentNumber, input.settlementDate, description, '60105', 'هزینه بهره تسهیلات دریافتی', quote.accruedInterestAmount, 0, client, contract.id)]
+              : []),
+            ...(quote.earlySettlementFee > 0
+              ? [this.loanEntry(tenantId, documentNumber, input.settlementDate, 'کارمزد تسویه زودهنگام تسهیلات', '60105', 'هزینه بهره تسهیلات دریافتی', quote.earlySettlementFee, 0, client, contract.id)]
+              : []),
+            this.loanEntry(tenantId, documentNumber, input.settlementDate, description, cashCode, cashTitle, 0, quote.payoffAmount, client, contract.id, bankAccount)
+          ]
+        : [
+            this.loanEntry(tenantId, documentNumber, input.settlementDate, description, cashCode, cashTitle, quote.payoffAmount, 0, client, contract.id, bankAccount),
+            this.loanEntry(tenantId, documentNumber, input.settlementDate, description, '10404', 'وام و تسهیلات پرداختی به اشخاص', 0, quote.remainingCarryingAmount, client, contract.id),
+            ...(quote.accruedInterestAmount > 0
+              ? [this.loanEntry(tenantId, documentNumber, input.settlementDate, description, '40106', 'درآمد بهره وام‌های پرداختی', 0, quote.accruedInterestAmount, client, contract.id)]
+              : []),
+            ...(quote.earlySettlementFee > 0
+              ? [this.loanEntry(tenantId, documentNumber, input.settlementDate, 'کارمزد تسویه زودهنگام وام پرداختی', '40106', 'درآمد بهره وام‌های پرداختی', 0, quote.earlySettlementFee, client, contract.id)]
+              : [])
+          ];
+      HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, documentNumber);
+
+      const transactionId = HabinoAccountingKernel.generateUUID();
+      const transaction: Transaction = {
+        id: transactionId,
+        tenantId,
+        date: input.settlementDate,
+        type: contract.direction === 'received' ? 'expense' : 'income',
+        category: contract.direction === 'received' ? 'تسویه زودهنگام وام دریافتی' : 'وصول زودهنگام وام پرداختی',
+        purpose: contract.direction === 'received' ? 'loan_repayment' : 'loan_collection',
+        counterAccountCode: contract.direction === 'received' ? '40501' : '10404',
+        amount: quote.payoffAmount,
+        description,
+        cashAccountId: bankAccount.id,
+        clientId: client.id,
+        clientName: client.name,
+        partnerTafsiliCode: client.id,
+        partnerTafsiliTitle: client.name,
+        metadata: {
+          loanContractId: contract.id,
+          loanEarlySettlementKey: input.idempotencyKey,
+          waivedFutureInterest: quote.waivedFutureInterest,
+          accruedInterestAmount: quote.accruedInterestAmount,
+          earlySettlementFee: quote.earlySettlementFee
+        },
+        created_at: getCurrentDocumentTimestamp()
+      };
+
+      const settledInstallments: LoanInstallment[] = contract.installments.map(item =>
+        item.status === 'paid'
+          ? item
+          : {
+              ...item,
+              paidAmount: item.openingCarryingAmount > 0 ? this.roundMoney(item.principalAmount) : 0,
+              paidDate: input.settlementDate,
+              paymentTransactionId: transactionId,
+              status: 'paid'
+            }
+      );
+
+      const updatedContract: LoanContract = {
+        ...contract,
+        installments: settledInstallments,
+        status: 'settled',
+        settledDate: input.settlementDate,
+        earlySettlementWaivedInterest: quote.waivedFutureInterest,
+        earlySettlementFee: quote.earlySettlementFee
+      };
+
+      snapshot.loanContracts![contractIndex] = updatedContract;
+      snapshot.transactions.unshift(transaction);
+      snapshot.accountingEntries.push(...entries);
+      snapshot.clients[clientIndex] = {
+        ...client,
+        balance: (Number(client.balance) || 0) +
+          (contract.direction === 'received' ? quote.remainingCarryingAmount : -quote.remainingCarryingAmount)
+      };
+      snapshot.bankAccounts![bankIndex] = {
+        ...bankAccount,
+        balance: Number(bankAccount.balance || 0) +
+          (contract.direction === 'received' ? -quote.payoffAmount : quote.payoffAmount)
+      };
+
+      return {
+        nextState: snapshot,
+        loanContract: updatedContract,
+        transaction,
+        accountingEntries: entries,
+        client: snapshot.clients[clientIndex],
+        bankAccount: snapshot.bankAccounts![bankIndex]
+      };
+    } finally {
+      releaseLoanLock();
+    }
+  }
+
+  /**
+   * ثبت جریمه دیرکرد روزشمار برای قسط وام یا قسط فروش با تراز کامل دفتر کل
+   */
+  public static atomicRecordLatePaymentPenalty(
+    currentState: FinancialStateSnapshot,
+    input: RecordLatePaymentPenaltyInput,
+    tenantId: string
+  ): LatePenaltyOperationResult {
+    const snapshot = this.createWorkingSnapshot(currentState);
+    if (!input.penaltyDate || !input.idempotencyKey?.trim()) {
+      throw new Error('تاریخ و کلید یکتای ثبت جریمه دیرکرد الزامی است.');
+    }
+
+    const docNumber = `LATE-PEN-${input.idempotencyKey}`;
+    const existingEntries = snapshot.accountingEntries.filter(entry =>
+      entry.tenantId === tenantId && entry.documentNumber === docNumber
+    );
+    if (existingEntries.length > 0) {
+      const amount = existingEntries.reduce((sum, entry) => sum + Number(entry.debit || 0), 0);
+      return { nextState: snapshot, penaltyAmount: this.roundMoney(amount), accountingEntries: existingEntries };
+    }
+
+    if (input.targetType === 'loan_installment') {
+      const contractIndex = (snapshot.loanContracts || []).findIndex(item =>
+        item.id === input.loanContractId && item.tenantId === tenantId && item.status === 'active'
+      );
+      if (contractIndex < 0) throw new Error('قرارداد وام فعال برای ثبت جریمه یافت نشد.');
+      const contract = snapshot.loanContracts![contractIndex];
+      const instIndex = contract.installments.findIndex(item => item.id === input.targetId && item.status !== 'paid');
+      if (instIndex < 0) throw new Error('قسط پرداخت‌نشده وام یافت نشد.');
+      const client = snapshot.clients.find(item => item.id === contract.clientId && (!item.tenantId || item.tenantId === tenantId));
+      if (!client) throw new Error('طرف‌حساب قرارداد وام یافت نشد.');
+      const inst = contract.installments[instIndex];
+      const overdueAmount = this.roundMoney(Math.max(0, inst.paymentAmount - Number(inst.paidAmount || 0)));
+      const result = calculateLatePaymentPenalty({
+        overdueAmount,
+        daysOverdue: input.daysOverdue,
+        annualPenaltyRatePercent: input.annualPenaltyRatePercent,
+        daysInYear: input.daysInYear
+      });
+      if (result.penaltyAmount <= 0) {
+        return { nextState: snapshot, penaltyAmount: 0, accountingEntries: [] };
+      }
+
+      const description = `جریمه دیرکرد ${result.daysOverdue} روز قسط ${inst.installmentNumber} قرارداد وام ${contract.id}`;
+      const entries: AccountingEntry[] = contract.direction === 'received'
+        ? [
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '60105', 'هزینه جریمه و بهره دیرکرد تسهیلات', result.penaltyAmount, 0, client, contract.id),
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '40501', 'تسهیلات و وام‌های دریافتی', 0, result.penaltyAmount, client, contract.id)
+          ]
+        : [
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '10404', 'وام و تسهیلات پرداختی به اشخاص', result.penaltyAmount, 0, client, contract.id),
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '40106', 'درآمد جریمه دیرکرد وام‌های پرداختی', 0, result.penaltyAmount, client, contract.id)
+          ];
+      HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, docNumber);
+
+      snapshot.accountingEntries.push(...entries);
+      snapshot.loanContracts![contractIndex] = {
+        ...contract,
+        installments: contract.installments.map((item, idx) =>
+          idx === instIndex
+            ? {
+                ...item,
+                penaltyAmount: this.roundMoney(Number(item.penaltyAmount || 0) + result.penaltyAmount),
+                penaltyDate: input.penaltyDate,
+                status: 'overdue'
+              }
+            : item
+        )
+      };
+      snapshot.clients = snapshot.clients.map(c =>
+        c.id === client.id
+          ? {
+              ...c,
+              balance: (Number(c.balance) || 0) +
+                (contract.direction === 'received' ? -result.penaltyAmount : result.penaltyAmount)
+            }
+          : c
+      );
+      return { nextState: snapshot, penaltyAmount: result.penaltyAmount, accountingEntries: entries };
+    }
+
+    // Sale installment late penalty
+    const saleInstIndex = snapshot.installments.findIndex(item => item.id === input.targetId && item.status !== 'paid');
+    if (saleInstIndex < 0) throw new Error('قسط فروش پرداخت‌نشده یافت نشد.');
+    const saleInst = snapshot.installments[saleInstIndex];
+    const invoice = snapshot.invoices.find(item => item.id === saleInst.invoiceId);
+    const client = snapshot.clients.find(item => item.id === saleInst.clientId);
+    if (!invoice || !client) throw new Error('فاکتور یا طرف‌حساب قسط یافت نشد.');
+    const overdueAmount = this.roundMoney(Math.max(0, saleInst.amount - Number(saleInst.paidAmount || 0)));
+    const result = calculateLatePaymentPenalty({
+      overdueAmount,
+      daysOverdue: input.daysOverdue,
+      annualPenaltyRatePercent: input.annualPenaltyRatePercent,
+      daysInYear: input.daysInYear
+    });
+    if (result.penaltyAmount <= 0) {
+      return { nextState: snapshot, penaltyAmount: 0, accountingEntries: [] };
+    }
+
+    const entries: AccountingEntry[] = [
+      this.installmentEntry(tenantId, docNumber, input.penaltyDate, '10201', 'حساب‌ها و اسناد دریافتنی تجاری', result.penaltyAmount, 0, invoice, saleInst.id),
+      this.installmentEntry(tenantId, docNumber, input.penaltyDate, '40105', 'درآمد کارمزد و جریمه دیرکرد اقساط', 0, result.penaltyAmount, invoice, saleInst.id)
+    ];
+    HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, docNumber);
+
+    snapshot.accountingEntries.push(...entries);
+    snapshot.installments[saleInstIndex] = {
+      ...saleInst,
+      status: 'overdue',
+      penaltyAmount: this.roundMoney((Number(saleInst.penaltyAmount) || 0) + result.penaltyAmount),
+      penaltyDate: input.penaltyDate,
+      notes: `${saleInst.notes ? `${saleInst.notes} | ` : ''}جریمه دیرکرد ${result.daysOverdue} روز: ${result.penaltyAmount}`
+    };
+    snapshot.clients = snapshot.clients.map(c =>
+      c.id === client.id
+        ? { ...c, balance: (Number(c.balance) || 0) + result.penaltyAmount }
+        : c
+    );
+    return { nextState: snapshot, penaltyAmount: result.penaltyAmount, accountingEntries: entries };
   }
 
   public static atomicCreateInstallmentPlan(
@@ -2904,6 +3220,67 @@ export class HabinoAtomicTransactionWrapper {
               balance: (Number(snapshot.clients[endorseeIndex].balance) || 0) - prevCheck.amount
             };
           }
+        } else if (prevCheck.metadata?.loanContractId && prevCheck.metadata?.loanInstallmentId) {
+          const loanContractId = String(prevCheck.metadata.loanContractId);
+          const loanInstallmentId = String(prevCheck.metadata.loanInstallmentId);
+          const loanIndex = (snapshot.loanContracts || []).findIndex(item =>
+            item.id === loanContractId && item.tenantId === tenantId
+          );
+          if (loanIndex < 0) {
+            throw new Error('قرارداد وام مرتبط با چک برگشتی یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const loanContract = snapshot.loanContracts![loanIndex];
+          const loanInstIndex = loanContract.installments.findIndex(item => item.id === loanInstallmentId);
+          if (loanInstIndex < 0) {
+            throw new Error('قسط وام مرتبط با چک برگشتی یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const loanInst = loanContract.installments[loanInstIndex];
+          const linkedClientIndex = snapshot.clients.findIndex(item => item.id === loanContract.clientId);
+          if (linkedClientIndex < 0) {
+            throw new Error('طرف‌حساب وام مرتبط با چک برگشتی یافت نشد؛ وضعیت تغییر نکرد.');
+          }
+          const linkedClient = snapshot.clients[linkedClientIndex];
+          const carryingReduction = this.roundMoney(loanInst.openingCarryingAmount - loanInst.closingCarryingAmount);
+          const loanReversalDoc = `DOC-CHK-LOAN-BOUNCE-${checkNumber}`;
+          const loanReversalEntries: AccountingEntry[] = loanContract.direction === 'received'
+            ? [
+                this.loanEntry(tenantId, loanReversalDoc, reversalDate, `برگشت چک قسط ${loanInst.installmentNumber} وام ${loanContract.id}`, '20102', 'اسناد پرداختنی تجاری (چک‌های عهده بانک)', prevCheck.amount, 0, linkedClient, loanContract.id),
+                this.loanEntry(tenantId, loanReversalDoc, reversalDate, `احیای بدهی اصل وام پس از برگشت چک ${checkNumber}`, '40501', 'تسهیلات و وام‌های دریافتی', 0, carryingReduction, linkedClient, loanContract.id),
+                ...(loanInst.effectiveInterestAmount > 0
+                  ? [this.loanEntry(tenantId, loanReversalDoc, reversalDate, `برگشت هزینه بهره قسط وام پس از برگشت چک ${checkNumber}`, '60105', 'هزینه بهره تسهیلات دریافتی', 0, loanInst.effectiveInterestAmount, linkedClient, loanContract.id)]
+                  : [])
+              ]
+            : [
+                this.loanEntry(tenantId, loanReversalDoc, reversalDate, `احیای مطالبات اصل وام پرداختی پس از برگشت چک ${checkNumber}`, '10404', 'وام و تسهیلات پرداختی به اشخاص', carryingReduction, 0, linkedClient, loanContract.id),
+                ...(loanInst.effectiveInterestAmount > 0
+                  ? [this.loanEntry(tenantId, loanReversalDoc, reversalDate, `برگشت درآمد بهره قسط وام پس از برگشت چک ${checkNumber}`, '40106', 'درآمد بهره وام‌های پرداختی', loanInst.effectiveInterestAmount, 0, linkedClient, loanContract.id)]
+                  : []),
+                this.loanEntry(tenantId, loanReversalDoc, reversalDate, `برگشت چک دریافتنی قسط ${loanInst.installmentNumber} وام ${loanContract.id}`, '10202', 'اسناد دریافتنی تجاری (چک‌های نزد صندوق)', 0, prevCheck.amount, linkedClient, loanContract.id)
+              ];
+          HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(loanReversalEntries, loanReversalDoc);
+          snapshot.accountingEntries.push(...loanReversalEntries);
+
+          const revertedPaid = Math.max(0, this.roundMoney(Number(loanInst.paidAmount || 0) - prevCheck.amount));
+          snapshot.loanContracts![loanIndex] = {
+            ...loanContract,
+            status: 'active',
+            installments: loanContract.installments.map((item, idx) =>
+              idx === loanInstIndex
+                ? {
+                    ...item,
+                    paidAmount: revertedPaid,
+                    paidDate: revertedPaid >= item.paymentAmount ? item.paidDate : undefined,
+                    checkId: item.checkId === prevCheck.id ? undefined : item.checkId,
+                    status: revertedPaid >= item.paymentAmount ? 'paid' : 'overdue'
+                  }
+                : item
+            )
+          };
+          snapshot.clients[linkedClientIndex] = {
+            ...linkedClient,
+            balance: (Number(linkedClient.balance) || 0) +
+              (loanContract.direction === 'received' ? -carryingReduction : carryingReduction)
+          };
         } else if (prevCheck.type === 'receivable' && prevCheck.status === 'endorsed') {
           const endorseeId = String(prevCheck.metadata?.endorsedToClientId || '');
           const originalClientIndex = snapshot.clients.findIndex(item => item.id === prevCheck.clientId);

@@ -7,7 +7,7 @@ import { calculateInstallmentPlanAmounts } from '../src/lib/installmentCalculati
 import { normalizeLocalizedNumericInput } from '../src/lib/currencyUtils';
 import { resolveBankLogoAsset } from '../src/lib/bankLogos';
 import { resolveExpenseCategoryColors } from '../src/lib/expenseChartAppearance';
-import { getTimeOfDayGreeting } from '../src/lib/timeGreeting';
+import { getRoleAwareDashboardSubtitle, getTimeOfDayGreeting } from '../src/lib/timeGreeting';
 import { getInvoiceHeaderTextColor, getModernInvoiceHeaderPalette } from '../src/lib/invoiceHeaderTextColor';
 import { getInvoiceItemColumnWidths } from '../src/lib/invoiceItemColumnWidths';
 import { BankLogo } from '../src/components/common/BankLogo';
@@ -23,6 +23,15 @@ import type { Invoice } from '../src/types';
 
 const root = process.cwd();
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+
+assert.match(getRoleAwareDashboardSubtitle('tenant_cashier', 10), /پنل صندوق و داشبورد فروش در اختیار شماست/);
+assert.doesNotMatch(getRoleAwareDashboardSubtitle('tenant_inventory', 10), /مالی|سود|حاشیه/);
+assert.doesNotMatch(getRoleAwareDashboardSubtitle('tenant_cashier', 10), /سود|بهای تمام‌شده|حاشیه/);
+
+const appSource = read('src/App.tsx');
+const desktopSource = read('src/components/HabinoDesktop.tsx');
+assert.match(appSource, /currentUser\?\.role === 'tenant_owner'/);
+assert.match(desktopSource, /moduleId === 'hub' && currentUser\?\.role !== 'tenant_owner'/);
 const getContrastRatio = (foreground: string, background: string) => {
   const luminance = (color: string) => {
     const channels = [0, 2, 4].map(index => parseInt(color.slice(index + 1, index + 3), 16) / 255);

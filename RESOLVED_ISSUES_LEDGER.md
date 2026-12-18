@@ -335,3 +335,13 @@
 - **فایل‌ها و قید ممنوعه:** `Dashboard.tsx`، `dashboardWidgetsEngine.ts`، `authEngine.ts`، `server.ts`، `store.tsx` و مایگریشن `20261218_owner_approved_rbac.sql` — الگوی نقش فقط به‌دست مالک همان مستأجر تغییر کند و هیچ ویجت/قالبی نتواند مجوز پایه را دور بزند.
 - **تست رگرسیون:** `test-ui-regressions.ts`، `test-browser-e2e.ts` و `run-security-and-rls-tests.ts`؛ اجرای موفق `npm run verify:release`.
 
+### `BUG-PROMPT08-ROLE-CASHIER-PROFILE-01` — کامل‌نشدن تجربه نقش‌محور، فروش کاربری، تسویه فاکتور و پروفایل سلف‌سرویس
+- **ریشه دقیق:** Hub از چند مسیر و نقش‌های غیرمالک مخفی نبود، خوشامدگویی نقش‌محور/اتریبیوشن فروش کامل نبود و UI تسویه و پروفایل آواتار مسیر یکپارچه نداشت.
+- **فایل‌ها و قید ممنوعه:** `src/lib/timeGreeting.ts`، `src/lib/authEngine.ts`، `src/App.tsx`، `src/components/Dashboard.tsx`، `src/components/Invoices.tsx`، `src/components/LoginModal.tsx`، `server.ts`، `supabase/migrations/20261218_tenant_user_profile_fields.sql` — هسته مالی و فرمول‌های فاکتور تغییر نکند؛ Hub فقط مالک؛ تسویه و آواتار tenant-scoped و امن بمانند.
+- **تست رگرسیون:** `npm run typecheck && npm run lint && npm run build && npm run verify:release`؛ اجرای موفق در 17 Dec 2026.
+
+### `BUG-PROMPT09-QA-EDGECASES-AND-HARDENING-01` — تکمیل پوشش مرزی پرامپت ۹، حذف اسکریپت‌های دارای کلید، سخت‌سازی ۴۰۱ و رفع Axe/موبایل
+- **ریشه دقیق:** فایل‌های متفرقه و ۶ اسکریپت `scripts/*.mjs` حاوی JWT، نبود پوشش تسویه زودهنگام/جریمه/چک برگشتی وام و حقوق وسط ماه، بررسی ۴۰۰ پیش از ۴۰۱ در دو مسیر `server.ts`، کنتراست ناکافی `#ea580c`/`#059669` در حالت روز و سرریز افقی ۸۵px تولتیپ داشبورد موبایل در پرامپت ۹ شناسایی شدند.
+- **فایل‌ها و قید ممنوعه:** `src/lib/loanScheduleEngine.ts`، `src/lib/atomicTransactionWrapper.ts`، `src/lib/ssoDbfEngine.ts`، `src/lib/payrollEngine.ts`، `server.ts`، `src/index.css`، `src/components/Dashboard.tsx`، `src/components/common/NotificationBellPopover.tsx`، `scripts/test-api-negative-rbac.ts`، `scripts/test-migrations-and-schema-drift.ts`، `scripts/qa-flaky-reporter.ts`، `scripts/test-browser-e2e.ts` — کلیدها هرگز در کد ثبت نشوند و پیش‌بررسی `Bearer` قبل از ولیدیشن بدنه حفظ شود.
+- **تست رگرسیون:** Phase 16 در `test-core-accounting-regressions.ts`، Suites 11–12 در `test-accounting-formulas-exhaustive.ts`، `test:schema-drift`، `test:api-negative-rbac`، `test:browser-e2e` (PDF A4/A5/80mm، Axe روز/شب/موبایل، آفلاین/آنلاین)، `audit:system` و `qa:report` — همه با exit 0 در 18 Dec 2026.
+

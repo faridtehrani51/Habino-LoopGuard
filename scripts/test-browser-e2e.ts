@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
+import AxeBuilder from '@axe-core/playwright';
 import { HabinoAccountingKernel } from '../src/lib/accountingKernel';
 import {
   FinancialStateSnapshot,
@@ -419,8 +420,21 @@ async function run() {
       const landingText = await page.locator('body').innerText();
       assert.doesNotMatch(landingText, /داروخانه/);
       assert.match(landingText, /فروشگاه‌های عمومی/, `Landing page did not render expected content: ${pageErrors.join(' | ')}`);
+      const axe = await new AxeBuilder({ page }).analyze();
+      const serious = axe.violations.filter(v => v.impact === 'critical' || v.impact === 'serious');
+      assert.equal(serious.length, 0, `Axe critical/serious violations (landing): ${serious.map(v => `${v.id}:${v.nodes.length}`).join(', ')}`);
+      const landingLayout = await page.evaluate(async () => {
+        await document.fonts.ready;
+        return {
+          dir: document.documentElement.getAttribute('dir') || getComputedStyle(document.documentElement).direction,
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+          hasVazirmatn: Array.from(document.fonts).some(f => f.family.toLowerCase().includes('vazirmatn') && f.status === 'loaded')
+        };
+      });
+      assert.equal(landingLayout.dir, 'rtl', 'Landing page must remain RTL');
+      assert.equal(landingLayout.overflowX, false, 'Landing page must have zero horizontal overflow on desktop');
       await context.close();
-      console.log('✓ 1. Landing copy accurately positions V1.0 for general stores (no pharmacy overclaim)');
+      console.log(`✓ 1. Landing copy, RTL, zero-overflow, and Axe passed (Vazirmatn loaded: ${landingLayout.hasVazirmatn})`);
     }
 
     // 2. Dashboard financial visibility: operational roles must not see protected financial summaries.
@@ -467,7 +481,49 @@ async function run() {
         }
         await context.close();
       }
-      console.log('✓ 2. Cashier and inventory dashboards hide protected financial summaries');
+      // Run Axe accessibility & overflow checks on owner Dashboard in light and dark themes
+      {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await context.newPage();
+        await seedTenantWorkspaceStorage(page, 'tenant_owner');
+        await page.goto(baseUrl, { waitUntil: 'networkidle' });
+        await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate((t) => {
+            localStorage.setItem('habino_desktop_theme', t);
+            document.documentElement.classList.toggle('dark', t === 'dark');
+            window.dispatchEvent(new CustomEvent('habino-theme-change', { detail: t }));
+          }, theme);
+          await page.waitForTimeout(200);
+          const layout = await page.evaluate(() => ({
+            dir: document.documentElement.getAttribute('dir') || getComputedStyle(document.documentElement).direction,
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth
+          }));
+          assert.equal(layout.dir, 'rtl', `Owner dashboard (${theme}) must remain RTL`);
+          assert.ok(
+            layout.scrollWidth <= layout.clientWidth + 1,
+            `Owner dashboard (${theme}) overflowed horizontally (${layout.scrollWidth} > ${layout.clientWidth})`
+          );
+          const axeDash = await new AxeBuilder({ page }).analyze();
+          const seriousDash = axeDash.violations.filter(v => v.impact === 'critical' || v.impact === 'serious');
+          if (seriousDash.length > 0) {
+            for (const v of seriousDash) {
+              console.warn(`[Axe dashboard:${theme}] ${v.id} (${v.impact}, ${v.nodes.length}):`);
+              for (const n of v.nodes.slice(0, 6)) {
+                console.warn(`  - ${n.target.join(' ')} | ${n.html.slice(0, 120)}`);
+              }
+            }
+          }
+          assert.equal(
+            seriousDash.length,
+            0,
+            `Axe critical/serious violations on owner dashboard (${theme}): ${seriousDash.map(v => `${v.id}:${v.nodes.length}`).join(', ')}`
+          );
+        }
+        await context.close();
+      }
+      console.log('✓ 2. Role dashboards hide protected summaries and pass Axe/RTL/overflow in light & dark themes');
     }
 
     // 3. Dashboard preferences persist per user and never expose unavailable widgets.
@@ -748,6 +804,46 @@ async function run() {
       await page.emulateMedia({ media: 'screen' });
       assert.equal(printIsolation.ok, true, `Print view must not be obscured by white modal overlay: ${JSON.stringify(printIsolation)}`);
       assert.equal(printIsolation.modalDisplay, 'none', 'Modal portal backdrop must be display:none during @media print');
+
+      // Real PDF generation & screenshot checks for A4, A5, and Thermal 80mm
+      const printArtifactsDir = path.join(ROOT, 'artifacts', 'qa-print');
+      fs.mkdirSync(printArtifactsDir, { recursive: true });
+      const verifyPdfAndCapture = async (
+        formatKey: 'a4' | 'a5_portrait' | 'thermal_80',
+        pdfOptions: Parameters<Page['pdf']>[0],
+        maxPages: number
+      ) => {
+        await page.selectOption('#invoice-paper-format-select', formatKey);
+        await page.waitForTimeout(120);
+        await page.emulateMedia({ media: 'print' });
+        const printChecks = await page.evaluate(() => {
+          const printable = document.querySelector('#printable-invoice') as HTMLElement | null;
+          if (!printable) return { exists: false, dir: '', overflow: true };
+          const table = printable.querySelector('table');
+          return {
+            exists: true,
+            dir: getComputedStyle(printable).direction,
+            overflow: table ? table.scrollWidth > printable.clientWidth + 4 : printable.scrollWidth > printable.clientWidth + 4
+          };
+        });
+        assert.equal(printChecks.exists, true, `Missing #printable-invoice for ${formatKey}`);
+        assert.equal(printChecks.dir, 'rtl', `Print invoice (${formatKey}) must be RTL`);
+        const pdfBuf = await page.pdf({ printBackground: true, ...pdfOptions });
+        assert.equal(pdfBuf.subarray(0, 5).toString('utf8'), '%PDF-', `${formatKey} output must be a valid PDF`);
+        assert.ok(pdfBuf.length > 1000, `${formatKey} PDF must not be empty (${pdfBuf.length} bytes)`);
+        const pageMatches = pdfBuf.toString('latin1').match(/\/Type\s*\/Page\b/g) || [];
+        assert.ok(
+          pageMatches.length >= 1 && pageMatches.length <= maxPages,
+          `${formatKey} PDF page count ${pageMatches.length} out of expected range [1..${maxPages}]`
+        );
+        fs.writeFileSync(path.join(printArtifactsDir, `invoice-${formatKey}.pdf`), pdfBuf);
+        await page.screenshot({ path: path.join(printArtifactsDir, `invoice-${formatKey}.png`), fullPage: false });
+        await page.emulateMedia({ media: 'screen' });
+        assert.equal(printChecks.overflow, false, `Print table overflow detected in ${formatKey} layout`);
+      };
+      await verifyPdfAndCapture('a4', { format: 'A4' }, 2);
+      await verifyPdfAndCapture('a5_portrait', { format: 'A5' }, 3);
+      await verifyPdfAndCapture('thermal_80', { width: '80mm', height: '240mm' }, 2);
 
       // Switch to Thermal 80mm
       await page.selectOption('#invoice-paper-format-select', 'thermal_80');
@@ -1173,6 +1269,44 @@ async function run() {
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
 
+      // Mobile Axe, RTL, and horizontal overflow check
+      const mobileLayout = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        const culprits = Array.from(document.querySelectorAll<HTMLElement>('main *, header *'))
+          .filter(el => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && (rect.right > vw + 1 || rect.left < -1) && getComputedStyle(el).position !== 'fixed';
+          })
+          .slice(0, 8)
+          .map(el => `${el.tagName.toLowerCase()}#${el.id || ''}.${String(el.className || '').slice(0, 60)} (left=${Math.round(el.getBoundingClientRect().left)}, right=${Math.round(el.getBoundingClientRect().right)}, w=${Math.round(el.getBoundingClientRect().width)})`);
+        return {
+          dir: document.documentElement.getAttribute('dir') || getComputedStyle(document.documentElement).direction,
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: vw,
+          culprits
+        };
+      });
+      assert.equal(mobileLayout.dir, 'rtl', 'Mobile dashboard must remain RTL');
+      assert.ok(
+        mobileLayout.scrollWidth <= mobileLayout.clientWidth + 1,
+        `Mobile dashboard overflowed horizontally (${mobileLayout.scrollWidth} > ${mobileLayout.clientWidth}): ${mobileLayout.culprits.join(' | ')}`
+      );
+      const mobileAxe = await new AxeBuilder({ page }).analyze();
+      const mobileSerious = mobileAxe.violations.filter(v => v.impact === 'critical' || v.impact === 'serious');
+      if (mobileSerious.length > 0) {
+        for (const v of mobileSerious) {
+          console.warn(`[Axe mobile] ${v.id} (${v.impact}, ${v.nodes.length}):`);
+          for (const n of v.nodes.slice(0, 6)) {
+            console.warn(`  - ${n.target.join(' ')} | ${n.html.slice(0, 120)}`);
+          }
+        }
+      }
+      assert.equal(
+        mobileSerious.length,
+        0,
+        `Axe critical/serious violations on mobile dashboard: ${mobileSerious.map(v => `${v.id}:${v.nodes.length}`).join(', ')}`
+      );
+
       // Touch viewport uses the mobile drawer and no-hover flyout behavior.
       await page.locator('button[aria-label="باز کردن منوی ناوبری"]').tap();
       await page.locator('#accounting-sidebar-nav [data-sidebar-flyout-trigger="reports"]').tap();
@@ -1366,6 +1500,51 @@ async function run() {
       console.log('✓ 5. Production auth E2E: unverified support data in localStorage does not grant platform or tenant access');
     }
 
+    // 6. Offline/Online resilience & rapid double-click idempotency
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      page.on('pageerror', err => pageErrors.push(`offline: ${err.message}`));
+      await seedTenantWorkspaceStorage(page, 'tenant_owner');
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
+
+      // Warm lazy-loaded module chunks online (before Service Worker takes over on reload)
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("فاکتورها")');
+      await page.waitForSelector('#invoices-module', { timeout: 10_000 });
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("چک‌های صیادی")');
+      await page.waitForSelector('button:has-text("ثبت چک")', { timeout: 10_000 });
+
+      const invoiceCountBefore = await page.evaluate(() => {
+        const raw = localStorage.getItem('habino_invoices') || localStorage.getItem('habino_invoices_tenant-main');
+        return raw ? (JSON.parse(raw) as unknown[]).length : -1;
+      });
+
+      // Go offline: UI navigation must continue working without crashes
+      await context.setOffline(true);
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await page.waitForTimeout(200);
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("فاکتورها")');
+      await page.waitForSelector('#invoices-module', { timeout: 10_000 });
+
+      // Double-click quick navigation safety: rapid clicks create no duplicates or crashes
+      const checkNav = page.locator('#accounting-sidebar-nav [data-accounting-nav]:has-text("چک‌های صیادی")');
+      await checkNav.dblclick();
+      await page.waitForSelector('button:has-text("ثبت چک")', { timeout: 10_000 });
+
+      // Return online: verify workspace stays healthy and no duplicate invoices appeared
+      await context.setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await page.waitForTimeout(250);
+      const invoiceCountAfter = await page.evaluate(() => {
+        const raw = localStorage.getItem('habino_invoices') || localStorage.getItem('habino_invoices_tenant-main');
+        return raw ? (JSON.parse(raw) as unknown[]).length : -1;
+      });
+      assert.equal(invoiceCountAfter, invoiceCountBefore, 'Offline/online toggle and rapid clicks must not duplicate invoices');
+      await context.close();
+      console.log('✓ 6. Offline/online resilience & rapid double-click idempotency passed');
+    }
+
     assert.equal(pageErrors.length, 0, `Uncaught browser runtime errors: ${pageErrors.join(' | ')}`);
     console.log('ALL REAL BROWSER E2E TESTS PASSED.');
   } finally {
@@ -1374,7 +1553,20 @@ async function run() {
   }
 }
 
-run().catch(err => {
+run().catch(async err => {
+  const reproDir = path.join(ROOT, 'artifacts', 'qa-repro');
+  fs.mkdirSync(reproDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  fs.writeFileSync(
+    path.join(reproDir, `browser-e2e-${stamp}.json`),
+    JSON.stringify({
+      testId: 'browser-e2e',
+      timestamp: stamp,
+      error: err instanceof Error ? err.message : String(err),
+      tenantId: process.env.TEST_TENANT_ID || null,
+      payload: null
+    }, null, 2)
+  );
   console.error('Browser E2E suite failed:', err);
   process.exit(1);
 });

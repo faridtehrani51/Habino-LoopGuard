@@ -439,7 +439,7 @@ export const LiveSupabaseTester: React.FC = () => {
                 <textarea
                   value={inputKey}
                   onChange={e => setInputKey(e.target.value)}
-                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  placeholder="توکن نشست Supabase..."
                   rows={3}
                   className="w-full text-xs font-mono px-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
                   dir="ltr"

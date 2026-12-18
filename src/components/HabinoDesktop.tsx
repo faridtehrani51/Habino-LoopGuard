@@ -468,6 +468,7 @@ export const HabinoDesktop: React.FC<HabinoDesktopProps> = ({
   ];
 
   const canShowModule = (moduleId: string): boolean =>
+    !(moduleId === 'hub' && currentUser?.role !== 'tenant_owner') &&
     canAccessModule(moduleId).allowed &&
     isModuleRelevantToGuild(moduleId, activeTenant?.guildType);
 

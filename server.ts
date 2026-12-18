@@ -821,7 +821,7 @@ async function createApp() {
     if (origin && (allowedOriginsEnv.includes(origin) || !isProduction)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role, x-tenant-id, x-correlation-id, x-habino-admin-secret');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role, x-tenant-id, x-correlation-id, x-habino-admin-secret, x-habino-readonly-impersonation');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -1855,9 +1855,9 @@ async function createApp() {
       total: financialSummary.subtotal,
       discount: financialSummary.totalDiscount,
       tax: financialSummary.totalTax,
-      payment_method: financialSummary.amountPaid >= financialSummary.grandTotal && financialSummary.grandTotal > 0
+      payment_method: inv.paymentMethod || (financialSummary.amountPaid >= financialSummary.grandTotal && financialSummary.grandTotal > 0
         ? 'paid'
-        : inv.paymentMethod || 'cash',
+        : 'cash'),
       items: Array.isArray(inv.items) ? inv.items : [],
       notes: inv.notes || null,
       share_token: inv.shareToken || null,
@@ -1868,6 +1868,10 @@ async function createApp() {
         ...(inv.metadata && typeof inv.metadata === 'object' && !Array.isArray(inv.metadata)
           ? inv.metadata
           : {}),
+        createdByUserId: inv.createdByUserId || inv.metadata?.createdByUserId,
+        createdByName: inv.createdByName || inv.metadata?.createdByName,
+        paymentMethod: inv.paymentMethod || inv.metadata?.paymentMethod,
+        bankAccountId: inv.bankAccountId || inv.metadata?.bankAccountId,
         previousBalance,
         totalDebt
       },
@@ -2389,6 +2393,11 @@ async function createApp() {
   // -------------------------------------------------------------------------
 
   const handleFactoryResetPurge = async (req: Request, res: Response) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست احراز هویت برای ریست فکتوری الزامی است.' });
+      return;
+    }
     const tenantId = String(req.body?.tenantId || '').trim();
     const confirmPhrase = String(req.body?.confirmPhrase || '').trim();
     const preserveInventory = req.body?.preserveInventory !== false;
@@ -3113,6 +3122,10 @@ async function createApp() {
         permissionsCustomized: profile.permissions_customized === true,
         status: profile.status || 'active',
         avatarUrl: profile.avatar_url || undefined,
+        notes: profile.notes || undefined,
+        jobTitle: profile.job_title || undefined,
+        nationalCode: profile.national_code || undefined,
+        bio: profile.bio || undefined,
         themePreset: profile.theme_preset || undefined,
         themeMode: profile.theme_mode || undefined,
         createdAt: profile.created_at
@@ -3131,6 +3144,122 @@ async function createApp() {
         createdAt: tenantRow.created_at
       }
     });
+  });
+
+  app.put('/api/auth/my-profile', async (req, res) => {
+    if (String(req.headers['x-habino-readonly-impersonation'] || '') === 'true') {
+      res.status(403).json({ success: false, error: 'ویرایش پروفایل در نشست فقط‌خواندنی مجاز نیست.' });
+      return;
+    }
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست ورود ارسال نشده است.' });
+      return;
+    }
+    const authClient = createAuthVerificationClient();
+    const serviceClient = createServiceSupabaseClient();
+    if (!authClient || !serviceClient) {
+      res.status(503).json({ success: false, error: 'پیکربندی Supabase در سرور کامل نیست.' });
+      return;
+    }
+    const accessToken = authorization.slice(7).trim();
+    const { data: authData, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !authData?.user) {
+      res.status(401).json({ success: false, error: 'نشست ورود نامعتبر است.' });
+      return;
+    }
+    const authUser = authData.user;
+    const tenantId = String(authUser.app_metadata?.tenant_id || '');
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: 'کاربر به مستأجر معتبر متصل نیست.' });
+      return;
+    }
+    const forbidden = ['role', 'tenant_id', 'permissions', 'permissions_customized', 'status'];
+    if (forbidden.some(key => Object.prototype.hasOwnProperty.call(req.body || {}, key))) {
+      res.status(403).json({ success: false, error: 'فیلدهای امنیتی در ویرایش پروفایل مجاز نیستند.' });
+      return;
+    }
+    const patch: Record<string, unknown> = {};
+    if (typeof req.body?.fullName === 'string') patch.full_name = req.body.fullName.trim();
+    if (typeof req.body?.phone === 'string') patch.phone = req.body.phone.trim();
+    if (typeof req.body?.jobTitle === 'string') patch.job_title = req.body.jobTitle.trim();
+    if (typeof req.body?.nationalCode === 'string') patch.national_code = req.body.nationalCode.trim();
+    if (typeof req.body?.bio === 'string') patch.bio = req.body.bio.trim();
+    if (typeof req.body?.notes === 'string') patch.notes = req.body.notes.trim();
+    if (typeof req.body?.avatarUrl === 'string') patch.avatar_url = req.body.avatarUrl.trim();
+
+    const { data: profile, error: profileError } = await serviceClient
+      .from('tenant_users')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', authUser.id)
+      .eq('tenant_id', tenantId)
+      .select('*')
+      .maybeSingle();
+    if (profileError || !profile) {
+      res.status(profileError ? 500 : 404).json({
+        success: false,
+        error: profileError?.message || 'پروفایل کاربر در همین مستأجر یافت نشد.'
+      });
+      return;
+    }
+    res.json({ success: true, user: profile });
+  });
+
+  app.post('/api/auth/my-avatar', async (req, res) => {
+    if (String(req.headers['x-habino-readonly-impersonation'] || '') === 'true') {
+      res.status(403).json({ success: false, error: 'ویرایش پروفایل در نشست فقط‌خواندنی مجاز نیست.' });
+      return;
+    }
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست ورود ارسال نشده است.' });
+      return;
+    }
+    const authClient = createAuthVerificationClient();
+    const serviceClient = createServiceSupabaseClient();
+    if (!authClient || !serviceClient) {
+      res.status(503).json({ success: false, error: 'پیکربندی Supabase در سرور کامل نیست.' });
+      return;
+    }
+    const accessToken = authorization.slice(7).trim();
+    const { data: authData, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !authData?.user) {
+      res.status(401).json({ success: false, error: 'نشست ورود نامعتبر است.' });
+      return;
+    }
+    const tenantId = String(authData.user.app_metadata?.tenant_id || '');
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: 'کاربر به مستأجر معتبر متصل نیست.' });
+      return;
+    }
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    const match = /^data:image\/(jpeg|png|webp);base64,(.+)$/i.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ success: false, error: 'فرمت تصویر معتبر نیست.' });
+      return;
+    }
+    const bytes = Buffer.from(match[2], 'base64');
+    if (bytes.length > 150 * 1024) {
+      res.status(400).json({ success: false, error: 'حجم تصویر باید زیر ۱۵۰ کیلوبایت باشد.' });
+      return;
+    }
+    const objectPath = `${tenantId}/${authData.user.id}.webp`;
+    const upload = await serviceClient.storage.from('user-avatars').upload(objectPath, bytes, {
+      contentType: 'image/webp',
+      upsert: true
+    });
+    if (upload.error) {
+      console.error('Avatar upload failed', upload.error);
+      res.status(400).json({ success: false, error: upload.error.message });
+      return;
+    }
+    await serviceClient
+      .from('tenant_users')
+      .update({ avatar_url: objectPath, updated_at: new Date().toISOString() })
+      .eq('id', authData.user.id)
+      .eq('tenant_id', tenantId);
+    const signed = await serviceClient.storage.from('user-avatars').createSignedUrl(objectPath, 60 * 60 * 24 * 365);
+    res.json({ success: true, avatarUrl: signed.data?.signedUrl || objectPath });
   });
 
   app.put('/api/auth/theme-preferences', async (req, res) => {
@@ -3677,7 +3806,7 @@ async function createApp() {
 
     const { data: targetMember, error: targetMemberError } = await serviceClient
       .from('tenant_users')
-      .select('id,role')
+      .select('id,role,permissions_customized')
       .eq('id', memberId)
       .eq('tenant_id', tenantId)
       .maybeSingle();
@@ -3711,7 +3840,14 @@ async function createApp() {
 
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (status !== null) updates.status = status;
-    if (requestedRole) updates.role = requestedRole;
+    if (requestedRole) {
+      updates.role = requestedRole;
+      if (targetMember.permissions_customized !== true) {
+        updates.permissions = rolePermissionTemplates[requestedRole] || [
+          ...(ROLE_DEFAULT_PERMISSIONS[requestedRole as keyof typeof ROLE_DEFAULT_PERMISSIONS] || [])
+        ];
+      }
+    }
     Object.assign(updates, profilePatch);
     if (status === 'active' || status === 'disabled' || status === 'suspended') {
       const banDuration = status === 'suspended' || status === 'disabled' ? '876000h' : 'none';
@@ -3862,6 +3998,11 @@ async function createApp() {
   });
 
   app.patch('/api/auth/tenant-role-permissions', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست احراز هویت برای تغییر الگوی دسترسی نقش‌ها الزامی است.' });
+      return;
+    }
     const tenantId = String(req.body?.tenantId || '').trim();
     const rawTemplates = req.body?.rolePermissionTemplates;
     const rawDashboardTemplates = req.body?.roleDashboardWidgetTemplates;

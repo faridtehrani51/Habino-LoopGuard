@@ -25,7 +25,7 @@
     --habino-brand-hover: var(--habino-accent-hover);
     --habino-brand-soft: var(--habino-accent-soft);
     --habino-brand-border: #fed7aa;
-    --habino-positive: #059669;
+    --habino-positive: #047857;
     --habino-chart-amber: var(--habino-accent);
     --habino-chart-sky: #0284c7;
   }
@@ -168,6 +168,7 @@
 
   body {
     direction: rtl;
+    overflow-x: clip;
     font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
   }
 
@@ -721,7 +722,7 @@
   [class*='text-[#5fd3c6]'], [class*='text-[#67cfc4]'],
   [class*='text-[#967b2f]'], [class*='text-[#d4bd70]']
 ) {
-  color: var(--habino-brand) !important;
+  color: var(--habino-brand-hover) !important;
 }
 
 :root[data-habino-view='workspace'] body :where(
@@ -927,7 +928,7 @@
   [class*='text-[#1e877d]'], [class*='text-[#238e83]'],
   [class*='text-[#2aa99d]']
 ) {
-  color: var(--habino-accent) !important;
+  color: var(--habino-accent-hover) !important;
 }
 
 #root [data-habino-landing] :where(

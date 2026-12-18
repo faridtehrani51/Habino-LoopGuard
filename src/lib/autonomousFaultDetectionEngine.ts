@@ -93,6 +93,13 @@ export interface AutonomousFaultAuditReport {
   layers: FaultLayerSummary[];
   liveCrossModuleReport: CrossModuleAuditReport;
   watchdogHistory: WatchdogDiagnosticRecord[];
+  severityTier: 'P0' | 'P1' | 'P2';
+  releaseGateSummary: {
+    tier: 'P0' | 'P1' | 'P2';
+    blocked: boolean;
+    criticalCount: number;
+    warningCount: number;
+  };
 }
 
 const nowHighRes = (): number =>
@@ -1167,6 +1174,13 @@ export function runFullAutonomousFaultAudit(
     durationMs: round2(nowHighRes() - start),
     layers,
     liveCrossModuleReport: layer3Bundle.report,
-    watchdogHistory: layer3Bundle.history
+    watchdogHistory: layer3Bundle.history,
+    severityTier: criticalProbes > 0 ? 'P0' : warningProbes > 0 ? 'P1' : 'P2',
+    releaseGateSummary: {
+      tier: criticalProbes > 0 ? 'P0' : warningProbes > 0 ? 'P1' : 'P2',
+      blocked: criticalProbes > 0,
+      criticalCount: criticalProbes,
+      warningCount: warningProbes
+    }
   };
 }

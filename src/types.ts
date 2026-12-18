@@ -184,6 +184,8 @@ export interface InvoiceDesignConfig {
 export interface Invoice {
   id: string;
   tenantId?: string;
+  createdByUserId?: string;
+  createdByName?: string;
   invoiceNumber: string;
   clientId: string;
   client_id?: string;
@@ -340,6 +342,9 @@ export interface Installment {
   clientName?: string;
   planApprovedBy: string;
   planApprovedAt: string;
+  penaltyAmount?: number;
+  penaltyDate?: string;
+  notes?: string;
 }
 
 export interface LoanInstallment {
@@ -356,6 +361,9 @@ export interface LoanInstallment {
   paidAmount: number;
   paidDate?: string;
   paymentTransactionId?: string;
+  checkId?: string;
+  penaltyAmount?: number;
+  penaltyDate?: string;
   status: 'pending' | 'paid' | 'overdue';
 }
 
@@ -378,6 +386,9 @@ export interface LoanContract {
   approvedBy: string;
   createdAt: string;
   issuanceTransactionId: string;
+  settledDate?: string;
+  earlySettlementWaivedInterest?: number;
+  earlySettlementFee?: number;
   installments: LoanInstallment[];
 }
 
@@ -1109,6 +1120,8 @@ export interface PayrollSlip {
   overtimeHours: number;
   absenceDays: number;
   leaveDays: number;
+  hireDate?: string;
+  terminationDate?: string;
   
   // Earnings (مزایا و دریافتی‌ها)
   dailyWage: number;
@@ -1322,6 +1335,9 @@ export interface AppUser {
   lastLoginAt?: string;
   createdAt: string;
   notes?: string;
+  jobTitle?: string;
+  nationalCode?: string;
+  bio?: string;
 }
 
 export interface UserAuditLog {

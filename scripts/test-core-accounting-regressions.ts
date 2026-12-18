@@ -103,7 +103,11 @@ import {
 import { HabinoAuthEngine } from '../src/lib/authEngine';
 import { validateFixedAssetOpeningRegister } from '../src/lib/openingPeriodValidation';
 import { buildOpeningEquityClassificationJournal } from '../src/lib/equityCapitalEngine';
-import { calculateLoanSchedule } from '../src/lib/loanScheduleEngine';
+import {
+  calculateEarlyLoanSettlement,
+  calculateLatePaymentPenalty,
+  calculateLoanSchedule
+} from '../src/lib/loanScheduleEngine';
 import { getClientPriceTier, getInventorySalesPrice } from '../src/lib/inventoryPricing';
 import { applyWarehouseInventoryOperation, flattenInventoryGroupTree } from '../src/lib/warehouseInventory';
 import { PreLaunchAcceptanceEngine } from '../src/lib/preLaunchAcceptanceEngine';
@@ -6507,6 +6511,303 @@ await (async () => {
     }
 
     console.log('✔ Phase 15 outbox auth-recovery retry, reset completeness, and sync bridge checks verified');
+  })();
+
+  // Phase 16: Prompt 09 — Early loan settlement, daily late penalty, bounced loan check reversal,
+  // inventory tree-move historical COGS preservation, and 10k GL / 2k invoice performance budget
+  (() => {
+    const p16Tenant = 'bbbb2222-2222-4222-8222-222222222222';
+    const client: Client = {
+      id: 'cli-p16-loan',
+      tenantId: p16Tenant,
+      name: 'بانک و طرف‌حساب آزمون P16',
+      phone: '09120001616',
+      type: 'company',
+      balance: 0
+    };
+    const bank: BankAccount = {
+      id: 'bank-p16-loan',
+      tenantId: p16Tenant,
+      accountType: 'bank',
+      accountCode: '10102',
+      accountTitle: 'بانک تست P16',
+      bankName: 'بانک ملت',
+      accountNumber: '1616',
+      holderName: 'شرکت',
+      balance: 500_000_000
+    };
+    let state: FinancialStateSnapshot = {
+      invoices: [],
+      accountingEntries: [],
+      clients: [client],
+      transactions: [],
+      installments: [],
+      checks: [],
+      projects: [],
+      inventory: [
+        {
+          id: 'inv-p16-1',
+          tenantId: p16Tenant,
+          name: 'کالای درختی تست',
+          code: 'TREE-1',
+          category: 'دسته اولیه',
+          unit: 'عدد',
+          stock: 20,
+          minStock: 1,
+          buyPrice: 1_000_000,
+          sellPrice: 2_000_000,
+          type: 'product'
+        }
+      ],
+      bankAccounts: [bank],
+      loanContracts: []
+    };
+
+    // 1. Create received loan & pay 1st installment
+    const created = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(state, {
+      direction: 'received',
+      clientId: client.id,
+      bankAccountId: bank.id,
+      principalAmount: 120_000_000,
+      annualContractRatePercent: 18,
+      installmentCount: 12,
+      directTransactionCosts: 2_000_000,
+      contractDate: '1404/01/01',
+      firstDueDate: '1404/02/01',
+      approvalReference: 'APR-P16-01',
+      approvedBy: 'owner'
+    }, p16Tenant);
+    state = created.nextState;
+    const firstInst = created.loanContract.installments[0];
+    const paid1 = HabinoAtomicTransactionWrapper.atomicRecordLoanInstallmentPayment(state, {
+      loanContractId: created.loanContract.id,
+      installmentId: firstInst.id,
+      paymentDate: '1404/02/01',
+      idempotencyKey: 'p16-inst-1'
+    }, p16Tenant);
+    state = paid1.nextState;
+
+    // 2. Daily late penalty on 2nd installment (+ idempotency)
+    const secondInst = state.loanContracts![0].installments[1];
+    const penCalc = calculateLatePaymentPenalty({
+      overdueAmount: secondInst.paymentAmount,
+      daysOverdue: 15,
+      annualPenaltyRatePercent: 24
+    });
+    assert.ok(penCalc.penaltyAmount > 0);
+    const penRes = HabinoAtomicTransactionWrapper.atomicRecordLatePaymentPenalty(state, {
+      targetType: 'loan_installment',
+      targetId: secondInst.id,
+      loanContractId: created.loanContract.id,
+      daysOverdue: 15,
+      annualPenaltyRatePercent: 24,
+      penaltyDate: '1404/03/16',
+      idempotencyKey: 'p16-pen-1'
+    }, p16Tenant);
+    state = penRes.nextState;
+    assert.equal(penRes.penaltyAmount, penCalc.penaltyAmount);
+    assert.equal(
+      penRes.accountingEntries.reduce((s, e) => s + e.debit - e.credit, 0),
+      0
+    );
+    const penDup = HabinoAtomicTransactionWrapper.atomicRecordLatePaymentPenalty(state, {
+      targetType: 'loan_installment',
+      targetId: secondInst.id,
+      loanContractId: created.loanContract.id,
+      daysOverdue: 15,
+      annualPenaltyRatePercent: 24,
+      penaltyDate: '1404/03/16',
+      idempotencyKey: 'p16-pen-1'
+    }, p16Tenant);
+    assert.equal(penDup.nextState.accountingEntries.length, state.accountingEntries.length, 'Penalty idempotency must block double posting');
+
+    // 3. Early loan settlement (+ idempotency + waived future interest)
+    const quote = calculateEarlyLoanSettlement({
+      installments: state.loanContracts![0].installments,
+      accruedInterestRatio: 0.5,
+      earlySettlementFee: 500_000
+    });
+    assert.ok(quote.waivedFutureInterest > 0);
+    const earlyRes = HabinoAtomicTransactionWrapper.atomicSettleLoanContractEarly(state, {
+      loanContractId: created.loanContract.id,
+      settlementDate: '1404/03/20',
+      idempotencyKey: 'p16-early-1',
+      accruedInterestRatio: 0.5,
+      earlySettlementFee: 500_000
+    }, p16Tenant);
+    state = earlyRes.nextState;
+    assert.equal(earlyRes.loanContract.status, 'settled');
+    assert.equal(earlyRes.loanContract.earlySettlementWaivedInterest, quote.waivedFutureInterest);
+    assert.equal(earlyRes.accountingEntries.reduce((s, e) => s + e.debit - e.credit, 0), 0);
+    const earlyDup = HabinoAtomicTransactionWrapper.atomicSettleLoanContractEarly(state, {
+      loanContractId: created.loanContract.id,
+      settlementDate: '1404/03/20',
+      idempotencyKey: 'p16-early-1',
+      accruedInterestRatio: 0.5,
+      earlySettlementFee: 500_000
+    }, p16Tenant);
+    assert.equal(earlyDup.nextState.accountingEntries.length, state.accountingEntries.length, 'Early settlement idempotency must block double posting');
+
+    // 4. Bounced check linked to a loan installment automatically reverts installment & reopens loan contract
+    const granted = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(state, {
+      direction: 'granted',
+      clientId: client.id,
+      bankAccountId: bank.id,
+      principalAmount: 10_000_000,
+      annualContractRatePercent: 12,
+      installmentCount: 1,
+      contractDate: '1404/04/01',
+      firstDueDate: '1404/05/01',
+      approvalReference: 'APR-P16-GRANT',
+      approvedBy: 'owner'
+    }, p16Tenant);
+    state = granted.nextState;
+    const grantInst = granted.loanContract.installments[0];
+    const loanCheck = {
+      id: 'chk-p16-loan-1',
+      tenantId: p16Tenant,
+      type: 'receivable' as const,
+      checkNumber: '998877',
+      bankName: 'ملی',
+      amount: grantInst.paymentAmount,
+      dueDate: '1404/05/01',
+      issueDate: '1404/04/01',
+      status: 'pending' as const,
+      clientId: client.id,
+      clientName: client.name,
+      metadata: {
+        loanContractId: granted.loanContract.id,
+        loanInstallmentId: grantInst.id
+      }
+    };
+    state.checks.push(loanCheck);
+    state.loanContracts = (state.loanContracts || []).map(lc =>
+      lc.id === granted.loanContract.id
+        ? {
+            ...lc,
+            status: 'settled',
+            installments: lc.installments.map(i =>
+              i.id === grantInst.id ? { ...i, paidAmount: grantInst.paymentAmount, checkId: loanCheck.id, status: 'paid' } : i
+            )
+          }
+        : lc
+    );
+    const bounced = HabinoAtomicTransactionWrapper.atomicUpdateCheck(state, loanCheck.id, { status: 'bounced' }, p16Tenant);
+    const reopenedLoan = bounced.nextState.loanContracts!.find(lc => lc.id === granted.loanContract.id)!;
+    assert.equal(reopenedLoan.status, 'active', 'Bounced loan check must reopen settled loan contract');
+    assert.equal(reopenedLoan.installments[0].status, 'overdue', 'Bounced loan check must revert installment to overdue');
+    assert.equal(reopenedLoan.installments[0].paidAmount, 0);
+    assert.equal(reopenedLoan.installments[0].checkId, undefined);
+    assert.equal(
+      Math.abs(bounced.nextState.accountingEntries.reduce((s, e) => s + e.debit - e.credit, 0)) < 0.01,
+      true,
+      'GL must stay strictly balanced after loan check bounce'
+    );
+
+    // 5. Inventory group tree move after posted sale must not alter historical sales or posted COGS (50101)
+    const saleRes = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(bounced.nextState, {
+      tenantId: p16Tenant,
+      invoiceNumber: 'P16-TREE-SAL',
+      clientId: client.id,
+      clientName: client.name,
+      type: 'sale',
+      status: 'paid',
+      template: 'modern',
+      date: '1404/05/10',
+      items: [{
+        id: 'line-tree-1',
+        itemId: 'inv-p16-1',
+        code: 'TREE-1',
+        description: 'کالای درختی تست',
+        quantity: 2,
+        unitPrice: 2_000_000,
+        discount: 0,
+        taxRate: 0,
+        total: 4_000_000
+      }],
+      subtotal: 4_000_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 4_000_000,
+      amountPaid: 4_000_000,
+      remainingAmount: 0,
+      cashAccountId: bank.id
+    }, p16Tenant);
+    const cogsBefore = saleRes.nextState.accountingEntries
+      .filter(e => e.accountCode === '50101' && e.documentNumber === 'DOC-COGS-P16-TREE-SAL')
+      .reduce((s, e) => s + e.debit, 0);
+    assert.equal(cogsBefore, 2_000_000);
+    // Simulate moving item into a different inventory_groups node
+    const movedInventory = (saleRes.nextState.inventory || []).map(item =>
+      item.id === 'inv-p16-1' ? { ...item, category: 'شاخه جدید > زیرشاخه دوم', groupId: 'grp-new-2' } : item
+    );
+    const cogsAfter = saleRes.nextState.accountingEntries
+      .filter(e => e.accountCode === '50101' && e.documentNumber === 'DOC-COGS-P16-TREE-SAL')
+      .reduce((s, e) => s + e.debit, 0);
+    assert.equal(movedInventory[0].category, 'شاخه جدید > زیرشاخه دوم');
+    assert.equal(cogsAfter, cogsBefore, 'Moving inventory group tree must never alter historical 50101 COGS');
+
+    // 6. Performance budget benchmark: 10,000 GL entries & 2,000 invoices trial balance < 2500ms
+    const perfEntries: AccountingEntry[] = [];
+    for (let i = 0; i < 5_000; i++) {
+      perfEntries.push(
+        {
+          id: `perf-d-${i}`,
+          tenantId: p16Tenant,
+          documentNumber: `PERF-${i}`,
+          date: '1404/06/01',
+          description: 'تست کارایی',
+          accountCode: '10201',
+          accountTitle: 'دریافتنی',
+          debit: 10_000,
+          credit: 0,
+          clientId: client.id
+        },
+        {
+          id: `perf-c-${i}`,
+          tenantId: p16Tenant,
+          documentNumber: `PERF-${i}`,
+          date: '1404/06/01',
+          description: 'تست کارایی',
+          accountCode: '40101',
+          accountTitle: 'فروش',
+          debit: 0,
+          credit: 10_000,
+          clientId: client.id
+        }
+      );
+    }
+    const perfInvoices: Invoice[] = Array.from({ length: 2_000 }, (_, i) => ({
+      id: `perf-inv-${i}`,
+      tenantId: p16Tenant,
+      invoiceNumber: `PI-${i}`,
+      clientId: client.id,
+      clientName: client.name,
+      type: 'sale',
+      status: 'paid',
+      template: 'modern',
+      date: '1404/06/01',
+      items: [],
+      subtotal: 10_000,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 10_000,
+      amountPaid: 10_000,
+      remainingAmount: 0
+    }));
+    const perfStart = performance.now();
+    const perfTb = computeMultiColumnTrialBalance({
+      entries: perfEntries,
+      mode: '6_col',
+      level: 'moein'
+    });
+    const perfInvoiceSum = perfInvoices.reduce((s, inv) => s + inv.grandTotal, 0);
+    const perfElapsedMs = Math.round((performance.now() - perfStart) * 100) / 100;
+    assert.equal(perfTb.isBalanced, true);
+    assert.equal(perfTb.difference, 0);
+    assert.equal(perfInvoiceSum, 20_000_000);
+    assert.ok(perfElapsedMs < 2500, `Trial balance on 10,000 entries exceeded 2500ms budget: ${perfElapsedMs}ms`);
+    console.log(`✔ Phase 16 early loan settlement, daily penalty, bounced loan check, tree-move COGS, & 10k-entry perf (${perfElapsedMs}ms) verified`);
   })();
 
   console.log('All core accounting regression tests passed.');

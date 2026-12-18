@@ -24,6 +24,44 @@ interface SecurityAssertion {
 
 const assertions: SecurityAssertion[] = [];
 
+const secretScanRoots = ['src', 'scripts', 'supabase'];
+const secretScanFiles: string[] = [];
+const walk = (entryPath: string) => {
+  if (!fs.existsSync(entryPath)) return;
+  for (const entry of fs.readdirSync(entryPath, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
+    const fullPath = path.join(entryPath, entry.name);
+    if (entry.isDirectory()) walk(fullPath);
+    else if (!entry.name.endsWith('.map')) secretScanFiles.push(fullPath);
+  }
+};
+secretScanRoots.forEach(root => walk(path.join(process.cwd(), root)));
+secretScanFiles.push(path.join(process.cwd(), 'server.ts'));
+
+const secretPatterns = [
+  { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\b/ },
+  { name: 'Google API key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'Secret key', re: /\bsk-[A-Za-z0-9_-]{12,}\b/ },
+  { name: 'Supabase secret', re: /\bsb_secret_[A-Za-z0-9_-]+\b/ }
+];
+const scannerPath = path.resolve(process.cwd(), 'scripts', 'run-security-and-rls-tests.ts');
+const secretFindings = secretScanFiles
+  .filter(file => path.resolve(file) !== scannerPath)
+  .flatMap(file => {
+    const source = fs.readFileSync(file, 'utf8');
+    return secretPatterns
+      .filter(pattern => pattern.re.test(source))
+      .map(pattern => `${path.relative(process.cwd(), file)}:${pattern.name}`);
+  });
+assert(secretFindings.length === 0, {
+  id: 'SEC-P0-SECRETS-01',
+  name: 'عدم وجود کلیدهای هاردکدشده سرویس/سرویس خارجی',
+  category: 'SQL_AUDIT',
+  message: secretFindings.length === 0
+    ? 'تایید شد: JWT، کلیدهای سرویس خارجی و sb_secret هاردکدشده یافت نشد.'
+    : `خطا P0: رشته‌های حساس هاردکدشده پیدا شد: ${secretFindings.join(', ')}`
+});
+
 function assert(condition: boolean, item: Omit<SecurityAssertion, 'passed'>) {
   assertions.push({
     ...item,

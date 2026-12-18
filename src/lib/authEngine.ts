@@ -722,6 +722,14 @@ export class HabinoAuthEngine {
       return { allowed: false, reasonFa: 'جهت دسترسی به این بخش ابتدا وارد حساب کاربری خود شوید.', gateType: 'role' };
     }
 
+    if (moduleId === 'hub' && user.role !== 'tenant_owner') {
+      return {
+        allowed: false,
+        reasonFa: 'مرکز افزونه‌ها و فروشگاه ماژولار فقط برای مالک مستأجر در دسترس است.',
+        gateType: 'role'
+      };
+    }
+
     const isPlatformUser = user.role === 'super_admin' || user.role === 'hubino_support';
     const adminTier = user.adminTier || (user.role === 'super_admin' ? 'founder' : 'support');
     const isReadOnlyImpersonation = options?.isImpersonatingReadOnly === true;

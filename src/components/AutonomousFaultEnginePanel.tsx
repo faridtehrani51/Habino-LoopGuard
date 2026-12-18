@@ -121,6 +121,27 @@ export const AutonomousFaultEnginePanel: React.FC<AutonomousFaultEnginePanelProp
     }, 30);
   };
 
+  const copyReleaseGateSummary = async () => {
+    if (!report) return;
+    await navigator.clipboard?.writeText(JSON.stringify(report.releaseGateSummary, null, 2));
+    setCopiedId('release-gate');
+    setTimeout(() => setCopiedId(current => (current === 'release-gate' ? null : current)), 2000);
+  };
+
+  const copyLedgerSummary = async () => {
+    if (!report) return;
+    const failed = report.layers.flatMap(l => l.probes).filter(p => p.status !== 'pass');
+    const summary = [
+      `### \`QA-AUDIT-${report.runId}\` — خلاصه ممیزی خودکار (${report.severityTier})`,
+      `- **نتیجه:** ${report.passedProbes}/${report.totalProbes} قبول | ${report.warningProbes} هشدار | ${report.criticalProbes} بحرانی (Seed: ${report.fuzzSeed})`,
+      `- **یافته‌ها:** ${failed.length ? failed.map(f => `${f.id}: ${f.summaryFa}`).join('؛ ') : 'مورد مسدودکننده‌ای مشاهده نشد.'}`,
+      `- **وضعیت گیت انتشار:** ${report.releaseGateSummary.blocked ? 'مسدود (P0)' : 'مجاز'}`
+    ].join('\n');
+    await navigator.clipboard?.writeText(summary);
+    setCopiedId('ledger-summary');
+    setTimeout(() => setCopiedId(current => (current === 'ledger-summary' ? null : current)), 2000);
+  };
+
   useEffect(() => {
     executeAudit();
   }, [activeTenantId]);
@@ -228,14 +249,32 @@ export const AutonomousFaultEnginePanel: React.FC<AutonomousFaultEnginePanelProp
             </button>
 
             {report && (
-              <button
-                type="button"
-                onClick={handleDownloadReport}
-                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${subSurfaceCls}`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>خروجی گزارش</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadReport}
+                  className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${subSurfaceCls}`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>خروجی گزارش</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copyReleaseGateSummary()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer ${subSurfaceCls}`}
+                >
+                  {copiedId === 'release-gate' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>کپی Release Gate ({report.releaseGateSummary.tier})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copyLedgerSummary()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer ${subSurfaceCls}`}
+                >
+                  {copiedId === 'ledger-summary' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>کپی خلاصه دفترچه باگ</span>
+                </button>
+              </>
             )}
           </div>
         </div>

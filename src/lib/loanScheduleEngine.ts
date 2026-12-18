@@ -194,3 +194,120 @@ export function calculateLoanSchedule(input: LoanScheduleInput): LoanSchedule {
     totalEffectiveInterest
   };
 }
+
+export interface EarlyLoanSettlementInput {
+  installments: Array<{
+    status: 'pending' | 'paid' | 'overdue';
+    openingPrincipal: number;
+    principalAmount: number;
+    contractualInterestAmount: number;
+    effectiveInterestAmount: number;
+    openingCarryingAmount: number;
+    closingCarryingAmount: number;
+    paymentAmount: number;
+  }>;
+  accruedInterestRatio?: number; // 0..1 of the next unpaid installment's interest already accrued
+  earlySettlementFee?: number;
+}
+
+export interface EarlyLoanSettlementQuote {
+  remainingInstallmentCount: number;
+  remainingPrincipal: number;
+  remainingCarryingAmount: number;
+  accruedInterestAmount: number;
+  waivedFutureInterest: number;
+  waivedContractualInterest: number;
+  earlySettlementFee: number;
+  payoffAmount: number;
+}
+
+/**
+ * محاسبه تسویه زودهنگام قرارداد وام با بخشش/کسر سود غیرموعد باقی‌مانده
+ * بر پایه ارزش دفتری (effective rate) و حفظ تراز دوبل.
+ */
+export function calculateEarlyLoanSettlement(input: EarlyLoanSettlementInput): EarlyLoanSettlementQuote {
+  const unpaid = input.installments.filter(item => item.status !== 'paid');
+  if (unpaid.length === 0) {
+    throw new Error('هیچ قسط پرداخت‌نشده‌ای برای تسویه زودهنگام وجود ندارد.');
+  }
+  const accruedRatio = input.accruedInterestRatio === undefined ? 0 : Number(input.accruedInterestRatio);
+  const fee = roundMoney(input.earlySettlementFee === undefined ? 0 : Number(input.earlySettlementFee));
+  if (!Number.isFinite(accruedRatio) || accruedRatio < 0 || accruedRatio > 1) {
+    throw new Error('نسبت سود تعلق‌گرفته باید بین ۰ و ۱ باشد.');
+  }
+  if (!Number.isFinite(fee) || fee < 0) {
+    throw new Error('کارمزد تسویه زودهنگام نمی‌تواند منفی باشد.');
+  }
+
+  const remainingPrincipal = roundMoney(unpaid.reduce((sum, row) => sum + Number(row.principalAmount || 0), 0));
+  const remainingCarryingAmount = roundMoney(unpaid[0].openingCarryingAmount);
+  const totalRemainingEffectiveInterest = roundMoney(
+    unpaid.reduce((sum, row) => sum + Number(row.effectiveInterestAmount || 0), 0)
+  );
+  const totalRemainingContractualInterest = roundMoney(
+    unpaid.reduce((sum, row) => sum + Number(row.contractualInterestAmount || 0), 0)
+  );
+  const accruedInterestAmount = roundMoney(Number(unpaid[0].effectiveInterestAmount || 0) * accruedRatio);
+  const waivedFutureInterest = roundMoney(Math.max(0, totalRemainingEffectiveInterest - accruedInterestAmount));
+  const waivedContractualInterest = roundMoney(
+    Math.max(0, totalRemainingContractualInterest - Number(unpaid[0].contractualInterestAmount || 0) * accruedRatio)
+  );
+  const payoffAmount = roundMoney(remainingCarryingAmount + accruedInterestAmount + fee);
+
+  return {
+    remainingInstallmentCount: unpaid.length,
+    remainingPrincipal,
+    remainingCarryingAmount,
+    accruedInterestAmount,
+    waivedFutureInterest,
+    waivedContractualInterest,
+    earlySettlementFee: fee,
+    payoffAmount
+  };
+}
+
+export interface LatePenaltyInput {
+  overdueAmount: number;
+  daysOverdue: number;
+  annualPenaltyRatePercent: number;
+  daysInYear?: 365 | 366;
+}
+
+export interface LatePenaltyResult {
+  overdueAmount: number;
+  daysOverdue: number;
+  annualPenaltyRatePercent: number;
+  dailyPenaltyRate: number;
+  penaltyAmount: number;
+}
+
+/**
+ * محاسبه جریمه دیرکرد روزشمار برای اقساط سررسیدگذشته.
+ */
+export function calculateLatePaymentPenalty(input: LatePenaltyInput): LatePenaltyResult {
+  const overdueAmount = roundMoney(Number(input.overdueAmount));
+  const daysOverdue = Math.floor(Number(input.daysOverdue));
+  const annualPenaltyRatePercent = Number(input.annualPenaltyRatePercent);
+  const daysInYear = input.daysInYear ?? 365;
+
+  if (!Number.isFinite(overdueAmount) || overdueAmount <= 0) {
+    throw new Error('مبلغ معوق برای محاسبه جریمه دیرکرد باید مثبت باشد.');
+  }
+  if (!Number.isFinite(daysOverdue) || daysOverdue < 0) {
+    throw new Error('تعداد روز تأخیر معتبر نیست.');
+  }
+  if (!Number.isFinite(annualPenaltyRatePercent) || annualPenaltyRatePercent < 0) {
+    throw new Error('نرخ سالانه جریمه دیرکرد معتبر نیست.');
+  }
+
+  const dailyPenaltyRate = annualPenaltyRatePercent / 100 / daysInYear;
+  const penaltyAmount = roundMoney(overdueAmount * dailyPenaltyRate * daysOverdue);
+  return {
+    overdueAmount,
+    daysOverdue,
+    annualPenaltyRatePercent,
+    dailyPenaltyRate,
+    penaltyAmount
+  };
+}
+
