@@ -5,6 +5,26 @@
 
 ---
 
+### `BUG-PROMPT08-EXECUTION-STATUS-01` — تکمیل تجربه نقش‌محور و تسویه پرامپت ۸
+- **ریشه دقیق:** خوشامدگویی نقش‌محور، انحصار Hub، فروش امروز من، انواع تسویه، مخفی‌سازی Ledger برای حسابرس و پروفایل آواتار در کد موجود بود اما وضعیت فعال‌شده مستند نبود.
+- **فایل‌ها و قید ممنوعه:** `src/lib/timeGreeting.ts`، `src/App.tsx`، `src/components/Dashboard.tsx`، `src/components/Invoices.tsx`، `src/components/LoginModal.tsx`، `server.ts` — منطق حسابداری هسته و تراز دوبل دست‌نخورده می‌ماند.
+- **تست رگرسیون:** تست‌های UI، امنیت، حسابداری و دروازه کامل `npm run verify:release`.
+
+### `BUG-PROMPT10-13-CI-HARDENING-01` — بهبود CI، اسکن راز، فونت و ایندکس پرامپت‌های ۱۰ و ۱۳
+- **ریشه دقیق:** workflow Secret Scan نداشت، ایندکس‌ها و فونت محلی تکمیل بودند یا شکاف‌های ۳۰ دقیقه و کلید وب‌هوک وجود داشت.
+- **فایل‌ها و قید ممنوعه:** `.github/workflows/habino-verify.yml`، `scripts/run-security-and-rls-tests.ts`، `src/main.tsx`، `index.html`، مایگریشن‌های ۲۰۲۶۱۲۲۰ و ۲۰۲۶۱۲۲۳.
+- **تست رگرسیون:** `test:schema-drift`، `test:security` و `npm run verify:release`.
+
+### `BUG-PROMPT12-EMERGENCY-PRIVACY-AUDITV2-01` — غیرفعال بودن قفل اضطراری، حریم خصوصی و فیلدهای ممیزی
+- **ریشه دقیق:** پرامپت فاز ۱ قفل `Alt+L`/`Alt+H` و افزودن ستون‌های Audit Log v2 را در کد و اسکیما نداشت و پرونده‌های ممنوع هنوز در ریشه وجود داشتند.
+- **فایل‌ها و قید ممنوعه:** `src/App.tsx`، `src/index.css`، `src/components/Dashboard.tsx`، `supabase/migrations/20261224_audit_log_v2.sql`، `.github/workflows/habino-verify.yml` — قفل باید DOM را جایگزین کند، هاردکد پین ممنوع و فیلدهای ممیزی append-only بمانند.
+- **تست رگرسیون:** `test:ui-regressions` و `test:schema-drift` به همراه `npm run verify:release` قفل میانبرها، ستون‌های Audit v2 و پاکسازی اسرار را پوشش می‌دهند.
+
+### `BUG-PROMPT13-SUPPORT-30M-01` — بازگشایی ۲۴ ساعته رضایت پشتیبانی و کلیدهای وب‌هوک نمادین
+- **ریشه دقیق:** مسیر `POST /api/support/access-consent` و UI اجازه ۱۴۴۰ دقیقه را می‌پذیرفتند و `AutomatedAcceptanceSuite`/کامپوننت‌های تجاری رشته‌های `whsec_*` ثابت داشتند.
+- **فایل‌ها و قید ممنوعه:** `server.ts`، `src/components/Settings.tsx`، `src/main.tsx`، `index.html`، `supabase/migrations/20261223_support_access_30_minutes.sql` — مدت پشتیبانی فقط ۳۰ دقیقه و فونت فقط باندل محلی بماند؛ هیچ کلید وب‌هوک ثابت نادیده گرفته نشود.
+- **تست رگرسیون:** اسکن راز در `scripts/run-security-and-rls-tests.ts`، ممیزی `test:schema-drift` و عبور کامل `npm run verify:release`.
+
 ### `BUG-RESET-01` — باقی‌ماندن حساب تفصیلی شناور پس از ریست فکتوری کامل
 - **ریشه دقیق:** کلید محلی `habino_floating_tafsili_accounts` و سوابق سهامداری/دارایی ثابت هنگام ریست فکتوری مستأجر در `store.tsx` پاک نمی‌شدند و کامپوننت نمایش تفصیلی رویداد ریست را گوش نمی‌داد.
 - **فایل‌ها و قید ممنوعه:** `src/lib/floatingTafsiliEngine.ts`، `src/lib/store.tsx`، `src/components/FloatingTafsiliView.tsx` — در `clearSavedFloatingTafsiliForTenant` هرگز آرایه کل مستأجران را overwrite نکنید؛ فیلتر همیشه بر اساس `tenantId` باشد.

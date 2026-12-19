@@ -192,19 +192,19 @@ export const ChartOfAccountsView: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {/* Top Header & Stats */}
-      <div className="no-print bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="no-print bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
+          <div className="w-10 h-10 rounded-xl bg-[var(--habino-canvas)] text-[var(--habino-brand)] flex items-center justify-center border border-[var(--habino-border)]">
             <FolderTree className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-[var(--habino-ink)] flex items-center gap-2 flex-wrap">
               سرفصل‌های ۳ سطحی حسابداری هابینو
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)]">
                 گروه • کل • معین
               </span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
               کدینگ جامع، منطبق با استاندارد سازمان حسابرسی با تفکیک ماهیت و تفصیلی‌پذیری
             </p>
           </div>
@@ -222,7 +222,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
 
           <button
             onClick={handlePrintCoding}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[var(--habino-canvas)] hover:bg-slate-200 text-[var(--habino-ink)] border border-[var(--habino-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             چاپ کدینگ
@@ -232,65 +232,65 @@ export const ChartOfAccountsView: React.FC<Props> = ({
 
       {/* Summary Badges Bar */}
       <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">سطح ۱: گروه‌های حساب</p>
-            <p className="text-base font-bold text-slate-900 font-mono mt-0.5">{toPersianDigits(totalGroupsCount)} گروه</p>
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">سطح ۱: گروه‌های حساب</p>
+            <p className="text-base font-bold text-[var(--habino-ink)] font-mono mt-0.5">{toPersianDigits(totalGroupsCount)} گروه</p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-xs">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)] flex items-center justify-center font-bold text-xs">
             ۱
           </div>
         </div>
 
-        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">سطح ۲: حساب‌های کل</p>
-            <p className="text-base font-bold text-slate-900 font-mono mt-0.5">{toPersianDigits(totalKolsCount)} حساب</p>
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">سطح ۲: حساب‌های کل</p>
+            <p className="text-base font-bold text-[var(--habino-ink)] font-mono mt-0.5">{toPersianDigits(totalKolsCount)} حساب</p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-xs">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)] flex items-center justify-center font-bold text-xs">
             ۲
           </div>
         </div>
 
-        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">سطح ۳: حساب‌های معین</p>
-            <p className="text-base font-bold text-slate-900 font-mono mt-0.5">{toPersianDigits(totalMoeinsCount)} سرفصل</p>
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">سطح ۳: حساب‌های معین</p>
+            <p className="text-base font-bold text-[var(--habino-ink)] font-mono mt-0.5">{toPersianDigits(totalMoeinsCount)} سرفصل</p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)] flex items-center justify-center font-bold text-xs">
             ۳
           </div>
         </div>
 
-        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">سطح ۴: تفصیلی شناور</p>
-            <p className="text-base font-bold text-emerald-700 font-medium mt-0.5">فعال و متصل</p>
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">سطح ۴: تفصیلی شناور</p>
+            <p className="text-base font-bold text-emerald-700 dark:text-emerald-400 font-medium mt-0.5">فعال و متصل</p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold text-xs">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-emerald-600 dark:text-emerald-400 border border-[var(--habino-border)] flex items-center justify-center font-bold text-xs">
             ۴
           </div>
         </div>
       </div>
 
       {/* Filter & Search Toolbar */}
-      <div className="no-print bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-1">
-          <div className="relative flex-1 max-w-md">
+      <div className="no-print bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-1 flex-wrap">
+          <div className="relative flex-1 min-w-[200px] max-w-md">
             <input
               type="text"
               placeholder="جستجو در عنوان، کد معین، کد کل یا شرح حساب..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white text-slate-800"
+              className="w-full pl-3 pr-8 py-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)]"
             />
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-[var(--habino-ink-muted)] absolute right-2.5 top-2.5" />
           </div>
 
           <select
             value={selectedGroupFilter}
             onChange={e => setSelectedGroupFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:bg-white cursor-pointer"
+            className="px-3 py-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)] font-medium cursor-pointer"
           >
             <option value="all">همه گروه‌ها (۱ تا ۹)</option>
             {STANDARD_ACCOUNT_GROUPS.map(g => (
@@ -301,7 +301,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="flex items-center gap-3 text-xs text-[var(--habino-ink-muted)]">
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
             بدهکار
@@ -325,21 +325,21 @@ export const ChartOfAccountsView: React.FC<Props> = ({
           return (
             <div
               key={group.code}
-              className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden"
+              className="bg-[var(--habino-surface)] rounded-2xl border border-[var(--habino-border)] shadow-2xs overflow-hidden"
             >
               {/* Level 1: Group Header */}
               <div
                 onClick={() => toggleGroup(group.code)}
-                className="p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors flex items-center justify-between cursor-pointer select-none border-b border-slate-200"
+                className="p-3.5 bg-[var(--habino-canvas)]/60 hover:bg-[var(--habino-canvas)] transition-colors flex items-center justify-between cursor-pointer select-none border-b border-[var(--habino-border)]"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs font-mono shadow-2xs">
+                  <div className="w-7 h-7 rounded-lg bg-[var(--habino-surface)] text-[var(--habino-brand)] border border-[var(--habino-brand)]/40 flex items-center justify-center font-bold text-xs font-mono shadow-2xs">
                     {group.code}
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <h3 className="text-xs font-bold text-[var(--habino-ink)] flex items-center gap-2 flex-wrap">
                       {group.title}
-                      <span className="text-[10px] font-normal text-slate-500">({group.description})</span>
+                      <span className="text-[10px] font-normal text-[var(--habino-ink-muted)]">({group.description})</span>
                     </h3>
                   </div>
                 </div>
@@ -516,16 +516,16 @@ export const ChartOfAccountsView: React.FC<Props> = ({
 
       {/* Add Custom Moein Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--habino-surface)] w-full max-w-md rounded-2xl shadow-xl border border-[var(--habino-border)] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-[var(--habino-canvas)] border-b border-[var(--habino-border)] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <FolderTree className="w-4 h-4 text-blue-600" />
-                <h3 className="text-xs font-bold text-slate-800">تعریف حساب معین جدید (سطح ۳)</h3>
+                <FolderTree className="w-4 h-4 text-[var(--habino-brand)]" />
+                <h3 className="text-xs font-bold text-[var(--habino-ink)]">تعریف حساب معین جدید (سطح ۳)</h3>
               </div>
               <button
                 onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-[var(--habino-ink-muted)] hover:text-[var(--habino-ink)] p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

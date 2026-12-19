@@ -218,19 +218,19 @@ export const FloatingTafsiliView: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {/* Top Header */}
-      <div className="no-print bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="no-print bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center border border-purple-100">
+          <div className="w-10 h-10 rounded-xl bg-[var(--habino-canvas)] text-[var(--habino-brand)] flex items-center justify-center border border-[var(--habino-border)]">
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-[var(--habino-ink)] flex items-center gap-2 flex-wrap">
               ماژول تفصیلی شناور اشخاص، شرکا و مراکز هزینه
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)]">
                 سطح ۴ حسابداری
               </span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
               یکپارچه‌سازی گردش چندمعینی (دریافتنی، پرداختنی، جاری شرکا) با حفظ شناسنامه واحد
             </p>
           </div>
@@ -239,7 +239,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => handleOpenAddModal('partner')}
-            className="flex items-center gap-1.5 px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             id="btn-add-partner-tafsili"
           >
             <Plus className="w-4 h-4" />
@@ -247,7 +247,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
           </button>
           <button
             onClick={handlePrintList}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[var(--habino-canvas)] hover:bg-slate-200 text-[var(--habino-ink)] border border-[var(--habino-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             چاپ فهرست
@@ -257,76 +257,76 @@ export const FloatingTafsiliView: React.FC<Props> = ({
 
       {/* Overview Cards */}
       <div className="no-print grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3.5 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">کل تفصیلی‌های شناور</p>
-            <p className="text-lg font-bold text-slate-900 font-mono mt-0.5">
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">کل تفصیلی‌های شناور</p>
+            <p className="text-lg font-bold text-[var(--habino-ink)] font-mono mt-0.5">
               {toPersianDigits(tafsiliWithBalances.length)} مورد
             </p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-ink-muted)] border border-[var(--habino-border)] flex items-center justify-center font-bold">
             <Tag className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3.5 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">مجموع مطالبات (بدهکاران)</p>
-            <p className="text-sm font-bold text-emerald-700 font-mono mt-0.5">
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">مجموع مطالبات (بدهکاران)</p>
+            <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono mt-0.5">
               {formatCurrency(sumDebts, currency)}
             </p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400 flex items-center justify-center font-bold">
             {toPersianDigits(totalDebtors.length)}
           </div>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3.5 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">مجموع بدهی‌ها (بستانکاران)</p>
-            <p className="text-sm font-bold text-rose-700 font-mono mt-0.5">
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">مجموع بدهی‌ها (بستانکاران)</p>
+            <p className="text-sm font-bold text-rose-700 dark:text-rose-400 font-mono mt-0.5">
               {formatCurrency(sumCredits, currency)}
             </p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 flex items-center justify-center font-bold">
             {toPersianDigits(totalCreditors.length)}
           </div>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between">
+        <div className="bg-[var(--habino-surface)] p-3.5 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] text-slate-500 font-medium">شرکا و مراکز هزینه</p>
-            <p className="text-lg font-bold text-purple-700 font-mono mt-0.5">
+            <p className="text-[11px] text-[var(--habino-ink-muted)] font-medium">شرکا و مراکز هزینه</p>
+            <p className="text-lg font-bold text-[var(--habino-brand)] font-mono mt-0.5">
               {toPersianDigits(
                 tafsiliWithBalances.filter(t => t.type === 'partner' || t.type === 'cost_center').length
               )}{' '}
               حساب
             </p>
           </div>
-          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 rounded-lg bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)] flex items-center justify-center font-bold">
             <Briefcase className="w-4 h-4" />
           </div>
         </div>
       </div>
 
       {/* Filter Bar */}
-      <div className="no-print bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-1">
-          <div className="relative flex-1 max-w-sm">
+      <div className="no-print bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-1 flex-wrap">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <input
               type="text"
               placeholder="جستجو در کد، نام شخص، تلفن یا کد ملی..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white text-slate-800"
+              className="w-full pl-3 pr-8 py-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)]"
             />
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-[var(--habino-ink-muted)] absolute right-2.5 top-2.5" />
           </div>
 
           <select
             value={selectedTypeFilter}
             onChange={e => setSelectedTypeFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:bg-white cursor-pointer"
+            className="px-3 py-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)] font-medium cursor-pointer"
           >
             <option value="all">همه دسته‌بندی‌ها</option>
             <option value="partner">شرکا و سهامداران</option>

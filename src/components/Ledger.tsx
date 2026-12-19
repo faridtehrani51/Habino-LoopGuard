@@ -140,19 +140,31 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     return 'chart';
   });
 
+  const scrollLedgerPageToTop = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    const main = document.querySelector<HTMLElement>('main');
+    if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
+  };
+
+  const revealGeneralLedgerView = () => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.getElementById('general-ledger-view')?.scrollIntoView({
+          behavior: 'auto',
+          block: 'start'
+        });
+      });
+    });
+  };
+
   const setActiveTab = (tab: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification') => {
     if (['ocr', 'verification'].includes(tab) && !isPlatformAdmin) return;
     setActiveTabState(tab);
     localStorage.setItem('habino_ledger_subtab', tab);
     if (tab === 'ledger') {
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          document.getElementById('general-ledger-view')?.scrollIntoView({
-            behavior: 'auto',
-            block: 'start'
-          });
-        });
-      });
+      revealGeneralLedgerView();
+    } else {
+      scrollLedgerPageToTop();
     }
   };
 
@@ -160,6 +172,11 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     if (!initialSubTab || (['ocr', 'verification'].includes(initialSubTab) && !isPlatformAdmin)) return;
     setActiveTabState(initialSubTab);
     localStorage.setItem('habino_ledger_subtab', initialSubTab);
+    if (initialSubTab === 'ledger') {
+      revealGeneralLedgerView();
+    } else {
+      scrollLedgerPageToTop();
+    }
   }, [initialSubTab, isPlatformAdmin]);
 
   React.useEffect(() => {
@@ -193,6 +210,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     if (openJournalModalNonce === undefined || openJournalModalNonce < 1) return;
     setActiveTab('journal');
     setManualJournalPageOpen(true);
+    scrollLedgerPageToTop();
   }, [openJournalModalNonce]);
 
   const fiscalClosingPreview = useMemo(() => {
@@ -866,17 +884,19 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
   };
 
   return (
-    <div className="space-y-6" id="ledger-module">
+    <div className="space-y-4" id="ledger-module">
+      {!isManualJournalPageOpen && (
+      <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-800" id="ledger-title">دفتر کل و دفتر روزنامه حسابداری</h2>
-          <p className="text-sm text-slate-500">مشاهده کارت حساب‌های دفتر کل، مانده در گردش، دفتر روزنامه ترتیبی و تراز آزمایشی</p>
+          <h2 className="text-lg font-bold text-[var(--habino-ink)]" id="ledger-title">دفتر کل و دفتر روزنامه حسابداری</h2>
+          <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">مشاهده کارت حساب‌های دفتر کل، مانده در گردش، دفتر روزنامه ترتیبی و تراز آزمایشی</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={handlePrintReport}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[var(--habino-surface)] hover:bg-slate-200 text-[var(--habino-ink)] border border-[var(--habino-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             چاپ گزارش
@@ -886,6 +906,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
               setJournalError(null);
               setDate(getCurrentJalaliDate());
               setManualJournalPageOpen(true);
+              scrollLedgerPageToTop();
             }}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             id="create-journal-entry-btn"
@@ -896,50 +917,50 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
         </div>
       </div>
 
-      {/* KPI Cards */}
+      {/* KPI Cards (only on summary views; Chart of Accounts, Tafsili, Closing, OCR & Verification render their own compact summary) */}
       {activeTab === 'contacts' ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">کل طرف‌حساب‌های تجاری</span>
-            <p className="text-lg font-bold text-slate-900 mt-1 font-mono">{contactStats.totalCount} مخاطب</p>
-            <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-500">
-              <span className="text-emerald-700 font-bold">{contactStats.debtorsCount} بد</span>
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">کل طرف‌حساب‌های تجاری</span>
+            <p className="text-lg font-bold text-[var(--habino-ink)] mt-1 font-mono">{contactStats.totalCount} مخاطب</p>
+            <div className="flex items-center gap-1.5 mt-1 text-[11px] text-[var(--habino-ink-muted)]">
+              <span className="text-emerald-700 dark:text-emerald-400 font-bold">{contactStats.debtorsCount} بد</span>
               <span>•</span>
-              <span className="text-rose-700 font-bold">{contactStats.creditorsCount} بس</span>
+              <span className="text-rose-700 dark:text-rose-400 font-bold">{contactStats.creditorsCount} بس</span>
               <span>•</span>
-              <span className="text-slate-500">{contactStats.settledCount} تسویه</span>
+              <span>{contactStats.settledCount} تسویه</span>
             </div>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">مجموع مطالبات (بدهکاران تجاری)</span>
-            <p className="text-lg font-bold text-emerald-700 mt-1">
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع مطالبات (بدهکاران تجاری)</span>
+            <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">
               {formatCurrency(contactStats.totalDebtorsBalance, settings.currency)}
             </p>
-            <span className="text-[11px] text-emerald-600 font-medium">طلب قطعی از مشتریان و خریداران</span>
+            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">طلب قطعی از مشتریان و خریداران</span>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">مجموع تعهدات (بستانکاران تجاری)</span>
-            <p className="text-lg font-bold text-rose-700 mt-1">
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع تعهدات (بستانکاران تجاری)</span>
+            <p className="text-lg font-bold text-rose-700 dark:text-rose-400 mt-1">
               {formatCurrency(contactStats.totalCreditorsBalance, settings.currency)}
             </p>
-            <span className="text-[11px] text-rose-600 font-medium">بدهی قطعی به تأمین‌کنندگان و طلبکاران</span>
+            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">بدهی قطعی به تأمین‌کنندگان و طلبکاران</span>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">خالص موازنه طرف‌حساب‌ها</span>
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">خالص موازنه طرف‌حساب‌ها</span>
             <p className={`text-lg font-bold mt-1 ${
-              contactStats.netBalance > 0 ? 'text-emerald-700' :
-              contactStats.netBalance < 0 ? 'text-rose-700' :
-              'text-slate-800'
+              contactStats.netBalance > 0 ? 'text-emerald-700 dark:text-emerald-400' :
+              contactStats.netBalance < 0 ? 'text-rose-700 dark:text-rose-400' :
+              'text-[var(--habino-ink)]'
             }`}>
               {formatCurrency(Math.abs(contactStats.netBalance), settings.currency)}
             </p>
             <span className={`text-[11px] font-medium ${
-              contactStats.netBalance > 0 ? 'text-emerald-600' :
-              contactStats.netBalance < 0 ? 'text-rose-600' :
-              'text-slate-500'
+              contactStats.netBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' :
+              contactStats.netBalance < 0 ? 'text-rose-600 dark:text-rose-400' :
+              'text-[var(--habino-ink-muted)]'
             }`}>
               {contactStats.netBalance > 0 ? 'مازاد مطالبات (بدهکار خالص)' :
                contactStats.netBalance < 0 ? 'مازاد تعهدات (بستانکار خالص)' :
@@ -947,52 +968,52 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             </span>
           </div>
         </div>
-      ) : (
+      ) : (activeTab === 'journal' || activeTab === 'ledger' || activeTab === 'trial') ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">تعداد رکوردهای ثبتی</span>
-            <p className="text-lg font-bold text-slate-900 mt-1 font-mono">{accountingEntries.length} آرتیکل</p>
-            <span className="text-[11px] text-blue-600 font-medium">سند رسمی دوطرفه</span>
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">تعداد رکوردهای ثبتی</span>
+            <p className="text-lg font-bold text-[var(--habino-ink)] mt-1 font-mono">{accountingEntries.length} آرتیکل</p>
+            <span className="text-[11px] text-[var(--habino-brand)] font-medium">سند رسمی دوطرفه</span>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">گردش بدهکار کل</span>
-            <p className="text-lg font-bold text-emerald-700 mt-1">
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">گردش بدهکار کل</span>
+            <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">
               {formatCurrency(trialBalance.grandDebit, settings.currency)}
             </p>
-            <span className="text-[11px] text-emerald-600 font-medium">دفاتر مالی هابینو</span>
+            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">دفاتر مالی هابینو</span>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">گردش بستانکار کل</span>
-            <p className="text-lg font-bold text-rose-700 mt-1">
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">گردش بستانکار کل</span>
+            <p className="text-lg font-bold text-rose-700 dark:text-rose-400 mt-1">
               {formatCurrency(trialBalance.grandCredit, settings.currency)}
             </p>
-            <span className="text-[11px] text-rose-600 font-medium">طرف بستانکار اسناد</span>
+            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">طرف بستانکار اسناد</span>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-xs font-semibold text-slate-500">وضعیت توازن دفاتر</span>
+          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">وضعیت توازن دفاتر</span>
             <div className="flex items-center gap-1.5 mt-2">
               {trialBalance.isBalanced ? (
                 <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span className="text-sm font-bold text-emerald-700">کاملاً متوازن (تراز)</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">کاملاً متوازن (تراز)</span>
                 </>
               ) : (
                 <>
-                  <AlertCircle className="w-4 h-4 text-rose-600" />
-                  <span className="text-sm font-bold text-rose-700">دارای ناترازی اسناد</span>
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                  <span className="text-sm font-bold text-rose-700 dark:text-rose-400">دارای ناترازی اسناد</span>
                 </>
               )}
             </div>
-            <span className="text-[11px] text-slate-400 font-medium">مبتنی بر منطق سه‌سطحی</span>
+            <span className="text-[11px] text-[var(--habino-ink-muted)] font-medium">مبتنی بر منطق سه‌سطحی</span>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Navigation Tabs between Chart / Journal / Ledger / Tafsili / Trial Balance / Contacts */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             onClick={() => setActiveTab('chart')}
@@ -1034,7 +1055,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             onClick={() => setActiveTab('tafsili')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'tafsili'
-                ? 'bg-purple-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-tafsili"
@@ -1046,7 +1067,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             onClick={() => setActiveTab('trial')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'trial'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-trial"
@@ -1058,7 +1079,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             onClick={() => setActiveTab('contacts')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'contacts'
-                ? 'bg-indigo-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-contacts"
@@ -1070,7 +1091,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             onClick={() => setActiveTab('closing')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'closing'
-                ? 'bg-amber-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-closing"
@@ -1082,24 +1103,24 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             onClick={() => setActiveTab('ocr')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'ocr'
-                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs'
-                : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/60'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-ocr"
           >
-            <Receipt className="w-3.5 h-3.5 text-indigo-500" />
+            <Receipt className="w-3.5 h-3.5" />
             اتوماسیون و OCR اسناد
           </button>}
           {isPlatformAdmin && <button
             onClick={() => setActiveTab('verification')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'verification'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300/80'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
             id="ledger-tab-verification"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <ShieldCheck className="w-3.5 h-3.5" />
             آزمون خودکار تراز و دفتر کل
           </button>}
         </div>
@@ -1947,20 +1968,22 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
         </div>
       )}
       </div>
+      </div>
+      )}
 
       {/* Manual Journal Entry Page */}
       {isManualJournalPageOpen && (
         <section
           aria-labelledby="manual-journal-title"
-          className="absolute inset-0 z-10 flex min-h-0 items-center justify-center overflow-hidden bg-slate-50 p-2 sm:p-3"
+          className="flex w-full min-h-0 items-start justify-center p-1 sm:p-2"
         >
           <div
             dir="rtl"
-            className="flex h-full max-h-[56rem] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-xl sm:p-4"
+            className="flex w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3 shadow-sm sm:p-4"
           >
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 pb-2">
-              <h3 id="manual-journal-title" className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <Scale className="w-5 h-5 text-blue-600" />
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--habino-border)] pb-2">
+              <h3 id="manual-journal-title" className="flex items-center gap-2 text-base font-bold text-[var(--habino-ink)]">
+                <Scale className="w-5 h-5 text-[var(--habino-brand)]" />
                 ثبت سند دوبل حسابداری (دفتر روزنامه و کل)
               </h3>
               <div className="flex items-center gap-2">
@@ -2019,7 +2042,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
             <form
               onSubmit={handleSubmit}
-              className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto text-xs"
+              className="flex min-h-0 flex-1 flex-col gap-2 text-xs"
             >
               <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3">
                 <div>

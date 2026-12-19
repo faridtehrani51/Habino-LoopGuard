@@ -33,6 +33,13 @@ if (!agentTable) errors.push('agent_roadmap_ingestion_reports missing from maste
 if (!auditMigrationSql.includes('CREATE INDEX IF NOT EXISTS idx_agent_roadmap_ingestion_reports_tenant')) {
   errors.push('20261219 audit migration missing idx_agent_roadmap_ingestion_reports_tenant index.');
 }
+const auditV2Path = path.join(migrationsDir, '20261224_audit_log_v2.sql');
+const auditV2Sql = fs.existsSync(auditV2Path) ? fs.readFileSync(auditV2Path, 'utf8') : '';
+for (const column of ['ip', 'user_agent', 'request_id', 'ticket_id', 'changes', 'summary_fa']) {
+  if (!new RegExp(`ADD COLUMN IF NOT EXISTS ${column}\\b`, 'i').test(auditV2Sql)) {
+    errors.push(`20261224 Audit Log v2 migration missing ${column} column.`);
+  }
+}
 if (!/ALTER TABLE public\.agent_roadmap_ingestion_reports ENABLE ROW LEVEL SECURITY/i.test(allSql)) {
   errors.push('agent_roadmap_ingestion_reports missing ENABLE ROW LEVEL SECURITY.');
 }

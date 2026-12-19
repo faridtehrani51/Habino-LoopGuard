@@ -43,6 +43,7 @@ interface LoginModalProps {
   onSuccess?: () => void;
   initialMode?: 'login' | 'register' | 'profile';
   onOpenUpgradeModal?: () => void;
+  onOpenProfilePage?: () => void;
 }
 
 const getAuthCallbackType = (): 'invite' | 'recovery' | null => {
@@ -58,7 +59,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   onSuccess,
   initialMode,
-  onOpenUpgradeModal
+  onOpenUpgradeModal,
+  onOpenProfilePage
 }) => {
   const {
     currentUser,
@@ -1286,30 +1288,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               )}
 
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="flex items-center gap-3 sm:col-span-2">
-                  {avatarPreview ? (
-                    <img src={avatarPreview} alt="" className="h-16 w-16 rounded-full object-cover" />
-                  ) : (
-                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--habino-accent)] text-lg font-black text-[var(--habino-accent-contrast)]">
-                      {(profileFullName || currentUser?.fullName || 'کاربر').trim().charAt(0)}
-                    </div>
-                  )}
-                  <label className="cursor-pointer rounded-lg border border-[var(--habino-border)] px-3 py-2 text-xs font-bold">
-                    {avatarUploading ? 'در حال بهینه‌سازی...' : 'انتخاب/تغییر عکس'}
-                    <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={event => void handleAvatarFile(event.target.files?.[0])} />
-                  </label>
-                </div>
-                <input value={profileFullName} onChange={e => setProfileFullName(e.target.value)} placeholder="نام و نام خانوادگی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
-                <input value={profilePhone} onChange={e => setProfilePhone(e.target.value)} placeholder="شماره تماس" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
-                <input value={profileJobTitle} onChange={e => setProfileJobTitle(e.target.value)} placeholder="عنوان شغلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
-                <input value={profileNationalCode} onChange={e => setProfileNationalCode(e.target.value)} placeholder="کد ملی / پرسنلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
-                <textarea value={profileBio} onChange={e => setProfileBio(e.target.value)} placeholder="شرح کوتاه شغلی" className="rounded-lg border border-slate-200 px-3 py-2 text-xs sm:col-span-2" rows={3} />
-                <button type="button" onClick={() => void handleSaveMyProfile()} disabled={profileSaving} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white sm:col-span-2 disabled:opacity-60">
-                  {profileSaving ? 'در حال ذخیره...' : 'ذخیره مشخصات من'}
+              {onOpenProfilePage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenProfilePage();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>مدیریت پروفایل، رمز عبور و امنیت حساب</span>
                 </button>
-                {profileFeedback && <p role="status" className="text-xs text-slate-600 sm:col-span-2">{profileFeedback}</p>}
-              </div>
+              )}
 
               {/* Upgrade Trigger Button */}
               {onOpenUpgradeModal && (

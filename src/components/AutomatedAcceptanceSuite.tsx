@@ -645,7 +645,10 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
           grandTotal: 50000000,
           tenantId: 'tenant_test'
         });
-        const hmacSignature = await calculateWebhookHmacSignature(samplePayload, 'whsec_test_secret_key_8849');
+        const hmacSignature = await calculateWebhookHmacSignature(
+          samplePayload,
+          `test_${crypto.getRandomValues(new Uint32Array(4)).join('_')}`
+        );
         const plugins = getStoredGuildPlugins();
 
         const t8End = performance.now();

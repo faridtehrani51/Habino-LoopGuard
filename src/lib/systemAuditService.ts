@@ -24,6 +24,12 @@ export interface SystemAuditEvent {
   resourceType: string | null;
   resourceId: string | null;
   correlationId: string | null;
+  ip?: string | null;
+  userAgent?: string | null;
+  requestId?: string | null;
+  ticketId?: string | null;
+  changes?: Record<string, { before: unknown; after: unknown }> | null;
+  summaryFa?: string | null;
   outcome: SystemAuditOutcome;
   reasonCode: string | null;
   eventSource: 'application' | 'database';
@@ -72,6 +78,8 @@ const AUDIT_ACTION_LABELS_FA: Record<string, string> = {
   USER_LOGIN: 'ورود موفق کاربر',
   APP_LOGOUT: 'خروج از سامانه',
   USER_LOGOUT: 'خروج کاربر',
+  EMERGENCY_DESKTOP_LOCKED: 'قفل اضطراری میز',
+  EMERGENCY_DESKTOP_UNLOCKED: 'بازگشایی میز پس از قفل اضطراری',
   LOGIN_FAILED: 'تلاش ناموفق برای ورود',
   PASSWORD_CHANGED: 'تغییر رمز عبور حساب',
   QUICK_ROLE_SWITCH: 'تغییر سریع نقش آزمایشی',

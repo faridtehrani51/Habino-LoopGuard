@@ -816,7 +816,7 @@ export const OpenCommerceStudio: React.FC = () => {
                     handleCopy(
                       generateWooCommerceBridgeSnippet(
                         'https://api.habino.ir/v1/integrations/woocommerce',
-                        'whsec_e4b8a2c1d0f3e6a9c7b5d1f8e2a4c6b8',
+                        '',
                         currentActiveKey
                       ),
                       'php_snippet'
@@ -837,7 +837,7 @@ export const OpenCommerceStudio: React.FC = () => {
                 <pre>
                   {generateWooCommerceBridgeSnippet(
                     'https://api.habino.ir/v1/integrations/woocommerce',
-                    'whsec_e4b8a2c1d0f3e6a9c7b5d1f8e2a4c6b8',
+                    '',
                     currentActiveKey
                   )}
                 </pre>

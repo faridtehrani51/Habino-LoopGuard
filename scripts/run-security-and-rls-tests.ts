@@ -42,7 +42,8 @@ const secretPatterns = [
   { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\b/ },
   { name: 'Google API key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
   { name: 'Secret key', re: /\bsk-[A-Za-z0-9_-]{12,}\b/ },
-  { name: 'Supabase secret', re: /\bsb_secret_[A-Za-z0-9_-]+\b/ }
+  { name: 'Supabase secret', re: /\bsb_secret_[A-Za-z0-9_-]+\b/ },
+  { name: 'Webhook secret', re: /\bwhsec_[A-Za-z0-9_-]{12,}\b/ }
 ];
 const scannerPath = path.resolve(process.cwd(), 'scripts', 'run-security-and-rls-tests.ts');
 const secretFindings = secretScanFiles
@@ -1243,13 +1244,12 @@ const consentSyncSource = serverSource.slice(
 const consentSettingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Settings.tsx'), 'utf8');
 const consentMirrorIsAtomicAndOwnerBound =
   consentSettingsSource.includes('دسترسی موقت ۳۰ دقیقه‌ای پشتیبانی') &&
-  consentSettingsSource.includes('فعال‌سازی ۲۴ ساعته') &&
   consentSettingsSource.includes('لغو فوری مجوز') &&
   consentSyncSource.includes("user.app_metadata?.role !== 'tenant_owner'") &&
   consentSyncSource.includes("tenantClaim !== tenantId") &&
   consentSyncSource.includes("rpc('rpc_sync_support_access_consent'") &&
   consentSyncSource.includes('durationMinutes - 30') &&
-  consentSyncSource.includes('durationMinutes - 1440') &&
+  !consentSyncSource.includes('durationMinutes - 1440') &&
   consentMigrationSource.includes("UPDATE public.tenants") &&
   consentMigrationSource.includes("INSERT INTO public.company_settings") &&
   consentMigrationSource.includes("'supportAccessUpdatedAt'") &&

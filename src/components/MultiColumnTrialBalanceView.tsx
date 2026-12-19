@@ -114,19 +114,19 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {/* Header & Balance Status */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
+          <div className="w-10 h-10 rounded-xl bg-[var(--habino-canvas)] text-[var(--habino-brand)] flex items-center justify-center border border-[var(--habino-border)]">
             <Scale className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-[var(--habino-ink)] flex items-center gap-2 flex-wrap">
               گزارش تراز آزمایشی ۲، ۴ و ۶ ستونی هابینو
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)]">
                 موازنه قطعی دفاتر
               </span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">
               ارزیابی موازنه گردش و مانده حساب‌ها در سطوح گروه، کل، معین و تفصیلی شناور
             </p>
           </div>
@@ -134,20 +134,20 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
 
         <div className="flex items-center gap-2 flex-wrap">
           {trialResult.isBalanced ? (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold shadow-2xs">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 rounded-xl text-xs font-bold shadow-2xs">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               دفاتر کاملاً تراز و متوازن است
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-800 border border-rose-200 rounded-xl text-xs font-bold shadow-2xs">
-              <AlertTriangle className="w-4 h-4 text-rose-600" />
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-800 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 rounded-xl text-xs font-bold shadow-2xs">
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               هشدار ناترازی دفاتر: {formatCurrency(trialResult.difference, currency)}
             </div>
           )}
 
           <button
             onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[var(--habino-canvas)] hover:bg-slate-200 text-[var(--habino-ink)] border border-[var(--habino-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             خروجی اکسل (CSV)
@@ -164,15 +164,15 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
       </div>
 
       {/* Control Switchers: Mode (2, 4, 6 col) & Level (Group, Kol, Moein, Tafsili) */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Column Mode Selector */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-bold text-slate-500 ml-1">تعداد ستون‌ها:</span>
+          <span className="text-xs font-bold text-[var(--habino-ink-muted)] ml-1">تعداد ستون‌ها:</span>
           <button
             onClick={() => setColumnMode('2_col')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
               columnMode === '2_col'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -182,7 +182,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
             onClick={() => setColumnMode('4_col')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
               columnMode === '4_col'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -192,7 +192,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
             onClick={() => setColumnMode('6_col')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
               columnMode === '6_col'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -202,7 +202,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
 
         {/* Accounting Level Selector */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-bold text-slate-500 ml-1">سطح گزارش:</span>
+          <span className="text-xs font-bold text-[var(--habino-ink-muted)] ml-1">سطح گزارش:</span>
           <button
             onClick={() => setLevel('kol')}
             className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
@@ -237,7 +237,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
             onClick={() => setLevel('tafsili')}
             className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
               level === 'tafsili'
-                ? 'bg-purple-600 text-white font-bold'
+                ? 'bg-blue-600 text-white font-bold'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -247,26 +247,26 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
       </div>
 
       {/* Secondary Search & Date Filters */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-1">
           <input
             type="text"
             placeholder="جستجوی کد یا نام حساب در ردیف‌های تراز..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            className="w-full max-w-sm pl-3 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white text-slate-800"
+            className="w-full max-w-sm pl-3 pr-3 py-1.5 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-xl text-xs text-[var(--habino-ink)]"
           />
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-600 flex-wrap">
-          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+        <div className="flex items-center gap-2 text-xs text-[var(--habino-ink-muted)] flex-wrap">
+          <Calendar className="w-3.5 h-3.5" />
           <span>از تاریخ:</span>
           <input
             type="text"
             placeholder="1403/01/01"
             value={startDate}
             onChange={e => setStartDate(e.target.value)}
-            className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center"
+            className="w-24 px-2 py-1 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-lg text-xs font-mono text-center text-[var(--habino-ink)]"
           />
           <span>تا تاریخ:</span>
           <input
@@ -274,7 +274,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
             placeholder="1403/12/29"
             value={endDate}
             onChange={e => setEndDate(e.target.value)}
-            className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center"
+            className="w-24 px-2 py-1 bg-[var(--habino-canvas)] border border-[var(--habino-border)] rounded-lg text-xs font-mono text-center text-[var(--habino-ink)]"
           />
           {(startDate || endDate) && (
             <button
@@ -291,7 +291,7 @@ export const MultiColumnTrialBalanceView: React.FC<Props> = ({
       </div>
 
       {/* Trial Balance Multi-Column Table */}
-      <div id="trial-balance-print-content" className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div id="trial-balance-print-content" className="bg-[var(--habino-surface)] rounded-2xl border border-[var(--habino-border)] overflow-hidden shadow-xs">
         <div className="trial-balance-print-header">
           <h1>گزارش رسمی تراز آزمایشی هابینو</h1>
           <p>

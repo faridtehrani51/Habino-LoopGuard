@@ -1,6 +1,27 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+.habino-privacy-mode [data-private="true"] {
+  color: transparent !important;
+  text-shadow: none !important;
+  position: relative;
+  user-select: none;
+}
+
+.habino-privacy-mode [data-private="true"]::after {
+  content: "••••";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  color: var(--habino-ink-muted);
+  background: var(--habino-canvas);
+  font-family: "Vazirmatn", sans-serif;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+}
+
 @layer base {
   :root {
     --habino-accent: #ea580c;
@@ -1549,6 +1570,13 @@
 @media print {
   @page {
     margin: 12mm;
+  }
+  .habino-privacy-mode [data-private="true"] {
+    color: inherit !important;
+  }
+  .habino-privacy-mode [data-private="true"]::after {
+    content: none !important;
+    display: none !important;
   }
 
   body.habino-print-portal-active > *:not(#habino-print-portal) {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { requestSupabaseLogin } from '../lib/supabaseAuth';
+import { EmergencyLockPinCard } from './EmergencyLockPinCard';
 import { CurrencyType, InvoiceTemplate, InvoiceDesignConfig, SSODisketteConfig } from '../types';
 import {
   Settings as SettingsIcon,
@@ -453,7 +454,7 @@ export const Settings: React.FC<SettingsProps> = ({
     return () => window.clearInterval(timer);
   }, [supportAccessActive]);
 
-  const handleSupportAccessChange = async (enable: boolean, durationMinutes: 30 | 1440 = 1440) => {
+  const handleSupportAccessChange = async (enable: boolean, durationMinutes: 30 = 30) => {
     if (currentUser?.role !== 'tenant_owner' || isUpdatingSupportAccess) return;
     setIsUpdatingSupportAccess(true);
     setSupportAccessFeedback(null);
@@ -920,14 +921,6 @@ export const Settings: React.FC<SettingsProps> = ({
                 >
                   {isUpdatingSupportAccess ? 'در حال ذخیره...' : supportAccessActive ? 'تمدید دسترسی موقت ۳۰ دقیقه‌ای' : 'دسترسی موقت ۳۰ دقیقه‌ای پشتیبانی'}
                 </button>
-                <button
-                  type="button"
-                  disabled={isUpdatingSupportAccess}
-                  onClick={() => void handleSupportAccessChange(true, 1440)}
-                  className="rounded-xl border border-sky-300 bg-white px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 disabled:opacity-50"
-                >
-                  {supportAccessActive ? 'تمدید دسترسی ۲۴ ساعته' : 'فعال‌سازی ۲۴ ساعته'}
-                </button>
                 {supportAccessActive && (
                   <button
                     type="button"
@@ -941,6 +934,7 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
             </section>
           )}
+          <EmergencyLockPinCard />
           <SecuritySettingsTab />
         </div>
       )}

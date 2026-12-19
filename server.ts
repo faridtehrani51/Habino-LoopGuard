@@ -4572,10 +4572,10 @@ async function createApp() {
     if (allowSupportReadOnlyAccess) {
       const durationMinutes = (expiresAtMs - updatedAtMs) / 60_000;
       if (
-        (Math.abs(durationMinutes - 30) > 1 && Math.abs(durationMinutes - 1440) > 1) ||
+        Math.abs(durationMinutes - 30) > 1 ||
         expiresAtMs <= Date.now()
       ) {
-        res.status(400).json({ success: false, error: 'مدت مجوز باید دقیقاً ۳۰ دقیقه یا ۲۴ ساعت و در آینده باشد.' });
+        res.status(400).json({ success: false, error: 'مدت مجوز باید دقیقاً ۳۰ دقیقه و در آینده باشد.' });
         return;
       }
     }
@@ -5409,6 +5409,7 @@ async function createApp() {
 
   const TENANT_SECURITY_AUDIT_ACTIONS = [
     'APP_LOGIN', 'APP_LOGOUT', 'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED',
+    'EMERGENCY_DESKTOP_LOCKED', 'EMERGENCY_DESKTOP_UNLOCKED',
     'PASSWORD_CHANGED', 'QUICK_ROLE_SWITCH', 'TENANT_SWITCHED', 'TENANT_SWITCH',
     'SETTINGS_UPDATED', 'SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED',
     'USER_CREATED', 'USER_UPDATED', 'USER_DELETED', 'TENANT_CREATED', 'TENANT_UPDATED',
@@ -5436,6 +5437,7 @@ async function createApp() {
   const TENANT_SECURITY_CATEGORY_ACTIONS: Record<string, string[]> = {
     security: [
       'APP_LOGIN', 'APP_LOGOUT', 'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED',
+      'EMERGENCY_DESKTOP_LOCKED', 'EMERGENCY_DESKTOP_UNLOCKED',
       'PASSWORD_CHANGED', 'SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED',
       'AUDIT_LOG_READ', 'SUPPORT_IMPERSONATION_STARTED', 'PLATFORM_IMPERSONATION_STARTED',
       'PLATFORM_IMPERSONATION_ENDED', 'SUPER_ADMIN_AUTH', 'SUPER_ADMIN_ROLE_CHANGED',
@@ -5514,6 +5516,16 @@ async function createApp() {
       ? req.body.reasonCode.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 40)
       : null;
 
+    const forwardedFor = typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim().slice(0, 64)
+      : '';
+    const clientIp = forwardedFor || (req.ip ? String(req.ip).slice(0, 64) : null);
+    const userAgent = typeof req.headers['user-agent'] === 'string'
+      ? req.headers['user-agent'].slice(0, 256)
+      : null;
+    const requestId = typeof req.headers['x-request-id'] === 'string'
+      ? req.headers['x-request-id'].slice(0, 64)
+      : null;
     const { error: insertError } = await serviceClient.from('system_audit_events').insert({
       tenant_id: tenantId,
       actor_id: authData.user.id,
@@ -5522,6 +5534,9 @@ async function createApp() {
       resource_type: typeof req.body?.resourceType === 'string' ? req.body.resourceType.slice(0, 64) : null,
       resource_id: typeof req.body?.resourceId === 'string' ? req.body.resourceId.slice(0, 128) : null,
       correlation_id: typeof req.body?.correlationId === 'string' ? req.body.correlationId.slice(0, 64) : null,
+      ip: clientIp || null,
+      user_agent: userAgent,
+      request_id: requestId,
       outcome,
       reason_code: rawReasonCode || null,
       event_source: 'application'
@@ -5770,6 +5785,12 @@ async function createApp() {
         resourceType: row.resource_type,
         resourceId: row.resource_id,
         correlationId: row.correlation_id,
+        ip: row.ip || null,
+        userAgent: row.user_agent || null,
+        requestId: row.request_id || null,
+        ticketId: row.ticket_id || null,
+        changes: row.changes || null,
+        summaryFa: row.summary_fa || null,
         outcome: row.outcome,
         reasonCode: row.reason_code,
         eventSource: row.event_source,

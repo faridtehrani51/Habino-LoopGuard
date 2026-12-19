@@ -752,10 +752,10 @@ export const Dashboard: React.FC<{
                 <section data-dashboard-widget-id="my_today_sales" style={{ order: dashboardWidgetOrder('my_today_sales') }} className="rounded-xl bg-[var(--habino-canvas)] p-3 text-xs">
                   <div className="font-bold">فروش امروز من</div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-4">
-                    <span>تعداد: <strong>{toPersianDigits(myTodaySales.count)}</strong></span>
-                    <span>فروش: <strong>{formatCurrency(myTodaySales.total, settings.currency)}</strong></span>
-                    <span>وصول‌شده: <strong>{formatCurrency(myTodaySales.paid, settings.currency)}</strong></span>
-                    <span>نسیه: <strong>{formatCurrency(myTodaySales.credit, settings.currency)}</strong></span>
+                    <span data-private="true">تعداد: <strong>{toPersianDigits(myTodaySales.count)}</strong></span>
+                    <span data-private="true">فروش: <strong>{formatCurrency(myTodaySales.total, settings.currency)}</strong></span>
+                    <span data-private="true">وصول‌شده: <strong>{formatCurrency(myTodaySales.paid, settings.currency)}</strong></span>
+                    <span data-private="true">نسیه: <strong>{formatCurrency(myTodaySales.credit, settings.currency)}</strong></span>
                   </div>
                   {myTodaySales.invoices.length > 0 && (
                     <div className="mt-3 space-y-1">

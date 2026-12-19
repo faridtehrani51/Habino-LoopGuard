@@ -258,6 +258,15 @@ const fieldHelpTooltip = fs.readFileSync(path.join(process.cwd(), 'src/component
 assert.match(fieldHelpTooltip, /createPortal/);
 assert.match(fieldHelpTooltip, /onMouseEnter/);
 assert.match(fieldHelpTooltip, /onClick/);
+
+const privacyAndLockSource = read('src/App.tsx');
+assert.match(privacyAndLockSource, /data-emergency-lock/);
+assert.match(privacyAndLockSource, /event\.code === 'KeyL'/);
+assert.match(privacyAndLockSource, /UserProfilePage/);
+assert.match(privacyAndLockSource, /habino_emergency_pin_hash/);
+assert.match(privacyAndLockSource, /EMERGENCY_DESKTOP_LOCKED/);
+assert.match(privacyAndLockSource, /EMERGENCY_DESKTOP_UNLOCKED/);
+assert.doesNotMatch(privacyAndLockSource, /event\.code === 'KeyH'/);
 assert.match(fieldHelpTooltip, /event\.key === 'Escape'/);
 assert.match(fieldHelpTooltip, /type="button"/);
 assert.match(fieldHelpTooltip, /event\.stopPropagation\(\)/);
