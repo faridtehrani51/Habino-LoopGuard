@@ -157,7 +157,7 @@ export const StressTestEngineStudio: React.FC<StressTestEngineStudioProps> = ({
     a.href = url;
     a.download = `Habino-StressTest-1000Docs-Report-${Date.now()}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   };
 
   return (
@@ -199,7 +199,7 @@ export const StressTestEngineStudio: React.FC<StressTestEngineStudioProps> = ({
             {!isRunning ? (
               <button
                 onClick={handleStartStressTest}
-                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-900/40 flex items-center gap-2 transition-all active:scale-95"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Play className="w-5 h-5 fill-white" />
                 شروع شبیه‌ساز {targetDocCount.toLocaleString('fa-IR')} سند
@@ -207,7 +207,7 @@ export const StressTestEngineStudio: React.FC<StressTestEngineStudioProps> = ({
             ) : (
               <button
                 onClick={handleAbort}
-                className="px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl shadow-lg shadow-rose-900/40 flex items-center gap-2 transition-all animate-pulse"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer animate-pulse"
               >
                 <Square className="w-5 h-5 fill-white" />
                 توقف اضطراری آزمون
@@ -894,7 +894,7 @@ export const StressTestEngineStudio: React.FC<StressTestEngineStudioProps> = ({
                         {doc.latencyMs} ms
                       </td>
                       <td className="py-2.5 px-3 text-center">
-                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-bold">
+                        <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
                           اتمیک تأیید شد
                         </span>
                       </td>

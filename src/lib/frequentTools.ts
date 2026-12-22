@@ -70,7 +70,7 @@ export const FREQUENT_TOOL_CATALOG: FrequentToolDefinition[] = [
   },
   {
     id: 'invoices',
-    label: 'فاکتورها و اسناد',
+    label: 'صدور فاکتور',
     targetModuleId: 'invoices',
     kind: 'module',
     icon: FileText,

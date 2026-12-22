@@ -656,7 +656,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, ini
               type="button"
               onClick={handleUpgrade}
               disabled={isProcessing}
-              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
             >
               {isProcessing ? (
                 <span>در حال اعمال ارتقا...</span>

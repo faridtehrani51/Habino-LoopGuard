@@ -1240,6 +1240,7 @@ export type UserPermission =
   | 'accounting:view_reports'    // مشاهده ترازنامه، سود و زیان و گزارش‌های تحلیلی
   | 'accounting:view_profit'     // مشاهده سود خالص، حاشیه سود و سرمایه کسب‌وکار
   | 'accounting:delete_records'  // حذف دائمی اسناد و فاکتورها
+  | 'crm:access'                 // دسترسی به CRM و گفت‌وگوی داخلی مستأجر
   | 'inventory:manage_stock'     // تعریف کالا و خدمات و موجودی انبار
   | 'tax:submit_mowadian'        // ارسال فاکتورها به سامانه مودیان
   | 'ai:use_synapse_cfo';        // استفاده از هوش مصنوعی سیناپس و مشاور CFO

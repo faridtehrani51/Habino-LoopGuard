@@ -756,24 +756,24 @@ export const Projects: React.FC = () => {
                             <td className="p-3 text-slate-600">{bid.warrantyMonths} ماه</td>
                             <td className="p-3 font-bold text-blue-600">{bid.technicalScore} / ۱۰۰</td>
                             <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              <span className={`text-[11px] font-semibold whitespace-nowrap ${
                                 bid.finalBalancedScore >= 80
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'text-emerald-700'
                                   : bid.finalBalancedScore >= 60
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-rose-100 text-rose-800'
+                                  ? 'text-amber-700'
+                                  : 'text-rose-700'
                               }`}>
                                 {bid.finalBalancedScore} نمره کل
                               </span>
                             </td>
                             <td className="p-3">
                               {bid.isDumpingSuspected ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-100 px-2 py-0.5 rounded-md" title={bid.dumpingAuditNote}>
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 whitespace-nowrap" title={bid.dumpingAuditNote}>
                                   <AlertTriangle className="w-3 h-3" />
                                   دامپینگ مشکوک
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded-md">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
                                   <CheckCircle2 className="w-3 h-3" />
                                   سالم و مجاز
                                 </span>
@@ -814,7 +814,7 @@ export const Projects: React.FC = () => {
                       const res = await selectWinner(tender.id);
                       setActiveView('smart_contracts');
                     }}
-                    className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2 self-end sm:self-auto active:scale-95"
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5 self-end sm:self-auto"
                   >
                     <Award className="w-4 h-4" />
                     <span>انتخاب برنده توسط سایرافلو و صدور قرارداد دیجیتال</span>
@@ -1294,7 +1294,7 @@ export const Projects: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-md"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
                 >
                   تحلیل و اعتبارسنجی توسط سایرافلو
                 </button>

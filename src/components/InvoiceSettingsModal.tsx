@@ -198,10 +198,16 @@ export const InvoiceSettingsModal: React.FC<InvoiceSettingsModalProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
+    const previousHtmlOverflow = document.documentElement.style.overflow;
     const previousBodyOverflow = document.body.style.overflow;
+    const previousOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehaviorY = 'none';
     return () => {
+      document.documentElement.style.overflow = previousHtmlOverflow;
       document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = previousOverscrollBehaviorY;
     };
   }, []);
 

@@ -885,7 +885,7 @@ export const DocumentOcrStudio: React.FC<DocumentOcrStudioProps> = ({ onNavigate
             <button
               onClick={handleInjectToLedger}
               disabled={isProcessing}
-              className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-black text-xs sm:text-sm rounded-2xl shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {isProcessing ? (
                 <RefreshCw className="w-5 h-5 animate-spin" />

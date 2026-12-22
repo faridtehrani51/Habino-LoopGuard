@@ -170,10 +170,12 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
   useEffect(() => {
     if (!mobileMenuOpen) return;
 
+    const previousHtmlOverflow = document.documentElement.style.overflow;
     const previousBodyOverflow = document.body.style.overflow;
     const previousOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
     const syncMobileScrollLock = () => {
       const shouldLockScroll = window.innerWidth < 1024;
+      document.documentElement.style.overflow = shouldLockScroll ? 'hidden' : previousHtmlOverflow;
       document.body.style.overflow = shouldLockScroll ? 'hidden' : previousBodyOverflow;
       document.documentElement.style.overscrollBehaviorY = shouldLockScroll
         ? 'none'
@@ -192,6 +194,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
     return () => {
       window.removeEventListener('resize', syncMobileScrollLock);
       document.removeEventListener('keydown', handleEscapeKey);
+      document.documentElement.style.overflow = previousHtmlOverflow;
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overscrollBehaviorY = previousOverscrollBehaviorY;
     };
@@ -428,7 +431,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 onEnterAccounting('dashboard', 'classic');
                 setMobileMenuOpen(false);
               }}
-              className="w-full py-3.5 px-4 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold text-center"
+              className="w-full py-2 px-4 rounded-lg bg-[#1e877d] hover:bg-[#187067] text-white text-xs font-semibold text-center"
             >
               {currentUser ? 'بازگشت به میزکار مالی' : 'ورود به پنل حسابداری'}
             </button>
@@ -438,7 +441,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                 onOpenLogin();
                 setMobileMenuOpen(false);
               }}
-              className="w-full py-3 px-4 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 text-sm font-semibold text-center"
+              className="w-full py-2 px-4 rounded-lg border border-slate-700 bg-slate-900 text-slate-100 text-xs font-semibold text-center"
             >
               {currentUser ? `حساب کاربری: ${currentUser.fullName}` : 'ورود یا ثبت‌نام حساب کاربری'}
             </button>
@@ -512,6 +515,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                     <div className="flex flex-wrap items-center gap-3 pt-1">
                       <button
                         type="button"
+                        data-hero-cta="true"
                         onClick={() => onEnterAccounting('dashboard', 'classic')}
                         className="px-6 py-3.5 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
@@ -520,6 +524,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                       </button>
                       <button
                         type="button"
+                        data-hero-cta="true"
                         onClick={() => (currentUser ? onEnterAccounting('dashboard', 'classic') : onOpenLogin())}
                         className={`px-5 py-3.5 rounded-xl border text-sm font-semibold transition-colors cursor-pointer ${
                           isDark
@@ -953,7 +958,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                       <button
                         type="button"
                         onClick={() => onEnterAccounting('dashboard', 'classic')}
-                        className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                        className={`w-full py-2 px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                           plan.highlighted
                             ? 'bg-[#1e877d] hover:bg-[#187067] text-white'
                             : isDark
@@ -1026,6 +1031,7 @@ export const HabinoLandingPage: React.FC<HabinoLandingPageProps> = ({
                   </div>
                   <button
                     type="button"
+                    data-hero-cta="true"
                     onClick={() => onEnterAccounting('dashboard', 'classic')}
                     className="px-7 py-3.5 rounded-xl bg-[#1e877d] hover:bg-[#187067] text-white text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >

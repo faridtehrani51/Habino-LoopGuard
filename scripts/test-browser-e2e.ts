@@ -677,7 +677,7 @@ async function run() {
       await welcomeDialog.locator('button[aria-label="بستن"]').click();
       await page.setViewportSize({ width: 1440, height: 900 });
 
-      const invoiceNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'فاکتورها و اسناد' });
+      const invoiceNavItem = page.locator('#accounting-sidebar-nav [data-accounting-nav]').filter({ hasText: 'صدور فاکتور' });
       await invoiceNavItem.click();
       await page.waitForSelector('#invoices-module');
       const invoiceFilterSize = await page.locator('[data-invoice-type-filters="true"]').evaluate(element => ({
@@ -818,16 +818,60 @@ async function run() {
         await page.emulateMedia({ media: 'print' });
         const printChecks = await page.evaluate(() => {
           const printable = document.querySelector('#printable-invoice') as HTMLElement | null;
-          if (!printable) return { exists: false, dir: '', overflow: true };
+          if (!printable) return { exists: false, dir: '', overflow: true, lowContrastCells: [] as string[] };
           const table = printable.querySelector('table');
+          const lowContrastCells: string[] = [];
+          for (const td of Array.from(printable.querySelectorAll('table tbody td')) as HTMLElement[]) {
+            const text = (td.innerText || '').trim();
+            if (!text) continue;
+            const fgMatch = getComputedStyle(td).color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+            if (!fgMatch) continue;
+            const foreground: [number, number, number] = [Number(fgMatch[1]), Number(fgMatch[2]), Number(fgMatch[3])];
+            let background: [number, number, number] = [255, 255, 255];
+            let current: HTMLElement | null = td;
+            while (current) {
+              const bgMatch = getComputedStyle(current).backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+              if (bgMatch && (bgMatch[4] === undefined || Number(bgMatch[4]) > 0.5)) {
+                background = [Number(bgMatch[1]), Number(bgMatch[2]), Number(bgMatch[3])];
+                break;
+              }
+              current = current.parentElement;
+            }
+            const weights = [0.2126, 0.7152, 0.0722];
+            let foregroundLuminance = 0;
+            let backgroundLuminance = 0;
+            for (let channel = 0; channel < 3; channel += 1) {
+              let foregroundLinear = foreground[channel] / 255;
+              foregroundLinear = foregroundLinear <= 0.04045
+                ? foregroundLinear / 12.92
+                : ((foregroundLinear + 0.055) / 1.055) ** 2.4;
+              let backgroundLinear = background[channel] / 255;
+              backgroundLinear = backgroundLinear <= 0.04045
+                ? backgroundLinear / 12.92
+                : ((backgroundLinear + 0.055) / 1.055) ** 2.4;
+              foregroundLuminance += foregroundLinear * weights[channel];
+              backgroundLuminance += backgroundLinear * weights[channel];
+            }
+            const contrast = (Math.max(foregroundLuminance, backgroundLuminance) + 0.05)
+              / (Math.min(foregroundLuminance, backgroundLuminance) + 0.05);
+            if (contrast < 3.0) {
+              lowContrastCells.push(`"${text.slice(0, 24)}" fg=rgb(${foreground.join(',')}) bg=rgb(${background.join(',')}) ratio=${contrast.toFixed(2)}`);
+            }
+          }
           return {
             exists: true,
             dir: getComputedStyle(printable).direction,
-            overflow: table ? table.scrollWidth > printable.clientWidth + 4 : printable.scrollWidth > printable.clientWidth + 4
+            overflow: table ? table.scrollWidth > printable.clientWidth + 4 : printable.scrollWidth > printable.clientWidth + 4,
+            lowContrastCells
           };
         });
         assert.equal(printChecks.exists, true, `Missing #printable-invoice for ${formatKey}`);
         assert.equal(printChecks.dir, 'rtl', `Print invoice (${formatKey}) must be RTL`);
+        assert.deepEqual(
+          printChecks.lowContrastCells,
+          [],
+          `Low-contrast / invisible table cells detected in dark-mode invoice (${formatKey}): ${printChecks.lowContrastCells.join(' | ')}`
+        );
         const pdfBuf = await page.pdf({ printBackground: true, ...pdfOptions });
         assert.equal(pdfBuf.subarray(0, 5).toString('utf8'), '%PDF-', `${formatKey} output must be a valid PDF`);
         assert.ok(pdfBuf.length > 1000, `${formatKey} PDF must not be empty (${pdfBuf.length} bytes)`);
@@ -981,21 +1025,35 @@ async function run() {
       await ledgerFlyoutBtn.click();
       const ledgerFlyout = page.locator('[data-sidebar-flyout="ledger"]');
       await ledgerFlyout.waitFor();
-      await ledgerFlyout.getByRole('menuitem', { name: 'کدینگ و سرفصل حساب‌ها' }).click();
-      await page.waitForFunction(
-        () => document.getElementById('ledger-tab-chart')?.className.includes('bg-blue-600') === true,
-        null,
-        { timeout: 5_000 }
-      );
+      await ledgerFlyout.getByRole('menuitem', { name: 'داشبورد و میانبرهای مالی' }).click();
+      await page.waitForSelector('#ledger-hub');
+      assert.equal(await page.locator('[id^="ledger-tab-"]').count(), 0, 'Hub must not render the legacy 9-tab horizontal bar');
+
+      await page.locator('#ledger-hub-card-chart').click();
+      await page.waitForSelector('#chart-of-accounts-tree');
+      assert.equal(await page.locator('#ledger-hub').count(), 0, 'Opening Chart of Accounts must isolate it from the hub');
+      assert.equal(await page.locator('#create-journal-entry-btn').count(), 0, 'Spoke view must not repeat the global manual journal button');
+      await page.getByRole('button', { name: 'بازگشت به مالی و حسابداری' }).click();
+      await page.waitForSelector('#ledger-hub');
+
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'سرفصل‌های سه‌سطحی (کدینگ حساب‌ها)' })
+        .click();
+      await page.waitForSelector('#chart-of-accounts-tree');
+
+      await ledgerFlyoutBtn.click();
+      await page.locator('[data-sidebar-flyout="ledger"]')
+        .getByRole('menuitem', { name: 'مرور طرف‌های حساب' })
+        .click();
+      await page.waitForSelector('#contacts-ledger-review');
+
       await ledgerFlyoutBtn.click();
       await page.locator('[data-sidebar-flyout="ledger"]')
         .getByRole('menuitem', { name: 'دفتر روزنامه ترتیبی' })
         .click();
-      await page.waitForFunction(
-        () => document.getElementById('ledger-tab-journal')?.className.includes('bg-slate-900') === true,
-        null,
-        { timeout: 5_000 }
-      );
+      await page.waitForSelector('#general-journal-view');
+
       await page.evaluate(() => {
         document.body.style.minHeight = '250vh';
         window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -1006,19 +1064,12 @@ async function run() {
       await page.locator('[data-sidebar-flyout="ledger"]')
         .getByRole('menuitem', { name: 'دفتر کل حساب‌ها' })
         .click();
-      await page.waitForFunction(
-        () => {
-          const view = document.getElementById('general-ledger-view');
-          const top = view?.getBoundingClientRect().top;
-          return top !== undefined && top >= 60 && top < 140;
-        },
-        null,
-        { timeout: 5_000 }
-      );
-      assert.equal(
-        await page.locator('#general-ledger-view').evaluate(element => Math.round(element.getBoundingClientRect().top)),
-        80,
-        'Selecting General Ledger must reveal its table near the top, below the sticky header'
+      await page.waitForSelector('#general-ledger-view');
+      await page.waitForFunction(() => Math.round(window.scrollY) === 0, null, { timeout: 5_000 });
+      const ledgerTop = await page.locator('#general-ledger-view').evaluate(element => Math.round(element.getBoundingClientRect().top));
+      assert.ok(
+        ledgerTop >= 60 && ledgerTop <= 260,
+        `Selecting General Ledger must start cleanly near the top without dashboard bloat (got ${ledgerTop}px)`
       );
       const ledgerScrollMetrics = await page.locator('#general-ledger-view .ledger-horizontal-scroll').evaluate(element => ({
         clientWidth: element.clientWidth,
@@ -1050,6 +1101,7 @@ async function run() {
         .click();
       const manualJournalPage = page.locator('main [aria-labelledby="manual-journal-title"]');
       await manualJournalPage.waitFor();
+      assert.equal(await page.locator('#ledger-hub').count(), 0, 'Manual journal must open without hub dashboards');
       const manualJournalLayout = await manualJournalPage.evaluate(element => {
         const form = element.querySelector('form');
         return {
@@ -1082,8 +1134,9 @@ async function run() {
           mobileManualJournalLayout.dialogScrollWidth <= mobileManualJournalLayout.dialogClientWidth + 1,
         `Manual journal form must fit without scrolling at 390x844: ${JSON.stringify(mobileManualJournalLayout)}`
       );
-      await manualJournalPage.locator('button[aria-label="بازگشت به دفتر کل"]').click();
-      assert.equal(await manualJournalPage.count(), 0, 'Manual journal page back action must return to the ledger');
+      await manualJournalPage.locator('button[aria-label="بازگشت به مالی و حسابداری"]').click();
+      await page.waitForSelector('#ledger-hub');
+      assert.equal(await manualJournalPage.count(), 0, 'Manual journal page back action must return to the accounting hub');
       await page.setViewportSize({ width: 1440, height: 900 });
 
       await ledgerFlyoutBtn.click();
@@ -1510,7 +1563,7 @@ async function run() {
       await page.waitForSelector('#dashboard-title', { timeout: 15_000 });
 
       // Warm lazy-loaded module chunks online (before Service Worker takes over on reload)
-      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("فاکتورها")');
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("صدور فاکتور")');
       await page.waitForSelector('#invoices-module', { timeout: 10_000 });
       await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("چک‌های صیادی")');
       await page.waitForSelector('button:has-text("ثبت چک")', { timeout: 10_000 });
@@ -1524,7 +1577,7 @@ async function run() {
       await context.setOffline(true);
       await page.evaluate(() => window.dispatchEvent(new Event('offline')));
       await page.waitForTimeout(200);
-      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("فاکتورها")');
+      await page.click('#accounting-sidebar-nav [data-accounting-nav]:has-text("صدور فاکتور")');
       await page.waitForSelector('#invoices-module', { timeout: 10_000 });
 
       // Double-click quick navigation safety: rapid clicks create no duplicates or crashes

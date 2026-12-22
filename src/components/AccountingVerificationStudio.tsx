@@ -308,7 +308,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
               id="btn-run-all-tests"
               onClick={runSuite}
               disabled={isRunning}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-medium text-sm transition-all shadow-lg shadow-emerald-900/30 disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors shadow-xs disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${isRunning ? 'animate-spin' : ''}`} />
               <span>{isRunning ? 'در حال اجرای آزمون‌ها...' : 'اجرای مجدد آزمون‌های خودکار'}</span>
@@ -317,7 +317,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
             <button
               id="btn-copy-cert"
               onClick={handleCopyCertificate}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-sm border border-slate-700 transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
               title="کپی شناسنامه ممیزی"
             >
               {copiedCert ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-slate-400" />}
@@ -327,7 +327,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
             <button
               id="btn-download-json"
               onClick={handleDownloadJSON}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-sm border border-slate-700 transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
               title="دانلود فایل JSON آزمون"
             >
               <Download className="w-4 h-4 text-slate-400" />
@@ -337,7 +337,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
             <button
               id="btn-print-report"
               onClick={handlePrint}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-sm border border-slate-700 transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
               title="چاپ کارنامه رسمی آزمون"
             >
               <Printer className="w-4 h-4 text-slate-400" />
@@ -958,7 +958,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
                     <th className="p-3">تاریخ</th>
                     <th className="p-3">سند</th>
                     <th className="p-3">کد حساب</th>
-                    <th className="p-3">شرح رویداد مالی</th>
+                    <th className="p-3 min-w-[240px] whitespace-nowrap">شرح رویداد مالی</th>
                     <th className="p-3 text-left">بدهکار (ریال)</th>
                     <th className="p-3 text-left">بستانکار (ریال)</th>
                     <th className="p-3 text-left text-amber-300">مانده تجمعی پس از ثبت</th>
@@ -972,7 +972,7 @@ export const AccountingVerificationStudio: React.FC<AccountingVerificationStudio
                       <td className="p-3 font-sans text-slate-400">{line.date}</td>
                       <td className="p-3 text-cyan-300">{line.documentNumber}</td>
                       <td className="p-3 font-bold text-slate-300">{line.accountCode}</td>
-                      <td className="p-3 font-sans max-w-xs truncate" title={line.description}>
+                      <td className="p-3 font-sans min-w-[240px] max-w-md leading-relaxed" title={line.description}>
                         {line.description}
                       </td>
                       <td className="p-3 text-left text-emerald-400 font-bold">

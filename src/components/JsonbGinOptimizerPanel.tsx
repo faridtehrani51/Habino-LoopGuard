@@ -196,7 +196,7 @@ export const JsonbGinOptimizerPanel: React.FC = () => {
           <div className="md:col-span-4 flex flex-col gap-2">
             <button
               onClick={handleRunExplainTest}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
             >
               <Zap className="w-4 h-4 text-amber-300" />
               <span>اجرای بنچمارک ایندکس GIN</span>
@@ -275,7 +275,7 @@ export const JsonbGinOptimizerPanel: React.FC = () => {
                     {idx.description}
                   </td>
                   <td className="p-3 text-center">
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] inline-flex items-center gap-1">
+                    <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 whitespace-nowrap">
                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                       <span>فعال و تراز</span>
                     </span>

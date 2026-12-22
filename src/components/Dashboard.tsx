@@ -25,6 +25,7 @@ import {
   Key,
   X,
   BookOpen,
+  MessageSquare,
   Pin,
   SlidersHorizontal,
   Check
@@ -651,7 +652,7 @@ export const Dashboard: React.FC<{
           </button>}
         </div>
 
-        {(canShowModule('analytics') || canShowModule('reports') || canManageWorkspace) && (
+        {(canShowModule('analytics') || canShowModule('reports') || canShowModule('crm') || canManageWorkspace) && (
           <div className="mt-3 pt-2.5 border-t border-[var(--habino-border)] flex flex-wrap items-center gap-3 text-xs">
             {canShowModule('reports') && (
               <button
@@ -671,6 +672,17 @@ export const Dashboard: React.FC<{
               >
                 <BarChart3 className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
                 <span>تحلیل ماهانه</span>
+              </button>
+            )}
+            {canShowModule('crm') && (
+              <button
+                type="button"
+                onClick={() => onNavigate('crm')}
+                className="inline-flex items-center gap-1.5 text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)] font-medium transition-colors cursor-pointer"
+                id="quick-crm-btn"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[var(--habino-accent)]" />
+                <span>پرونده‌ها و گفت‌وگوها</span>
               </button>
             )}
             {canManageWorkspace && (

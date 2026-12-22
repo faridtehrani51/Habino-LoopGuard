@@ -1101,6 +1101,73 @@ export function runLayer4RoleAndViewportContracts(): FaultLayerSummary {
         : `تنظیم viewport یا چیدمان نیازمند بازبینی است (overflow=${overflowPx}px، blocksZoom=${blocksPinchZoom}).`,
       details: ok ? [] : [`viewport="${viewportMeta}"`, `scrollWidth=${scrollW}, clientWidth=${clientW}`]
     });
+
+    // ۴.۳ بررسی عرض افقی ستون‌های شرح/توضیحات جداول برای جلوگیری از فشرده‌شدن عمودی متن
+    const t3Start = nowHighRes();
+    const squeezedColumns: string[] = [];
+    const descHeaderRegex = /(شرح|توضیحات|description|memo|narration)/i;
+    for (const table of Array.from(document.querySelectorAll('table'))) {
+      const tableRect = table.getBoundingClientRect();
+      if (tableRect.width < 480 || tableRect.height === 0) continue;
+      const headers = Array.from(table.querySelectorAll('thead th'));
+      headers.forEach((th, colIdx) => {
+        const headerText = (th.textContent || '').trim();
+        if (!descHeaderRegex.test(headerText)) return;
+        const thRect = th.getBoundingClientRect();
+        if (thRect.width > 0 && thRect.width < 160) {
+          squeezedColumns.push(`ستون «${headerText}» عرض ${Math.round(thRect.width)}px (< 160px)`);
+          return;
+        }
+        const cells = Array.from(table.querySelectorAll(`tbody tr > td:nth-child(${colIdx + 1})`));
+        for (const td of cells.slice(0, 20)) {
+          const tdText = (td.textContent || '').trim();
+          const tdRect = td.getBoundingClientRect();
+          if (tdText.length >= 28 && tdRect.width > 0 && tdRect.height > tdRect.width * 1.15) {
+            squeezedColumns.push(`سلول «${headerText}» بیش‌ازحد عمودی شده (${Math.round(tdRect.width)}×${Math.round(tdRect.height)}px)`);
+            break;
+          }
+        }
+      });
+    }
+    probes.push({
+      id: 'l4_table_description_horizontal_layout',
+      layer: 'layer4_roles_and_viewport',
+      titleFa: 'گسترش افقی ستون‌های شرح سند و تراکنش در جداول فعال',
+      status: squeezedColumns.length > 0 ? 'warning' : 'pass',
+      durationMs: round2(nowHighRes() - t3Start),
+      summaryFa:
+        squeezedColumns.length === 0
+          ? 'تمام ستون‌های شرح/توضیحات در جداول قابل‌مشاهده عرض افقی استاندارد دارند.'
+          : `${squeezedColumns.length} ستون شرح در جداول فعال بیش‌ازحد فشرده یا عمودی است.`,
+      details: squeezedColumns.slice(0, 6)
+    });
+
+    // ۴.۴ بررسی نبود منوهای بازشوی شناور بر پایه <details> بدون بسته‌شدن خودکار
+    const t4Start = nowHighRes();
+    const stickyDetailsMenus: string[] = [];
+    for (const detailsEl of Array.from(document.querySelectorAll('details'))) {
+      const panel = Array.from(detailsEl.children).find(
+        child => child.tagName.toLowerCase() !== 'summary'
+      ) as HTMLElement | undefined;
+      if (!panel) continue;
+      const pos = getComputedStyle(panel).position;
+      if (pos === 'absolute' || pos === 'fixed') {
+        const label = (detailsEl.querySelector('summary')?.textContent || 'منوی بازشو').trim();
+        stickyDetailsMenus.push(`منوی «${label.slice(0, 32)}» با <details> شناور ساخته شده و خودکار بسته نمی‌شود`);
+      }
+    }
+    probes.push({
+      id: 'l4_floating_details_dropdown_guard',
+      layer: 'layer4_roles_and_viewport',
+      titleFa: 'بسته‌شدن خودکار منوها و لیست‌های بازشوی شناور',
+      status: stickyDetailsMenus.length > 0 ? 'warning' : 'pass',
+      durationMs: round2(nowHighRes() - t4Start),
+      summaryFa:
+        stickyDetailsMenus.length === 0
+          ? 'هیچ منوی بازشوی شناور چسبان (<details>) در صفحه فعال یافت نشد.'
+          : `${stickyDetailsMenus.length} منوی بازشوی شناور نیازمند تبدیل به منوی کنترل‌شده با بسته‌شدن خودکار است.`,
+      details: stickyDetailsMenus.slice(0, 6)
+    });
   } else {
     probes.push({
       id: 'l4_viewport_zoom_and_overflow',
@@ -1109,6 +1176,24 @@ export function runLayer4RoleAndViewportContracts(): FaultLayerSummary {
       status: 'pass',
       durationMs: round2(nowHighRes() - t2Start),
       summaryFa: 'در اجرای CLI بدون مرورگر، قرارداد DOM در سطح کد و پایپلاین رگرسیون کنترل می‌شود.',
+      details: []
+    });
+    probes.push({
+      id: 'l4_table_description_horizontal_layout',
+      layer: 'layer4_roles_and_viewport',
+      titleFa: 'گسترش افقی ستون‌های شرح سند و تراکنش (محیط CLI بدون DOM)',
+      status: 'pass',
+      durationMs: 0,
+      summaryFa: 'در اجرای CLI بدون DOM، عرض ستون‌های شرح توسط ممیزی ایستا TableDescriptionWidthAudit کنترل می‌شود.',
+      details: []
+    });
+    probes.push({
+      id: 'l4_floating_details_dropdown_guard',
+      layer: 'layer4_roles_and_viewport',
+      titleFa: 'بسته‌شدن خودکار منوهای بازشوی شناور (محیط CLI بدون DOM)',
+      status: 'pass',
+      durationMs: 0,
+      summaryFa: 'در اجرای CLI بدون DOM، بسته‌شدن خودکار منوهای شناور توسط FloatingDropdownAutoCloseAudit کنترل می‌شود.',
       details: []
     });
   }

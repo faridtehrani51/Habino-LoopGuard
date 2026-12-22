@@ -71,8 +71,10 @@ export function downloadBackupJson(snapshot: BackupSnapshot) {
   link.setAttribute('download', filename);
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 120_000);
 }
 
 /**
@@ -129,7 +131,7 @@ export function triggerDailyAutoBackup(data: StoreSnapshotInput) {
 export function exportToCsv(filename: string, headers: string[], rows: (string | number)[][]) {
   const bom = '\uFEFF'; // Byte Order Mark for Excel Persian text display
   const csvContent = bom + [
-    headers.join(','),
+    headers.map(h => `"${String(h).replace(/"/g, '""')}"`).join(','),
     ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
   ].join('\r\n');
 
@@ -141,8 +143,10 @@ export function exportToCsv(filename: string, headers: string[], rows: (string |
   link.setAttribute('download', `${filename}.csv`);
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 120_000);
 }
 
 /**

@@ -498,7 +498,7 @@ export const PublicInvoiceView: React.FC<PublicInvoiceViewProps> = ({
         id="printable-public-invoice"
         data-invoice-isolated="true"
         data-invoice-template={activeTemplate}
-        className={`max-w-4xl mx-auto bg-white shadow-xl border overflow-hidden p-6 sm:p-10 space-y-8 ${
+        className={`max-w-4xl mx-auto bg-white text-slate-900 shadow-xl border overflow-hidden p-6 sm:p-10 space-y-8 ${
           activeTemplate === 'classic' || activeTemplate === 'minimal'
             ? 'rounded-none border-slate-300'
             : activeTemplate === 'ledger'

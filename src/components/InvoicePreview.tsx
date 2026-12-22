@@ -32,7 +32,7 @@ import {
   Download,
   MessageSquareText
 } from 'lucide-react';
-import { exportSingleInvoiceToCsv } from '../lib/exportUtils';
+import { buildSafeExportFilename, downloadBlobFile, exportSingleInvoiceToCsv } from '../lib/exportUtils';
 import { ModalPortal } from './common/ModalPortal';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
@@ -79,7 +79,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   onDelete,
   isInline = false
 }) => {
-  const { settings: savedSettings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser } = useAccounting();
+  const { settings: savedSettings, clients, accountingEntries, updateInvoice, activeTenantId, currentUser, canAccessModule } = useAccounting();
   const settings = brandAssets ? { ...savedSettings, ...brandAssets } : savedSettings;
   const printRef = useRef<HTMLDivElement>(null);
   const previewViewportRef = useRef<HTMLDivElement>(null);
@@ -185,7 +185,27 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   const [previewFitMode, setPreviewFitMode] = useState<'page' | 'width'>('page');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
   const [isDownloadingImage, setIsDownloadingImage] = useState<boolean>(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsExportMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('keydown', closeEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('keydown', closeEscape, true);
+    };
+  }, [isExportMenuOpen]);
 
   const handleDownloadCsv = () => {
     try {
@@ -458,111 +478,80 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       }
     }
 
-    const images = Array.from(element.querySelectorAll('img'));
-    await Promise.all(
-      images.map(
-        img =>
-          new Promise<void>(resolve => {
-            if (img.complete) return resolve();
-            img.onload = () => resolve();
-            img.onerror = () => resolve();
-          })
-      )
-    );
+    // Clone the printable invoice onto a completely unscaled, untransformed offscreen stage
+    // so modal zoom/fit transforms never shrink or crop the exported PDF/PNG image.
+    const exportWidth = Math.max(220, Number(resolvedSheetWidth) || element.offsetWidth || 794);
+    const stage = document.createElement('div');
+    stage.setAttribute('data-invoice-export-stage', 'true');
+    stage.setAttribute('data-invoice-isolated', 'true');
+    stage.setAttribute('dir', 'rtl');
+    stage.style.cssText = [
+      'position: fixed',
+      'left: -12000px',
+      'top: 0',
+      `width: ${exportWidth}px`,
+      'margin: 0',
+      'padding: 0',
+      'background: #ffffff',
+      'color: #0f172a',
+      'transform: none',
+      'overflow: visible',
+      'z-index: -1',
+      'pointer-events: none'
+    ].join(';');
 
-    const scrollContainer = (element.closest('.printable-invoice-container') || element.closest('.overflow-y-auto')) as HTMLElement | null;
-    const originalScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
-    if (scrollContainer) {
-      scrollContainer.scrollTop = 0;
-    }
+    const clone = element.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.no-print').forEach(el => el.remove());
+    clone.style.transform = 'none';
+    clone.style.width = `${exportWidth}px`;
+    clone.style.maxWidth = 'none';
+    clone.style.height = 'auto';
+    clone.style.maxHeight = 'none';
+    clone.style.margin = '0';
+    clone.style.boxShadow = 'none';
+    clone.style.overflow = 'visible';
+    clone.style.backgroundColor = '#ffffff';
+    clone.style.color = '#0f172a';
+    clone.style.fontFamily = "'Vazirmatn', system-ui, -apple-system, sans-serif";
 
-    const fullWidth = element.scrollWidth || element.offsetWidth || 800;
-    let maxChildBottom = 0;
-    const elemRect = element.getBoundingClientRect();
-    const allDescendants = element.querySelectorAll('*');
-    allDescendants.forEach(child => {
-      const rect = (child as HTMLElement).getBoundingClientRect();
-      const bottomOffset = rect.bottom - elemRect.top;
-      if (bottomOffset > maxChildBottom) {
-        maxChildBottom = bottomOffset;
-      }
-    });
-
-    const targetHeight = Math.ceil(
-      Math.max(element.scrollHeight, element.offsetHeight, maxChildBottom + 40)
-    );
+    stage.appendChild(clone);
+    document.body.appendChild(stage);
 
     try {
-      const canvas = await html2canvas(element, {
+      const images = Array.from(clone.querySelectorAll('img'));
+      await Promise.all(
+        images.map(
+          img =>
+            new Promise<void>(resolve => {
+              if (img.complete) return resolve();
+              img.onload = () => resolve();
+              img.onerror = () => resolve();
+            })
+        )
+      );
+
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+      const fullWidth = Math.max(exportWidth, Math.ceil(clone.scrollWidth));
+      const targetHeight = Math.max(200, Math.ceil(Math.max(clone.scrollHeight, clone.offsetHeight)));
+
+      return await html2canvas(clone, {
         scale: 2,
         useCORS: true,
-        allowTaint: true,
         logging: false,
         backgroundColor: '#ffffff',
         width: fullWidth,
         height: targetHeight,
-        windowWidth: fullWidth + 120,
-        windowHeight: targetHeight + 200,
+        windowWidth: fullWidth,
+        windowHeight: targetHeight,
+        x: 0,
+        y: 0,
         scrollX: 0,
-        scrollY: 0,
-        onclone: (clonedDoc) => {
-          const noPrints = clonedDoc.querySelectorAll('.no-print');
-          noPrints.forEach((el: any) => {
-            el.style.display = 'none';
-            el.style.height = '0px';
-            el.style.margin = '0px';
-            el.style.padding = '0px';
-            el.style.overflow = 'hidden';
-          });
-
-          const clonedEl = clonedDoc.getElementById('printable-invoice');
-          if (clonedEl) {
-            let curr: HTMLElement | null = clonedEl.parentElement;
-            while (curr && curr !== clonedDoc.documentElement) {
-              curr.style.maxHeight = 'none';
-              curr.style.height = 'auto';
-              curr.style.overflow = 'visible';
-              curr.style.position = 'static';
-              curr.style.transform = 'none';
-              curr.style.margin = '0';
-              curr.style.padding = '0';
-              curr.style.boxShadow = 'none';
-              curr = curr.parentElement;
-            }
-
-            if (clonedDoc.body) {
-              clonedDoc.body.style.maxHeight = 'none';
-              clonedDoc.body.style.height = 'auto';
-              clonedDoc.body.style.overflow = 'visible';
-              clonedDoc.body.style.margin = '0';
-              clonedDoc.body.style.padding = '0';
-            }
-
-            if (clonedDoc.documentElement) {
-              clonedDoc.documentElement.style.maxHeight = 'none';
-              clonedDoc.documentElement.style.height = 'auto';
-              clonedDoc.documentElement.style.overflow = 'visible';
-            }
-
-            clonedEl.style.maxHeight = 'none';
-            clonedEl.style.height = 'auto';
-            clonedEl.style.minHeight = `${targetHeight}px`;
-            clonedEl.style.overflow = 'visible';
-            clonedEl.style.position = 'static';
-            clonedEl.style.width = `${fullWidth}px`;
-            clonedEl.style.maxWidth = 'none';
-            clonedEl.style.margin = '0';
-            clonedEl.style.boxShadow = 'none';
-            clonedEl.style.paddingBottom = '32px';
-            clonedEl.style.fontFamily = "'Vazirmatn', system-ui, -apple-system, sans-serif";
-          }
-        }
+        scrollY: 0
       });
-
-      return canvas;
     } finally {
-      if (scrollContainer) {
-        scrollContainer.scrollTop = originalScrollTop;
+      if (stage.parentNode) {
+        stage.parentNode.removeChild(stage);
       }
     }
   };
@@ -580,75 +569,85 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       let pdfHeight = 297;
 
       if (paperSize === 'a4') {
-        pdf = new jsPDF('portrait', 'mm', 'a4');
+        pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
         pdfWidth = 210;
         pdfHeight = 297;
       } else if (paperSize === 'a5_portrait') {
-        pdf = new jsPDF('portrait', 'mm', 'a5');
+        pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5', compress: true });
         pdfWidth = 148;
         pdfHeight = 210;
       } else if (paperSize === 'thermal_80') {
         pdfWidth = 80;
-        const estimatedHeight = Math.max(120, Math.ceil((canvas.height * 74) / Math.max(1, canvas.width)) + 12);
+        const estimatedHeight = Math.max(100, Math.ceil((canvas.height * 76) / Math.max(1, canvas.width)) + 6);
         pdfHeight = estimatedHeight;
-        pdf = new jsPDF('portrait', 'mm', [80, estimatedHeight]);
+        pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [80, estimatedHeight], compress: true });
       } else if (paperSize === 'thermal_58') {
         pdfWidth = 58;
-        const estimatedHeight = Math.max(100, Math.ceil((canvas.height * 54) / Math.max(1, canvas.width)) + 10);
+        const estimatedHeight = Math.max(90, Math.ceil((canvas.height * 54) / Math.max(1, canvas.width)) + 6);
         pdfHeight = estimatedHeight;
-        pdf = new jsPDF('portrait', 'mm', [58, estimatedHeight]);
+        pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [58, estimatedHeight], compress: true });
       } else {
-        pdf = new jsPDF('landscape', 'mm', 'a5');
+        pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a5', compress: true });
         pdfWidth = 210;
         pdfHeight = 148;
       }
 
       const isThermalPdf = paperSize.startsWith('thermal_');
       const margin = isThermalPdf ? 2 : paperSize.startsWith('a5') ? 5 : 8;
-      const printableWidth = pdfWidth - (margin * 2);
-      const totalRenderHeight = (canvas.height * printableWidth) / canvas.width;
-      const printableHeight = pdfHeight - (margin * 2);
-      const fitScale = isThermalPdf ? 1 : Math.min(1, printableHeight / Math.max(totalRenderHeight, 1));
-      const finalWidth = printableWidth * fitScale;
-      const finalHeight = totalRenderHeight * fitScale;
-      const offsetX = margin + (printableWidth - finalWidth) / 2;
-      const imgData = canvas.toDataURL('image/png', 1.0);
-      pdf.addImage(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight);
+      const printableWidth = pdfWidth - margin * 2;
+      const printableHeight = pdfHeight - margin * 2;
+      const totalRenderHeight = (canvas.height * printableWidth) / Math.max(1, canvas.width);
 
-      const sanitizedClient = (invoice.clientName || 'مشتری').replace(/[/\\?%*:|"<>]/g, '-').trim();
-      const filename = `Invoice_${invoice.invoiceNumber || 'factor'}_${sanitizedClient}.pdf`;
-
-      try {
-        pdf.save(filename);
-      } catch {
-        const blob = pdf.output('blob');
-        const blobUrl = URL.createObjectURL(blob);
-        const downloadLink = document.createElement('a');
-        downloadLink.href = blobUrl;
-        downloadLink.download = filename;
-        document.body.appendChild(downloadLink);
-        downloadLink.click();
-        setTimeout(() => {
-          document.body.removeChild(downloadLink);
-          URL.revokeObjectURL(blobUrl);
-        }, 1000);
+      if (isThermalPdf || totalRenderHeight <= printableHeight * 1.12) {
+        // Fill full printable width (only nudge down slightly if barely taller than one page).
+        const fitScale = isThermalPdf ? 1 : Math.min(1, printableHeight / Math.max(totalRenderHeight, 1));
+        const finalWidth = printableWidth * fitScale;
+        const finalHeight = totalRenderHeight * fitScale;
+        const offsetX = margin + (printableWidth - finalWidth) / 2;
+        const imgData = canvas.toDataURL('image/png', 1.0);
+        pdf.addImage(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight, undefined, 'FAST');
+      } else {
+        // Tall multi-page invoice: slice cleanly across full-width pages instead of shrinking to a tiny thumbnail.
+        const pageSliceHeightPx = Math.max(1, Math.floor((printableHeight * canvas.width) / printableWidth));
+        let renderedPx = 0;
+        let pageIndex = 0;
+        while (renderedPx < canvas.height) {
+          const sliceHeightPx = Math.min(pageSliceHeightPx, canvas.height - renderedPx);
+          const pageCanvas = document.createElement('canvas');
+          pageCanvas.width = canvas.width;
+          pageCanvas.height = sliceHeightPx;
+          const ctx = pageCanvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+            ctx.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
+          }
+          if (pageIndex > 0) pdf.addPage();
+          const sliceHeightMm = (sliceHeightPx * printableWidth) / canvas.width;
+          pdf.addImage(pageCanvas.toDataURL('image/png', 1.0), 'PNG', margin, margin, printableWidth, sliceHeightMm, undefined, 'FAST');
+          renderedPx += sliceHeightPx;
+          pageIndex += 1;
+        }
       }
+
+      const filename = buildSafeExportFilename(
+        ['Habino', 'Invoice', invoice.invoiceNumber || 'factor'],
+        'pdf',
+        'Habino-Invoice'
+      );
+      downloadBlobFile(pdf.output('blob'), filename);
 
       setFeedbackMsg({
         type: 'success',
-        text: `فایل PDF سند #${invoice.invoiceNumber} آماده و دانلود شد.`
+        text: `فایل PDF سند #${invoice.invoiceNumber} با کیفیت کامل دانلود شد.`
       });
       setTimeout(() => setFeedbackMsg(null), 4000);
     } catch (err) {
       console.error('Error generating PDF:', err);
-      try {
-        handlePrint();
-      } catch {
-        setFeedbackMsg({
-          type: 'error',
-          text: 'خطا در ایجاد و دانلود فایل PDF فاکتور.'
-        });
-      }
+      setFeedbackMsg({
+        type: 'error',
+        text: 'خطا در ایجاد و دانلود فایل PDF فاکتور.'
+      });
       setTimeout(() => setFeedbackMsg(null), 5000);
     } finally {
       setIsDownloadingPdf(false);
@@ -663,20 +662,23 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       const element = printRef.current;
       const canvas = await captureFullInvoiceCanvas(element);
 
-      const imgData = canvas.toDataURL('image/png', 1.0);
-      const link = document.createElement('a');
-      const sanitizedClient = (invoice.clientName || 'مشتری').replace(/[/\\?%*:|"<>]/g, '-').trim();
-      link.download = `Invoice_${invoice.invoiceNumber || 'factor'}_${sanitizedClient}.png`;
-      link.href = imgData;
-      document.body.appendChild(link);
-      link.click();
-      setTimeout(() => {
-        document.body.removeChild(link);
-      }, 500);
+      const rawBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(result => {
+          if (result && result.size > 0) resolve(result);
+          else reject(new Error('Failed to encode invoice PNG blob.'));
+        }, 'image/png');
+      });
+      const blob = rawBlob.type === 'image/png' ? rawBlob : new Blob([rawBlob], { type: 'image/png' });
+      const filename = buildSafeExportFilename(
+        ['Habino', 'Invoice', invoice.invoiceNumber || 'factor'],
+        'png',
+        'Habino-Invoice'
+      );
+      downloadBlobFile(blob, filename);
 
       setFeedbackMsg({
         type: 'success',
-        text: `تصویر کامل فاکتور (PNG) دانلود شد.`
+        text: `تصویر کامل فاکتور (${filename}) دانلود شد.`
       });
       setTimeout(() => setFeedbackMsg(null), 4000);
     } catch (err) {
@@ -977,7 +979,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
       ref={printRef}
       id="printable-invoice"
       data-invoice-isolated="true"
-      className={`paper-${paperSize} ${isCompact ? 'p-4 sm:p-6 text-xs' : 'p-6 sm:p-10 md:p-12 text-slate-900'} bg-white ${fontClass} relative select-text`}
+      className={`paper-${paperSize} ${isCompact ? 'p-4 sm:p-6 text-xs' : 'p-6 sm:p-10 md:p-12'} bg-white text-slate-900 ${fontClass} relative select-text`}
       style={{ width: resolvedSheetWidth, minHeight: isA5Portrait ? '480px' : isA5Landscape ? '380px' : '650px' }}
     >
       {design.showWatermark && (
@@ -996,7 +998,7 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
       <div
         data-invoice-template={activeTemplate}
-        className={`invoice-document-layout space-y-6 p-6 md:p-8 bg-white ${templatePresentation[activeTemplate].frame}`}
+        className={`invoice-document-layout space-y-6 p-6 md:p-8 bg-white text-slate-900 ${templatePresentation[activeTemplate].frame}`}
         style={{ '--invoice-brand-color': primaryHex } as React.CSSProperties}
       >
           {isProforma && (
@@ -1180,8 +1182,8 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 <tr key={it.id} className="hover:bg-slate-50/50">
                   <td className="p-2 text-center font-mono text-slate-500"><span className="invoice-item-number">{toPersianDigits(idx + 1)}</span></td>
                   <td className="p-2 invoice-item-description font-medium text-slate-800">{it.description}</td>
-                  <td className="p-2 text-center font-mono">{toPersianDigits(it.quantity)}</td>
-                  <td className="p-2 text-left font-mono">{formatCurrency(it.unitPrice, settings.currency)}</td>
+                  <td className="p-2 text-center font-mono tabular-nums text-slate-700">{toPersianDigits(it.quantity)}</td>
+                  <td className="p-2 text-left font-mono tabular-nums text-slate-800">{formatCurrency(it.unitPrice, settings.currency)}</td>
                   {design.showDiscountColumn && (
                     <td className="p-2 text-left font-mono text-slate-400">
                       {formatCurrency(it.discount, settings.currency)}
@@ -1365,13 +1367,13 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
 
   const previewContent = (
     <>
-    <div data-invoice-preview-frame className={isInline ? "flex w-full h-full min-h-0 min-w-0 flex-col overflow-hidden no-print" : `w-full h-full flex items-center justify-center overflow-hidden no-print ${isPreviewMaximized ? 'p-0' : ''}`}>
-      <div className={`relative bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl border border-[var(--habino-border)] w-full ${isPreviewMaximized ? 'max-w-none rounded-none' : `${containerMaxWidth} rounded-3xl`} overflow-hidden flex flex-col min-h-0 ${
-        isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-[100dvh] max-h-none' : 'h-[92dvh] max-h-[92dvh]'
+    <div data-invoice-preview-frame className={isInline ? "flex w-full h-full min-h-0 min-w-0 flex-col overflow-hidden no-print" : `w-full h-full flex items-center justify-center overflow-hidden no-print ${isPreviewMaximized ? 'p-0 bg-[var(--habino-surface)]' : ''}`}>
+      <div className={`relative bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-2xl w-full ${isPreviewMaximized ? 'max-w-none rounded-none border-0 shadow-none' : `${containerMaxWidth} rounded-3xl border border-[var(--habino-border)]`} overflow-hidden flex flex-col min-h-0 ${
+        isInline ? 'h-full max-h-full' : isPreviewMaximized ? 'h-full max-h-none' : 'h-[92dvh] max-h-[92dvh]'
       }`} dir="rtl">
         {/* Top Control Bar */}
         {!isInline && (
-          <div className="shrink-0 border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 sm:px-4 sm:py-3 flex flex-col lg:flex-row lg:items-center gap-3 no-print">
+          <div className="relative z-10 shrink-0 border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 sm:px-4 sm:py-3 flex flex-col lg:flex-row lg:items-center gap-3 no-print">
             <div className="flex items-center gap-3 min-w-0">
               <HabinoBrandLogo className="w-9 h-9 shrink-0" alt="هابینو" />
               <div className="min-w-0">
@@ -1436,28 +1438,95 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
                 یادداشت داخلی
               </button>
 
-              <details className="relative">
-                <summary className="min-h-10 list-none px-3 py-2 rounded-xl bg-[var(--habino-brand)] text-[var(--habino-brand-ink)] text-xs font-bold flex items-center gap-2 cursor-pointer">
+              <div ref={exportMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={isExportMenuOpen}
+                  onClick={() => setIsExportMenuOpen(open => !open)}
+                  className="min-h-10 px-3 py-2 rounded-xl bg-[var(--habino-brand)] text-[var(--habino-brand-ink)] text-xs font-bold flex items-center gap-2 cursor-pointer"
+                >
                   <Download className="w-4 h-4" />
                   <span>خروجی و اشتراک</span>
-                </summary>
-                <div className="absolute left-0 top-full z-30 mt-2 w-52 p-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-xl">
-                  <button type="button" onClick={handleDownloadPdf} disabled={isDownloadingPdf} className="invoice-toolbar-menu-item">
-                    {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}دانلود PDF
-                  </button>
-                  <button type="button" onClick={handleDownloadImage} disabled={isDownloadingImage} className="invoice-toolbar-menu-item">
-                    {isDownloadingImage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Image className="w-4 h-4" />}ذخیره تصویر
-                  </button>
-                  <button type="button" onClick={handleDownloadCsv} className="invoice-toolbar-menu-item"><FileSpreadsheet className="w-4 h-4" />خروجی Excel / CSV</button>
-                  <button type="button" onClick={() => setShowSignatureCanvas(true)} className="invoice-toolbar-menu-item">
-                    <PenTool className="w-4 h-4" />{invoice.isSigned ? 'ویرایش امضای فیزیکی' : 'امضای فیزیکی'}
-                  </button>
-                  <button type="button" onClick={() => setShowShareModal(true)} className="invoice-toolbar-menu-item"><Share2 className="w-4 h-4" />اشتراک‌گذاری</button>
-                  {onOpenCustomizer && (
-                    <button type="button" onClick={onOpenCustomizer} className="invoice-toolbar-menu-item"><Sliders className="w-4 h-4" />تنظیمات قالب</button>
-                  )}
-                </div>
-              </details>
+                </button>
+                {isExportMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-full z-30 mt-2 w-52 p-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] shadow-xl"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        void handleDownloadPdf();
+                      }}
+                      disabled={isDownloadingPdf}
+                      className="invoice-toolbar-menu-item"
+                    >
+                      {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}دانلود PDF
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        void handleDownloadImage();
+                      }}
+                      disabled={isDownloadingImage}
+                      className="invoice-toolbar-menu-item"
+                    >
+                      {isDownloadingImage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Image className="w-4 h-4" />}ذخیره تصویر
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        handleDownloadCsv();
+                      }}
+                      className="invoice-toolbar-menu-item"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />خروجی Excel / CSV
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        setShowSignatureCanvas(true);
+                      }}
+                      className="invoice-toolbar-menu-item"
+                    >
+                      <PenTool className="w-4 h-4" />{invoice.isSigned ? 'ویرایش امضای فیزیکی' : 'امضای فیزیکی'}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        setShowShareModal(true);
+                      }}
+                      className="invoice-toolbar-menu-item"
+                    >
+                      <Share2 className="w-4 h-4" />اشتراک‌گذاری
+                    </button>
+                    {onOpenCustomizer && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsExportMenuOpen(false);
+                          onOpenCustomizer();
+                        }}
+                        className="invoice-toolbar-menu-item"
+                      >
+                        <Sliders className="w-4 h-4" />تنظیمات قالب
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -1614,6 +1683,27 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
           tenantId={invoice.tenantId || activeTenantId}
           title={`فاکتور ${invoice.invoiceNumber}`}
           onClose={() => setShowDocumentNotes(false)}
+          onOpenCrm={canAccessModule('crm').allowed ? () => {
+            const tenantId = invoice.tenantId || activeTenantId;
+            if (!tenantId || tenantId === 'all') return;
+            window.dispatchEvent(new CustomEvent('habino:open-crm', {
+              detail: {
+                tenantId,
+                invoiceRef: invoice.id,
+                documentRef: invoice.id,
+                snapshot: {
+                  documentType: 'invoice',
+                  invoiceNumber: invoice.invoiceNumber,
+                  date: invoice.date,
+                  amount: invoice.grandTotal,
+                  counterparty: invoice.clientName || '',
+                  status: invoice.status,
+                  version: String(invoice.version || invoice.updated_at || 'v1')
+                }
+              }
+            }));
+            setShowDocumentNotes(false);
+          } : undefined}
         />
       )}
     </>
@@ -1621,7 +1711,12 @@ export const InvoicePreview: React.FC<InvoicePreviewProps> = ({
   return isInline
     ? previewContent
     : (
-      <ModalPortal onClose={onClose} portalId="habino-invoice-preview-modal-portal" className="fixed inset-0 z-[90] p-4 sm:p-6 no-print">
+      <ModalPortal onClose={onClose}
+        portalId="habino-invoice-preview-modal-portal"
+        className={`fixed inset-0 z-[90] flex items-center justify-center overflow-hidden no-print ${
+          isPreviewMaximized ? 'p-0 bg-[var(--habino-surface)]' : 'p-4 sm:p-6 bg-slate-950/60 backdrop-blur-xs'
+        }`}
+      >
         {previewContent}
       </ModalPortal>
     );

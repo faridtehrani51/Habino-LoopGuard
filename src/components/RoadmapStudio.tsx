@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { BazaarLaunchFastTrackView } from './BazaarLaunchFastTrackView';
 import { VisualRoadmapTimeline } from './VisualRoadmapTimeline';
+import { EngineeringLoopPanel } from './EngineeringLoopPanel';
 import { ConfirmDialog } from './common/ConfirmDialog';
 
 const V1_CORE_PHASES = ROADMAP_PHASES.filter(p =>
@@ -60,7 +61,7 @@ export const RoadmapStudio: React.FC = () => {
 
   // Active Tab View (defaults to V1.0; future accounting roadmap in dedicated tab)
   const [activeTab, setActiveTab] = useState<
-    'visual_timeline' | 'timeline' | 'future_accounting' | 'bazaar_launch' | 'adrs' | 'risk_matrix'
+    'visual_timeline' | 'timeline' | 'future_accounting' | 'bazaar_launch' | 'adrs' | 'risk_matrix' | 'engineering_loop'
   >('visual_timeline');
   const [selectedFuturePhase, setSelectedFuturePhase] = useState<string>('all');
 
@@ -280,7 +281,7 @@ export const RoadmapStudio: React.FC = () => {
     a.href = url;
     a.download = `habino-accounting-roadmap-${Date.now()}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   };
 
   // Status & Priority Badges Helper
@@ -492,6 +493,7 @@ export const RoadmapStudio: React.FC = () => {
             { id: 'future_accounting' as const, label: `نقشه راه آینده هابینو حسابداری (${futureMilestones.length})`, icon: Sparkles },
             { id: 'adrs' as const, label: `تصمیمات معماری (${v1Adrs.length})`, icon: BookOpen },
             { id: 'risk_matrix' as const, label: 'ماتریس ریسک V1.0', icon: ShieldCheck },
+            { id: 'engineering_loop' as const, label: 'حلقه عیب‌یابی و باگ', icon: GitBranch },
             { id: 'bazaar_launch' as const, label: 'آمادگی عرضه V1.0', icon: ShoppingBag }
           ].map(tab => {
             const Icon = tab.icon;
@@ -1053,6 +1055,14 @@ export const RoadmapStudio: React.FC = () => {
         <BazaarLaunchFastTrackView
           milestones={v1Milestones}
           onMilestonesChange={setMilestones}
+        />
+      )}
+
+      {/* TAB CLOSED-LOOP ENGINEERING HARNESS */}
+      {activeTab === 'engineering_loop' && (
+        <EngineeringLoopPanel
+          context="roadmap"
+          onRoadmapMilestonesUpdated={setMilestones}
         />
       )}
 

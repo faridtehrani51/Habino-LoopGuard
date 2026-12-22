@@ -50,7 +50,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' | 'banner
               type="button"
               id="btn-install-pwa-banner"
               onClick={handleInstallClick}
-              className="flex items-center gap-2 px-5 py-2.5 bg-white hover:bg-blue-50 text-blue-700 rounded-2xl font-bold text-xs shadow-lg transition-all transform hover:scale-[1.02] active:scale-[0.98] shrink-0 cursor-pointer"
+              className="flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-blue-50 text-blue-700 rounded-xl font-bold text-xs shadow-xs transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>نصب فوری نسخه دسکتاپ/موبایل</span>

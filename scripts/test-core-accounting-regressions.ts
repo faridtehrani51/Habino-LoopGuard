@@ -164,10 +164,11 @@ console.log('✔ regional currency precision and compliance defaults preserve Ir
 
 assert.ok(!ROLE_DEFAULT_PERMISSIONS.tenant_accountant.includes('inventory:manage_stock'));
 assert.deepEqual(ROLE_DEFAULT_PERMISSIONS.tenant_cashier, [
+  'crm:access',
   'accounting:manage_invoices',
   'accounting:manage_checks'
 ]);
-assert.deepEqual(ROLE_DEFAULT_PERMISSIONS.tenant_inventory, ['inventory:manage_stock']);
+assert.deepEqual(ROLE_DEFAULT_PERMISSIONS.tenant_inventory, ['crm:access', 'inventory:manage_stock']);
 assert.ok(ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes('accounting:view_profit'));
 assert.ok(ROLE_DEFAULT_PERMISSIONS.tenant_auditor.includes('accounting:access_ledger'));
 const cashierAccessUser = {

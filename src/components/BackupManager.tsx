@@ -483,7 +483,7 @@ export const BackupManager: React.FC = () => {
                       {(bk.created_at || bk.timestamp) ? new Date(bk.created_at || bk.timestamp).toLocaleString('fa-IR') : '—'}
                     </td>
                     <td className="p-3">
-                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-mono font-bold text-[10px]">
+                      <span className="font-mono font-semibold text-[11px] text-indigo-700">
                         v{bk.version || '2.5.0'}
                       </span>
                     </td>
@@ -602,7 +602,7 @@ export const BackupManager: React.FC = () => {
                 type="button"
                 disabled={isRestoring}
                 onClick={handleConfirmRestore}
-                className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-4 h-4 ${isRestoring ? 'animate-spin' : ''}`} />
                 <span>{isRestoring ? 'در حال بازیابی دفاتر...' : 'تایید و بازگردانی کلیه دفاتر'}</span>

@@ -340,14 +340,14 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
             <button
               onClick={handleRunAutomatedSuite}
               disabled={isRunningAutoTests}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm flex items-center gap-2 shadow-lg shadow-emerald-900/30 transition-all disabled:opacity-50"
+              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
             >
-              <Play className={`w-4 h-4 ${isRunningAutoTests ? 'animate-spin' : ''}`} />
+              <Play className={`w-3.5 h-3.5 ${isRunningAutoTests ? 'animate-spin' : ''}`} />
               {isRunningAutoTests ? 'در حال اجرای ممیزی ۸ سناریو...' : 'اجرای خودکار آزمون‌های ۸‌گانه'}
             </button>
             <button
               onClick={handlePrintAuditReport}
-              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-sm font-semibold flex items-center gap-2 transition-colors"
+              className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors"
             >
               <Printer className="w-4 h-4 text-slate-400" />
               چاپ گزارش ممیزی
@@ -401,7 +401,7 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
       <div className="flex items-center gap-2 border-b border-slate-200 bg-white p-2 rounded-xl shadow-xs">
         <button
           onClick={() => setActiveTab('human_walkthrough')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-all ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
             activeTab === 'human_walkthrough'
               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs'
               : 'text-slate-600 hover:bg-slate-50'
@@ -413,7 +413,7 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('automated_suite')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-all ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
             activeTab === 'automated_suite'
               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs'
               : 'text-slate-600 hover:bg-slate-50'
@@ -430,7 +430,7 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('database_rls')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-all ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
             activeTab === 'database_rls'
               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs'
               : 'text-slate-600 hover:bg-slate-50'
@@ -442,7 +442,7 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('audit_logs')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-all ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
             activeTab === 'audit_logs'
               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs'
               : 'text-slate-600 hover:bg-slate-50'
@@ -835,7 +835,7 @@ export const TenantIsolationVerificationStudio: React.FC = () => {
               <button
                 onClick={handleRunAutomatedSuite}
                 disabled={isRunningAutoTests}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center gap-2 shadow-xs transition-all disabled:opacity-50 shrink-0"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 shrink-0"
               >
                 <RefreshCw className={`w-4 h-4 ${isRunningAutoTests ? 'animate-spin' : ''}`} />
                 {isRunningAutoTests ? 'در حال اجرای ممیزی...' : 'اجرای مجدد آزمون‌های ۸‌گانه'}
@@ -1105,8 +1105,8 @@ USING (
                         <td className="py-2.5 px-3 font-bold text-slate-800">{log.userFullName}</td>
                         <td className="py-2.5 px-3 font-mono text-slate-600">{log.tenantId}</td>
                         <td className="py-2.5 px-3">
-                          <span className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
-                            isSecurityAlert ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'
+                          <span className={`text-[11px] font-semibold whitespace-nowrap ${
+                            isSecurityAlert ? 'text-amber-700' : 'text-slate-600'
                           }`}>
                             {log.action}
                           </span>

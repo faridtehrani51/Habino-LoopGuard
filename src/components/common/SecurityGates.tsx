@@ -184,7 +184,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
               {onOpenLicenseModal && (
                 <button
                   onClick={onOpenLicenseModal}
-                  className="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <KeyRound className="w-4 h-4" />
                   <span>فعال‌سازی با کد لایسنس یا ارتقای پکیج</span>
@@ -317,7 +317,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
               <button
                 type="button"
                 onClick={onOpenLoginModal}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
                 <span>{isUnauthenticated ? 'ورود یا ثبت‌نام حساب کاربری' : 'تغییر حساب کاربری یا نقش'}</span>

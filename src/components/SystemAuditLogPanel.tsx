@@ -150,7 +150,7 @@ export const SystemAuditLogPanel: React.FC<SystemAuditLogPanelProps> = ({
     anchor.href = url;
     anchor.download = name;
     anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   };
 
   const downloadReport = async (format: 'json' | 'csv') => {
@@ -478,12 +478,12 @@ export const SystemAuditLogPanel: React.FC<SystemAuditLogPanelProps> = ({
                         <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">{event.resourceId || '—'}</div>
                       </td>}
                       <td className="p-3">
-                        <span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        <span className={`text-[11px] font-semibold whitespace-nowrap ${
                           event.outcome === 'failed'
-                            ? 'bg-rose-100 text-rose-800'
+                            ? 'text-rose-700'
                             : event.outcome === 'succeeded'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'text-emerald-700'
+                              : 'text-slate-600'
                         }`}>
                           {getAuditOutcomeLabelFa(event.outcome)}
                         </span>

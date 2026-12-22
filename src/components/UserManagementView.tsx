@@ -167,6 +167,7 @@ export const UserManagementView: React.FC = () => {
     { id: 'tenant:manage_users', labelFa: 'تعریف و مدیریت کاربران مستأجر', category: 'سازمانی' },
     { id: 'tenant:manage_settings', labelFa: 'تغییر تنظیمات و اطلاعات شرکت', category: 'سازمانی' },
     { id: 'tenant:manage_license', labelFa: 'ارتقای لایسنس و اشتراک', category: 'سازمانی' },
+    { id: 'crm:access', labelFa: 'CRM و گفت‌وگوی داخلی (فعلاً فعال برای همه کاربران)', category: 'ارتباطات' },
     { id: 'accounting:access_ledger', labelFa: 'دسترسی به دفتر کل و ثبت سند دوبل', category: 'مالی و حسابداری' },
     { id: 'accounting:manage_invoices', labelFa: 'صدور، تایید و ویرایش فاکتورها', category: 'مالی و حسابداری' },
     { id: 'accounting:manage_checks', labelFa: 'ثبت و وصول چک‌های صیادی', category: 'مالی و حسابداری' },
@@ -829,6 +830,7 @@ export const UserManagementView: React.FC = () => {
               <p className="mt-0.5 text-xs text-[var(--habino-ink-muted)]">
                 حدود دسترسی هر یک از نقش‌های کارکنان برای تفکیک وظایف و کنترل‌های داخلی
               </p>
+              <p className="mt-1 text-[11px] text-sky-700">دسترسی CRM فعلاً برای همه اعضای فعال مستأجر باز است و از این ماتریس محدود نمی‌شود.</p>
             </div>
             <span className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-1 text-xs font-bold">
               ۵ نقش سازمانی
@@ -891,11 +893,12 @@ export const UserManagementView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-[var(--habino-border)]">
                 {permissionsList.map(perm => {
-                  const hasOwner = ROLE_DEFAULT_PERMISSIONS.tenant_owner.includes(perm.id);
-                  const hasAccountant = getRoleTemplatePermissions('tenant_accountant').includes(perm.id);
-                  const hasCashier = getRoleTemplatePermissions('tenant_cashier').includes(perm.id);
-                  const hasInventory = getRoleTemplatePermissions('tenant_inventory').includes(perm.id);
-                  const hasAuditor = getRoleTemplatePermissions('tenant_auditor').includes(perm.id);
+                  const crmPermission = perm.id === 'crm:access';
+                  const hasOwner = crmPermission || ROLE_DEFAULT_PERMISSIONS.tenant_owner.includes(perm.id);
+                  const hasAccountant = crmPermission || getRoleTemplatePermissions('tenant_accountant').includes(perm.id);
+                  const hasCashier = crmPermission || getRoleTemplatePermissions('tenant_cashier').includes(perm.id);
+                  const hasInventory = crmPermission || getRoleTemplatePermissions('tenant_inventory').includes(perm.id);
+                  const hasAuditor = crmPermission || getRoleTemplatePermissions('tenant_auditor').includes(perm.id);
 
                   return (
                     <tr key={perm.id} className="hover:bg-[var(--habino-surface-secondary)]">
@@ -907,16 +910,16 @@ export const UserManagementView: React.FC = () => {
                         {hasOwner ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span className="text-[var(--habino-ink-muted)]">-</span>}
                       </td>
                       <td className="p-3.5 text-center">
-                        {isOwner ? <input aria-label={`حسابدار: ${perm.labelFa}`} type="checkbox" checked={hasAccountant} onChange={event => toggleRoleTemplatePermission('tenant_accountant', perm.id, event.target.checked)} /> : hasAccountant ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
+                        {isOwner ? <input aria-label={`حسابدار: ${perm.labelFa}`} type="checkbox" checked={hasAccountant} disabled={crmPermission} onChange={event => toggleRoleTemplatePermission('tenant_accountant', perm.id, event.target.checked)} /> : hasAccountant ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
                       <td className="p-3.5 text-center">
-                        {isOwner ? <input aria-label={`صندوق‌دار: ${perm.labelFa}`} type="checkbox" checked={hasCashier} onChange={event => toggleRoleTemplatePermission('tenant_cashier', perm.id, event.target.checked)} /> : hasCashier ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
+                        {isOwner ? <input aria-label={`صندوق‌دار: ${perm.labelFa}`} type="checkbox" checked={hasCashier} disabled={crmPermission} onChange={event => toggleRoleTemplatePermission('tenant_cashier', perm.id, event.target.checked)} /> : hasCashier ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
                       <td className="p-3.5 text-center">
-                        {isOwner ? <input aria-label={`انباردار: ${perm.labelFa}`} type="checkbox" checked={hasInventory} onChange={event => toggleRoleTemplatePermission('tenant_inventory', perm.id, event.target.checked)} /> : hasInventory ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
+                        {isOwner ? <input aria-label={`انباردار: ${perm.labelFa}`} type="checkbox" checked={hasInventory} disabled={crmPermission} onChange={event => toggleRoleTemplatePermission('tenant_inventory', perm.id, event.target.checked)} /> : hasInventory ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
                       <td className="p-3.5 text-center">
-                        {isOwner ? <input aria-label={`حسابرس: ${perm.labelFa}`} type="checkbox" checked={hasAuditor} onChange={event => toggleRoleTemplatePermission('tenant_auditor', perm.id, event.target.checked)} /> : hasAuditor ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
+                        {isOwner ? <input aria-label={`حسابرس: ${perm.labelFa}`} type="checkbox" checked={hasAuditor} disabled={crmPermission} onChange={event => toggleRoleTemplatePermission('tenant_auditor', perm.id, event.target.checked)} /> : hasAuditor ? <Check className="mx-auto h-4 w-4 text-[var(--habino-positive)]" /> : <span>-</span>}
                       </td>
                     </tr>
                   );
@@ -1024,12 +1027,14 @@ export const UserManagementView: React.FC = () => {
 
               <fieldset className="max-h-56 overflow-y-auto rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-3">
                 <legend className="px-1 text-xs font-bold text-[var(--habino-ink)]">مجوزهای این عضو</legend>
+                <p className="mb-2 text-[10px] text-sky-700">CRM فعلاً برای همه اعضای فعال مستأجر فعال است.</p>
                 <div className="space-y-2">
                   {permissionsList.map(permission => (
                     <label key={permission.id} className="flex items-start gap-2 text-xs text-[var(--habino-ink)]">
                       <input
                         type="checkbox"
-                        checked={newUserPermissions.includes(permission.id)}
+                        checked={permission.id === 'crm:access' || newUserPermissions.includes(permission.id)}
+                        disabled={permission.id === 'crm:access'}
                         onChange={event => {
                           setNewUserPermissions(current => togglePermission(current, permission.id, event.target.checked));
                           setNewUserPermissionsCustomized(true);
@@ -1141,11 +1146,13 @@ export const UserManagementView: React.FC = () => {
               </button>
             </header>
             <div className="max-h-[55dvh] space-y-2 overflow-y-auto">
+              <p className="text-[10px] text-sky-700">CRM فعلاً برای همه اعضای فعال مستأجر فعال است و با این تنظیم محدود نمی‌شود.</p>
               {permissionsList.map(permission => (
                 <label key={permission.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs">
                   <input
                     type="checkbox"
-                    checked={permissionDraft.includes(permission.id)}
+                    checked={permission.id === 'crm:access' || permissionDraft.includes(permission.id)}
+                    disabled={permission.id === 'crm:access'}
                     onChange={event => {
                       setPermissionDraft(current => togglePermission(current, permission.id, event.target.checked));
                       setPermissionDraftCustomized(true);

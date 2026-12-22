@@ -220,11 +220,11 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
     <ModalPortal
       portalId="client-statement-modal-portal"
       onClose={onClose}
-      className={`fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs print:bg-white sm:p-6 ${
-        isMaximized ? 'overflow-hidden p-0' : 'overflow-y-auto'
+      className={`fixed inset-0 z-[90] flex items-center justify-center print:bg-white ${
+        isMaximized ? 'overflow-hidden p-0 bg-white' : 'overflow-y-auto p-4 sm:p-6 bg-slate-900/60 backdrop-blur-xs'
       }`}
     >
-      <div id="client-statement-printable" className={`bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:shadow-none print:border-0 ${
+      <div id="client-statement-printable" className={`bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:shadow-none print:border-0 ${
         isMaximized
           ? 'rounded-none w-full h-full max-w-none max-h-none my-0'
           : 'rounded-none sm:rounded-3xl w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:max-h-[92vh] my-0 sm:my-auto overscroll-contain'
@@ -586,14 +586,14 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                         <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(row.created_at)}</div>
                       </td>
                       <td className="p-3">
-                        <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                        <span className={`text-[11px] font-semibold whitespace-nowrap ${
                           row.type === 'invoice'
-                            ? 'bg-indigo-50 text-indigo-700'
+                            ? 'text-indigo-700'
                             : row.type === 'payment'
-                            ? 'bg-emerald-50 text-emerald-700'
+                            ? 'text-emerald-700'
                             : row.type === 'check'
-                            ? 'bg-amber-50 text-amber-700'
-                            : 'bg-blue-50 text-blue-700'
+                            ? 'text-amber-700'
+                            : 'text-blue-700'
                         }`}>
                           {row.typeFa}
                         </span>
@@ -610,12 +610,12 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                         {formatCurrency(row.runningBalance, settings.currency)}
                       </td>
                       <td className="p-3 text-center whitespace-nowrap">
-                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        <span className={`text-[11px] font-semibold whitespace-nowrap ${
                           row.diagnosis === 'بدهکار'
-                            ? 'bg-rose-100 text-rose-700'
+                            ? 'text-rose-700'
                             : row.diagnosis === 'بستانکار'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'text-emerald-700'
+                            : 'text-slate-600'
                         }`}>
                           {row.diagnosis}
                         </span>

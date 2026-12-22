@@ -437,8 +437,10 @@ export function downloadDbfFile(data: Uint8Array, fileName: string) {
   link.download = fileName;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 120_000);
 }
 
 /**
@@ -452,8 +454,10 @@ export function downloadTextFile(content: string, fileName: string) {
   link.download = fileName;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 120_000);
 }
 
 /**

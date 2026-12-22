@@ -655,8 +655,10 @@ export const PayrollStudio: React.FC = () => {
     link.download = filename;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+      if (link.parentNode) link.parentNode.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 120_000);
     showToast(`فایل ${filename} با موفقیت دانلود شد.`, 'success');
   };
 
@@ -2134,12 +2136,12 @@ export const PayrollStudio: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs">
+              <table className="w-full min-w-[780px] text-right text-xs">
                 <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                   <tr>
                     <th className="py-3 px-4">کد معین</th>
                     <th className="py-3 px-4">عنوان حساب در دفتر کل</th>
-                    <th className="py-3 px-6">شرح آرتیکل سند</th>
+                    <th className="py-3 px-6 min-w-[240px] whitespace-nowrap">شرح آرتیکل سند</th>
                     <th className="py-3 px-4 text-left">بدهکار (ریال)</th>
                     <th className="py-3 px-4 text-left">بستانکار (ریال)</th>
                   </tr>
@@ -2597,7 +2599,7 @@ export const PayrollStudio: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-md shadow-indigo-600/30 transition-all"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
                 >
                   {editingEmployee ? 'ذخیره تغییرات حکم' : 'ثبت نهایی کارمند'}
                 </button>

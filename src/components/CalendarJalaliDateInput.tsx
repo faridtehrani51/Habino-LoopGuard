@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cleanDateStr, getCurrentJalaliDate, jalaliToGregorian } from '../lib/dateUtils';
 
@@ -51,10 +51,29 @@ export const CalendarJalaliDateInput: React.FC<CalendarJalaliDateInputProps> = (
   const [internalValue, setInternalValue] = useState(value || '');
   const [error, setError] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [visibleMonth, setVisibleMonth] = useState(() => {
     const current = readJalaliParts(value) || readJalaliParts(getCurrentJalaliDate())!;
     return { year: current.year, month: current.month };
   });
+
+  useEffect(() => {
+    if (!calendarOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setCalendarOpen(false);
+      }
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCalendarOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('keydown', closeEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('keydown', closeEscape, true);
+    };
+  }, [calendarOpen]);
 
   useEffect(() => {
     setInternalValue(value || '');
@@ -159,7 +178,7 @@ export const CalendarJalaliDateInput: React.FC<CalendarJalaliDateInputProps> = (
 
   return (
     <div className={`space-y-1 ${className}`}>
-      <div className="relative">
+      <div ref={containerRef} className="relative">
         <input
           id={id}
           name={name}

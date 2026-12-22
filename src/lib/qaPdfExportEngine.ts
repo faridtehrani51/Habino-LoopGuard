@@ -52,7 +52,6 @@ export async function exportQaDocumentToPdf(
   const canvas = await html2canvas(element, {
     scale: 2,
     useCORS: true,
-    allowTaint: true,
     logging: false,
     backgroundColor: '#ffffff',
     width: fullWidth,

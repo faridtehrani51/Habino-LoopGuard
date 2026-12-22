@@ -2,6 +2,52 @@ import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 const activeModals: symbol[] = [];
+let activeScrollLocks = 0;
+let previousHtmlOverflow = '';
+let previousBodyOverflow = '';
+let previousHtmlOverscrollBehaviorY = '';
+let previousBodyOverscrollBehaviorY = '';
+
+const lockDocumentScroll = () => {
+  if (typeof document === 'undefined') return;
+  if (activeScrollLocks === 0) {
+    previousHtmlOverflow = document.documentElement.style.overflow;
+    previousBodyOverflow = document.body.style.overflow;
+    previousHtmlOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
+    previousBodyOverscrollBehaviorY = document.body.style.overscrollBehaviorY;
+  }
+  activeScrollLocks += 1;
+  document.documentElement.style.overflow = 'hidden';
+  document.body.style.overflow = 'hidden';
+  document.documentElement.style.overscrollBehaviorY = 'none';
+  document.body.style.overscrollBehaviorY = 'none';
+  document.documentElement.dataset.modalScrollLocked = 'true';
+  document.body.classList.add('habino-modal-open');
+};
+
+const unlockDocumentScroll = () => {
+  if (typeof document === 'undefined') return;
+  activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+  if (activeScrollLocks === 0) {
+    document.documentElement.style.overflow = previousHtmlOverflow;
+    document.body.style.overflow = previousBodyOverflow;
+    document.documentElement.style.overscrollBehaviorY = previousHtmlOverscrollBehaviorY;
+    document.body.style.overscrollBehaviorY = previousBodyOverscrollBehaviorY;
+    delete document.documentElement.dataset.modalScrollLocked;
+    document.body.classList.remove('habino-modal-open');
+  }
+};
+
+export const useModalScrollLock = (active = true) => {
+  useEffect(() => {
+    if (!active) return;
+    lockDocumentScroll();
+    return () => {
+      unlockDocumentScroll();
+    };
+  }, [active]);
+};
+
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not(:disabled)',
@@ -36,6 +82,8 @@ export const ModalPortal: React.FC<ModalPortalProps> = ({
   const portalRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useModalScrollLock(true);
 
   useEffect(() => {
     const id = modalId.current;

@@ -47,7 +47,7 @@ export const PLATFORM_ONLY_MODULES = new Set([
 
 const PLATFORM_FINANCIAL_MODULES = new Set([
   'dashboard', 'invoices', 'checks', 'banks', 'ledger', 'payroll', 'inventory', 'clients', 'reports',
-  'equity', 'transactions', 'installments', 'projects', 'settings', 'backup', 'user_management',
+  'equity', 'transactions', 'installments', 'projects', 'settings', 'backup', 'user_management', 'crm',
   'hub', 'license', 'analytics', 'barcode_scanner', 'did_protocol'
 ]);
 const ISOLATED_ENGINEERING_MODULES = new Set([
@@ -72,6 +72,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     description: 'مناسب فروشگاه‌ها و خدمات خرد تک‌کاربره. صدور فاکتور، مشتریان و ثبت نقدی.',
     allowedModules: [
       'dashboard',
+      'crm',
       'invoices',
       'checks',
       'transactions',
@@ -95,6 +96,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     description: 'مدیریت چک‌های صیادی، اقساط، پروژه‌ها، دفاتر دوبل استاندارد و تراز آزمایشی.',
     allowedModules: [
       'dashboard',
+      'crm',
       'analytics',
       'hub',
       'invoices',
@@ -126,6 +128,7 @@ export const PLAN_LIMITS: Record<SubscriptionPlanType, PlanEntitlementInfo> = {
     description: 'دسترسی کامل به امکانات منتشرشده حسابداری و کسب‌وکار، حقوق و دستمزد و کاربران نامحدود.',
     allowedModules: [
       'dashboard',
+      'crm',
       'analytics',
       'hub',
       'invoices',
@@ -366,6 +369,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'tenant:manage_users',
     'tenant:manage_settings',
     'tenant:manage_license',
+    'crm:access',
     'accounting:access_ledger',
     'accounting:manage_invoices',
     'accounting:manage_checks',
@@ -379,6 +383,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'ai:use_synapse_cfo'
   ],
   tenant_accountant: [
+    'crm:access',
     'accounting:access_ledger',
     'accounting:manage_invoices',
     'accounting:manage_checks',
@@ -390,13 +395,16 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
     'ai:use_synapse_cfo'
   ],
   tenant_cashier: [
+    'crm:access',
     'accounting:manage_invoices',
     'accounting:manage_checks'
   ],
   tenant_inventory: [
+    'crm:access',
     'inventory:manage_stock'
   ],
   tenant_auditor: [
+    'crm:access',
     'accounting:view_reports',
     'accounting:view_profit',
     'accounting:access_ledger'
@@ -404,6 +412,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, UserPermission[]> = {
 };
 
 const MODULE_ACCESS_PERMISSIONS: Partial<Record<string, UserPermission[]>> = {
+  crm: ['crm:access'],
   invoices: ['accounting:manage_invoices'],
   checks: ['accounting:manage_checks'],
   installments: ['accounting:manage_installments'],
@@ -661,6 +670,11 @@ export class HabinoAuthEngine {
   public static hasPermission(user: AppUser | null, permission: UserPermission): boolean {
     if (!user) return false;
     if (user.role === 'super_admin') return true;
+    if (
+      permission === 'crm:access' &&
+      user.permissionsCustomized !== true &&
+      ROLE_DEFAULT_PERMISSIONS[user.role]?.includes(permission)
+    ) return true;
     if (user.permissionsCustomized === true || user.permissionsCustomized === false) {
       return user.permissions.includes(permission) || (user.permissions as string[]).includes('*');
     }
@@ -797,6 +811,17 @@ export class HabinoAuthEngine {
         reasonFa: 'فضای کاری این مستأجر موقتاً تعلیق شده است؛ برای پیگیری با پشتیبانی هابینو تماس بگیرید.',
         gateType: 'role'
       };
+    }
+
+    if (moduleId === 'crm' && !isPlatformUser) {
+      if (user.status !== 'active' || tenant?.status !== 'active') {
+        return {
+          allowed: false,
+          reasonFa: 'دسترسی CRM فقط برای کاربران فعال در مستأجر فعال فراهم است.',
+          gateType: 'role'
+        };
+      }
+      return { allowed: true };
     }
 
     // LEVEL 2: Check Tenant Subscription Plan Entitlement & Modular Add-ons (Feature Gates)

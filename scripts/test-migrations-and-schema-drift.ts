@@ -80,6 +80,15 @@ const expectedTables = [
   'inventory_items',
   'loan_contracts',
   'document_notes',
+  'invoice_note_threads',
+  'invoice_note_messages',
+  'crm_threads',
+  'crm_thread_participants',
+  'crm_messages',
+  'crm_channels',
+  'crm_message_attachments',
+  'crm_external_file_blobs',
+  'tenant_audit_logs',
   'warehouse_inventory_operations'
 ];
 for (const tbl of expectedTables) {

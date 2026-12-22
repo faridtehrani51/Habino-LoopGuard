@@ -301,8 +301,8 @@ export const Transactions: React.FC<TransactionsProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setShowTransactionReport(true)} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-            <Printer className="h-4 w-4" />
+          <button type="button" onClick={() => setShowTransactionReport(true)} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap">
+            <Printer className="h-3.5 w-3.5" />
             چاپ گزارش تراکنش‌ها
           </button>
           <button
@@ -311,9 +311,9 @@ export const Transactions: React.FC<TransactionsProps> = ({
               setDate(getCurrentJalaliDate());
               setShowModal(true);
             }}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             ثبت تراکنش جدید
           </button>
         </div>
@@ -436,11 +436,11 @@ export const Transactions: React.FC<TransactionsProps> = ({
 
       {/* Transactions Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
-        <table className="w-full min-w-[760px] text-right border-collapse text-sm">
+        <table className="w-full min-w-[860px] text-right border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-600 text-xs font-semibold border-b border-slate-200">
               <th className="p-4">نوع</th>
-              <th className="p-4">شرح تراکنش</th>
+              <th className="p-4 min-w-[220px] whitespace-nowrap">شرح تراکنش</th>
               <th className="p-4">دسته‌بندی حساب</th>
               <th className="p-4">طرف‌حساب</th>
               <th className="p-4">تاریخ ثبت</th>
@@ -468,9 +468,9 @@ export const Transactions: React.FC<TransactionsProps> = ({
                       </span>
                     </div>
                   </td>
-                  <td className="p-4 font-bold text-slate-900">{tx.description}</td>
+                  <td className="p-4 font-bold text-slate-900 min-w-[220px] leading-relaxed">{tx.description}</td>
                   <td className="p-4 text-xs">
-                    <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-medium">
+                    <span className="text-xs font-medium text-slate-700">
                       {tx.category}
                     </span>
                     {tx.cashAccountId && (

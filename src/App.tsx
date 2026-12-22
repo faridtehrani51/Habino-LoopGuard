@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { AccountingProvider, useAccounting } from './lib/store';
 import { SiraFlowProvider } from './lib/siraflowStore';
@@ -21,6 +21,8 @@ import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
 import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
 import { HabinoBrandLogo } from './components/common/HabinoBrandLogo';
 import { NotificationBellPopover, SmartNotification } from './components/common/NotificationBellPopover';
+import type { LedgerViewId } from './components/ledger/types';
+import type { CrmInitialReference } from './components/TenantCrm';
 import { recordSystemAuditEvent } from './lib/systemAuditService';
 import {
   applyThemePreset,
@@ -107,6 +109,7 @@ const TenantIsolationVerificationStudio = lazyWithRetry(() => import('./componen
 const HabinoAdminPanel = lazyWithRetry(() => import('./components/HabinoAdminPanel').then(m => ({ default: m.HabinoAdminPanel })));
 const PublicInvoiceView = lazyWithRetry(() => import('./components/PublicInvoiceView').then(m => ({ default: m.PublicInvoiceView })));
 const UserProfilePage = lazyWithRetry(() => import('./components/UserProfilePage').then(m => ({ default: m.UserProfilePage })));
+const TenantCrm = lazyWithRetry(() => import('./components/TenantCrm').then(m => ({ default: m.TenantCrm })));
 
 import {
   LayoutDashboard,
@@ -115,6 +118,7 @@ import {
   CreditCard,
   Layers,
   Headphones,
+  MessageSquare,
   ArrowLeftRight,
   Users,
   Warehouse,
@@ -180,16 +184,23 @@ const MainLayout: React.FC = () => {
   });
 
   const [viewMode, setViewMode] = useState<'landing' | 'desktop' | 'classic'>(() => {
+    if (typeof window !== 'undefined' && /^\/crm(?:\/|$)/.test(window.location.pathname)) {
+      return 'classic';
+    }
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'landing') {
       return 'landing';
     }
     const stored = (localStorage.getItem('habino_view_mode') as 'landing' | 'desktop' | 'classic') || 'landing';
     return stored === 'desktop' && !ENABLE_OS_DESKTOP ? 'classic' : stored;
   });
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    typeof window !== 'undefined' && /^\/crm(?:\/|$)/.test(window.location.pathname) ? 'crm' : 'dashboard'
+  );
+  const [crmInitialReference, setCrmInitialReference] = useState<CrmInitialReference | null>(null);
+  const [crmInitialThreadId, setCrmInitialThreadId] = useState<string | null>(null);
   const [reportsSubTab, setReportsSubTab] = useState<'pnl' | 'trial_balance' | 'balance_sheet' | 'ratios' | 'installments'>('pnl');
   const [settingsSubTab, setSettingsSubTab] = useState<'business' | 'invoices' | 'security' | 'pos_survey' | 'support' | 'audit'>('business');
-  const [ledgerSubTab, setLedgerSubTab] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification'>('ledger');
+  const [ledgerSubTab, setLedgerSubTab] = useState<LedgerViewId>('overview');
   const [openJournalModalNonce, setOpenJournalModalNonce] = useState<number>(0);
   const [activeFlyout, setActiveFlyout] = useState<'reports' | 'settings' | 'studios' | 'ledger' | null>(null);
   const [flyoutPosition, setFlyoutPosition] = useState<{ left: number; top: number } | null>(null);
@@ -245,6 +256,10 @@ const MainLayout: React.FC = () => {
     inventory
   } = useAccounting();
   const [mentionNotifications, setMentionNotifications] = useState<SmartNotification[]>([]);
+  const [crmNotificationState, setCrmNotificationState] = useState<{
+    scope: string;
+    notifications: SmartNotification[];
+  }>({ scope: '', notifications: [] });
   const [isSidebarLocked, setIsSidebarLocked] = useState<boolean>(() => {
     const key = `habino_sidebar_locked_${currentUser?.id || 'guest'}`;
     const stored = localStorage.getItem(key);
@@ -265,6 +280,99 @@ const MainLayout: React.FC = () => {
       isImpersonatingReadOnly
     }).allowed;
   };
+
+  const refreshCrmNotifications = useCallback(async () => {
+    const tenantId = activeTenant?.id;
+    const scope = tenantId && currentUser ? `${tenantId}:${currentUser.id}` : '';
+    if (
+      !getSupabaseConfig().isConfigured ||
+      !currentUser ||
+      !tenantId ||
+      tenantId === 'all' ||
+      isImpersonatingReadOnly ||
+      currentUser.role === 'super_admin' ||
+      currentUser.role === 'hubino_support' ||
+      !HabinoAuthEngine.canAccessModule(currentUser, 'crm', activeTenant, { isImpersonatingReadOnly }).allowed
+    ) {
+      setCrmNotificationState({ scope: '', notifications: [] });
+      return;
+    }
+
+    const { data, error } = await getSupabaseClient().rpc('crm_list_unread_notifications', {
+      p_tenant_id: tenantId,
+      p_limit: 30
+    });
+    if (error) {
+      console.warn('[Notifications] Could not load unread CRM messages:', error.message);
+      setCrmNotificationState({ scope, notifications: [] });
+      return;
+    }
+
+    setCrmNotificationState({ scope, notifications: (data || []).map(notification => ({
+      id: `crm-${notification.message_id}`,
+      kind: 'crm_message',
+      title: `پیام جدید در ${notification.thread_title}`,
+      detail: `${notification.author_name}: ${notification.body}`,
+      overdue: false,
+      moduleId: 'crm',
+      threadId: notification.thread_id
+    })) });
+  }, [activeTenant, currentUser, isImpersonatingReadOnly]);
+
+  const handleCrmThreadRead = useCallback(() => {
+    setCrmInitialThreadId(null);
+    void refreshCrmNotifications();
+  }, [refreshCrmNotifications]);
+
+  useEffect(() => {
+    const handleOpenCrm = (event: Event) => {
+      const reference = (event as CustomEvent<CrmInitialReference>).detail;
+      if (
+        !reference ||
+        typeof reference.tenantId !== 'string' ||
+        typeof reference.invoiceRef !== 'string' ||
+        typeof reference.documentRef !== 'string' ||
+        !currentUser ||
+        currentUser.role === 'super_admin' ||
+        currentUser.role === 'hubino_support' ||
+        currentUser.tenantId !== reference.tenantId ||
+        activeTenant?.id !== reference.tenantId ||
+        !HabinoAuthEngine.canAccessModule(currentUser, 'crm', activeTenant, {
+          isImpersonatingReadOnly
+        }).allowed
+      ) return;
+      setCrmInitialReference(reference);
+      setActiveTab('crm');
+      setRovingNavId('crm');
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener('habino:open-crm', handleOpenCrm);
+    return () => window.removeEventListener('habino:open-crm', handleOpenCrm);
+  }, [activeTenant, currentUser, isImpersonatingReadOnly]);
+
+  useEffect(() => {
+    void refreshCrmNotifications();
+    const refreshTimer = window.setInterval(() => void refreshCrmNotifications(), 15_000);
+    window.addEventListener('focus', refreshCrmNotifications);
+    const client = getSupabaseClient();
+    const notificationsChannel = getSupabaseConfig().isConfigured && activeTenant?.id && activeTenant.id !== 'all'
+      ? client
+        .channel(`crm-notifications-${activeTenant.id}-${currentUser?.id}`)
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'crm_messages',
+          filter: `tenant_id=eq.${activeTenant.id}`
+        }, () => { void refreshCrmNotifications(); })
+        .subscribe()
+      : null;
+
+    return () => {
+      window.clearInterval(refreshTimer);
+      window.removeEventListener('focus', refreshCrmNotifications);
+      if (notificationsChannel) void client.removeChannel(notificationsChannel);
+    };
+  }, [activeTenant?.id, currentUser?.id, refreshCrmNotifications]);
 
   const smartNotifications = useMemo<SmartNotification[]>(() => {
     if (
@@ -335,8 +443,12 @@ const MainLayout: React.FC = () => {
           moduleId: 'inventory'
         }));
     }
-    return [...items, ...mentionNotifications];
-  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule, mentionNotifications]);
+    const crmScope = `${activeTenant.id}:${currentUser.id}`;
+    const scopedCrmNotifications = crmNotificationState.scope === crmScope
+      ? crmNotificationState.notifications
+      : [];
+    return [...scopedCrmNotifications, ...items, ...mentionNotifications];
+  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule, crmNotificationState, mentionNotifications]);
 
   useEffect(() => {
     let active = true;
@@ -463,13 +575,39 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     const syncAdminRouteFromLocation = () => {
       setIsAdminRoute(checkIsAdminUrl());
-      if (new URLSearchParams(window.location.search).get('view') === 'landing') {
+      const isCrmRoute = /^\/crm(?:\/|$)/.test(window.location.pathname);
+      if (isCrmRoute) {
+        setViewMode('classic');
+        setActiveTab('crm');
+      } else {
+        setActiveTab(current => current === 'crm' ? 'dashboard' : current);
+      }
+      if (!isCrmRoute && new URLSearchParams(window.location.search).get('view') === 'landing') {
         setViewMode('landing');
       }
     };
     window.addEventListener('popstate', syncAdminRouteFromLocation);
     return () => window.removeEventListener('popstate', syncAdminRouteFromLocation);
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'crm' && /^\/crm(?:\/|$)/.test(window.location.pathname)) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'crm' || !currentUser || !activeTenant) return;
+    const hasCrmAccess = HabinoAuthEngine.canAccessModule(currentUser, 'crm', activeTenant, {
+      isImpersonatingReadOnly
+    }).allowed;
+    if (hasCrmAccess) return;
+    setActiveTab('dashboard');
+    setRovingNavId('dashboard');
+    if (/^\/crm(?:\/|$)/.test(window.location.pathname)) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [activeTab, activeTenant, currentUser, isImpersonatingReadOnly]);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -488,10 +626,12 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     if (!mobileMenuOpen) return;
 
+    const previousHtmlOverflow = document.documentElement.style.overflow;
     const previousBodyOverflow = document.body.style.overflow;
     const previousOverscrollBehaviorY = document.documentElement.style.overscrollBehaviorY;
     const syncMobileScrollLock = () => {
       const shouldLockScroll = window.innerWidth < 1024;
+      document.documentElement.style.overflow = shouldLockScroll ? 'hidden' : previousHtmlOverflow;
       document.body.style.overflow = shouldLockScroll ? 'hidden' : previousBodyOverflow;
       document.documentElement.style.overscrollBehaviorY = shouldLockScroll
         ? 'none'
@@ -502,6 +642,7 @@ const MainLayout: React.FC = () => {
     window.addEventListener('resize', syncMobileScrollLock);
     return () => {
       window.removeEventListener('resize', syncMobileScrollLock);
+      document.documentElement.style.overflow = previousHtmlOverflow;
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overscrollBehaviorY = previousOverscrollBehaviorY;
     };
@@ -705,22 +846,7 @@ const MainLayout: React.FC = () => {
     }, 135);
   };
 
-  const revealGeneralLedgerView = () => {
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        document.getElementById('general-ledger-view')?.scrollIntoView({
-          behavior: 'auto',
-          block: 'start'
-        });
-      });
-    });
-  };
-
   useEffect(() => {
-    if (activeTab === 'ledger' && ledgerSubTab === 'ledger') {
-      revealGeneralLedgerView();
-      return;
-    }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     const main = document.querySelector<HTMLElement>('main');
     if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
@@ -976,7 +1102,7 @@ const MainLayout: React.FC = () => {
   // ۱. هسته اصلی عملیات مالی و حسابداری هابینو (Core Operations V1.0)
   const coreNavItems = [
     { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-    { id: 'invoices', label: 'فاکتورها و اسناد', icon: FileText },
+    { id: 'invoices', label: 'صدور فاکتور', icon: FileText },
     { id: 'checks', label: 'چک‌های صیادی', icon: CreditCard },
     { id: 'installments', label: 'اقساط', icon: Layers },
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight },
@@ -1003,6 +1129,10 @@ const MainLayout: React.FC = () => {
     { id: 'user_management', label: 'مدیریت کاربران و نقش‌ها', icon: ShieldCheck },
   ];
 
+  const crmNavItems = [
+    { id: 'crm', label: 'CRM و گفت‌وگوی داخلی', icon: MessageSquare }
+  ];
+  const visibleCrmNavItems = crmNavItems.filter(item => canShowNavModule(item.id));
   const visibleCoreNavItems = coreNavItems.filter(item => canShowNavModule(item.id));
   const visibleModularHubItems = currentUser?.role === 'tenant_owner'
     ? modularHubItems.filter(item => canShowNavModule(item.id))
@@ -1060,19 +1190,13 @@ const MainLayout: React.FC = () => {
       if (!setting) return;
       setSettingsSubTab(setting.id);
     } else if (menu === 'ledger') {
-      if (subId === 'manual') {
-        setLedgerSubTab('journal');
-        setActiveTab('ledger');
-        setOpenJournalModalNonce(current => current + 1);
-        setActiveFlyout(null);
-        setMobileMenuOpen(false);
-        return;
-      }
-      const validLedgerTabs = ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'closing', 'ocr', 'verification'];
-      if (!validLedgerTabs.includes(subId)) return;
+      const validLedgerTabs: LedgerViewId[] = [
+        'overview', 'manual', 'chart', 'journal', 'ledger', 'tafsili', 'trial',
+        'contacts', 'closing', 'ocr', 'verification'
+      ];
+      if (!validLedgerTabs.includes(subId as LedgerViewId)) return;
       if (['ocr', 'verification'].includes(subId) && !isPlatformAdmin) return;
-      setLedgerSubTab(subId as typeof ledgerSubTab);
-      if (subId === 'ledger') revealGeneralLedgerView();
+      setLedgerSubTab(subId as LedgerViewId);
     } else {
       if (!visibleAdvancedStudioItems.some(item => item.id === subId)) return;
     }
@@ -1081,7 +1205,8 @@ const MainLayout: React.FC = () => {
     setMobileMenuOpen(false);
   };
 
-  const ledgerAccordionSubItems: Array<{ id: typeof ledgerSubTab | 'manual'; domId?: string; label: string }> = [
+  const ledgerAccordionSubItems: Array<{ id: LedgerViewId; domId?: string; label: string }> = [
+    { id: 'overview', label: 'داشبورد و میانبرهای مالی' },
     ...(!isImpersonatingReadOnly && currentUser?.role !== 'tenant_auditor'
       ? [{ id: 'manual' as const, domId: 'create-journal-entry-btn', label: 'صدور سند حسابداری دستی' }]
       : []),
@@ -1089,8 +1214,8 @@ const MainLayout: React.FC = () => {
     { id: 'ledger', label: 'دفتر کل حساب‌ها' },
     { id: 'tafsili', label: 'تفصیلی شناور' },
     { id: 'trial', label: 'تراز آزمایشی (۲، ۴، ۶ ستونی)' },
-    { id: 'contacts', label: 'مرور حساب اشخاص' },
-    { id: 'chart', label: 'کدینگ و سرفصل حساب‌ها' },
+    { id: 'contacts', label: 'مرور طرف‌های حساب' },
+    { id: 'chart', label: 'سرفصل‌های سه‌سطحی (کدینگ حساب‌ها)' },
     ...(!isImpersonatingReadOnly && currentUser?.role !== 'tenant_auditor'
       ? [{ id: 'closing' as const, label: 'بستن حساب‌ها و سال مالی' }]
       : []),
@@ -1120,6 +1245,7 @@ const MainLayout: React.FC = () => {
 
   const visibleNavIds = [
     ...visibleCoreNavItems.map(item => item.id),
+    ...visibleCrmNavItems.map(item => item.id),
     ...visibleModularHubItems.map(item => item.id),
     ...visibleSettingsNavItems.map(item => item.id),
     'studios-toggle',
@@ -1132,6 +1258,7 @@ const MainLayout: React.FC = () => {
     activeTab === 'profile'
       ? 'پروفایل و امنیت حساب من'
       : coreNavItems.find(i => i.id === activeTab)?.label ||
+        crmNavItems.find(i => i.id === activeTab)?.label ||
         modularHubItems.find(i => i.id === activeTab)?.label ||
         settingsNavItems.find(i => i.id === activeTab)?.label ||
         advancedStudioItems.find(i => i.id === activeTab)?.label ||
@@ -1288,8 +1415,12 @@ const MainLayout: React.FC = () => {
             {activeTenant && activeTenant.id !== 'all' && currentUser?.role !== 'super_admin' && (
               <NotificationBellPopover
                 notifications={smartNotifications}
-                onNavigate={moduleId => {
-                  if (canShowNavModule(moduleId)) setActiveTab(moduleId);
+                onNavigate={notification => {
+                  if (!canShowNavModule(notification.moduleId)) return;
+                  if (notification.kind === 'crm_message' && notification.threadId) {
+                    setCrmInitialThreadId(notification.threadId);
+                  }
+                  setActiveTab(notification.moduleId);
                 }}
                 seenKey={`habino_notifications_seen_${activeTenant?.id || 'none'}_${currentUser?.id || 'guest'}`}
               />
@@ -1587,6 +1718,47 @@ const MainLayout: React.FC = () => {
                 );
               })}
             </div>
+
+            {visibleCrmNavItems.length > 0 && (
+              <div className="space-y-1 pt-2 border-t border-[#dce8e7] dark:border-[#23454c]">
+                {isDesktopSidebarExpanded && (
+                  <span className="block px-3 mb-1 text-[10px] font-bold text-[#78909a]">ارتباطات و پرونده‌ها</span>
+                )}
+                {visibleCrmNavItems.map(item => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={event => {
+                        shortcuts.engageMenuNavigation(event.currentTarget);
+                        setActiveTab(item.id);
+                        closeSidebarFlyout();
+                        setMobileMenuOpen(false);
+                      }}
+                      onKeyDown={shortcuts.handleNavigationKeyDown}
+                      data-accounting-nav
+                      onFocus={() => setRovingNavId(item.id)}
+                      tabIndex={effectiveRovingNavId === item.id ? 0 : -1}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full min-w-0 flex items-center ${isDesktopSidebarExpanded ? 'justify-between' : 'justify-center'} gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#1e877d] text-white'
+                          : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                      } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#78909a]'}`} />
+                        {isDesktopSidebarExpanded
+                          ? <span className="truncate">{item.label}</span>
+                          : <span className="lg:hidden">{item.label}</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* ۲. افزونه‌ها و اشتراک */}
             {visibleModularHubItems.length > 0 && (
@@ -1909,6 +2081,15 @@ const MainLayout: React.FC = () => {
                   }}
                 />
               )}
+              {activeTab === 'crm' && currentUser && (
+                <TenantCrm
+                  tenantId={activeTenant?.id || currentUser.tenantId}
+                  initialReference={crmInitialReference}
+                  initialThreadId={crmInitialThreadId}
+                  onInitialReferenceConsumed={() => setCrmInitialReference(null)}
+                  onThreadRead={handleCrmThreadRead}
+                />
+              )}
               {activeTab === 'checks' && (
                 <Checks
                   newCheckRequest={pendingNewCheckRequest}
@@ -1945,7 +2126,13 @@ const MainLayout: React.FC = () => {
               {activeTab === 'did_protocol' && <DecentralizedIdStudio />}
               {activeTab === 'open_commerce' && <OpenCommerceStudio />}
               {activeTab === 'payroll' && <PayrollStudio />}
-              {activeTab === 'ledger' && <Ledger initialSubTab={ledgerSubTab} openJournalModalNonce={openJournalModalNonce} />}
+              {activeTab === 'ledger' && (
+                <Ledger
+                  initialSubTab={ledgerSubTab}
+                  openJournalModalNonce={openJournalModalNonce}
+                  onViewChange={setLedgerSubTab}
+                />
+              )}
               {activeTab === 'equity' && <EquityCapitalManagement />}
               {activeTab === 'reports' && (
                 <Reports

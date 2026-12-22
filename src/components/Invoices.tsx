@@ -64,7 +64,7 @@ import { HabinoDistributedLockManager } from '../lib/distributedLockEngine';
 import { HabinoJsonbSchemaValidator } from '../lib/jsonbSchemaValidator';
 import { PhysicalSignatureCanvas } from './PhysicalSignatureCanvas';
 import { ShareInvoiceModal } from './ShareInvoiceModal';
-import { ModalPortal } from './common/ModalPortal';
+import { ModalPortal, useModalScrollLock } from './common/ModalPortal';
 import { FieldHelpTooltip } from './common/FieldHelpTooltip';
 import { getInventorySalesPrice } from '../lib/inventoryPricing';
 import { ConfirmDialog } from './common/ConfirmDialog';
@@ -347,6 +347,8 @@ export const Invoices: React.FC<InvoicesProps> = ({
   const [returnQuantityDrafts, setReturnQuantityDrafts] = useState<Record<string, string>>({});
   const [returnSettlementMethod, setReturnSettlementMethod] = useState<ReturnSettlementMethod>('account');
   const [isProcessingReturn, setIsProcessingReturn] = useState<boolean>(false);
+
+  useModalScrollLock(Boolean(invoiceToDelete || unauthorizedDeleteInvoice || returnWizardInvoice));
 
   // Filters
   const [activeTypeTab, setActiveTypeTab] = useState<'all' | 'sale' | 'purchase' | 'proforma_sale' | 'proforma_purchase' | 'returns'>('all');
@@ -1957,7 +1959,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-800" id="invoices-title">
-              مدیریت فاکتورها، پیش‌فاکتورها و مرجوعی‌ها
+              مدیریت صورت حساب و صدور فاکتور
             </h2>
             {needsCloudLogin && (
               <button
@@ -2002,10 +2004,10 @@ export const Invoices: React.FC<InvoicesProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
             id="create-invoice-btn"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             صدور سند / فاکتور جدید
           </button>
         </div>
@@ -2271,7 +2273,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
                         )}
                       </td>
                       <td className="p-4">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${typeMeta.badgeBg} ${typeMeta.textColor} ${typeMeta.borderColor}`}>
+                        <span className={`text-xs font-semibold whitespace-nowrap ${typeMeta.textColor}`}>
                           {typeMeta.label}
                         </span>
                       </td>
@@ -2289,25 +2291,25 @@ export const Invoices: React.FC<InvoicesProps> = ({
                       <td className="p-4">
                         <div className="flex flex-col gap-1">
                           {isProformaItem ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              <Clock className="w-3 h-3" />
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 whitespace-nowrap">
+                              <Clock className="w-3 h-3 shrink-0" />
                               پیش‌نویس استعلام
                             </span>
                           ) : (
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${
-                              inv.status === 'paid' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                              inv.status === 'pending' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                              'bg-slate-100 text-slate-600'
+                            <span className={`inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
+                              inv.status === 'paid' ? 'text-emerald-700' :
+                              inv.status === 'pending' ? 'text-amber-700' :
+                              'text-slate-600'
                             }`}>
-                              {inv.status === 'paid' && <CheckCircle className="w-3 h-3" />}
-                              {inv.status === 'pending' && <Clock className="w-3 h-3" />}
+                              {inv.status === 'paid' && <CheckCircle className="w-3 h-3 shrink-0" />}
+                              {inv.status === 'pending' && <Clock className="w-3 h-3 shrink-0" />}
                               {inv.status === 'paid' ? 'تسویه کامل' : 'در انتظار پرداخت'}
                             </span>
                           )}
 
                           {(inv.isSigned || inv.signatureUrl) && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 w-fit" title="امضای فیزیکی و تایید رسمی ثبت شده است">
-                              <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 w-fit whitespace-nowrap" title="امضای فیزیکی و تایید رسمی ثبت شده است">
+                              <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-600" />
                               امضاشده
                             </span>
                           )}
@@ -2503,12 +2505,12 @@ export const Invoices: React.FC<InvoicesProps> = ({
         <ModalPortal
           onClose={closeInvoiceModal}
           closeOnBackdrop={false}
-          className={`fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-900/60 backdrop-blur-xs ${isInvoiceModalMaximized ? 'p-0' : 'p-2 sm:p-4'}`}
+          className={`fixed inset-0 z-[90] flex items-center justify-center overflow-hidden ${isInvoiceModalMaximized ? 'p-0 bg-[var(--habino-surface)]' : 'p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs'}`}
         >
-          <div className={`bg-white w-full flex flex-col overflow-hidden shadow-2xl border border-slate-100 relative ${
+          <div className={`bg-white w-full flex flex-col overflow-hidden relative ${
             isInvoiceModalMaximized
-              ? 'h-[100dvh] max-h-none max-w-none rounded-none p-2.5 sm:p-4'
-              : 'max-w-6xl max-h-[94dvh] rounded-2xl p-3 sm:p-4'
+              ? 'h-full max-h-none max-w-none rounded-none border-0 shadow-none p-2.5 sm:p-4'
+              : 'max-w-6xl max-h-[94dvh] rounded-2xl border border-slate-100 shadow-2xl p-3 sm:p-4'
           }`} dir="rtl">
             <div className="shrink-0 bg-white/95 backdrop-blur-md z-30 pb-2 mb-2 border-b border-slate-200 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -3364,7 +3366,7 @@ export const Invoices: React.FC<InvoicesProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmittingInvoice || (!isProformaType && (!clientId || String(clientId).trim() === ''))}
-                    className="px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-xs cursor-pointer inline-flex items-center justify-center gap-2"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-xs cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                   >
                     {isSubmittingInvoice ? (
                       <>

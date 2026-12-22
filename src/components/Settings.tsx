@@ -45,6 +45,7 @@ import { COLOR_PALETTES, FONT_OPTIONS, InvoiceSettingsModal, TEMPLATE_METADATA }
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
 import { TenantPosDeviceSurvey } from './PosDeviceSurvey';
 import SupportMessagingCenter from './SupportMessagingCenter';
+import { TenantCrmAuditLogs } from './TenantCrm';
 import { collectSanitizedDiagnosticsBundle, formatDiagnosticBundleForSupport } from '../lib/clientDiagnosticsBundle';
 import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
 import { FieldHelpTooltip } from './common/FieldHelpTooltip';
@@ -964,7 +965,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   anchor.href = url;
                   anchor.download = `habino-diagnostics-${Date.now()}.json`;
                   anchor.click();
-                  URL.revokeObjectURL(url);
+                  window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
                   await navigator.clipboard?.writeText(report);
                   setDiagnosticReportFeedback('گزارش JSON بارگیری شد و خلاصهٔ فارسی در صورت پشتیبانی مرورگر کپی شد.');
                 } catch (error) {
@@ -1026,7 +1027,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   a.href = url;
                   a.download = `habino-security-audit-${activeTenant.id}-${Date.now()}.json`;
                   a.click();
-                  URL.revokeObjectURL(url);
+                  window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
                 }}
                 className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
               >
@@ -1115,12 +1116,12 @@ export const Settings: React.FC<SettingsProps> = ({
                         <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">{ev.resourceId || '—'}</div>
                       </td>
                       <td className="p-3">
-                        <span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        <span className={`text-[11px] font-semibold whitespace-nowrap ${
                           ev.outcome === 'failed'
-                            ? 'bg-rose-100 text-rose-800'
+                            ? 'text-rose-700'
                             : ev.outcome === 'succeeded'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'text-emerald-700'
+                              : 'text-slate-600'
                         }`}>
                           {getAuditOutcomeLabelFa(ev.outcome)}
                         </span>
@@ -1153,6 +1154,9 @@ export const Settings: React.FC<SettingsProps> = ({
                 </div>
               </div>
             </div>
+          )}
+          {currentUser?.role === 'tenant_owner' && activeTenant?.id && activeTenant.id !== 'all' && (
+            <TenantCrmAuditLogs tenantId={activeTenant.id} />
           )}
         </div>
       )}
@@ -1582,7 +1586,7 @@ export const Settings: React.FC<SettingsProps> = ({
               type="button"
               onClick={handleSaveInvoiceSettingsOnly}
               disabled={isSavingInvoices}
-              className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
             >
               {isSavingInvoices ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>ذخیره نهایی کلیه تنظیمات فاکتور</span>
@@ -2168,7 +2172,7 @@ export const Settings: React.FC<SettingsProps> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-md transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs text-white shadow-xs transition-colors cursor-pointer ${
                 isSaving 
                   ? 'bg-blue-400 cursor-wait' 
                   : 'bg-blue-600 hover:bg-blue-700 active:scale-95'

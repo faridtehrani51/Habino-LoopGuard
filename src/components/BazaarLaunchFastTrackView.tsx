@@ -1376,7 +1376,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                 <button
                   onClick={handleExecuteLiveWebhook}
                   disabled={isProcessingWebhook}
-                  className="w-full py-3 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs transition-all shadow-md shadow-purple-600/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full py-2 px-4 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {isProcessingWebhook ? (
                     <>
@@ -1754,7 +1754,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                 <button
                   onClick={handleRunIapSimulation}
                   disabled={isIapProcessing}
-                  className="w-full py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold text-xs transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full py-2 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold text-xs transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {isIapProcessing ? (
                     <>
@@ -1998,7 +1998,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={handleGenerateTaxpayerInvoice}
                     disabled={isTaxGenerating}
-                    className="flex-1 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="flex-1 py-2 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {isTaxGenerating ? (
                       <>
@@ -2016,7 +2016,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={handleRunTaxBenchmarkSuite}
                     disabled={isRunningTaxBenchmark}
-                    className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <FileCheck className="w-4 h-4 text-blue-600" />
                     <span>آزمون ۵‌گانه مودیان</span>
@@ -2187,7 +2187,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={handlePrintSlip}
                     disabled={isPrinting}
-                    className="flex-1 py-3 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="flex-1 py-2 px-4 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {isPrinting ? (
                       <>
@@ -2205,7 +2205,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={handleRunThermalBenchmarkSuite}
                     disabled={isRunningThermalBenchmark}
-                    className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <FileCheck className="w-4 h-4 text-purple-600" />
                     <span>آزمون ۵‌گانه درایور پرینتر</span>
@@ -2393,7 +2393,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={() => handleTestEdgeVerification(false)}
                     disabled={isTestingEdge}
-                    className="flex-1 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="flex-1 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {isTestingEdge ? (
                       <>
@@ -2411,7 +2411,7 @@ export const BazaarLaunchFastTrackView: React.FC<BazaarLaunchFastTrackViewProps>
                   <button
                     onClick={() => handleTestEdgeVerification(true)}
                     disabled={isTestingEdge}
-                    className="px-4 py-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ShieldAlert className="w-4 h-4 text-rose-600" />
                     <span>تست حمله Replay Attack</span>

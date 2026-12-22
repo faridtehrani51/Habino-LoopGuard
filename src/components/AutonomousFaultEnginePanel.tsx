@@ -28,6 +28,7 @@ import {
 } from '../lib/crossModuleWatchdog';
 import { loadEquityRecords } from '../lib/equityRepository';
 import { getUnifiedFloatingTafsiliList } from '../lib/floatingTafsiliEngine';
+import { saveLastFaultAuditReport } from '../lib/habinoEngineeringLoopAdapter';
 import { useAccounting } from '../lib/store';
 import { EquityOwnershipPosition } from '../types';
 
@@ -114,6 +115,7 @@ export const AutonomousFaultEnginePanel: React.FC<AutonomousFaultEnginePanelProp
           }
         );
         setReport(result);
+        saveLastFaultAuditReport(result);
         setWatchdogRecords(result.watchdogHistory);
       } finally {
         setIsRunning(false);
@@ -169,7 +171,7 @@ export const AutonomousFaultEnginePanel: React.FC<AutonomousFaultEnginePanelProp
     link.href = url;
     link.download = `habino-fault-audit-${report.runId}.json`;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   };
 
   const surfaceCls = isDark

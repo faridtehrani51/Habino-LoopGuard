@@ -1,18 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCircle2, Package, ReceiptText } from 'lucide-react';
+import { Bell, CheckCircle2, MessageSquare, Package, ReceiptText } from 'lucide-react';
 
 export interface SmartNotification {
   id: string;
-  kind: 'check' | 'installment' | 'inventory' | 'mention';
+  kind: 'check' | 'installment' | 'inventory' | 'mention' | 'crm_message';
   title: string;
   detail: string;
   overdue: boolean;
-  moduleId: 'checks' | 'installments' | 'inventory' | 'invoices' | 'ledger';
+  moduleId: 'checks' | 'installments' | 'inventory' | 'invoices' | 'ledger' | 'crm';
+  threadId?: string;
 }
 
 export const NotificationBellPopover: React.FC<{
   notifications: SmartNotification[];
-  onNavigate: (moduleId: SmartNotification['moduleId']) => void;
+  onNavigate: (notification: SmartNotification) => void;
   seenKey: string;
 }> = ({ notifications, onNavigate, seenKey }) => {
   const [open, setOpen] = useState(false);
@@ -44,7 +45,9 @@ export const NotificationBellPopover: React.FC<{
     setSeenToday(true);
   };
 
-  const badgeCount = seenToday ? 0 : notifications.length;
+  const crmUnreadCount = notifications.filter(notification => notification.kind === 'crm_message').length;
+  const otherNotificationCount = notifications.length - crmUnreadCount;
+  const badgeCount = crmUnreadCount + (seenToday ? 0 : otherNotificationCount);
 
   return (
     <div ref={panelRef} className="relative">
@@ -70,9 +73,9 @@ export const NotificationBellPopover: React.FC<{
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[var(--habino-ink)]">اعلان‌ها و یادآورها</h2>
-            {notifications.length > 0 && (
+            {otherNotificationCount > 0 && (
               <button type="button" onClick={markSeen} className="text-[11px] font-bold text-[var(--habino-accent)]">
-                دیده‌شده برای امروز
+                یادآورها دیده شد
               </button>
             )}
           </div>
@@ -85,7 +88,9 @@ export const NotificationBellPopover: React.FC<{
                   ? Package
                   : notification.kind === 'installment'
                     ? ReceiptText
-                    : notification.kind === 'mention'
+                    : notification.kind === 'crm_message'
+                      ? MessageSquare
+                      : notification.kind === 'mention'
                       ? Bell
                       : CheckCircle2;
                 return (
@@ -93,13 +98,18 @@ export const NotificationBellPopover: React.FC<{
                     key={notification.id}
                     type="button"
                     onClick={() => {
-                      onNavigate(notification.moduleId);
+                      onNavigate(notification);
                       setOpen(false);
                     }}
-                    className="w-full rounded-xl px-3 py-2 text-right transition-colors hover:bg-[var(--habino-surface-hover)]"
+                    className={`w-full rounded-xl px-3 py-2 text-right transition-colors hover:bg-[var(--habino-surface-hover)] ${
+                      notification.kind === 'crm_message' ? 'bg-[var(--habino-surface-hover)]/60' : ''
+                    }`}
                   >
                     <span className="flex items-start gap-2">
-                      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${notification.overdue ? 'text-red-500' : 'text-amber-500'}`} />
+                      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        notification.overdue ? 'text-red-500' :
+                          notification.kind === 'crm_message' ? 'text-indigo-600' : 'text-amber-500'
+                      }`} />
                       <span className="min-w-0">
                         <span className="block text-xs font-bold text-[var(--habino-ink)]">{notification.title}</span>
                         <span className="mt-0.5 block text-[11px] leading-5 text-[var(--habino-ink-muted)]">{notification.detail}</span>

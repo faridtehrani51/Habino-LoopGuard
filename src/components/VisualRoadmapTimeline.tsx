@@ -153,8 +153,10 @@ export const VisualRoadmapTimeline: React.FC<VisualRoadmapTimelineProps> = ({
     a.download = `Habino_Prompt_${milestone.id}.md`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 120_000);
   };
 
   // Handle quick milestone status change (in_progress, completed, planned)

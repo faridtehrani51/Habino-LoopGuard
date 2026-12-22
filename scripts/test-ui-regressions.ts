@@ -19,6 +19,7 @@ import {
   resolveDashboardWidgets,
   sanitizeDashboardLayout
 } from '../src/lib/dashboardWidgetsEngine';
+import { buildSafeExportFilename, buildSingleInvoiceCsvContent, SAFE_BLOB_REVOKE_DELAY_MS } from '../src/lib/exportUtils';
 import type { Invoice } from '../src/types';
 
 const root = process.cwd();
@@ -297,6 +298,12 @@ const ledgerSource = fs.readFileSync(path.join(root, 'src/components/Ledger.tsx'
 assert.match(app, /صدور سند حسابداری دستی/);
 assert.match(app, /بستن حساب‌ها و سال مالی/);
 assert.match(ledgerSource, /openJournalModalNonce/);
+assert.match(ledgerSource, /LedgerHubView/);
+assert.match(ledgerSource, /LedgerSubpageHeader/);
+assert.doesNotMatch(ledgerSource, /data-legacy-ledger-tab|id="ledger-tab-/);
+assert.match(app, /مرور طرف‌های حساب/);
+assert.match(app, /سرفصل‌های سه‌سطحی \(کدینگ حساب‌ها\)/);
+assert.doesNotMatch(app, /مرور حساب اشخاص/);
 assert.match(ledgerSource, /id="general-ledger-view" className="scroll-mt-20/);
 assert.match(ledgerSource, /className="ledger-horizontal-scroll overflow-x-auto"[\s\S]*aria-label="جدول دفتر کل/);
 assert.match(ledgerSource, /<td className="p-3 font-bold text-slate-800 whitespace-nowrap">#\{item\.documentNumber\}<\/td>/);
@@ -425,8 +432,14 @@ assert.match(invoicePreview, /height: previewPageHeight/);
 assert.match(invoicePreview, /scale\(\$\{previewContentScale\}\)/);
 assert.match(invoiceSettingsModal, /min-h-0 min-w-0 flex flex-col overflow-hidden border-t/);
 assert.match(invoiceSettingsModal, /lg:grid-cols-\[minmax\(350px,0\.85fr\)_minmax\(0,1\.15fr\)\]/);
-assert.match(invoicePreview, /pdf\.addImage\(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight\)/);
-assert.doesNotMatch(invoicePreview, /pdf\.addPage/);
+assert.match(invoicePreview, /data-invoice-export-stage/);
+assert.match(invoicePreview, /pdf\.addImage\(imgData, 'PNG', offsetX, margin, finalWidth, finalHeight, undefined, 'FAST'\)/);
+assert.match(invoicePreview, /pdf\.addPage\(\)/);
+assert.match(invoicePreview, /canvas\.toBlob\(/);
+assert.match(invoicePreview, /buildSafeExportFilename\(/);
+assert.match(invoicePreview, /downloadBlobFile\(/);
+assert.doesNotMatch(invoicePreview, /link\.href\s*=\s*imgData/);
+assert.doesNotMatch(invoicePreview, /allowTaint\s*:\s*true/);
 assert.match(invoicePreview, /font-bold block text-slate-950 whitespace-nowrap/);
 assert.match(invoicePreview, /activeTemplate === 'executive'\s*\?\s*'#ffffff'/);
 assert.match(invoicePreview, /linear-gradient\(120deg, \$\{modernHeaderPalette\.startColor\}, \$\{modernHeaderPalette\.endColor\}\)/);
@@ -730,4 +743,745 @@ assert.match(
   'tenant user response includes resolved dashboard templates'
 );
 
-console.log('UI, BankLogoRegression.test, and ExpenseChartRegression.test passed.');
+const listComponentFiles = (dir: string): string[] => {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listComponentFiles(full));
+    } else if (entry.name.endsWith('.tsx')) {
+      results.push(full);
+    }
+  }
+  return results;
+};
+
+const stripJsxTags = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+// Generalized audit #1: Buy/Cost vs. Sale price form inputs must have matching visible labels across all components.
+const FormPriceLabelAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+
+      // Find <input ... /> tags that bind buy/cost or sell/sale state via value/id/name/onChange.
+      const inputRegex = /<input\b([\s\S]*?)\/?>/g;
+      let match: RegExpExecArray | null;
+      while ((match = inputRegex.exec(source)) !== null) {
+        const attrs = match[1];
+        const pos = match.index;
+        const line = source.slice(0, pos).split('\n').length;
+        const idMatch = attrs.match(/\bid="([^"]+)"/);
+        const id = idMatch ? idMatch[1] : null;
+        const ariaLabelMatch = attrs.match(/\baria-label="([^"]+)"/);
+        const placeholderMatch = attrs.match(/\bplaceholder="([^"]+)"/);
+
+        const isBuyInput = /\b(value|onChange|id|name)\s*=[\s\S]{0,80}\b(openingBuyPrice|buyPrice|purchasePrice|unitCost|costPrice|setBuyPrice|setOpeningBuyPrice|setPurchasePrice|setCostPrice)\b/i.test(attrs)
+          || Boolean(id && /(buy|cost|purchase)[-_]?price/i.test(id));
+        const isSellInput = /\b(value|onChange|id|name)\s*=[\s\S]{0,80}\b(sellPrice|salePrice|sellingPrice|wholesalePrice|colleaguePrice|setSellPrice|setSalePrice|setSellingPrice)\b/i.test(attrs)
+          || Boolean(id && /(sell|sale|selling)[-_]?price/i.test(id));
+
+        if (!isBuyInput && !isSellInput) continue;
+
+        let visibleLabelText = '';
+        let hasSrOnlyLabel = false;
+        if (id) {
+          const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const labelMatch = source.match(new RegExp(`<label\\b([^>]*\\bhtmlFor=["']${escapedId}["'][^>]*)>([\\s\\S]*?)<\\/label>`));
+          if (labelMatch) {
+            if (/\bsr-only\b/.test(labelMatch[1])) {
+              hasSrOnlyLabel = true;
+            } else {
+              visibleLabelText = stripJsxTags(labelMatch[2]);
+            }
+          } else {
+            // Check preceding sibling/parent context within 500 chars for a visible <label>
+            const windowBefore = source.slice(Math.max(0, pos - 500), pos);
+            const lastLabel = [...windowBefore.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/g)].pop();
+            if (lastLabel) {
+              if (/\bsr-only\b/.test(lastLabel[1])) {
+                hasSrOnlyLabel = true;
+              } else {
+                visibleLabelText = stripJsxTags(lastLabel[2]);
+              }
+            }
+          }
+        } else {
+          const windowBefore = source.slice(Math.max(0, pos - 500), pos);
+          const lastLabel = [...windowBefore.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/g)].pop();
+          if (lastLabel && !/\bsr-only\b/.test(lastLabel[1])) {
+            visibleLabelText = stripJsxTags(lastLabel[2]);
+          }
+        }
+
+        const effectiveDescriptor = `${visibleLabelText} ${ariaLabelMatch?.[1] || ''}`.trim();
+        const placeholderText = placeholderMatch?.[1] || '';
+
+        if (isBuyInput) {
+          if (hasSrOnlyLabel && !visibleLabelText) {
+            issues.push(`${rel}:${line} (${id || 'buyPrice input'}) uses sr-only label instead of a visible buy/cost label`);
+          }
+          if (!effectiveDescriptor) {
+            issues.push(`${rel}:${line} (${id || 'buyPrice input'}) is missing a visible label or aria-label`);
+          } else if (/(قیمت فروش|تعرفه فروش|فروش همکار|فروش عمده)/.test(effectiveDescriptor) && !/(خرید|بها|هزینه|اول دوره)/.test(effectiveDescriptor)) {
+            issues.push(`${rel}:${line} (${id || 'buyPrice input'}) is bound to buy/cost state but labeled as sale price: "${effectiveDescriptor}"`);
+          }
+          if (/(قیمت فروش|تعرفه فروش)/.test(placeholderText) && !/(خرید|بها|هزینه)/.test(placeholderText)) {
+            issues.push(`${rel}:${line} (${id || 'buyPrice input'}) placeholder falsely says sale price: "${placeholderText}"`);
+          }
+        }
+
+        if (isSellInput && !isBuyInput) {
+          if (effectiveDescriptor && /قیمت خرید/.test(effectiveDescriptor) && !/(فروش|تعرفه)/.test(effectiveDescriptor)) {
+            issues.push(`${rel}:${line} (${id || 'sellPrice input'}) is bound to sell/sale state but labeled as buy price: "${effectiveDescriptor}"`);
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `FormPriceLabelAudit found buy/sell label issues:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+FormPriceLabelAudit.test();
+
+// Generalized audit #2: Isolated printable white paper surfaces and table cells must never inherit dark-mode light ink.
+const IsolatedPaperContrastAudit = {
+  test() {
+    // 1. CSS safeguard: dark-mode text override excluding descendants of [data-invoice-isolated="true"] must lock root .bg-white ink.
+    assert.match(
+      css,
+      /:root\[data-habino-view='workspace'\]\s+body\s+\[data-invoice-isolated='true'\]\.bg-white\s*\{\s*color:\s*#0f172a\s*!important;\s*\}/,
+      'src/index.css must lock root ink color on [data-invoice-isolated="true"].bg-white so workspace dark mode cannot make paper text white'
+    );
+
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      const hasIsolatedPaper = /data-invoice-isolated="true"/.test(source);
+      const hasPrintableRoot = /id="printable-[^"]+"|id="[^"]*-printable[^"]*"/.test(source);
+
+      if (!hasIsolatedPaper && !hasPrintableRoot) continue;
+
+      // 2. Every printable paper root with bg-white must unconditionally apply a dark text-* class.
+      const openingDivRegex = /<(?:div|article|section)\b([^>]*?(?:data-invoice-isolated="true"|id="printable-[^"]+"|id="[^"]*-printable[^"]*")[^>]*)>/g;
+      let match: RegExpExecArray | null;
+      while ((match = openingDivRegex.exec(source)) !== null) {
+        const attrs = match[1];
+        if (!/\bbg-white\b/.test(attrs)) continue;
+        // Skip print portal wrapper divs that don't own bg-white paper directly
+        const line = source.slice(0, match.index).split('\n').length;
+        const classMatch = attrs.match(/\bclassName=\{`([\s\S]*?)`\}|\bclassName="([^"]*)"/);
+        const staticClassPart = classMatch
+          ? (classMatch[2] ?? classMatch[1].replace(/\$\{[^}]*\}/g, ' '))
+          : '';
+        if (!/\btext-(?:slate-(?:700|800|900|950)|black|gray-(?:700|800|900|950)|neutral-(?:700|800|900|950)|zinc-(?:700|800|900|950))\b/.test(staticClassPart)) {
+          issues.push(`${rel}:${line} printable bg-white root is missing an unconditional dark text-* class (found static classes: "${staticClassPart.trim()}")`);
+        }
+      }
+
+      // 3. Inside isolated invoice/document preview components, every <td> cell must specify an explicit text-* color class.
+      if (hasIsolatedPaper) {
+        const tdRegex = /<td\b([^>]*)>/g;
+        let tdMatch: RegExpExecArray | null;
+        while ((tdMatch = tdRegex.exec(source)) !== null) {
+          const tdAttrs = tdMatch[1];
+          if (/\btext-(?:slate|gray|neutral|zinc|black|emerald|rose|amber|blue|indigo|teal|red|green|violet|white)\b|\bstyle=\{[^}]*color\b/.test(tdAttrs)) {
+            continue;
+          }
+          const line = source.slice(0, tdMatch.index).split('\n').length;
+          issues.push(`${rel}:${line} <td> inside isolated printable document lacks an explicit text color class (risks white-on-white in dark mode)`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `IsolatedPaperContrastAudit found dark-mode contrast hazards:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+IsolatedPaperContrastAudit.test();
+
+// Generalized audit #3: Financial/cardex/journal/transaction description table headers must declare horizontal min-width.
+const TableDescriptionWidthAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+    const headerRegex = /<th\b([^>]*)>([\s\S]*?)<\/th>/g;
+    const targetDescLabel = /^(شرح سند|شرح آرتیکل سند|شرح آرتیکل مالی|شرح تراکنش|شرح عملیات|شرح \/ طرف حساب|شرح رویداد مالی)$/;
+    const hasMinWidth = /\bmin-w-(?:\[(?:1[6-9]\d|[2-9]\d\d|\d{4,})px\]|\[(?:1[2-9]|[2-9]\d)rem\]|(?:4[48]|5[26]|6[04]|72|80|96))(?=\s|"|'|`|$)/;
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      let match: RegExpExecArray | null;
+      while ((match = headerRegex.exec(source)) !== null) {
+        const attrs = match[1];
+        const text = stripJsxTags(match[2]);
+        if (!targetDescLabel.test(text)) continue;
+        if (!hasMinWidth.test(attrs)) {
+          const line = source.slice(0, match.index).split('\n').length;
+          issues.push(`${rel}:${line} <th "${text}"> is missing a horizontal min-w-* width (risks squeezing description vertically)`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `TableDescriptionWidthAudit found squeezed description columns:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+TableDescriptionWidthAudit.test();
+
+// Generalized audit #4: Floating dropdowns/popovers must auto-close on outside click and Escape (no sticky <details> menus).
+const FloatingDropdownAutoCloseAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+
+      // 1. Flag any <details> wrapping a floating/absolute menu panel (top-full / absolute z-*).
+      const detailsRegex = /<details\b[\s\S]*?<\/details>/g;
+      let dMatch: RegExpExecArray | null;
+      while ((dMatch = detailsRegex.exec(source)) !== null) {
+        const block = dMatch[0];
+        if (/\babsolute\b/.test(block) && /\btop-full\b/.test(block)) {
+          const line = source.slice(0, dMatch.index).split('\n').length;
+          issues.push(`${rel}:${line} uses native <details> for a floating dropdown menu (does not auto-close on item click/outside click/Escape)`);
+        }
+      }
+
+      // 2. Flag interactive floating popovers (top-full + shadow-lg/xl, excluding pointer-events-none tooltips) lacking outside-click listener.
+      const classAttrRegex = /className=(?:"([^"]*)"|\{`([\s\S]*?)`\})/g;
+      let cMatch: RegExpExecArray | null;
+      const hasOutsideClickListener = /addEventListener\(\s*['"](?:pointerdown|mousedown)['"]/.test(source);
+      const hasEscapeHandler = /\bEscape\b/.test(source);
+
+      while ((cMatch = classAttrRegex.exec(source)) !== null) {
+        const classes = cMatch[1] ?? cMatch[2] ?? '';
+        if (!/\btop-full\b/.test(classes) || !/\bshadow-(?:lg|xl|2xl)\b/.test(classes)) continue;
+        if (/\bpointer-events-none\b/.test(classes)) continue;
+        const line = source.slice(0, cMatch.index).split('\n').length;
+        if (!hasOutsideClickListener) {
+          issues.push(`${rel}:${line} floating dropdown/popover lacks a pointerdown/mousedown outside-click auto-close handler`);
+        }
+        if (!hasEscapeHandler) {
+          issues.push(`${rel}:${line} floating dropdown/popover lacks an Escape key auto-close handler`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `FloatingDropdownAutoCloseAudit found non-auto-closing menus:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+FloatingDropdownAutoCloseAudit.test();
+
+// Generalized audit #5: Export & download hygiene (PDF/PNG/CSV filenames, Blob URLs, no tainted canvas or raw data-URI links).
+const listSourceFiles = (dir: string): string[] => {
+  if (!fs.existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listSourceFiles(full));
+    } else if (/\.(?:ts|tsx|js|jsx)$/.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+};
+
+const ExportIntegrityAudit = {
+  test() {
+    // 1. Unit tests for safe Unicode filenames and a single lowercase extension.
+    for (const ext of ['png', 'pdf', 'csv'] as const) {
+      const safe = buildSafeExportFilename(['شرکت.آزمایشی', '۱۴۰۵/۰۱', 'a.png\u202e'], ext, 'Habino-Invoice');
+      const pattern = new RegExp(`^[\\p{L}\\p{N}\\p{M}_-]+\\.${ext}$`, 'u');
+      assert.match(safe, pattern, `Safe filename for .${ext} must preserve Unicode letters and have one extension: got "${safe}"`);
+      assert.equal((safe.match(/\./g) || []).length, 1, `Filename "${safe}" must contain exactly one dot`);
+      assert.ok(safe.startsWith('شرکت-آزمایشی'), `Filename "${safe}" must preserve the Persian company name`);
+      assert.doesNotMatch(safe, /[\u200B-\u200F\u202A-\u202E\u2060-\u206F]/, `Filename "${safe}" must not contain bidi controls`);
+    }
+
+    // 2. Unit test for single-invoice CSV escaping, zero quantity preservation, and double-entry export.
+    const csv = buildSingleInvoiceCsvContent(
+      {
+        id: 'inv-csv-1',
+        invoiceNumber: '1405-009',
+        clientId: 'cli-1',
+        clientName: 'مشتری "ویژه", تهران',
+        type: 'sale',
+        status: 'paid',
+        template: 'modern',
+        date: '2026-12-21',
+        items: [
+          {
+            id: 'line-1',
+            itemId: 'item-1',
+            description: 'کالای "الف", سایز بزرگ',
+            quantity: 0,
+            unitPrice: 50000,
+            discount: 0,
+            taxRate: 0,
+            total: 0
+          },
+          {
+            id: 'line-2',
+            itemId: 'item-2',
+            description: 'خدمت فنی',
+            quantity: 2,
+            unitPrice: 150000,
+            discount: 10000,
+            taxRate: 10,
+            total: 319000
+          }
+        ],
+        subtotal: 300000,
+        totalDiscount: 10000,
+        totalTax: 29000,
+        grandTotal: 319000,
+        amountPaid: 319000,
+        remainingAmount: 0
+      },
+      { name: 'شرکت "هابینو", نمونه' } as any,
+      [
+        {
+          id: 'je-1',
+          date: '2026-12-21',
+          documentNumber: 'DOC-9',
+          accountCode: '10101',
+          accountTitle: 'صندوق اصلی',
+          description: 'تسویه "نقدی", فاکتور',
+          debit: 319000,
+          credit: 0,
+          referenceId: 'inv-csv-1'
+        } as any
+      ]
+    );
+    assert.ok(csv.includes('"شرکت ""هابینو"", نمونه"'), 'Company name must be CSV-escaped');
+    assert.ok(csv.includes('"مشتری ""ویژه"", تهران"'), 'Client name must be CSV-escaped');
+    assert.ok(csv.includes('"کالای ""الف"", سایز بزرگ"'), 'Item description must be CSV-escaped');
+    assert.ok(csv.includes('"تسویه ""نقدی"", فاکتور"'), 'Double-entry description must be CSV-escaped');
+    const zeroQtyLine = csv.split('\r\n').find(row => row.includes('کالای ""الف""'));
+    assert.ok(zeroQtyLine, 'Zero-quantity line must be present in CSV');
+    assert.ok(zeroQtyLine.includes(',"0","عدد","50000",'), `Zero quantity must be preserved as "0" (not coerced to 1): ${zeroQtyLine}`);
+
+    // 3. Static hygiene scan across src/components and src/lib.
+    const exportFiles = [
+      ...listSourceFiles(path.join(root, 'src/components')),
+      ...listSourceFiles(path.join(root, 'src/lib'))
+    ];
+    const issues: string[] = [];
+
+    for (const filePath of exportFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      const lines = source.split('\n');
+
+      // 3a. allowTaint: true combined with canvas export (toDataURL / toBlob) throws SecurityError or blocks download.
+      if (/\ballowTaint\s*:\s*true\b/.test(source) && /\b(?:toDataURL|toBlob)\s*\(/.test(source)) {
+        const line = lines.findIndex(l => /\ballowTaint\s*:\s*true\b/.test(l)) + 1;
+        issues.push(`${rel}:${line} sets allowTaint: true alongside canvas toDataURL/toBlob export`);
+      }
+
+      // 3b. Synchronous OR too-short (< 30s) URL.revokeObjectURL after .click() causes Chromium `.crdownload` aborts.
+      for (let i = 0; i < lines.length; i++) {
+        if (/\.click\(\s*\)/.test(lines[i])) {
+          const nearby = lines.slice(i, i + 4).join('\n');
+          if (/URL\.revokeObjectURL\s*\(/.test(nearby) && !/setTimeout\s*\(/.test(nearby)) {
+            issues.push(`${rel}:${i + 1} calls URL.revokeObjectURL synchronously after .click() without a setTimeout delay`);
+          }
+        }
+        if (/URL\.revokeObjectURL\s*\(/.test(lines[i])) {
+          const timeoutWindow = lines.slice(Math.max(0, i - 3), Math.min(lines.length, i + 3)).join(' ');
+          const delayMatch = timeoutWindow.match(/setTimeout\s*\([\s\S]*?,\s*([0-9_]+)\s*\)/);
+          if (delayMatch) {
+            const delayMs = Number(delayMatch[1].replace(/_/g, ''));
+            if (Number.isFinite(delayMs) && delayMs < 30_000) {
+              issues.push(`${rel}:${i + 1} revokes Blob URL after only ${delayMs}ms (< 30000ms), risking aborted .crdownload files`);
+            }
+          }
+        }
+      }
+
+      // 3c. Assigning raw canvas data URLs directly to anchor href breaks large downloads and filenames.
+      for (let i = 0; i < lines.length; i++) {
+        if (/\.href\s*=\s*[^;\n]*\.toDataURL\s*\(/.test(lines[i])) {
+          issues.push(`${rel}:${i + 1} assigns raw canvas .toDataURL() directly to download href instead of Blob URL`);
+        }
+        if (/\.href\s*=\s*(imgData|dataUrl|imageDataUrl)\b/.test(lines[i]) && /\.download\s*=/.test(lines.slice(Math.max(0, i - 3), i + 4).join('\n'))) {
+          issues.push(`${rel}:${i + 1} assigns raw data-URL variable directly to download href instead of Blob URL`);
+        }
+      }
+    }
+
+    assert.ok(SAFE_BLOB_REVOKE_DELAY_MS >= 60_000, `SAFE_BLOB_REVOKE_DELAY_MS must be >= 60000ms (got ${SAFE_BLOB_REVOKE_DELAY_MS})`);
+    const exportUtilsSource = read('src/lib/exportUtils.ts');
+    assert.match(exportUtilsSource, /export function buildSafeExportFilename/);
+    assert.match(exportUtilsSource, /export function downloadBlobFile/);
+    assert.match(exportUtilsSource, /blob\.size === 0/);
+    assert.doesNotMatch(exportUtilsSource, /link\.rel\s*=\s*['"]noopener['"]/);
+    assert.match(exportUtilsSource, /headers\.map\(escapeCsv\)\.join\(','\)/);
+
+    assert.deepEqual(
+      issues,
+      [],
+      `ExportIntegrityAudit found download/export hygiene issues:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+ExportIntegrityAudit.test();
+
+// Generalized audit #6: Modal/dialog forms must close after successful submit unless explicitly marked for continuous/batch entry.
+const extractFunctionBody = (source: string, fnName: string): string => {
+  const fnRe = new RegExp(`(?:const|function)\\s+${fnName}\\b[\\s\\S]{0,220}?\\{`);
+  const match = fnRe.exec(source);
+  if (!match) return '';
+  let idx = match.index + match[0].length - 1;
+  let depth = 0;
+  for (; idx < source.length; idx++) {
+    if (source[idx] === '{') depth++;
+    else if (source[idx] === '}') {
+      depth--;
+      if (depth === 0) return source.slice(match.index, idx + 1);
+    }
+  }
+  return source.slice(match.index, match.index + 2500);
+};
+
+const ModalFormCloseOnSubmitAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+    const closeCallRe = /\b(?:onClose\s*\(|handleClose\w*\s*\(|close\w*Modal\s*\(|setShow\w*\(\s*false\s*\)|setIs\w*Open\(\s*false\s*\)|set\w*Modal\w*\(\s*(?:false|null)\s*\)|set\w*Drawer\w*\(\s*(?:false|null)\s*\)|set\w*Panel\w*\(\s*(?:false|null)\s*\)|set\w*Editing\w*\(\s*null\s*\)|set\w*Selected\w*\(\s*null\s*\)|set\w*Target\w*\(\s*null\s*\)|set\w*Dialog\w*\(\s*(?:false|null)\s*\)|set\w*FormOpen\(\s*false\s*\)|set\w*Mode\(\s*null\s*\)|set\w*Draft\(\s*null\s*\)|setDocumentNoteEntry\(\s*null\s*\)|setQuick\w*Open\(\s*false\s*\))/;
+    const optOutRe = /data-keep-open-on-submit|data-rapid-entry|keepOpenOnSubmit|keep-open-on-submit/;
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      if (!source.includes('ModalPortal')) continue;
+
+      const modalRe = /<ModalPortal\b[\s\S]*?<\/ModalPortal>/g;
+      let m: RegExpExecArray | null;
+      while ((m = modalRe.exec(source)) !== null) {
+        const block = m[0];
+        if (!/<form\b/.test(block)) continue;
+        const modalLine = source.slice(0, m.index).split('\n').length;
+        const modalOptOut = optOutRe.test(block);
+        const submitMatches = [...block.matchAll(/<form\b([^>]*)onSubmit=\{(?:\([^)]*\)\s*=>\s*)?([a-zA-Z0-9_]+)/g)];
+
+        for (const sm of submitMatches) {
+          const formAttrs = sm[1];
+          const fnName = sm[2];
+          if (modalOptOut || optOutRe.test(formAttrs)) continue;
+          const body = extractFunctionBody(source, fnName);
+          if (!body) continue;
+          if (!closeCallRe.test(body)) {
+            issues.push(
+              `${rel}:${modalLine} modal <form onSubmit={${fnName}}> does not close after submit (add close call on success, or mark with data-keep-open-on-submit="true" for rapid/batch entry)`
+            );
+          }
+        }
+      }
+    }
+
+    assert.match(read('src/components/DocumentNotesPanel.tsx'), /setNotice\(editingId[\s\S]*setIsSaving\(false\);/);
+    assert.deepEqual(
+      issues,
+      [],
+      `ModalFormCloseOnSubmitAudit found modal forms that stay open after submit:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+ModalFormCloseOnSubmitAudit.test();
+
+// Generalized audit #7: Action buttons must stay compact and proportional (no bulky py-3/3.5, rounded-2xl, px-6 py-2.5, glossy shadow-lg, or stretched py-2.5+ flex-1 CTAs unless marked data-hero-cta).
+const extractJsxOpeningAttrs = (source: string, tagStart: number): string => {
+  let i = tagStart;
+  let braceDepth = 0;
+  let quote: string | null = null;
+  for (; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) braceDepth--;
+      continue;
+    }
+    if (ch === '>' && braceDepth === 0) {
+      return source.slice(tagStart, i);
+    }
+  }
+  return source.slice(tagStart, Math.min(source.length, tagStart + 600));
+};
+
+const OversizedActionButtonAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      const btnRe = /<button\b/g;
+      let match: RegExpExecArray | null;
+      while ((match = btnRe.exec(source)) !== null) {
+        const attrs = extractJsxOpeningAttrs(source, match.index + match[0].length);
+        if (/data-hero-cta/.test(attrs)) continue;
+        const classMatch = attrs.match(/\bclassName=\{\s*`([\s\S]*?)`\s*\}|\bclassName="([^"]*)"|\bclassName=\{\s*'([^']*)'\s*\}/);
+        const rawClasses = classMatch ? (classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? '') : '';
+        const classes = rawClasses.replace(/\$\{[^}]*\}/g, ' ');
+        if (!classes) continue;
+
+        const isListRow = /\bw-full\b/.test(classes) && /\btext-(?:right|left|start)\b/.test(classes) && /\b(?:border-b|justify-between)\b/.test(classes);
+        if (isListRow) continue;
+
+        let reason = '';
+        if (/\bpy-(?:3\.5|4|5)\b/.test(classes)) {
+          reason = 'uses excessive vertical padding (py-3.5/4/5)';
+        } else if (/\bpy-3\b/.test(classes) && /\b(?:px-(?:5|6|7|8|10)|rounded-2xl|text-(?:base|lg|xl)|bg-gradient-to-|bg-linear-to-|w-full|flex-1)\b/.test(classes)) {
+          reason = 'combines tall py-3 with bulky width/radius/gradient/text utilities';
+        } else if (/\bpy-2\.5\b/.test(classes) && /\btext-(?:sm|base|lg|xl)\b/.test(classes)) {
+          reason = 'combines py-2.5 with oversized text-sm+ font sizing';
+        } else if (/\bpx-(?:6|7|8|9|10)\b/.test(classes) && /\bpy-(?:2|2\.5|3)\b/.test(classes)) {
+          reason = 'uses oversized px-6+ horizontal padding with py-2+';
+        } else if (/\bpx-5\b/.test(classes) && /\bpy-(?:2|2\.5|3)\b/.test(classes) && /\btext-(?:sm|base|lg|xl)\b/.test(classes)) {
+          reason = 'combines px-5 with text-sm+ font sizing';
+        } else if (/\bpx-5\b/.test(classes) && /\bpy-2\.5\b/.test(classes) && /\b(?:shadow-(?:md|lg|xl)|bg-gradient-to-|bg-linear-to-|rounded-2xl)\b/.test(classes)) {
+          reason = 'uses glossy/bulky px-5 py-2.5 with heavy shadow/gradient/rounded-2xl';
+        } else if (/\bfont-(?:black|extrabold)\b/.test(classes) && /\b(?:px-(?:4|5|6)|py-(?:2\.5|3))\b/.test(classes) && /\b(?:bg-blue|bg-indigo|bg-emerald|bg-rose|bg-slate-900|bg-amber-500|bg-purple|bg-teal)\b/.test(classes)) {
+          reason = 'uses heavy font-black/extrabold on a primary CTA button';
+        } else if (/\bflex-1\b/.test(classes) && /\bpy-(?:2\.5|3|3\.5)\b/.test(classes) && /\b(?:bg-blue|bg-indigo|bg-emerald|bg-gradient|bg-linear|bg-slate-900|bg-rose-600)\b/.test(classes)) {
+          reason = 'stretches a tall py-2.5+ primary CTA with flex-1';
+        }
+
+        if (reason) {
+          const line = source.slice(0, match.index).split('\n').length;
+          issues.push(`${rel}:${line} <button> ${reason}`);
+        }
+      }
+    }
+
+    const signatureCanvas = read('src/components/PhysicalSignatureCanvas.tsx');
+    assert.match(signatureCanvas, /min-h-\[140px\]/);
+    assert.match(signatureCanvas, /sm:min-h-\[168px\]/);
+    assert.match(signatureCanvas, /habino-brand-button/);
+    assert.doesNotMatch(signatureCanvas, /bg-gradient-to-r|min-h-\[220px\]/);
+
+    const invoicesSrc = read('src/components/Invoices.tsx');
+    assert.match(invoicesSrc, /id="create-invoice-btn"[\s\S]{0,120}/);
+    assert.match(invoicesSrc, /px-3\.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold/);
+
+    assert.deepEqual(
+      issues,
+      [],
+      `OversizedActionButtonAudit found bulky/oversized action buttons:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+OversizedActionButtonAudit.test();
+
+// Generalized audit #8: Table status/type cells must use clean plain semantic text (no cluttered background pill/highlight boxes).
+const TableStatusHighlightAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/g;
+      let tdMatch: RegExpExecArray | null;
+      while ((tdMatch = tdRe.exec(source)) !== null) {
+        const body = tdMatch[1];
+        const spanRe = /<span\b/g;
+        let spanMatch: RegExpExecArray | null;
+        while ((spanMatch = spanRe.exec(body)) !== null) {
+          const sattrs = extractJsxOpeningAttrs(body, spanMatch.index + spanMatch[0].length);
+          if (/data-allow-pill/.test(sattrs)) continue;
+          const scm = sattrs.match(/\bclassName=\{\s*`([\s\S]*?)`\s*\}|\bclassName="([^"]*)"|\bclassName=\{\s*'([^']*)'\s*\}/);
+          const scls = scm ? (scm[1] ?? scm[2] ?? scm[3] ?? '') : '';
+          const hasBg = /\bbg-(?:emerald|amber|blue|indigo|purple|rose|red|slate|gray|zinc|teal|cyan|orange|sky|violet|green|yellow)-(?:50|100|200)\b|\bbadgeBg\b/.test(scls);
+          const hasPad = /\bpx-(?:1\.5|2|2\.5|3)\b/.test(scls) && /\bpy-(?:0\.5|1|1\.5)\b/.test(scls);
+          const hasShape = /\brounded-(?:full|md|lg|xl)\b/.test(scls);
+          if (hasBg && hasPad && hasShape) {
+            const line = source.slice(0, tdMatch.index + spanMatch.index).split('\n').length;
+            issues.push(`${rel}:${line} <td> renders a highlighted pill/badge <span> instead of plain semantic text`);
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `TableStatusHighlightAudit found cluttered pill/highlight badges in tables:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+TableStatusHighlightAudit.test();
+
+// Generalized audit #9: Opening any modal/dialog must lock both <html> and <body> scrolling so the underlying page scrollbar is hidden (including nested modals).
+const ModalBackgroundScrollLockAudit = {
+  test() {
+    const portalSrc = read('src/components/common/ModalPortal.tsx');
+    assert.match(portalSrc, /let\s+activeScrollLocks\s*=\s*0/);
+    assert.match(portalSrc, /export\s+const\s+useModalScrollLock\s*=/);
+    assert.match(portalSrc, /document\.documentElement\.style\.overflow\s*=\s*'hidden'/);
+    assert.match(portalSrc, /document\.body\.style\.overflow\s*=\s*'hidden'/);
+    assert.match(portalSrc, /document\.documentElement\.dataset\.modalScrollLocked\s*=\s*'true'/);
+    assert.match(portalSrc, /document\.documentElement\.style\.overflow\s*=\s*previousHtmlOverflow/);
+    assert.match(portalSrc, /document\.body\.style\.overflow\s*=\s*previousBodyOverflow/);
+    assert.match(portalSrc, /useModalScrollLock\(true\)/);
+
+    const cssSrc = read('src/index.css');
+    assert.match(cssSrc, /@media\s+screen\s*\{[\s\S]*html\[data-modal-scroll-locked='true'\]/);
+    assert.match(cssSrc, /html:has\(\[data-modal-portal='true'\]\)/);
+    assert.match(cssSrc, /html:has\(\[role='dialog'\]\[aria-modal='true'\]\)/);
+    const hasGlobalBackdropLock = /html:has\(\.fixed\.inset-0[\s\S]{0,220}overflow:\s*hidden/i.test(cssSrc);
+    assert.ok(hasGlobalBackdropLock, 'src/index.css must lock html/body overflow when any dark fixed inset-0 modal backdrop is mounted');
+
+    const invoicesSrc = read('src/components/Invoices.tsx');
+    assert.match(invoicesSrc, /useModalScrollLock\(/);
+
+    const confirmSrc = read('src/components/common/ConfirmDialog.tsx');
+    assert.match(confirmSrc, /useModalScrollLock\(isOpen\)/);
+
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const allUiFiles = [...componentFiles, path.join(root, 'src/App.tsx')];
+    const issues: string[] = [];
+
+    for (const filePath of allUiFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+
+      // Check manual body-only scroll locks that omit document.documentElement
+      if (/document\.body\.style\.overflow\s*=\s*(?:[^;\n]*'hidden')/.test(source)
+        && !/document\.documentElement\.style\.overflow\s*=\s*(?:[^;\n]*'hidden')/.test(source)) {
+        const line = source.slice(0, source.search(/document\.body\.style\.overflow\s*=/)).split('\n').length;
+        issues.push(`${rel}:${line} locks document.body.style.overflow without locking document.documentElement.style.overflow`);
+      }
+
+      // Check unguarded raw fixed inset-0 dark modal backdrops when no global CSS backdrop rule exists
+      if (!hasGlobalBackdropLock) {
+        const hasGuard = /<ModalPortal\b|useModalScrollLock\b|document\.documentElement\.style\.overflow|data-no-scroll-lock/.test(source);
+        if (!hasGuard) {
+          const lines = source.split('\n');
+          lines.forEach((lineText, idx) => {
+            if (/fixed\s+inset-0/.test(lineText) && /bg-(?:slate-900|slate-950|black)\//.test(lineText) && !/ModalPortal/.test(lineText)) {
+              issues.push(`${rel}:${idx + 1} renders a fixed inset-0 modal backdrop without ModalPortal or scroll lock`);
+            }
+          });
+        }
+      }
+    }
+
+    assert.deepEqual(
+      issues,
+      [],
+      `ModalBackgroundScrollLockAudit found unguarded modal background scroll locks:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+ModalBackgroundScrollLockAudit.test();
+
+// Generalized audit #10: Fullscreen/maximized ModalPortals must declare an opaque/dark backdrop, zero padding when maximized, and no unconditional outer sm:p-* overriding p-0.
+const FullscreenModalIsolationAudit = {
+  test() {
+    const componentFiles = listComponentFiles(path.join(root, 'src/components'));
+    const issues: string[] = [];
+
+    for (const filePath of componentFiles) {
+      const rel = path.relative(root, filePath).replace(/\\/g, '/');
+      const source = fs.readFileSync(filePath, 'utf8');
+      const portalRe = /<ModalPortal\b/g;
+      let match: RegExpExecArray | null;
+      while ((match = portalRe.exec(source)) !== null) {
+        const attrs = extractJsxOpeningAttrs(source, match.index + match[0].length);
+        const classMatch = attrs.match(/\bclassName=\{\s*`([\s\S]*?)`\s*\}|\bclassName="([^"]*)"|\bclassName=\{\s*'([^']*)'\s*\}/);
+        if (!classMatch) continue;
+        const rawClass = classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? '';
+        const line = source.slice(0, match.index).split('\n').length;
+
+        // 1. Custom className must include a backdrop or surface background so underlying page headers cannot bleed through
+        if (!/\bbg-(?:slate-9|black|white|zinc-9|gray-9|neutral-9|\[var\(--)/.test(rawClass)) {
+          issues.push(`${rel}:${line} <ModalPortal> overrides className without a backdrop/surface bg-* class`);
+        }
+
+        // 2. Unconditional static p-*/sm:p-* outside ${...} must not coexist with a conditional p-0 toggle
+        const staticPart = rawClass.replace(/\$\{[\s\S]*?\}/g, ' ');
+        const hasStaticPad = /(?:^|\s)(?:(?:sm|md|lg|xl):)?p-(?:[1-9]|0\.5|1\.5|2\.5)\b/.test(staticPart);
+        const hasConditionalP0 = /\$\{[\s\S]*?\bp-0\b[\s\S]*?\}/.test(rawClass);
+        if (hasStaticPad && hasConditionalP0) {
+          issues.push(`${rel}:${line} <ModalPortal> has static padding outside ternary that can override p-0 in fullscreen mode`);
+        }
+
+        // 3. Static non-zero padding on ModalPortal must not wrap a fullscreen maximized container in the same file
+        if (hasStaticPad && !hasConditionalP0 && /\b(?:isPreviewMaximized|isMaximized|isFullscreen|isInvoiceModalMaximized)\b/.test(source)) {
+          issues.push(`${rel}:${line} <ModalPortal> keeps static padding while component supports a fullscreen/maximized state`);
+        }
+      }
+    }
+
+    const invoicePreviewSrc = read('src/components/InvoicePreview.tsx');
+    assert.match(invoicePreviewSrc, /portalId="habino-invoice-preview-modal-portal"[\s\S]{0,220}isPreviewMaximized\s*\?\s*'p-0 bg-\[var\(--habino-surface\)\]'/);
+    assert.match(invoicePreviewSrc, /isPreviewMaximized\s*\?\s*'h-full max-h-none'/);
+
+    const clientStatementSrc = read('src/components/ClientStatementModal.tsx');
+    assert.match(clientStatementSrc, /isMaximized\s*\?\s*'overflow-hidden p-0 bg-white'\s*:\s*'overflow-y-auto p-4 sm:p-6 bg-slate-900\/60 backdrop-blur-xs'/);
+
+    assert.deepEqual(
+      issues,
+      [],
+      `FullscreenModalIsolationAudit found fullscreen/portal isolation issues:\n${issues.map(item => `  - ${item}`).join('\n')}`
+    );
+  }
+};
+
+FullscreenModalIsolationAudit.test();
+
+console.log('UI, BankLogoRegression.test, ExpenseChartRegression.test, FormPriceLabelAudit.test, IsolatedPaperContrastAudit.test, TableDescriptionWidthAudit.test, FloatingDropdownAutoCloseAudit.test, ExportIntegrityAudit.test, ModalFormCloseOnSubmitAudit.test, OversizedActionButtonAudit.test, TableStatusHighlightAudit.test, ModalBackgroundScrollLockAudit.test, and FullscreenModalIsolationAudit.test passed.');

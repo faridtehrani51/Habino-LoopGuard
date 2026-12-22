@@ -468,7 +468,7 @@ export const SayadCheckScannerModal: React.FC<SayadCheckScannerModalProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmSayad}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30 cursor-pointer transition-all"
+                  className="flex-1 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-colors"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>تایید و درج در فرم چک</span>
@@ -477,7 +477,7 @@ export const SayadCheckScannerModal: React.FC<SayadCheckScannerModalProps> = ({
                 <button
                   type="button"
                   onClick={handleScanAgain}
-                  className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer transition-colors"
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer transition-colors"
                 >
                   اسکن مجدد
                 </button>

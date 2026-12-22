@@ -62,6 +62,9 @@ import { getClientLedgerSummary } from '../lib/clientLedger';
 import { getEntriesWithRunningBalance } from '../lib/ledgerBalances';
 import { formatDocumentTime } from '../lib/documentTime';
 import { getAllAccountMoeins } from '../lib/chartOfAccountsData';
+import { LedgerHubView } from './ledger/LedgerHubView';
+import { LedgerSubpageHeader } from './ledger/LedgerSubpageHeader';
+import type { LedgerViewId } from './ledger/types';
 
 export const STANDARD_CHART_OF_ACCOUNTS = [
   { code: '10101', title: 'صندوق و موجودی نقد', category: 'دارایی‌های جاری', nature: 'debit' },
@@ -99,11 +102,12 @@ export const STANDARD_CHART_OF_ACCOUNTS = [
 ];
 
 export interface LedgerProps {
-  initialSubTab?: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification';
+  initialSubTab?: LedgerViewId;
   openJournalModalNonce?: number;
+  onViewChange?: (view: LedgerViewId) => void;
 }
 
-export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalNonce }) => {
+export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalNonce, onViewChange }) => {
   const {
     accountingEntries,
     clients,
@@ -128,16 +132,14 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     [bankAccounts, effectiveTenantId]
   );
   const isPlatformAdmin = currentUser?.role === 'super_admin';
+  const canWriteLedger = !impersonationSession?.readOnly && currentUser?.role !== 'tenant_auditor';
+  const [lastPostedDocNumber, setLastPostedDocNumber] = useState<string | null>(null);
 
-  // Mode: 'chart' (سرفصل‌های ۳ سطحی), 'journal' (دفتر روزنامه ترتیبی), 'ledger' (دفتر کل حساب‌ها), 'tafsili' (تفصیلی شناور), 'trial' (تراز آزمایشی ۲، ۴، ۶ ستونی), 'contacts' (مرور مخاطبین), 'ocr' (اتوماسیون و OCR اسناد), 'verification' (آزمون خودکار تراز و دفتر کل)
-  const [activeTab, setActiveTabState] = useState<'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification'>(() => {
-    if (initialSubTab && (!['ocr', 'verification'].includes(initialSubTab) || isPlatformAdmin)) return initialSubTab;
-    const saved = localStorage.getItem('habino_ledger_subtab');
-    if (saved && ['chart', 'journal', 'ledger', 'tafsili', 'trial', 'contacts', 'closing', 'ocr', 'verification'].includes(saved)) {
-      if (['ocr', 'verification'].includes(saved) && !isPlatformAdmin) return 'chart';
-      return saved as any;
-    }
-    return 'chart';
+  const [activeTab, setActiveTabState] = useState<LedgerViewId>(() => {
+    if (!initialSubTab) return 'overview';
+    if (['ocr', 'verification'].includes(initialSubTab) && !isPlatformAdmin) return 'overview';
+    if (['manual', 'closing'].includes(initialSubTab) && !canWriteLedger) return 'overview';
+    return initialSubTab;
   });
 
   const scrollLedgerPageToTop = () => {
@@ -146,45 +148,48 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
     if (main && main.scrollHeight > main.clientHeight) main.scrollTop = 0;
   };
 
-  const revealGeneralLedgerView = () => {
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        document.getElementById('general-ledger-view')?.scrollIntoView({
-          behavior: 'auto',
-          block: 'start'
-        });
-      });
-    });
-  };
-
-  const setActiveTab = (tab: 'chart' | 'journal' | 'ledger' | 'tafsili' | 'trial' | 'contacts' | 'closing' | 'ocr' | 'verification') => {
+  const setActiveTab = (tab: LedgerViewId) => {
     if (['ocr', 'verification'].includes(tab) && !isPlatformAdmin) return;
-    setActiveTabState(tab);
-    localStorage.setItem('habino_ledger_subtab', tab);
-    if (tab === 'ledger') {
-      revealGeneralLedgerView();
-    } else {
+    if (['manual', 'closing'].includes(tab) && !canWriteLedger) {
+      setActiveTabState('overview');
+      setManualJournalPageOpen(false);
+      onViewChange?.('overview');
       scrollLedgerPageToTop();
+      return;
     }
+    setActiveTabState(tab);
+    setManualJournalPageOpen(tab === 'manual');
+    onViewChange?.(tab);
+    scrollLedgerPageToTop();
   };
 
   React.useEffect(() => {
-    if (!initialSubTab || (['ocr', 'verification'].includes(initialSubTab) && !isPlatformAdmin)) return;
-    setActiveTabState(initialSubTab);
-    localStorage.setItem('habino_ledger_subtab', initialSubTab);
-    if (initialSubTab === 'ledger') {
-      revealGeneralLedgerView();
-    } else {
-      scrollLedgerPageToTop();
+    if (!initialSubTab) return;
+    if (['ocr', 'verification'].includes(initialSubTab) && !isPlatformAdmin) {
+      setActiveTabState('overview');
+      setManualJournalPageOpen(false);
+      return;
     }
-  }, [initialSubTab, isPlatformAdmin]);
+    if (['manual', 'closing'].includes(initialSubTab) && !canWriteLedger) {
+      setActiveTabState('overview');
+      setManualJournalPageOpen(false);
+      return;
+    }
+    setActiveTabState(initialSubTab);
+    setManualJournalPageOpen(initialSubTab === 'manual');
+    scrollLedgerPageToTop();
+  }, [initialSubTab, isPlatformAdmin, canWriteLedger]);
 
   React.useEffect(() => {
-    if (['ocr', 'verification'].includes(activeTab) && !isPlatformAdmin) {
-      setActiveTabState('chart');
-      localStorage.setItem('habino_ledger_subtab', 'chart');
+    if (
+      (['ocr', 'verification'].includes(activeTab) && !isPlatformAdmin) ||
+      (['manual', 'closing'].includes(activeTab) && !canWriteLedger)
+    ) {
+      setActiveTabState('overview');
+      setManualJournalPageOpen(false);
+      onViewChange?.('overview');
     }
-  }, [activeTab, isPlatformAdmin]);
+  }, [activeTab, isPlatformAdmin, canWriteLedger]);
   const handlePrintReport = () => {
     printElementInPortal('ledger-print-content', ['habino-ledger-print']);
   };
@@ -192,7 +197,9 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
   const [searchQuery, setSearchQuery] = useState<string>('');
   const ledgerHorizontalScrollRef = useRef<HTMLDivElement>(null);
   const [ledgerHorizontalScroll, setLedgerHorizontalScroll] = useState({ position: 0, max: 0 });
-  const [isManualJournalPageOpen, setManualJournalPageOpen] = useState<boolean>(false);
+  const [isManualJournalPageOpen, setManualJournalPageOpen] = useState<boolean>(
+    () => Boolean(initialSubTab === 'manual' && canWriteLedger)
+  );
   const [showFiscalClosingModal, setShowFiscalClosingModal] = useState<boolean>(false);
   const [fiscalYear, setFiscalYear] = useState<number>(() => {
     const current = getCurrentJalaliDate().match(/^(\d{4})/);
@@ -208,10 +215,10 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
   React.useEffect(() => {
     if (openJournalModalNonce === undefined || openJournalModalNonce < 1) return;
-    setActiveTab('journal');
-    setManualJournalPageOpen(true);
+    if (!canWriteLedger) return;
+    setActiveTab('manual');
     scrollLedgerPageToTop();
-  }, [openJournalModalNonce]);
+  }, [openJournalModalNonce, canWriteLedger]);
 
   const fiscalClosingPreview = useMemo(() => {
     const totalRevenue = accountingEntries
@@ -394,6 +401,18 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
     return { totalDebit, totalCredit, balance, isSearchFiltered: Boolean(searchQuery.trim()) };
   }, [accountingEntries, selectedAccountCode, searchQuery, ledgerEntriesWithBalance]);
+
+  const filteredJournalEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return accountingEntries;
+    return accountingEntries.filter(e =>
+      e.documentNumber.toLowerCase().includes(q) ||
+      e.accountCode.toLowerCase().includes(q) ||
+      e.accountTitle.toLowerCase().includes(q) ||
+      (e.description || '').toLowerCase().includes(q) ||
+      (e.tafsiliTitle || '').toLowerCase().includes(q)
+    );
+  }, [accountingEntries, searchQuery]);
 
   // Trial balance calculations (تراز آزمایشی سرفصل‌های دفتر کل)
   const trialBalance = useMemo(() => {
@@ -872,7 +891,9 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
       return;
     }
 
-    setManualJournalPageOpen(false);
+    const postedDocNumber = documentNumber;
+    setLastPostedDocNumber(postedDocNumber);
+    setActiveTab('overview');
     setJournalError(null);
     setEntryMode('guided');
     setClientId('');
@@ -885,295 +906,104 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
   return (
     <div className="space-y-4" id="ledger-module">
-      {!isManualJournalPageOpen && (
-      <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-[var(--habino-ink)]" id="ledger-title">دفتر کل و دفتر روزنامه حسابداری</h2>
-          <p className="text-xs text-[var(--habino-ink-muted)] mt-0.5">مشاهده کارت حساب‌های دفتر کل، مانده در گردش، دفتر روزنامه ترتیبی و تراز آزمایشی</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handlePrintReport}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-[var(--habino-surface)] hover:bg-slate-200 text-[var(--habino-ink)] border border-[var(--habino-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            چاپ گزارش
-          </button>
-          <button
-            onClick={() => {
-              setJournalError(null);
-              setDate(getCurrentJalaliDate());
-              setManualJournalPageOpen(true);
-              scrollLedgerPageToTop();
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            id="create-journal-entry-btn"
-          >
-            <Plus className="w-4 h-4" />
-            ثبت سند حسابداری دستی
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards (only on summary views; Chart of Accounts, Tafsili, Closing, OCR & Verification render their own compact summary) */}
-      {activeTab === 'contacts' ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">کل طرف‌حساب‌های تجاری</span>
-            <p className="text-lg font-bold text-[var(--habino-ink)] mt-1 font-mono">{contactStats.totalCount} مخاطب</p>
-            <div className="flex items-center gap-1.5 mt-1 text-[11px] text-[var(--habino-ink-muted)]">
-              <span className="text-emerald-700 dark:text-emerald-400 font-bold">{contactStats.debtorsCount} بد</span>
-              <span>•</span>
-              <span className="text-rose-700 dark:text-rose-400 font-bold">{contactStats.creditorsCount} بس</span>
-              <span>•</span>
-              <span>{contactStats.settledCount} تسویه</span>
-            </div>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع مطالبات (بدهکاران تجاری)</span>
-            <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">
-              {formatCurrency(contactStats.totalDebtorsBalance, settings.currency)}
-            </p>
-            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">طلب قطعی از مشتریان و خریداران</span>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع تعهدات (بستانکاران تجاری)</span>
-            <p className="text-lg font-bold text-rose-700 dark:text-rose-400 mt-1">
-              {formatCurrency(contactStats.totalCreditorsBalance, settings.currency)}
-            </p>
-            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">بدهی قطعی به تأمین‌کنندگان و طلبکاران</span>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">خالص موازنه طرف‌حساب‌ها</span>
-            <p className={`text-lg font-bold mt-1 ${
-              contactStats.netBalance > 0 ? 'text-emerald-700 dark:text-emerald-400' :
-              contactStats.netBalance < 0 ? 'text-rose-700 dark:text-rose-400' :
-              'text-[var(--habino-ink)]'
-            }`}>
-              {formatCurrency(Math.abs(contactStats.netBalance), settings.currency)}
-            </p>
-            <span className={`text-[11px] font-medium ${
-              contactStats.netBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' :
-              contactStats.netBalance < 0 ? 'text-rose-600 dark:text-rose-400' :
-              'text-[var(--habino-ink-muted)]'
-            }`}>
-              {contactStats.netBalance > 0 ? 'مازاد مطالبات (بدهکار خالص)' :
-               contactStats.netBalance < 0 ? 'مازاد تعهدات (بستانکار خالص)' :
-               'تراز دقیق حساب‌های اشخاص'}
-            </span>
-          </div>
-        </div>
-      ) : (activeTab === 'journal' || activeTab === 'ledger' || activeTab === 'trial') ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">تعداد رکوردهای ثبتی</span>
-            <p className="text-lg font-bold text-[var(--habino-ink)] mt-1 font-mono">{accountingEntries.length} آرتیکل</p>
-            <span className="text-[11px] text-[var(--habino-brand)] font-medium">سند رسمی دوطرفه</span>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">گردش بدهکار کل</span>
-            <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">
-              {formatCurrency(trialBalance.grandDebit, settings.currency)}
-            </p>
-            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">دفاتر مالی هابینو</span>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">گردش بستانکار کل</span>
-            <p className="text-lg font-bold text-rose-700 dark:text-rose-400 mt-1">
-              {formatCurrency(trialBalance.grandCredit, settings.currency)}
-            </p>
-            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">طرف بستانکار اسناد</span>
-          </div>
-
-          <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
-            <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">وضعیت توازن دفاتر</span>
-            <div className="flex items-center gap-1.5 mt-2">
-              {trialBalance.isBalanced ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">کاملاً متوازن (تراز)</span>
-                </>
-              ) : (
-                <>
-                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                  <span className="text-sm font-bold text-rose-700 dark:text-rose-400">دارای ناترازی اسناد</span>
-                </>
-              )}
-            </div>
-            <span className="text-[11px] text-[var(--habino-ink-muted)] font-medium">مبتنی بر منطق سه‌سطحی</span>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Navigation Tabs between Chart / Journal / Ledger / Tafsili / Trial Balance / Contacts */}
-      <div className="bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={() => setActiveTab('chart')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'chart'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-chart"
-          >
-            <FolderTree className="w-3.5 h-3.5" />
-            سرفصل‌های ۳ سطحی (گروه، کل، معین)
-          </button>
-          <button
-            onClick={() => setActiveTab('journal')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'journal'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-journal"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            دفتر روزنامه ترتیبی (Journal)
-          </button>
-          <button
-            onClick={() => setActiveTab('ledger')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'ledger'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-ledger"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            دفتر کل و معین حساب‌ها
-          </button>
-          <button
-            onClick={() => setActiveTab('tafsili')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'tafsili'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-tafsili"
-          >
-            <Users className="w-3.5 h-3.5" />
-            تفصیلی شناور (اشخاص و شرکا)
-          </button>
-          <button
-            onClick={() => setActiveTab('trial')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'trial'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-trial"
-          >
-            <Scale className="w-3.5 h-3.5" />
-            تراز آزمایشی ۲، ۴ و ۶ ستونی
-          </button>
-          <button
-            onClick={() => setActiveTab('contacts')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'contacts'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-contacts"
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            مرور مخاطبین و مشتریان
-          </button>
-          <button
-            onClick={() => setActiveTab('closing')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'closing'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-closing"
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            بستن حساب‌ها و سال مالی
-          </button>
-          {isPlatformAdmin && <button
-            onClick={() => setActiveTab('ocr')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'ocr'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-ocr"
-          >
-            <Receipt className="w-3.5 h-3.5" />
-            اتوماسیون و OCR اسناد
-          </button>}
-          {isPlatformAdmin && <button
-            onClick={() => setActiveTab('verification')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'verification'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-            id="ledger-tab-verification"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            آزمون خودکار تراز و دفتر کل
-          </button>}
-        </div>
-
-        {/* Filter controls */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {activeTab === 'ledger' && (
-            <div className="relative">
-              <select
-                value={selectedAccountCode}
-                onChange={e => setSelectedAccountCode(e.target.value)}
-                className="pl-3 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white text-slate-700 font-medium cursor-pointer"
+      {activeTab === 'overview' && (
+        <LedgerHubView
+          accountingEntryCount={accountingEntries.length}
+          grandDebit={trialBalance.grandDebit}
+          grandCredit={trialBalance.grandCredit}
+          isBalanced={trialBalance.isBalanced}
+          currency={settings.currency}
+          isPlatformAdmin={isPlatformAdmin}
+          canWrite={canWriteLedger}
+          onNavigate={setActiveTab}
+          banner={
+            lastPostedDocNumber ? (
+              <div
+                role="status"
+                className="flex flex-col gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-100 sm:flex-row sm:items-center sm:justify-between"
               >
-                <option value="all">همه حساب‌های کل و معین</option>
-                {accountList.map(acc => (
-                  <option key={acc.code} value={acc.code}>
-                    {acc.code} - {acc.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {activeTab !== 'contacts' && (
-            <div className="relative w-48 sm:w-60">
-              <input
-                type="text"
-                placeholder="جستجو در شرح یا حساب..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-              />
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
-            </div>
-          )}
-
-          {activeTab === 'contacts' && (
-            <div className="relative w-52 sm:w-72">
-              <input
-                type="text"
-                placeholder="جستجو در نام، کد ملی، شماره تماس..."
-                value={contactSearchQuery}
-                onChange={e => setContactSearchQuery(e.target.value)}
-                className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white font-medium"
-              />
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
-            </div>
-          )}
-        </div>
-      </div>
-
+                <div className="flex items-center gap-2 font-semibold">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>سند حسابداری شماره #{lastPostedDocNumber} با موفقیت در دفتر روزنامه و کل ثبت شد.</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastPostedDocNumber(null);
+                      setActiveTab('journal');
+                    }}
+                    className="cursor-pointer rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-100"
+                  >
+                    مشاهده در دفتر روزنامه
+                  </button>
+                  {canWriteLedger && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLastPostedDocNumber(null);
+                        setActiveTab('manual');
+                      }}
+                      className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    >
+                      ثبت سند جدید
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setLastPostedDocNumber(null)}
+                    aria-label="بستن پیام موفقیت"
+                    className="cursor-pointer rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-200 dark:hover:bg-emerald-900/50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : undefined
+          }
+        />
+      )}
+      {activeTab !== 'overview' && !isManualJournalPageOpen && (
+        <LedgerSubpageHeader
+          view={activeTab}
+          description={
+            activeTab === 'journal'
+              ? 'فهرست ترتیبی اسناد دوبل ثبت‌شده، جستجو در آرتیکل‌ها و ثبت یادداشت سند.'
+              : activeTab === 'ledger'
+                ? 'انتخاب حساب، مشاهده کارت حساب، مانده در گردش و کنترل پیمایش افقی.'
+                : activeTab === 'tafsili'
+                  ? 'مدیریت تفصیلی شناور اشخاص، شرکا و مراکز هزینه در سطح ۴.'
+                  : activeTab === 'trial'
+                    ? 'گزارش تراز آزمایشی ۲، ۴ و ۶ ستونی با بررسی موازنه و خروجی اکسل.'
+                    : activeTab === 'contacts'
+                      ? 'مرور طرف‌های حساب، مطالبات، تعهدات، فیلتر وضعیت و کارت حساب.'
+                      : activeTab === 'chart'
+                        ? 'درخت حساب‌های گروه، کل و معین و تعریف سرفصل معین جدید.'
+                        : activeTab === 'closing'
+                          ? 'صدور سند اختتامیه دوره و سند افتتاحیه سال مالی بعد.'
+                          : activeTab === 'ocr'
+                            ? 'استخراج خودکار و آماده‌سازی اسناد مالی با ابزار OCR پلتفرم.'
+                            : 'آزمون خودکار توازن دفاتر کل و سلامت اسناد ثبت‌شده.'
+          }
+          onBack={() => setActiveTab('overview')}
+          actions={
+            activeTab === 'journal' || activeTab === 'ledger' || activeTab === 'contacts' ? (
+              <button
+                type="button"
+                onClick={handlePrintReport}
+                className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-2 text-xs font-bold text-[var(--habino-ink)] hover:bg-[var(--habino-canvas)]"
+              >
+                <Printer className="h-4 w-4" />
+                چاپ گزارش
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+      {activeTab !== 'overview' && !isManualJournalPageOpen && (
+      <div className="space-y-4">
       <div id="ledger-print-content">
-      {/* VIEW: 3-Level Chart of Accounts (سرفصل‌های ۳ سطحی حسابداری) */}
+      {/* VIEW: 3-Level Chart of Accounts (سرفصل‌های سه‌سطحی) */}
       {activeTab === 'chart' && (
         <ChartOfAccountsView
           accountingEntries={accountingEntries}
@@ -1311,18 +1141,43 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
       {/* VIEW 1: General Ledger (دفتر کل با مانده در گردش) */}
       {activeTab === 'ledger' && (
         <div id="general-ledger-view" className="scroll-mt-20 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="p-4 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
+          <div className="p-3 sm:p-4 bg-slate-50/70 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-blue-600" />
+              <BookOpen className="w-4 h-4 text-[var(--habino-brand)] shrink-0" />
               <span className="text-xs font-bold text-slate-800">
                 {selectedAccountCode === 'all'
                   ? 'نمایش ترکیبی اقلام دفتر کل'
                   : `کارت دفتر کل حساب ${selectedAccountCode} - ${accountList.find(a => a.code === selectedAccountCode)?.title || ''}`}
               </span>
+              <span className="text-[11px] text-slate-500 font-mono shrink-0">
+                ({ledgerEntriesWithBalance.length} گردش)
+              </span>
             </div>
-            <span className="text-xs text-slate-500 font-mono">
-              {ledgerEntriesWithBalance.length} گردش
-            </span>
+            <div className="flex items-center gap-2 flex-wrap no-print">
+              <select
+                value={selectedAccountCode}
+                onChange={e => setSelectedAccountCode(e.target.value)}
+                aria-label="انتخاب حساب دفتر کل"
+                className="pl-3 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 font-medium cursor-pointer"
+              >
+                <option value="all">همه حساب‌های کل و معین</option>
+                {accountList.map(acc => (
+                  <option key={acc.code} value={acc.code}>
+                    {acc.code} - {acc.title}
+                  </option>
+                ))}
+              </select>
+              <div className="relative w-48 sm:w-60">
+                <input
+                  type="text"
+                  placeholder="جستجو در شرح یا حساب..."
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="w-full pl-3 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs"
+                />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+              </div>
+            </div>
           </div>
 
           {selectedAccountSummary ? (
@@ -1346,7 +1201,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
             </div>
           ) : (
             <div className="px-4 py-2.5 bg-blue-50 border-b border-blue-100 text-[11px] text-blue-900">
-              مانده در این نمای ترکیبی برای هر حساب جداگانه است؛ ردیف درآمد و مالیات ماندهٔ همان حساب را نشان می‌دهد، نه بدهی مشتری. برای ماندهٔ فرید مقدم حساب دریافتنی ۱۰۲۰۱ را انتخاب کنید یا کارت حساب او را در «مرور مخاطبین» ببینید.
+              مانده در این نمای ترکیبی برای هر حساب جداگانه است؛ برای مشاهده مانده خالص یک حساب خاص، آن را از فهرست بالا انتخاب کنید یا کارت حساب شخص را در «مرور طرف‌های حساب» ببینید.
             </div>
           )}
 
@@ -1447,50 +1302,68 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
       {/* VIEW 2: General Journal (دفتر روزنامه ترتیبی) */}
       {activeTab === 'journal' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="p-4 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
+        <div id="general-journal-view" className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+          <div className="p-3 sm:p-4 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-slate-700" />
               <span className="text-xs font-bold text-slate-800">دفتر روزنامه ثبت تاریخی اسناد دوبل</span>
+              <span className="text-[11px] text-slate-500 font-mono">({filteredJournalEntries.length} ردیف سند)</span>
             </div>
-            <span className="text-xs text-slate-500 font-mono">{accountingEntries.length} ردیف سند</span>
+            <div className="relative w-full sm:w-64 no-print">
+              <input
+                type="text"
+                placeholder="جستجو در شماره سند، شرح یا حساب..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="w-full pl-3 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs"
+              />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+            </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse text-xs">
+            <table className="w-full min-w-[960px] text-right border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-                  <th className="p-3 w-28">شماره سند</th>
-                  <th className="p-3 w-28">تاریخ</th>
-                  <th className="p-3 w-44">کد و عنوان حساب</th>
-                  <th className="p-3">شرح آرتیکل سند</th>
+                  <th className="p-3 w-28 whitespace-nowrap">شماره سند</th>
+                  <th className="p-3 w-28 whitespace-nowrap">تاریخ</th>
+                  <th className="p-3 w-48 whitespace-nowrap">کد و عنوان حساب</th>
+                  <th className="p-3 min-w-[260px] whitespace-nowrap">شرح آرتیکل سند</th>
                   <th className="p-3 text-left w-36">بدهکار</th>
                   <th className="p-3 text-left w-36">بستانکار</th>
+                  <th className="p-3 text-center w-24 no-print">یادداشت</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono">
-                {accountingEntries.map((e, idx) => (
+                {filteredJournalEntries.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-slate-400 font-sans">
+                      هیچ سندی با عبارت جست‌وجوشده یافت نشد.
+                    </td>
+                  </tr>
+                ) : (
+                filteredJournalEntries.map((e, idx) => (
                   <tr key={`${e.id || 'entry'}-${idx}`} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="p-3 font-bold text-slate-800">#{e.documentNumber}</td>
-                    <td className="p-3 text-slate-500">
+                    <td className="p-3 font-bold text-slate-800 whitespace-nowrap">#{e.documentNumber}</td>
+                    <td className="p-3 text-slate-500 whitespace-nowrap">
                       <div>{e.date}</div>
                       <div className="mt-1 text-[10px] text-slate-400">ساعت {formatDocumentTime(e.created_at)}</div>
                     </td>
-                    <td className="p-3 font-sans text-slate-800">
+                    <td className="p-3 font-sans text-slate-800 whitespace-nowrap">
                       <span className="text-blue-600 font-mono font-bold ml-1">{e.accountCode}</span> - {e.accountTitle}
                     </td>
-                    <td className="p-3 font-sans text-slate-600">{e.description}</td>
-                    <td className="p-3 text-left font-bold text-emerald-700">
+                    <td className="p-3 font-sans text-slate-600 min-w-[260px] leading-relaxed">{e.description}</td>
+                    <td className="p-3 text-left font-bold text-emerald-700 whitespace-nowrap">
                       {e.debit > 0 ? formatCurrency(e.debit, settings.currency) : '—'}
                     </td>
-                    <td className="p-3 text-left font-bold text-rose-700">
+                    <td className="p-3 text-left font-bold text-rose-700 whitespace-nowrap">
                       {e.credit > 0 ? formatCurrency(e.credit, settings.currency) : '—'}
                     </td>
-                    <td className="p-2 text-center">
+                    <td className="p-2 text-center no-print">
                       <button
                         type="button"
                         onClick={() => setDocumentNoteEntry(e)}
-                        className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
                         aria-label={`یادداشت‌های سند ${e.documentNumber}`}
                       >
                         <MessageSquare className="h-4 w-4" />
@@ -1498,7 +1371,8 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                       </button>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1523,11 +1397,73 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
         />
       )}
 
-      {/* VIEW 4: Contacts Account Review (مرور حساب اشخاص و طرف‌حساب‌ها در دفتر کل) */}
+      {/* VIEW 4: Contacts Account Review (مرور طرف‌های حساب) */}
       {activeTab === 'contacts' && (
         <div className="space-y-4" id="contacts-ledger-review">
+          {/* Dedicated Counterparty KPI Summary */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 no-print">
+            <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+              <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">کل طرف‌های حساب تجاری</span>
+              <p className="text-lg font-bold text-[var(--habino-ink)] mt-1 font-mono">{contactStats.totalCount} طرف‌حساب</p>
+              <div className="flex items-center gap-1.5 mt-1 text-[11px] text-[var(--habino-ink-muted)]">
+                <span className="text-emerald-700 dark:text-emerald-400 font-bold">{contactStats.debtorsCount} بد</span>
+                <span>•</span>
+                <span className="text-rose-700 dark:text-rose-400 font-bold">{contactStats.creditorsCount} بس</span>
+                <span>•</span>
+                <span>{contactStats.settledCount} تسویه</span>
+              </div>
+            </div>
+
+            <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+              <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع مطالبات (بدهکاران تجاری)</span>
+              <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1">
+                {formatCurrency(contactStats.totalDebtorsBalance, settings.currency)}
+              </p>
+              <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">طلب قطعی از مشتریان و خریداران</span>
+            </div>
+
+            <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+              <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">مجموع تعهدات (بستانکاران تجاری)</span>
+              <p className="text-lg font-bold text-rose-700 dark:text-rose-400 mt-1">
+                {formatCurrency(contactStats.totalCreditorsBalance, settings.currency)}
+              </p>
+              <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">بدهی قطعی به تأمین‌کنندگان و طلبکاران</span>
+            </div>
+
+            <div className="bg-[var(--habino-surface)] p-4 rounded-2xl border border-[var(--habino-border)] shadow-2xs">
+              <span className="text-xs font-semibold text-[var(--habino-ink-muted)]">خالص موازنه طرف‌های حساب</span>
+              <p className={`text-lg font-bold mt-1 ${
+                contactStats.netBalance > 0 ? 'text-emerald-700 dark:text-emerald-400' :
+                contactStats.netBalance < 0 ? 'text-rose-700 dark:text-rose-400' :
+                'text-[var(--habino-ink)]'
+              }`}>
+                {formatCurrency(Math.abs(contactStats.netBalance), settings.currency)}
+              </p>
+              <span className={`text-[11px] font-medium ${
+                contactStats.netBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' :
+                contactStats.netBalance < 0 ? 'text-rose-600 dark:text-rose-400' :
+                'text-[var(--habino-ink-muted)]'
+              }`}>
+                {contactStats.netBalance > 0 ? 'مازاد مطالبات (بدهکار خالص)' :
+                 contactStats.netBalance < 0 ? 'مازاد تعهدات (بستانکار خالص)' :
+                 'تراز دقیق حساب‌های اشخاص'}
+              </span>
+            </div>
+          </div>
+
           {/* Contacts Sub-Toolbar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col gap-3">
+            <div className="relative w-full sm:w-80 no-print">
+              <input
+                type="text"
+                placeholder="جستجو در نام، کد ملی، شماره تماس..."
+                value={contactSearchQuery}
+                onChange={e => setContactSearchQuery(e.target.value)}
+                className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white font-medium"
+              />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+            </div>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             {/* Quick Status Filters */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-bold text-slate-500 ml-1">فیلتر وضعیت:</span>
@@ -1619,6 +1555,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                   <option value="name">مرتب‌سازی الفبایی نام</option>
                 </select>
               </div>
+            </div>
             </div>
           </div>
 
@@ -1764,12 +1701,12 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
 
                           {/* Balance Diagnosis */}
                           <td className="p-3 text-center">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            <span className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap ${
                               item.diagnosis === 'بدهکار'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                ? 'text-emerald-700'
                                 : item.diagnosis === 'بستانکار'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200/60'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'text-rose-700'
+                                : 'text-slate-600'
                             }`}>
                               {item.diagnosis}
                               <span className="font-mono text-[10px]">[{item.diagnosisShort}]</span>
@@ -1972,7 +1909,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
       )}
 
       {/* Manual Journal Entry Page */}
-      {isManualJournalPageOpen && (
+      {isManualJournalPageOpen && canWriteLedger && (
         <section
           aria-labelledby="manual-journal-title"
           className="flex w-full min-h-0 items-start justify-center p-1 sm:p-2"
@@ -1997,12 +1934,12 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                   type="button"
                   onClick={() => {
                     setJournalError(null);
-                    setManualJournalPageOpen(false);
+                    setActiveTab('overview');
                   }}
-                  aria-label="بازگشت به دفتر کل"
+                  aria-label="بازگشت به مالی و حسابداری"
                   className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
                 >
-                  <span>بازگشت به دفتر</span>
+                  <span>بازگشت به مالی و حسابداری</span>
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -2340,7 +2277,7 @@ export const Ledger: React.FC<LedgerProps> = ({ initialSubTab, openJournalModalN
                   type="button"
                   onClick={() => {
                     setJournalError(null);
-                    setManualJournalPageOpen(false);
+                    setActiveTab('overview');
                   }}
                   className="rounded-xl px-3 py-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
                 >

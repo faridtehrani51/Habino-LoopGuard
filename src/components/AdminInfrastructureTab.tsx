@@ -181,7 +181,7 @@ export const AdminInfrastructureTab: React.FC<AdminInfrastructureTabProps> = ({ 
                         a.href = url;
                         a.download = scriptStatus.fileName || 'supabase_master_production_migration.sql';
                         a.click();
-                        URL.revokeObjectURL(url);
+                        window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
                       }}
                       className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
                     >

@@ -313,17 +313,17 @@ export const Banks: React.FC = () => {
           <button
             type="button"
             onClick={() => openAccountModal('cash')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-sm font-medium shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-lg text-xs font-semibold shadow-xs cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             افزودن صندوق
           </button>
           <button
             type="button"
             onClick={() => openAccountModal('bank')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-xl text-sm font-medium shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-lg text-xs font-semibold shadow-xs cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             افزودن حساب بانکی
           </button>
         </div>
@@ -598,14 +598,14 @@ export const Banks: React.FC = () => {
                 </div>
               ) : (
                 <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-                  <table className="w-full text-right text-xs">
+                  <table className="w-full min-w-[900px] text-right text-xs">
                     <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                       <tr>
                         <th className="p-3 font-bold">#</th>
                         <th className="p-3 font-bold">تاریخ</th>
                         <th className="p-3 font-bold">شماره سند</th>
                         <th className="p-3 font-bold">نوع رویداد</th>
-                        <th className="p-3 font-bold">شرح / طرف حساب</th>
+                        <th className="p-3 font-bold min-w-[240px] whitespace-nowrap">شرح / طرف حساب</th>
                         <th className="p-3 font-bold text-left">واریز (بدهکار)</th>
                         <th className="p-3 font-bold text-left">برداشت (بستانکار)</th>
                         <th className="p-3 font-bold text-left">مانده لحظه‌ای</th>
@@ -618,15 +618,15 @@ export const Banks: React.FC = () => {
                           <td className="p-3 font-mono text-slate-700 whitespace-nowrap">{row.date}</td>
                           <td className="p-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{row.documentNumber}</td>
                           <td className="p-3 whitespace-nowrap">
-                            <span className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                            <span className={`text-[11px] font-semibold whitespace-nowrap ${
                               row.debit > 0
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                                ? 'text-emerald-700'
+                                : 'text-rose-700'
                             }`}>
                               {row.eventType}
                             </span>
                           </td>
-                          <td className="p-3 text-slate-800">
+                          <td className="p-3 text-slate-800 min-w-[240px] leading-relaxed">
                             <div className="font-medium">{row.description}</div>
                             {row.partyName !== '—' && (
                               <div className="text-[11px] text-slate-500 mt-0.5">طرف حساب: {row.partyName}</div>

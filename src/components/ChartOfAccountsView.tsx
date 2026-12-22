@@ -199,7 +199,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
           </div>
           <div>
             <h2 className="text-sm font-bold text-[var(--habino-ink)] flex items-center gap-2 flex-wrap">
-              سرفصل‌های ۳ سطحی حسابداری هابینو
+              سرفصل‌های سه‌سطحی (کدینگ حساب‌ها)
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--habino-canvas)] text-[var(--habino-brand)] border border-[var(--habino-border)]">
                 گروه • کل • معین
               </span>
@@ -230,7 +230,8 @@ export const ChartOfAccountsView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Summary Badges Bar */}
+      {false && (
+      /* Summary Badges Bar - hidden: KPI cards belong only to Ledger Hub */
       <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-[var(--habino-surface)] p-3 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
@@ -272,7 +273,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
           </div>
         </div>
       </div>
-
+      )}
       {/* Filter & Search Toolbar */}
       <div className="no-print bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-1 flex-wrap">

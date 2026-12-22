@@ -80,6 +80,64 @@ assert.equal(
   true,
   'existing tenant owner profiles should retain the newly introduced installment capability through role defaults'
 );
+assert.equal(
+  HabinoAuthEngine.canAccessModule(
+    { ...tenantOwner, permissions: [], permissionsCustomized: true },
+    'crm',
+    enterpriseTenant
+  ).allowed,
+  true,
+  'tenant owners must retain CRM entry even when their customized permission list predates the CRM permission'
+);
+assert.equal(
+  HabinoAuthEngine.canAccessModule(tenantOwner, 'crm', {
+    ...enterpriseTenant,
+    subscription: {
+      ...enterpriseTenant.subscription!,
+      plan: 'starter',
+      activeAddons: []
+    }
+  }).allowed,
+  true,
+  'CRM should remain available without requiring an upgraded plan or add-on'
+);
+assert.equal(
+  HabinoAuthEngine.canAccessModule({ ...tenantOwner, status: 'inactive' }, 'crm', enterpriseTenant).allowed,
+  false,
+  'inactive tenant users must not enter CRM'
+);
+assert.equal(
+  HabinoAuthEngine.canAccessModule(tenantOwner, 'crm', { ...enterpriseTenant, status: 'suspended' }).allowed,
+  false,
+  'users in a suspended tenant must not enter CRM'
+);
+
+for (const role of ['tenant_accountant', 'tenant_cashier', 'tenant_inventory', 'tenant_auditor'] as const) {
+  assert.equal(
+    HabinoAuthEngine.canAccessModule(
+      { ...tenantOwner, role, permissions: [], permissionsCustomized: false },
+      'crm',
+      enterpriseTenant
+    ).allowed,
+    true,
+    `${role} should retain the default CRM module without full accounting permissions`
+  );
+  assert.equal(
+    HabinoAuthEngine.canAccessModule(
+      { ...tenantOwner, role, permissions: [], permissionsCustomized: true },
+      'crm',
+      enterpriseTenant
+    ).allowed,
+    true,
+    `${role} must retain CRM access even when a customized permission list omits the CRM permission`
+  );
+}
+
+assert.equal(
+  HabinoAuthEngine.canMutateData({ ...tenantOwner, role: 'tenant_auditor' }, 'create').allowed,
+  false,
+  'opening CRM to all tenant users must not grant write access to auditors'
+);
 
 for (const moduleId of PLATFORM_ONLY_MODULES) {
   assert.equal(

@@ -308,17 +308,17 @@ export const Checks: React.FC<ChecksProps> = ({
           <button
             type="button"
             onClick={() => setShowScannerModal(true)}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold rounded-xl text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold rounded-lg text-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
-            <ScanLine className="w-4 h-4 text-slate-950" />
+            <ScanLine className="w-3.5 h-3.5 text-slate-950" />
             <span>اسکن بارکد چک صیاد</span>
             <span className="text-[10px] bg-slate-950/15 px-1.5 py-0.5 rounded-full font-mono">P1</span>
           </button>
           <button
             onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             ثبت چک جدید
           </button>
         </div>
@@ -528,8 +528,8 @@ export const Checks: React.FC<ChecksProps> = ({
               filteredChecks.map(chk => (
                 <tr key={chk.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className="p-4">
-                    <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                      chk.type === 'receivable' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    <span className={`text-xs font-semibold whitespace-nowrap ${
+                      chk.type === 'receivable' ? 'text-emerald-700' : 'text-rose-700'
                     }`}>
                       {chk.type === 'receivable' ? 'دریافتی' : 'پرداختی'}
                     </span>

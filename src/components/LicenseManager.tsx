@@ -494,7 +494,7 @@ export const LicenseManager: React.FC<LicenseManagerProps> = ({
                         <div className="text-[11px] text-slate-500 mt-1 leading-relaxed max-w-lg">{item.description}</div>
                       </td>
                       <td className="p-4 whitespace-nowrap">
-                        <span className="px-2.5 py-1 bg-slate-100 rounded-lg text-[11px] font-bold text-slate-700">
+                        <span className="text-[11px] font-semibold text-slate-700">
                           {item.category}
                         </span>
                       </td>
@@ -505,7 +505,7 @@ export const LicenseManager: React.FC<LicenseManagerProps> = ({
                         {item.bazaarStatus}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full font-bold text-[11px]">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
                           پلن یا افزونه معتبر
                         </span>
                       </td>
@@ -669,7 +669,7 @@ export const LicenseManager: React.FC<LicenseManagerProps> = ({
                 <button
                   type="submit"
                   disabled={isActivating}
-                  className="w-full h-full min-h-[44px] flex items-center justify-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-full h-full min-h-[40px] flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <Check className="w-4 h-4" />
                   <span>{isActivating ? 'در حال تایید...' : 'فعال‌سازی لایسنس'}</span>

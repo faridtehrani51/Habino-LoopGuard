@@ -43,7 +43,13 @@ const memoryStorage = new Map<string, string>();
   }
 };
 (globalThis as any).window = {
-  localStorage: (globalThis as any).localStorage
+  localStorage: (globalThis as any).localStorage,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  setTimeout: (callback: () => void) => {
+    callback();
+    return 0;
+  }
 };
 
 const TENANT_ALPHA = 'tenant-alpha-iso';
@@ -661,6 +667,9 @@ async function testScenario9ReportExportBrandIsolation() {
   (globalThis as any).document = {
     createElement: () => ({
       style: {},
+      set download(value: string) {
+        downloadedFilename = value;
+      },
       setAttribute: (name: string, value: string) => {
         if (name === 'download') downloadedFilename = value;
       },

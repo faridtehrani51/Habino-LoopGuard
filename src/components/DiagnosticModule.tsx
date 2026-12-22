@@ -29,6 +29,8 @@ import { habinoErrorLogger, HabinoLogEntry } from '../lib/errorLogger';
 import { Bug, Terminal, Copy, Trash, Download } from 'lucide-react';
 import { DocumentDiagnosticLogPanel } from './DocumentDiagnosticLogPanel';
 import { AutonomousFaultEnginePanel } from './AutonomousFaultEnginePanel';
+import { EngineeringLoopPanel } from './EngineeringLoopPanel';
+import { GitBranch } from 'lucide-react';
 
 interface HealthCheckItem {
   id: string;
@@ -48,7 +50,7 @@ export const DiagnosticModule: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [autoFixRunning, setAutoFixRunning] = useState(false);
   const [autoFixResult, setAutoFixResult] = useState<{ message: string; success: boolean } | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'fault_engine' | 'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('fault_engine');
+  const [activeSubTab, setActiveSubTab] = useState<'fault_engine' | 'engineering_loop' | 'database_test_suite' | 'acceptance_suite' | 'audit' | 'live_agents' | 'supabase_queries' | 'supabase_live_test' | 'jsonb_optimizer' | 'error_logger' | 'document_trace'>('fault_engine');
   const [supabaseAuditReport, setSupabaseAuditReport] = useState<ComprehensiveAuditReport | null>(null);
   const [rpcTesting, setRpcTesting] = useState(false);
   const [rpcTestResult, setRpcTestResult] = useState<any>(null);
@@ -472,6 +474,19 @@ export const DiagnosticModule: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('engineering_loop')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'engineering_loop'
+              ? 'bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] shadow-xs'
+              : 'text-[var(--habino-ink)] bg-[var(--habino-surface)] hover:bg-[var(--habino-surface-secondary)] border border-[var(--habino-border)]'
+          }`}
+        >
+          <GitBranch className="w-4 h-4" />
+          <span>حلقه بسته مهندسی (پرامپت ↔ باگ ↔ رودمپ)</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('database_test_suite')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
             activeSubTab === 'database_test_suite'
@@ -622,6 +637,8 @@ export const DiagnosticModule: React.FC = () => {
 
       {activeSubTab === 'fault_engine' ? (
         <AutonomousFaultEnginePanel variant="light" />
+      ) : activeSubTab === 'engineering_loop' ? (
+        <EngineeringLoopPanel context="diagnostic" />
       ) : activeSubTab === 'database_test_suite' ? (
         <DatabaseTestModule />
       ) : activeSubTab === 'document_trace' ? (
@@ -685,7 +702,7 @@ export const DiagnosticModule: React.FC = () => {
                     a.href = url;
                     a.download = `habino-error-logs-${Date.now()}.json`;
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
                   }}
                   className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
                   title="دانلود خروجی لاگ‌ها به صورت فایل JSON"

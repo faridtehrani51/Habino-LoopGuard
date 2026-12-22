@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, HelpCircle, Info, X } from 'lucide-react';
+import { useModalScrollLock } from './ModalPortal';
 
 export interface ConfirmDialogProps {
   isOpen: boolean;
@@ -35,6 +36,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }) => {
   const [inputValue, setInputValue] = useState(initialInputValue);
   const [inputError, setInputError] = useState('');
+
+  useModalScrollLock(isOpen);
 
   useEffect(() => {
     if (isOpen) {

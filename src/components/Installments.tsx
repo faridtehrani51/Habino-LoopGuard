@@ -319,7 +319,7 @@ export const Installments: React.FC = () => {
             type="button"
             onClick={openPlanModal}
             disabled={eligibleInvoices.length === 0}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#76539b] hover:bg-[#60417f] disabled:bg-slate-300 text-white rounded-xl text-sm font-medium shadow-xs"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#76539b] hover:bg-[#60417f] disabled:bg-slate-300 text-white rounded-lg text-xs font-semibold shadow-xs whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             ایجاد برنامه تقسیط
@@ -362,8 +362,8 @@ export const Installments: React.FC = () => {
             setLoanFormError('');
             setPendingLoanConfirm(false);
             setShowLoanModal(true);
-          }} className="inline-flex items-center gap-2 rounded-xl bg-[#76539b] px-4 py-2.5 text-sm font-semibold text-white">
-            <Plus className="h-4 w-4" />
+          }} className="inline-flex items-center gap-1.5 rounded-lg bg-[#76539b] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap">
+            <Plus className="h-3.5 w-3.5" />
             ثبت قرارداد وام
           </button>
         )}
@@ -477,8 +477,8 @@ export const Installments: React.FC = () => {
                   <td className="p-4">{contract.paidCount} از {contract.installments.length}</td>
                   <td className="p-4 text-xs font-mono text-slate-600">{contract.nextDueDate}</td>
                   <td className="p-4">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${
-                      contract.remainingAmount === 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : contract.isOverdue ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    <span className={`inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
+                      contract.remainingAmount === 0 ? 'text-emerald-700' : contract.isOverdue ? 'text-rose-700' : 'text-amber-700'
                     }`}>
                       {contract.remainingAmount === 0 ? <CheckCircle2 className="w-3 h-3" /> : <Clock3 className="w-3 h-3" />}
                       {contract.remainingAmount === 0 ? 'تسویه‌شده' : contract.isOverdue ? 'معوق' : 'در جریان'}

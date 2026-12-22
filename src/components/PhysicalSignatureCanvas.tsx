@@ -1,18 +1,12 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { 
-  PenTool, 
-  RotateCcw, 
-  Trash2, 
-  Check, 
-  X, 
-  ShieldCheck, 
-  User, 
-  Briefcase, 
-  FileCheck2, 
-  Sparkles, 
-  AlertCircle,
-  Clock,
-  Fingerprint
+import {
+  PenTool,
+  RotateCcw,
+  Trash2,
+  Check,
+  X,
+  FileCheck2,
+  AlertCircle
 } from 'lucide-react';
 import { toPersianDigits } from '../lib/currencyUtils';
 import { ModalPortal } from './common/ModalPortal';
@@ -83,7 +77,7 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
   const [signedTimestamp] = useState<string>(() => new Date().toISOString());
   const [mockHash, setMockHash] = useState<string>('');
 
-  // Setup canvas high-DPI scaling
+  // Setup canvas high-DPI scaling with compact viewport-friendly height
   const setupCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -91,8 +85,8 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
 
     const rect = container.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const displayWidth = Math.max(300, Math.floor(rect.width));
-    const displayHeight = 220;
+    const displayWidth = Math.max(260, Math.floor(rect.width));
+    const displayHeight = window.innerWidth < 640 ? 140 : 168;
 
     canvas.width = displayWidth * dpr;
     canvas.height = displayHeight * dpr;
@@ -370,133 +364,120 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
   };
 
   return (
-    <ModalPortal onClose={onCancel} className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/70 p-4 backdrop-blur-xs animate-in fade-in duration-200 sm:p-6">
-      <div 
-        className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden flex flex-col max-h-[95vh]"
+    <ModalPortal onClose={onCancel} className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-2.5 sm:p-4 backdrop-blur-xs">
+      <div
+        className="flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
         dir="rtl"
       >
-        {/* Header */}
-        <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-white/20">
-              <PenTool className="w-5 h-5 text-blue-300" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                {title}
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  سند #{invoiceNumber}
-                </span>
-              </h3>
-              <p className="text-xs text-slate-300 mt-0.5">
-                امضای دیجیتال و فیزیکی معتبر با درج اثر انگشت رمزنگاری شده
-              </p>
-            </div>
+        {/* Minimal Header */}
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
+          <div className="min-w-0 flex items-baseline gap-2">
+            <h3 className="truncate text-sm font-bold text-slate-900">{title}</h3>
+            <span className="shrink-0 text-xs text-slate-500">· سند #{invoiceNumber}</span>
           </div>
           <button
             type="button"
             onClick={onCancel}
             disabled={isSubmitting}
-            className="p-2 text-white/70 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+            aria-label="بستن فرم امضا"
+            className="shrink-0 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer disabled:opacity-40"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" />
           </button>
-        </div>
+        </header>
 
-        <div className="p-5 overflow-y-auto space-y-4">
-          {/* Signer Details Form */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-blue-600" />
-                نام و نام خانوادگی امضاکننده <span className="text-rose-500">*</span>
+        {/* Compact Single-Screen Body */}
+        <div className="space-y-2.5 p-3 sm:p-4">
+          {/* Signer Metadata Row (1 row on desktop, 2 compact rows on mobile) */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5">
+            <div className="col-span-2 sm:col-span-1">
+              <label htmlFor="sig-signer-name" className="mb-1 block text-[11px] font-semibold text-slate-700">
+                نام امضاکننده <span className="text-rose-500">*</span>
               </label>
               <input
+                id="sig-signer-name"
                 type="text"
                 value={signerName}
                 onChange={(e) => setSignerName(e.target.value)}
-                placeholder="نام و نام خانوادگی امضاکننده"
+                placeholder="نام و نام خانوادگی"
                 readOnly={lockSignerName}
                 disabled={isSubmitting}
-                className="w-full text-xs font-semibold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-800"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-                <Briefcase className="w-3.5 h-3.5 text-indigo-600" />
-                سمت / جایگاه حقوقی
+              <label htmlFor="sig-signer-role" className="mb-1 block text-[11px] font-semibold text-slate-700">
+                سمت حقوقی
               </label>
               <select
+                id="sig-signer-role"
                 value={signerRole}
                 onChange={(e) => setSignerRole(e.target.value as any)}
                 disabled={isSubmitting}
-                className="w-full text-xs font-semibold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-800 cursor-pointer"
+                className="w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50"
               >
-                <option value="vendor">صاحب کسب‌وکار (صادرکننده)</option>
+                <option value="vendor">صادرکننده</option>
                 <option value="client">خریدار / کارفرما</option>
-                <option value="representative">نماینده تام‌الاختیار مالی</option>
+                <option value="representative">نماینده مجاز</option>
               </select>
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                کد ملی / شناسه هویتی (اختیاری جهت درج در گواهی امضا)
+            <div>
+              <label htmlFor="sig-national-id" className="mb-1 block text-[11px] font-medium text-slate-600">
+                کد ملی (اختیاری)
               </label>
               <input
+                id="sig-national-id"
                 type="text"
+                inputMode="numeric"
                 value={signerNationalId}
                 onChange={(e) => setSignerNationalId(e.target.value)}
-                placeholder="کد ملی ۱۰ رقمی"
+                placeholder="۱۰ رقم"
                 disabled={isSubmitting}
-                className="w-full text-xs px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-800"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50"
               />
             </div>
           </div>
 
-          {/* Canvas Styling Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            {/* Color Palette */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500">رنگ جوهر:</span>
-              <div className="flex items-center gap-1.5">
+          {/* Slim Pen Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5" aria-label="رنگ جوهر">
                 {[
-                  { color: '#0f2756', name: 'سرمه‌ای اداری' },
-                  { color: '#111827', name: 'مشکی رسمی' },
-                  { color: '#1d4ed8', name: 'آبی کاربنی' }
+                  { color: '#0f2756', name: 'سرمه‌ای' },
+                  { color: '#111827', name: 'مشکی' },
+                  { color: '#1d4ed8', name: 'آبی' }
                 ].map((item) => (
                   <button
                     key={item.color}
                     type="button"
                     onClick={() => setPenColor(item.color)}
                     title={item.name}
-                    className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer flex items-center justify-center ${
-                      penColor === item.color ? 'scale-110 border-blue-500 shadow-sm' : 'border-transparent hover:scale-105'
+                    aria-label={`جوهر ${item.name}`}
+                    className={`flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border transition-transform ${
+                      penColor === item.color ? 'scale-110 border-slate-900 ring-1 ring-slate-300' : 'border-transparent hover:scale-105'
                     }`}
                     style={{ backgroundColor: item.color }}
                   >
-                    {penColor === item.color && <Check className="w-3.5 h-3.5 text-white" />}
+                    {penColor === item.color && <Check className="h-3 w-3 text-white" />}
                   </button>
                 ))}
               </div>
-            </div>
 
-            {/* Stroke Width */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500">ضخامت قلم:</span>
-              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+              <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                 {[
                   { width: 2, label: 'نازک' },
-                  { width: 3.5, label: 'استاندارد' },
+                  { width: 3.5, label: 'متوسط' },
                   { width: 5.5, label: 'ضخیم' }
                 ].map((item) => (
                   <button
                     key={item.width}
                     type="button"
                     onClick={() => setPenWidth(item.width)}
-                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
                       penWidth === item.width
-                        ? 'bg-white text-blue-900 shadow-xs'
+                        ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -506,33 +487,34 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
               </div>
             </div>
 
-            {/* Undo / Clear Actions */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={strokes.length === 0 || isSubmitting}
-                className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40 cursor-pointer"
-                title="بازگشت آخرین خط"
+                className="cursor-pointer rounded-lg p-1.5 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+                title="بازگشت خط قبلی"
+                aria-label="بازگشت خط قبلی"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={handleClear}
                 disabled={strokes.length === 0 || isSubmitting}
-                className="p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-40 cursor-pointer"
-                title="پاک کردن کل صفحه"
+                className="cursor-pointer rounded-lg p-1.5 text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-800 disabled:opacity-40"
+                title="پاک کردن امضا"
+                aria-label="پاک کردن امضا"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Responsive Touch-Enabled Canvas Container */}
-          <div 
+          {/* Touch-Enabled Signature Pad */}
+          <div
             ref={containerRef}
-            className="relative border-2 border-dashed border-indigo-300 rounded-2xl bg-amber-50/20 overflow-hidden shadow-inner flex flex-col items-center justify-center min-h-[220px]"
+            className="relative flex min-h-[140px] flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50/60 sm:min-h-[168px]"
             style={{ touchAction: 'none' }}
           >
             <canvas
@@ -541,80 +523,60 @@ export const PhysicalSignatureCanvas: React.FC<PhysicalSignatureCanvasProps> = (
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className="cursor-crosshair w-full block"
+              className="block w-full cursor-crosshair"
               style={{ touchAction: 'none' }}
             />
 
-            {/* Guide Placeholder if empty */}
             {strokes.length === 0 && !isDrawing && (
-              <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center text-slate-400 gap-2">
-                <PenTool className="w-8 h-8 text-slate-300 stroke-[1.5]" />
-                <p className="text-xs font-bold text-slate-500">
-                  لطفاً با قلم لمسی، انگشت یا ماوس در این کادر امضا کنید
-                </p>
-                <span className="text-[10px] text-slate-400">
-                  خروجی نهایی به صورت تصویر شفاف (PNG Transparent) در فاکتور درج خواهد شد
-                </span>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400">
+                <PenTool className="h-5 w-5 stroke-[1.5] text-slate-300" />
+                <p className="text-xs font-medium text-slate-500">با انگشت، قلم یا ماوس اینجا امضا کنید</p>
               </div>
             )}
-
-            {/* Watermark security stamp preview */}
-            <div className="absolute bottom-2 left-2 pointer-events-none opacity-30 text-[9px] font-mono text-slate-500 flex items-center gap-1 select-none">
-              <ShieldCheck className="w-3 h-3 text-blue-600" />
-              <span>HABINO SECURE SIGNATURE ENGINE</span>
-            </div>
           </div>
 
-          {/* Validation Error Message */}
           {validationError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-bold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <div role="alert" className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-800">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
               <span>{validationError}</span>
             </div>
           )}
+        </div>
 
-          {/* Live Hash & Security Details */}
-          <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 font-mono">
-              <Fingerprint className="w-3.5 h-3.5 text-indigo-600" />
-              <span>کد اعتبارسنجی: {mockHash}</span>
-            </div>
-            <div className="flex items-center gap-1 text-slate-400">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{toPersianDigits(new Date().toLocaleTimeString('fa-IR'))}</span>
-            </div>
+        {/* Minimal Footer: Quiet Verification Code + Compact Action Buttons */}
+        <footer className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
+          <span className="hidden truncate font-mono text-[11px] text-slate-500 sm:inline">
+            {mockHash} · {toPersianDigits(new Date().toLocaleTimeString('fa-IR'))}
+          </span>
+          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={isSubmitting}
+              className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 disabled:opacity-50"
+            >
+              انصراف
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveSignature}
+              disabled={isSubmitting}
+              className="habino-brand-button inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <>
+                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                  <span>در حال ثبت…</span>
+                </>
+              ) : (
+                <>
+                  <FileCheck2 className="h-3.5 w-3.5" />
+                  <span>تایید و ثبت امضا</span>
+                </>
+              )}
+            </button>
           </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isSubmitting}
-            className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
-          >
-            انصراف
-          </button>
-          <button
-            type="button"
-            onClick={handleSaveSignature}
-            disabled={isSubmitting}
-            className="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-          >
-            {isSubmitting ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>در حال آپلود و ثبت در پایگاه داده...</span>
-              </>
-            ) : (
-              <>
-                <FileCheck2 className="w-4 h-4 text-white" />
-                <span>تایید و ثبت رسمی امضا</span>
-              </>
-            )}
-          </button>
-        </div>
+        </footer>
       </div>
     </ModalPortal>
   );

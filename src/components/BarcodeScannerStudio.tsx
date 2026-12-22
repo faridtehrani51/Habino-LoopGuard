@@ -1009,10 +1009,10 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                         id="start-camera-btn"
                         disabled={isStartingCamera}
                         onClick={() => startCamera()}
-                        className={`px-6 py-3 text-white text-xs font-bold rounded-xl shadow-lg transition-all flex items-center gap-2 cursor-pointer ${
+                        className={`px-4 py-2 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer ${
                           isStartingCamera
                             ? 'bg-slate-700 cursor-not-allowed opacity-80'
-                            : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95 shadow-emerald-900/30'
+                            : 'bg-emerald-600 hover:bg-emerald-700'
                         }`}
                       >
                         <Camera className="w-4 h-4" />
@@ -1319,7 +1319,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowSayadModal(true)}
-                    className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow-md shadow-purple-600/20 transition-all flex items-center gap-2 cursor-pointer"
+                    className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     <Camera className="w-4 h-4" />
                     <span>باز کردن دوربین اختصاصی اسکن چک صیاد</span>
@@ -1579,7 +1579,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                 <div className="p-6 bg-slate-100 rounded-2xl flex items-center justify-center">
                   <div
                     id="printable-barcode-label"
-                    className="w-72 bg-white rounded-xl p-4 border border-slate-300 shadow-md text-center space-y-2"
+                    className="w-72 bg-white text-slate-900 rounded-xl p-4 border border-slate-300 shadow-md text-center space-y-2"
                   >
                     <div className="text-[11px] font-bold text-slate-700 truncate">{genCustomName}</div>
                     <div
@@ -1640,7 +1640,7 @@ export const BarcodeScannerStudio: React.FC<BarcodeScannerStudioProps> = ({
                           <td className="py-2.5 px-3 text-slate-500 font-mono">{rec.timestamp}</td>
                           <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{rec.code}</td>
                           <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
+                            <span className="text-[11px] font-medium text-slate-600">
                               {rec.source === 'camera' && 'دوربین'}
                               {rec.source === 'usb_gun' && 'بارکدخوان تفنگی'}
                               {rec.source === 'image_upload' && 'تصویر'}

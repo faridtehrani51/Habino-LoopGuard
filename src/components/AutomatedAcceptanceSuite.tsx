@@ -1016,7 +1016,7 @@ export const AutomatedAcceptanceSuite: React.FC = () => {
           onClick={runFullAcceptanceTest}
           disabled={isRunning}
           id="btn-run-acceptance-suite"
-          className="flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-2xl text-xs font-bold shadow-md transition-all transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className="flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer shrink-0"
         >
           {isRunning ? (
             <>

@@ -439,7 +439,7 @@ export const OpenCommerceStudio: React.FC = () => {
         <div className="flex items-center gap-2 mt-6 overflow-x-auto pb-1 border-t border-slate-800 pt-4">
           <button
             onClick={() => setActiveTab('api_keys')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs transition-colors whitespace-nowrap ${
               activeTab === 'api_keys'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
@@ -450,7 +450,7 @@ export const OpenCommerceStudio: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('webhooks')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs transition-colors whitespace-nowrap ${
               activeTab === 'webhooks'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
@@ -461,7 +461,7 @@ export const OpenCommerceStudio: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('bridges')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs transition-colors whitespace-nowrap ${
               activeTab === 'bridges'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
@@ -472,7 +472,7 @@ export const OpenCommerceStudio: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('plugins')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs transition-colors whitespace-nowrap ${
               activeTab === 'plugins'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
@@ -483,7 +483,7 @@ export const OpenCommerceStudio: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('explorer')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs transition-colors whitespace-nowrap ${
               activeTab === 'explorer'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
@@ -743,10 +743,10 @@ export const OpenCommerceStudio: React.FC = () => {
                     <tr key={log.id} className="hover:bg-slate-50 transition-colors">
                       <td className="py-3 px-4">
                         <span
-                          className={`inline-flex items-center gap-1 font-mono font-bold px-2 py-0.5 rounded-full text-[10px] ${
+                          className={`inline-flex items-center gap-1 font-mono font-semibold text-[11px] whitespace-nowrap ${
                             log.statusCode === 200
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-800'
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
                           }`}
                         >
                           {log.statusCode === 200 ? <CheckCircle2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
@@ -797,7 +797,7 @@ export const OpenCommerceStudio: React.FC = () => {
               <button
                 onClick={handleSimulateWooCommerceOrder}
                 disabled={simulatingWooOrder}
-                className="inline-flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-700 hover:to-indigo-800 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-purple-600/20 transition-all disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${simulatingWooOrder ? 'animate-spin' : ''}`} />
                 {simulatingWooOrder ? 'در حال شبیه‌سازی...' : 'تست شبیه‌سازی سفارش از ووکامرس'}
@@ -1212,7 +1212,7 @@ export const OpenCommerceStudio: React.FC = () => {
               <button
                 onClick={handleExecuteExplorerCall}
                 disabled={isExecutingApiCall}
-                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Send className={`w-4 h-4 ${isExecutingApiCall ? 'animate-spin' : ''}`} />
                 {isExecutingApiCall ? 'در حال ارسال...' : 'ارسال درخواست'}
@@ -1408,7 +1408,7 @@ export const OpenCommerceStudio: React.FC = () => {
                     type="button"
                     onClick={handleCreateKey}
                     disabled={!newKeyName.trim() || newKeyScopes.length === 0}
-                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md disabled:opacity-50"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
                   >
                     تولید و ثبت کلید
                   </button>
@@ -1520,7 +1520,7 @@ export const OpenCommerceStudio: React.FC = () => {
                   type="button"
                   onClick={handleCreateWebhook}
                   disabled={!newWebhookUrl.trim()}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md disabled:opacity-50"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
                 >
                   ثبت وب‌هوک
                 </button>

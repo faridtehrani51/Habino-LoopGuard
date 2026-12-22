@@ -4,6 +4,7 @@ import {
   CreditCard,
   Layers,
   Users,
+  MessageSquare,
   Wrench,
   Landmark,
   FolderKanban,
@@ -201,8 +202,16 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
 
   const modules = [
     {
+      id: 'crm',
+      title: 'CRM و گفت‌وگوی داخلی',
+      description: 'مدیریت مینیمال پرونده‌ها، پیام‌ها، ارجاع به اعضا و ثبت گزارش فعالیت؛ فعلاً رایگان و در دسترس همه کاربران مستأجر.',
+      icon: MessageSquare,
+      color: 'bg-sky-50 text-sky-700',
+      badge: 'افزونه فعال · رایگان'
+    },
+    {
       id: 'invoices',
-      title: 'فاکتورها و پیش‌فاکتورها',
+      title: 'فاکتور و صورتحساب',
       description: 'صدور و چاپ فاکتور ۴ قالبه با محاسبه خودکار مالیات، پیش‌نمایش زنده و تخفیف',
       icon: FileText,
       color: 'bg-blue-50 text-blue-600',
@@ -586,7 +595,7 @@ export const AppHub: React.FC<AppHubProps> = ({ onSelectModule }) => {
                           {item.bazaarStatus}
                         </td>
                         <td className="p-3 text-center whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full font-bold text-[11px]">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                             فعال در بازار
                           </span>

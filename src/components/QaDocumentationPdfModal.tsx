@@ -452,7 +452,7 @@ export const QaDocumentationPdfModal: React.FC<QaDocumentationPdfModalProps> = (
             <button
               onClick={handleDownloadPdf}
               disabled={isExporting}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50"
+              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
             >
               {isExporting ? (
                 <>

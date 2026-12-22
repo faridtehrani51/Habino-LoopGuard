@@ -255,7 +255,8 @@ export const FloatingTafsiliView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Overview Cards */}
+      {false && (
+      /* Overview Cards - hidden: KPI cards belong only to Ledger Hub */
       <div className="no-print grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="bg-[var(--habino-surface)] p-3.5 rounded-xl border border-[var(--habino-border)] shadow-2xs flex items-center justify-between">
           <div>
@@ -308,7 +309,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
           </div>
         </div>
       </div>
-
+      )}
       {/* Filter Bar */}
       <div className="no-print bg-[var(--habino-surface)] p-3 rounded-2xl border border-[var(--habino-border)] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-1 flex-wrap">
@@ -452,7 +453,7 @@ export const FloatingTafsiliView: React.FC<Props> = ({
       {/* Statement / Cardex Modal */}
       {selectedStatement && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto">
+          <div className="bg-white w-full max-w-6xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto">
             {/* Modal Header */}
             <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -597,23 +598,23 @@ export const FloatingTafsiliView: React.FC<Props> = ({
                   ریز تراکنش‌ها و اسناد مالی ثبت‌شده (Running Balance)
                 </h4>
                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-right border-collapse text-xs">
+                  <table className="w-full min-w-[960px] text-right border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
-                        <th className="p-2.5 w-24">تاریخ</th>
-                        <th className="p-2.5 w-28">شماره سند</th>
-                        <th className="p-2.5 w-32">حساب معین</th>
-                        <th className="p-2.5">شرح سند</th>
-                        <th className="p-2.5 text-left w-28">بدهکار</th>
-                        <th className="p-2.5 text-left w-28">بستانکار</th>
-                        <th className="p-2.5 text-left w-32 bg-purple-50/40">مانده در گردش</th>
+                        <th className="p-2.5 w-24 whitespace-nowrap">تاریخ</th>
+                        <th className="p-2.5 w-28 whitespace-nowrap">شماره سند</th>
+                        <th className="p-2.5 w-36 whitespace-nowrap">حساب معین</th>
+                        <th className="p-2.5 min-w-[280px] whitespace-nowrap">شرح سند</th>
+                        <th className="p-2.5 text-left w-28 whitespace-nowrap">بدهکار</th>
+                        <th className="p-2.5 text-left w-28 whitespace-nowrap">بستانکار</th>
+                        <th className="p-2.5 text-left w-36 whitespace-nowrap bg-purple-50/40">مانده در گردش</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
                       {selectedStatement.entries.map((entry, idx) => (
                         <tr key={entry.id || idx} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="p-2.5 text-slate-600">{entry.date}</td>
-                          <td className="p-2.5 font-bold text-slate-800">
+                          <td className="p-2.5 text-slate-600 whitespace-nowrap">{entry.date}</td>
+                          <td className="p-2.5 font-bold text-slate-800 whitespace-nowrap">
                             {onNavigateToEntry ? (
                               <button
                                 onClick={() => onNavigateToEntry(entry.documentNumber)}
@@ -625,17 +626,17 @@ export const FloatingTafsiliView: React.FC<Props> = ({
                               entry.documentNumber
                             )}
                           </td>
-                          <td className="p-2.5 font-sans text-slate-700 text-[11px] truncate max-w-xs">
+                          <td className="p-2.5 font-sans text-slate-700 text-[11px] truncate max-w-[180px]" title={entry.accountTitle}>
                             {entry.accountTitle}
                           </td>
-                          <td className="p-2.5 font-sans text-slate-800 text-[11px]">{entry.description}</td>
-                          <td className="p-2.5 text-left font-bold text-slate-700">
+                          <td className="p-2.5 font-sans text-slate-800 text-[11px] min-w-[280px] leading-relaxed">{entry.description}</td>
+                          <td className="p-2.5 text-left font-bold text-slate-700 whitespace-nowrap">
                             {entry.debit > 0 ? formatCurrency(entry.debit, currency) : '—'}
                           </td>
-                          <td className="p-2.5 text-left font-bold text-slate-700">
+                          <td className="p-2.5 text-left font-bold text-slate-700 whitespace-nowrap">
                             {entry.credit > 0 ? formatCurrency(entry.credit, currency) : '—'}
                           </td>
-                          <td className="p-2.5 text-left font-bold bg-purple-50/30">
+                          <td className="p-2.5 text-left font-bold bg-purple-50/30 whitespace-nowrap">
                             {entry.runningBalance >= 0 ? (
                               <span className="text-emerald-700 font-sans text-[11px]">
                                 {formatCurrency(entry.runningBalance, currency)} (بد)

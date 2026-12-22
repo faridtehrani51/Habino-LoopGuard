@@ -1115,8 +1115,8 @@ export const Inventory: React.FC = () => {
               filteredInventory.map(item => (
                 <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className="p-4">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                      item.type === 'service' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    <span className={`inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
+                      item.type === 'service' ? 'text-blue-700' : 'text-amber-700'
                     }`}>
                       {item.type === 'service' ? <Wrench className="w-3 h-3" /> : <Package className="w-3 h-3" />}
                       {item.type === 'service' ? 'خدمت' : 'کالا'}
@@ -1347,77 +1347,49 @@ export const Inventory: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              {type === 'good' && isOpeningPeriod && (
                 <div>
-                  {type === 'good' && isOpeningPeriod ? (
-                    <>
-                      <label className="font-semibold text-slate-600 mb-1 flex items-center gap-1">
-                        مبنای ورود بهای موجودی اول دوره
-                        <FieldHelpTooltip content={openingPriceMode === 'unit'
-                          ? 'مبلغ فیلد بهای خرید برای هر واحد کالا ثبت می‌شود.'
-                          : 'مبلغ، ارزش کل موجودی اول دوره است؛ بهای هر واحد به‌صورت خودکار محاسبه و ذخیره می‌شود.'} />
-                      </label>
-                      <div className="grid grid-cols-2 gap-1 mb-1.5" role="group" aria-label="مبنای بهای موجودی اول دوره">
-                        <button
-                          type="button"
-                          aria-pressed={openingPriceMode === 'unit'}
-                          onClick={() => setOpeningPriceMode('unit')}
-                          className={`rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${openingPriceMode === 'unit' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
-                        >
-                          بهای خرید هر واحد
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={openingPriceMode === 'total'}
-                          onClick={() => setOpeningPriceMode('total')}
-                          className={`rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${openingPriceMode === 'total' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
-                        >
-                          ارزش کل موجودی اول دوره
-                        </button>
-                      </div>
-                      {type === 'good' && (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="font-semibold text-slate-600 block mb-1">قیمت فروش همکار (اختیاری)</label>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={partnerPrice}
-                              onChange={event => setPartnerPrice(normalizeInventoryNumberDraft(event.target.value))}
-                              placeholder="در صورت تفاوت با قیمت عادی"
-                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="font-semibold text-slate-600 block mb-1">قیمت فروش عمده (اختیاری)</label>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={wholesalePrice}
-                              onChange={event => setWholesalePrice(normalizeInventoryNumberDraft(event.target.value))}
-                              placeholder="در صورت تفاوت با قیمت عادی"
-                              className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                            />
-                          </div>
-                          <p className="text-[11px] text-slate-500 sm:col-span-2">
-                            قیمت پیش‌فرض فاکتور فروش از نوع قیمت ثبت‌شده برای گروه طرف‌حساب انتخاب‌شده تعیین می‌شود.
-                          </p>
-                        </div>
-                      )}
-                      <label htmlFor="inventory-opening-buy-price" className="sr-only">
-                        {openingPriceMode === 'unit' ? 'بهای خرید هر واحد' : 'ارزش کل موجودی اول دوره'}
-                      </label>
-                    </>
-                  ) : (
-                    <label className="font-semibold text-slate-600 block mb-1">
-                      {type === 'service' ? (
-                        <span className="flex items-center gap-1">
-                          هزینه پایه خدمت (اختیاری)
-                          <FieldHelpTooltip content="برای خدمت داخلی خالی بگذارید؛ برای خدمت برون‌سپاری‌شده هزینه پایه برآوردی را وارد کنید. هزینه قطعی با فاکتور خرید ثبت می‌شود." />
-                        </span>
-                      ) : 'بهای خرید هر واحد کالا'}
-                    </label>
-                  )}
+                  <label className="font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                    مبنای ورود بهای موجودی اول دوره
+                    <FieldHelpTooltip content={openingPriceMode === 'unit'
+                      ? 'مبلغ فیلد قیمت خرید برای هر واحد کالا ثبت می‌شود.'
+                      : 'مبلغ، ارزش کل موجودی اول دوره است؛ بهای هر واحد به‌صورت خودکار محاسبه و ذخیره می‌شود.'} />
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="مبنای بهای موجودی اول دوره">
+                    <button
+                      type="button"
+                      aria-pressed={openingPriceMode === 'unit'}
+                      onClick={() => setOpeningPriceMode('unit')}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${openingPriceMode === 'unit' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
+                    >
+                      بهای خرید هر واحد
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={openingPriceMode === 'total'}
+                      onClick={() => setOpeningPriceMode('total')}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${openingPriceMode === 'total' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`}
+                    >
+                      ارزش کل موجودی اول دوره
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="inventory-opening-buy-price" className="font-semibold text-slate-600 block mb-1">
+                    {type === 'service' ? (
+                      <span className="flex items-center gap-1">
+                        هزینه پایه خدمت (اختیاری)
+                        <FieldHelpTooltip content="برای خدمت داخلی خالی بگذارید؛ برای خدمت برون‌سپاری‌شده هزینه پایه برآوردی را وارد کنید. هزینه قطعی با فاکتور خرید ثبت می‌شود." />
+                      </span>
+                    ) : type === 'good' && isOpeningPeriod && openingPriceMode === 'total' ? (
+                      'ارزش کل موجودی اول دوره'
+                    ) : (
+                      'قیمت خرید هر واحد کالا'
+                    )}
+                  </label>
                   <input
                     id="inventory-opening-buy-price"
                     type="text"
@@ -1444,6 +1416,36 @@ export const Inventory: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {type === 'good' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">قیمت فروش همکار (اختیاری)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={partnerPrice}
+                      onChange={event => setPartnerPrice(normalizeInventoryNumberDraft(event.target.value))}
+                      placeholder="در صورت تفاوت با قیمت عادی"
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">قیمت فروش عمده (اختیاری)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={wholesalePrice}
+                      onChange={event => setWholesalePrice(normalizeInventoryNumberDraft(event.target.value))}
+                      placeholder="در صورت تفاوت با قیمت عادی"
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 sm:col-span-2">
+                    قیمت پیش‌فرض فاکتور فروش از نوع قیمت ثبت‌شده برای گروه طرف‌حساب انتخاب‌شده تعیین می‌شود.
+                  </p>
+                </div>
+              )}
 
               {type === 'good' && isOpeningPeriod && (
                 <div>

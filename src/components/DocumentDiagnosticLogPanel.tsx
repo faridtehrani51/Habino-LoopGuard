@@ -147,7 +147,7 @@ export const DocumentDiagnosticLogPanel: React.FC = () => {
     anchor.href = url;
     anchor.download = `habino-document-diagnostics-${tenantId}-${Date.now()}.json`;
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
     setExportMessage('گزارش پالایش‌شده دانلود شد؛ آن را فقط از مسیر امن پشتیبانی ارسال کنید.');
   };
 

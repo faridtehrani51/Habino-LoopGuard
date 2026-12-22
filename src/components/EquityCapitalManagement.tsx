@@ -780,7 +780,7 @@ export const EquityCapitalManagement: React.FC = () => {
           ['profile', 'مشخصات شرکت'], ['ownership', 'دفتر مالکیت'], ['assets', 'دارایی‌های ثابت'], ['events', 'رویدادها و اسناد']
         ] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={activeTab === id} tabIndex={activeTab === id ? 0 : -1} onClick={() => setActiveTab(id)}
-            className={`shrink-0 rounded-t-lg border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] ${activeTab === id ? 'border-[var(--habino-accent)] text-[var(--habino-accent)]' : 'border-transparent text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)]'}`}>
+            className={`shrink-0 rounded-t-lg border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] ${activeTab === id ? 'border-[var(--habino-accent)] text-[var(--habino-accent)]' : 'border-transparent text-[var(--habino-ink-muted)] hover:text-[var(--habino-accent)]'}`}>
             {label}
           </button>
         ))}

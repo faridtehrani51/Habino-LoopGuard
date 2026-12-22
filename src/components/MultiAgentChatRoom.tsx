@@ -960,7 +960,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
                   <button
                     type="submit"
                     disabled={!inputText.trim() || isSimulatingResponse}
-                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-800 hover:to-indigo-800 text-white font-bold text-xs shadow-md shadow-indigo-700/20 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-40"
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                   >
                     <Send className="w-4 h-4 rotate-180" />
                     <span>ابلاغ دستورکار به ایجنت کدنویس</span>
@@ -983,7 +983,7 @@ export const MultiAgentChatRoom: React.FC<MultiAgentChatRoomProps> = ({
               <button
                 type="submit"
                 disabled={!inputText.trim() || isSimulatingResponse}
-                className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shrink-0"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shrink-0"
               >
                 <Send className="w-4 h-4 rotate-180" />
                 <span>ارسال به میزگرد</span>

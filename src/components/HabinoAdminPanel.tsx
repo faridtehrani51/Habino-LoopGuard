@@ -157,11 +157,14 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
 
   useEffect(() => {
     if (!mobileNavOpen) return;
+    const previousHtmlOverflow = document.documentElement.style.overflow;
     const previousBodyOverflow = document.body.style.overflow;
     const previousOverscroll = document.documentElement.style.overscrollBehaviorY;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overscrollBehaviorY = 'none';
     return () => {
+      document.documentElement.style.overflow = previousHtmlOverflow;
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overscrollBehaviorY = previousOverscroll;
     };
@@ -1284,12 +1287,12 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
                   </td>
                   <td className="px-3 py-2.5">
                     <p className="font-bold text-[var(--habino-ink)]">{sub?.planNameFa || 'پایه'}</p>
-                    <span className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                    <span className={`mt-0.5 inline-block text-[11px] font-semibold ${
                       t.status === 'suspended' || sub?.isSuspended
-                        ? 'bg-rose-100 text-rose-800'
+                        ? 'text-rose-700'
                         : isTrial
-                          ? 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
-                          : 'bg-[var(--habino-surface-secondary)] text-[var(--habino-ink)]'
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
                     }`}>
                       {t.status === 'suspended' || sub?.isSuspended
                         ? 'معلق / قفل'
@@ -1510,9 +1513,9 @@ export const HabinoAdminPanel: React.FC<HabinoAdminPanelProps> = ({
             <button
               type="submit"
               disabled={operatorActionLoading}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[var(--habino-accent)] px-5 py-2.5 text-sm font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--habino-accent)] px-4 py-2 text-xs font-semibold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50"
             >
-              <ShieldCheck className="h-4 w-4" />
+              <ShieldCheck className="h-3.5 w-3.5" />
               اعمال تغییر نقش
             </button>
           </form>

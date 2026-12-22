@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency } from '../lib/currencyUtils';
 import { printElementInPortal } from '../lib/printPortal';
+import { buildSafeExportFilename, downloadCsvWithBom } from '../lib/exportUtils';
 import {
   calculateAccountingCycle,
   calculateNetVatPayable,
@@ -344,15 +345,10 @@ export const Reports: React.FC<ReportsProps> = ({
         csv += `"${item.clientName || ''}","${invoice?.invoiceNumber || ''}",${item.installmentNumber},"${item.dueDate}",${item.amount},${item.paidAmount},${Math.max(0, item.amount - item.paidAmount)},"${status}"\n`;
       });
       csv += `جمع مطالبات:,${installmentReportTotals.receivables}\nوصولی:,${installmentReportTotals.collected}\nمانده:,${installmentReportTotals.outstanding}\nمعوق:,${installmentReportTotals.overdue}\nواحد پولی:,${currencyLabel}\n`;
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${tenantName.replace(/[/\\?%*:|"<> ]/g, '_')}_Installments_${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      downloadCsvWithBom(
+        buildSafeExportFilename(['Habino', 'Installments-Report'], 'csv', 'Habino-Installments-Report'),
+        csv
+      );
       return;
     }
     csv += `صورت‌های مالی رسمی و گزارش ترازنامه - ${tenantName}\n`;
@@ -375,15 +371,10 @@ export const Reports: React.FC<ReportsProps> = ({
     });
     csv += `جمع کل,,${trialBalanceData.sumDebitTurnover},${trialBalanceData.sumCreditTurnover},${trialBalanceData.sumDebitBalance},${trialBalanceData.sumCreditBalance}\n`;
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    const safeName = tenantName.replace(/[/\\?%*:|"<> ]/g, '_');
-    link.setAttribute('download', `${safeName}_Financial_Statement_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvWithBom(
+      buildSafeExportFilename(['Habino', 'Financial-Statement'], 'csv', 'Habino-Financial-Statement'),
+      csv
+    );
   };
 
   return (

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 
 const QUICK_MODULES = [
   { id: 'dashboard', label: 'داشبورد' },
-  { id: 'invoices', label: 'فاکتورها و اسناد' },
+  { id: 'invoices', label: 'صدور فاکتور' },
   { id: 'checks', label: 'چک‌های صیادی' },
   { id: 'transactions', label: 'تراکنش‌ها' },
   { id: 'clients', label: 'طرف‌های حساب' },

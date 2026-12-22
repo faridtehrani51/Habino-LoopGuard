@@ -3,21 +3,101 @@ import { formatCurrency, toPersianDigits } from './currencyUtils';
 export { ReportGenerationService, TenantReportSecurityException } from './reportGenerationService';
 
 /**
+ * Builds a clean, cross-OS-safe Unicode filename with a single lowercase extension.
+ * Preserves company names while removing bidi controls and filesystem-unsafe characters.
+ */
+export function buildSafeExportFilename(
+  parts: Array<string | number | undefined | null>,
+  extension: 'pdf' | 'png' | 'csv' | 'json',
+  fallbackPrefix = 'Habino-Export'
+): string {
+  const safeExt = extension.toLowerCase();
+  const normalizeDigits = (val: string) =>
+    val
+      .replace(/[۰-۹]/g, ch => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)))
+      .replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)));
+
+  const cleanSegment = (value: string) =>
+    normalizeDigits(value.normalize('NFC'))
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F]/g, '')
+      .replace(/[^\p{L}\p{N}\p{M}_-]+/gu, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '');
+
+  const cleanedParts = parts
+    .map(part => {
+      if (part === undefined || part === null) return '';
+      return cleanSegment(String(part));
+    })
+    .filter(Boolean);
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const stem = (cleanedParts.length > 0 ? cleanedParts.join('-') : cleanSegment(fallbackPrefix))
+    .replace(/\.+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64);
+
+  const finalStem = stem || 'Export';
+  const endsWithDate = /\d{4}-\d{2}-\d{2}$/.test(finalStem);
+  return `${endsWithDate ? finalStem : `${finalStem}-${dateStamp}`}.${safeExt}`;
+}
+
+/**
+ * Minimum safe lifetime for Blob object URLs used in browser downloads.
+ * Revoking earlier (e.g., 0ms–1500ms) can abort Chromium mid-stream or during
+ * a Save As dialog / Safe Browsing scan, leaving a stuck `.crdownload` file.
+ */
+export const SAFE_BLOB_REVOKE_DELAY_MS = 120_000;
+
+const activeBlobUrls = new Set<string>();
+let blobCleanupListenerRegistered = false;
+
+const ensureBlobCleanupListener = () => {
+  if (blobCleanupListenerRegistered || typeof window === 'undefined') return;
+  blobCleanupListenerRegistered = true;
+  window.addEventListener('pagehide', () => {
+    for (const url of activeBlobUrls) {
+      URL.revokeObjectURL(url);
+    }
+    activeBlobUrls.clear();
+  });
+};
+
+/**
+ * Triggers a reliable browser download from a Blob without prematurely revoking its object URL.
+ */
+export function downloadBlobFile(blob: Blob, filename: string): void {
+  if (!blob || blob.size === 0) {
+    throw new Error('فایل خروجی خالی است و امکان دانلود آن وجود ندارد.');
+  }
+  ensureBlobCleanupListener();
+  const url = URL.createObjectURL(blob);
+  activeBlobUrls.add(url);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+  }, 1000);
+  window.setTimeout(() => {
+    if (activeBlobUrls.delete(url)) {
+      URL.revokeObjectURL(url);
+    }
+  }, SAFE_BLOB_REVOKE_DELAY_MS);
+}
+
+/**
  * Helper to trigger browser download of CSV file with UTF-8 BOM
  * ensuring Excel in Windows/Mac displays Persian/Farsi texts correctly without mojibake.
  */
 export function downloadCsvWithBom(filename: string, csvContent: string) {
   const BOM = '\uFEFF';
   const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename);
-  link.style.visibility = 'hidden';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadBlobFile(blob, filename);
 }
 
 /**
@@ -81,8 +161,10 @@ export function exportClientsDirectoryToCsv(
     return row.map(escapeCsv).join(',');
   });
 
-  const safeCompanyName = (companyName || 'clients-directory').replace(/[/\\?%*:|"<> ]/g, '-');
-  downloadCsvWithBom(`${safeCompanyName}-clients-directory.csv`, [headers.map(escapeCsv).join(','), ...rows].join('\r\n'));
+  downloadCsvWithBom(
+    buildSafeExportFilename([companyName, 'Clients-Directory'], 'csv', 'Clients-Directory'),
+    [headers.map(escapeCsv).join(','), ...rows].join('\r\n')
+  );
 }
 
 /**
@@ -103,8 +185,8 @@ export function exportContactsLedgerToCsv(
   companyName: string = 'مجموعه اقتصادی'
 ) {
   const metaLines = [
-    `"دفتر معین اشخاص و کارنامه مالی طرف‌های حساب - ${companyName}"`,
-    `"نام مجموعه صادرکننده:","${companyName}","تاریخ استخراج گزارش:","${new Date().toLocaleDateString('fa-IR')}","تعداد کل مخاطبان:","${items.length}"`,
+    escapeCsv(`دفتر معین اشخاص و کارنامه مالی طرف‌های حساب - ${companyName}`),
+    ['نام مجموعه صادرکننده:', companyName, 'تاریخ استخراج گزارش:', new Date().toLocaleDateString('fa-IR'), 'تعداد کل مخاطبان:', items.length].map(escapeCsv).join(','),
     ''
   ];
 
@@ -166,10 +248,11 @@ export function exportContactsLedgerToCsv(
     escapeCsv('')
   ].join(',');
 
-  const csvContent = [...metaLines, headers.join(','), ...rows, footerRow].join('\r\n');
-  const now = new Date().toLocaleDateString('fa-IR').replace(/\//g, '-');
-  const safeCompany = (companyName || 'Contacts').replace(/[/\\?%*:|"<> ]/g, '-');
-  downloadCsvWithBom(`${safeCompany}-Contacts-Ledger-${now}.csv`, csvContent);
+  const csvContent = [...metaLines, headers.map(escapeCsv).join(','), ...rows, footerRow].join('\r\n');
+  downloadCsvWithBom(
+    buildSafeExportFilename(['Habino', 'Contacts-Ledger', companyName], 'csv', 'Habino-Contacts-Ledger'),
+    csvContent
+  );
 }
 
 /**
@@ -191,10 +274,10 @@ export function exportClientStatementToCsv(
 ) {
   const tenantCompany = companyName || 'مجموعه اقتصادی';
   const metaLines = [
-    `"صورتحساب تفصیلی و گردش اسناد مالی - ${tenantCompany}"`,
-    `"نام طرف‌حساب:","${client.name}","نوع:","${client.type === 'corporate' ? 'شخصیت حقوقی' : 'شخصیت حقیقی'}"`,
-    `"شرکت صادرکننده:","${tenantCompany}","شماره تماس مخاطب:","${client.phone || '-'}"`,
-    `"تاریخ استخراج:","${new Date().toLocaleDateString('fa-IR')}","کد تفصیلی:","ACC-${client.id.slice(0, 6)}"`
+    escapeCsv(`صورتحساب تفصیلی و گردش اسناد مالی - ${tenantCompany}`),
+    ['نام طرف‌حساب:', client.name, 'نوع:', client.type === 'corporate' ? 'شخصیت حقوقی' : 'شخصیت حقیقی'].map(escapeCsv).join(','),
+    ['شرکت صادرکننده:', tenantCompany, 'شماره تماس مخاطب:', client.phone || '-'].map(escapeCsv).join(','),
+    ['تاریخ استخراج:', new Date().toLocaleDateString('fa-IR'), 'کد تفصیلی:', `ACC-${client.id.slice(0, 6)}`].map(escapeCsv).join(',')
   ];
 
   const headers = [
@@ -237,10 +320,11 @@ export function exportClientStatementToCsv(
     escapeCsv(finalBal > 0 ? 'بدهکار' : finalBal < 0 ? 'بستانکار' : 'تسویه')
   ].join(',');
 
-  const csvContent = [...metaLines, '', headers.join(','), ...dataRows, summaryRow].join('\r\n');
-  const safeName = (client.name || 'client').replace(/[/\\?%*:|"<>]/g, '-');
-  const safeCompany = tenantCompany.replace(/[/\\?%*:|"<> ]/g, '-');
-  downloadCsvWithBom(`${safeCompany}-Statement-${safeName}.csv`, csvContent);
+  const csvContent = [...metaLines, '', headers.map(escapeCsv).join(','), ...dataRows, summaryRow].join('\r\n');
+  downloadCsvWithBom(
+    buildSafeExportFilename(['Habino', 'Statement', client.id?.slice(0, 8)], 'csv', 'Habino-Statement'),
+    csvContent
+  );
 }
 
 /**
@@ -279,13 +363,13 @@ export function buildClientBalanceReminderMessage(
 }
 
 /**
- * خروجی اکسل/CSV سند مالی و فاکتور به همراه تفکیک اقلام، مبالغ و آرتیکل‌های دفتر کل
+ * Builds Excel-compatible CSV content for a single invoice with safe escaping on all cells.
  */
-export function exportSingleInvoiceToCsv(
+export function buildSingleInvoiceCsvContent(
   invoice: Invoice,
   settings: CompanySettings,
   doubleEntries?: AccountingEntry[]
-) {
+): string {
   const currencyLabel = settings.currency === 'IRR' ? 'ریال' : 'تومان';
   const typeMap: Record<string, string> = {
     sale: 'فاکتور فروش کالا و خدمات',
@@ -304,13 +388,16 @@ export function exportSingleInvoiceToCsv(
   const invoiceTotalLabel = hasVat
     ? isProforma ? 'جمع کل برآورد با مالیات ارزش افزوده' : 'جمع کل اقلام با مالیات ارزش افزوده'
     : isProforma ? 'مبلغ نهایی پیش‌فاکتور' : 'مبلغ نهایی قابل پرداخت';
+
+  const row = (...cells: unknown[]) => cells.map(escapeCsv).join(',');
+
   const metaLines = [
-    `"خروجی رسمی سند مالی و فاکتور - ${tenantName}"`,
-    `"نام مجموعه صادرکننده:","${tenantName}","شناسه اقتصادی:","${settings.economicCode || '—'}"`,
-    `"نوع سند:","${typeMap[invoice.type] || invoice.type}","شماره سند / فاکتور:","${invoice.invoiceNumber}"`,
-    `"طرف‌حساب (مخاطب):","${invoice.clientName || 'نامشخص'}","شناسه مخاطب:","${invoice.clientId}"`,
-    `"تاریخ صدور:","${invoice.date}","تاریخ سررسید:","${invoice.dueDate || 'نقدی'}"`,
-    `"واحد پولی:","${currencyLabel}","وضعیت تسویه:","${invoice.status === 'paid' ? 'تسویه‌شده' : 'در انتظار پرداخت'}"`
+    row(`خروجی رسمی سند مالی و فاکتور - ${tenantName}`),
+    row('نام مجموعه صادرکننده:', tenantName, 'شناسه اقتصادی:', settings.economicCode || '—'),
+    row('نوع سند:', typeMap[invoice.type] || invoice.type, 'شماره سند / فاکتور:', invoice.invoiceNumber),
+    row('طرف‌حساب (مخاطب):', invoice.clientName || 'نامشخص', 'شناسه مخاطب:', invoice.clientId),
+    row('تاریخ صدور:', invoice.date, 'تاریخ سررسید:', invoice.dueDate || 'نقدی'),
+    row('واحد پولی:', currencyLabel, 'وضعیت تسویه:', invoice.status === 'paid' ? 'تسویه‌شده' : 'در انتظار پرداخت')
   ];
 
   // جدول تفکیکی اقلام کالا و خدمات
@@ -328,72 +415,89 @@ export function exportSingleInvoiceToCsv(
   ];
 
   const itemRows = (invoice.items || []).map((item, idx) => {
-    const qty = Number(item.quantity) || 1;
-    const price = Number(item.unitPrice) || 0;
-    const discount = Number(item.discount) || 0;
-    const taxRate = Number(item.taxRate) || 0;
+    const qtyNum = Number(item.quantity);
+    const qty = Number.isFinite(qtyNum) ? qtyNum : 0;
+    const priceNum = Number(item.unitPrice);
+    const price = Number.isFinite(priceNum) ? priceNum : 0;
+    const discountNum = Number(item.discount);
+    const discount = Number.isFinite(discountNum) ? discountNum : 0;
+    const taxRateNum = Number(item.taxRate);
+    const taxRate = Number.isFinite(taxRateNum) ? taxRateNum : 0;
     const baseTotal = qty * price;
     const discountedTotal = Math.max(0, baseTotal - discount);
     const taxAmount = (discountedTotal * taxRate) / 100;
-    const itemTotal = Number(item.total) || (discountedTotal + taxAmount);
+    const rawTotal = Number(item.total);
+    const itemTotal = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : (discountedTotal + taxAmount);
 
-    return [
-      escapeCsv(idx + 1),
-      escapeCsv(item.code || item.id || `ITEM-${idx + 1}`),
-      escapeCsv(item.description || (item as any).name || 'خدمت / کالا'),
-      escapeCsv(qty),
-      escapeCsv((item as any).unit || 'عدد'),
-      escapeCsv(Math.round(price)),
-      escapeCsv(Math.round(discount)),
-      escapeCsv(`${taxRate}%`),
-      escapeCsv(Math.round(taxAmount)),
-      escapeCsv(Math.round(itemTotal))
-    ].join(',');
+    return row(
+      idx + 1,
+      item.code || item.id || `ITEM-${idx + 1}`,
+      item.description || (item as any).name || 'خدمت / کالا',
+      qty,
+      (item as any).unit || 'عدد',
+      Math.round(price),
+      Math.round(discount),
+      `${taxRate}%`,
+      Math.round(taxAmount),
+      Math.round(itemTotal)
+    );
   });
 
   // جدول خلاصه مالی فاکتور
   const summaryLines = [
     '',
-    `"--- خلاصه ارقام مالی فاکتور ---"`,
-    `"${hasVat ? 'جمع اقلام (قبل از مالیات)' : 'جمع کل اقلام'}:","${Math.round(invoice.subtotal || 0)}"`,
-    `"مجموع تخفیفات:","${Math.round(invoice.totalDiscount || 0)}"`,
-    ...(hasVat ? [`"مالیات بر ارزش افزوده:","${Math.round(invoice.totalTax || 0)}"`] : []),
-    `"${invoiceTotalLabel}:","${Math.round(invoice.grandTotal || 0)}"`,
-    `"مبلغ پرداختی (نقدی/پوز/بیعانه):","${Math.round(invoice.amountPaid || 0)}"`,
-    `"مانده حساب تسویه‌نشده این سند:","${Math.round(invoice.remainingAmount || 0)}"`,
-    `"تراز پیشین طرف‌حساب:","${Math.round(invoice.previousBalance || 0)}"`,
-    `"تراز نهایی کل بدهی مخاطب:","${Math.round(invoice.totalDebt || 0)}"`
+    row('--- خلاصه ارقام مالی فاکتور ---'),
+    row(hasVat ? 'جمع اقلام (قبل از مالیات):' : 'جمع کل اقلام:', Math.round(invoice.subtotal || 0)),
+    row('مجموع تخفیفات:', Math.round(invoice.totalDiscount || 0)),
+    ...(hasVat ? [row('مالیات بر ارزش افزوده:', Math.round(invoice.totalTax || 0))] : []),
+    row(`${invoiceTotalLabel}:`, Math.round(invoice.grandTotal || 0)),
+    row('مبلغ پرداختی (نقدی/پوز/بیعانه):', Math.round(invoice.amountPaid || 0)),
+    row('مانده حساب تسویه‌نشده این سند:', Math.round(invoice.remainingAmount || 0)),
+    row('تراز پیشین طرف‌حساب:', Math.round(invoice.previousBalance || 0)),
+    row('تراز نهایی کل بدهی مخاطب:', Math.round(invoice.totalDebt || 0))
   ];
 
   // در صورت وجود آرتیکل‌های سند دوبل دفتر کل
   const entrySection: string[] = [];
   if (doubleEntries && doubleEntries.length > 0) {
-    entrySection.push('', `"--- آرتیکل‌های ثبتی دفتر کل دوبل (${tenantName}) ---"`);
-    entrySection.push(['ردیف', 'کد حساب معین', 'عنوان حساب معین', 'شرح آرتیکل سند', 'بدهکار', 'بستانکار'].join(','));
+    entrySection.push('', row(`--- آرتیکل‌های ثبتی دفتر کل دوبل (${tenantName}) ---`));
+    entrySection.push(row('ردیف', 'کد حساب معین', 'عنوان حساب معین', 'شرح آرتیکل سند', 'بدهکار', 'بستانکار'));
     doubleEntries.forEach((entry, idx) => {
-      entrySection.push([
-        escapeCsv(idx + 1),
-        escapeCsv(entry.accountCode || '—'),
-        escapeCsv(entry.accountTitle || '—'),
-        escapeCsv(entry.description || '—'),
-        escapeCsv(Math.round(entry.debit || 0)),
-        escapeCsv(Math.round(entry.credit || 0))
-      ].join(','));
+      entrySection.push(
+        row(
+          idx + 1,
+          entry.accountCode || '—',
+          entry.accountTitle || '—',
+          entry.description || '—',
+          Math.round(entry.debit || 0),
+          Math.round(entry.credit || 0)
+        )
+      );
     });
   }
 
-  const csvContent = [
+  return [
     ...metaLines,
     '',
-    itemHeaders.join(','),
+    itemHeaders.map(escapeCsv).join(','),
     ...itemRows,
     ...summaryLines,
     ...entrySection
   ].join('\r\n');
+}
 
-  const safeClient = (invoice.clientName || 'client').replace(/[/\\?%*:|"<>]/g, '-');
-  const safeCompany = tenantName.replace(/[/\\?%*:|"<> ]/g, '-');
-  downloadCsvWithBom(`${safeCompany}-Invoice-${invoice.invoiceNumber}-${safeClient}.csv`, csvContent);
+export function exportSingleInvoiceToCsv(
+  invoice: Invoice,
+  settings: CompanySettings,
+  doubleEntries?: AccountingEntry[]
+) {
+  const csvContent = buildSingleInvoiceCsvContent(invoice, settings, doubleEntries);
+  const filename = buildSafeExportFilename(
+    ['Habino', 'Invoice', invoice.invoiceNumber || 'factor'],
+    'csv',
+    'Habino-Invoice'
+  );
+  downloadCsvWithBom(filename, csvContent);
 }
 
 /**
@@ -425,9 +529,9 @@ export function exportInvoicesListToCsv(
 
   const tenantName = settings.name || 'مجموعه اقتصادی';
   const metaLines = [
-    `"گزارش جامع اسناد مالی و فاکتورها - ${tenantName}"`,
-    `"مجموعه:","${tenantName}","تاریخ تهیه:","${new Date().toLocaleDateString('fa-IR')}","تعداد کل اسناد:","${invoices.length}"`,
-    `"واحد پولی:","${currencyLabel}"`
+    escapeCsv(`گزارش جامع اسناد مالی و فاکتورها - ${tenantName}`),
+    ['مجموعه:', tenantName, 'تاریخ تهیه:', new Date().toLocaleDateString('fa-IR'), 'تعداد کل اسناد:', invoices.length].map(escapeCsv).join(','),
+    ['واحد پولی:', currencyLabel].map(escapeCsv).join(',')
   ];
 
   const headers = [
@@ -485,8 +589,9 @@ export function exportInvoicesListToCsv(
     escapeCsv('')
   ].join(',');
 
-  const csvContent = [...metaLines, '', headers.join(','), ...rows, footerRow].join('\r\n');
-  const now = new Date().toLocaleDateString('fa-IR').replace(/\//g, '-');
-  const safeCompany = tenantName.replace(/[/\\?%*:|"<> ]/g, '-');
-  downloadCsvWithBom(`${safeCompany}-Invoices-Report-${now}.csv`, csvContent);
+  const csvContent = [...metaLines, '', headers.map(escapeCsv).join(','), ...rows, footerRow].join('\r\n');
+  downloadCsvWithBom(
+    buildSafeExportFilename(['Habino', 'Invoices-Report'], 'csv', 'Habino-Invoices-Report'),
+    csvContent
+  );
 }

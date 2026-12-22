@@ -244,7 +244,7 @@ export const SynapseDocumentCameraScanner: React.FC<SynapseDocumentCameraScanner
                 <button
                   type="button"
                   onClick={capturePhoto}
-                  className="px-5 py-2.5 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg shadow-indigo-600/30 cursor-pointer transition-all"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
                 >
                   <Camera className="w-4 h-4" />
                   <span>ثبت و اسکن فاکتور</span>

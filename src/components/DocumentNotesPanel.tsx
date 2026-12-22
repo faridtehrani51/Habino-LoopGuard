@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Send, X } from 'lucide-react';
+import { ArrowUpRight, Pencil, Send, X } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { getSupabaseClient } from '../lib/supabase';
 import { ModalPortal } from './common/ModalPortal';
@@ -19,6 +19,7 @@ interface DocumentNotesPanelProps {
   tenantId: string;
   title: string;
   onClose: () => void;
+  onOpenCrm?: () => void;
 }
 
 export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
@@ -26,13 +27,16 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
   documentId,
   tenantId,
   title,
-  onClose
+  onClose,
+  onOpenCrm
 }) => {
   const { activeTenant, currentUser, tenantUsers, canMutateData, hasAddon } = useAccounting();
   const [notes, setNotes] = useState<DocumentNote[]>([]);
   const [body, setBody] = useState('');
   const [mentionedUserId, setMentionedUserId] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const supabase = getSupabaseClient();
@@ -94,26 +98,48 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
     const mentionedUser = knownUsers.find(user => user.id === mentionedUserId);
     setIsSaving(true);
     setError('');
-    const { data, error: insertError } = await supabase
-      .from('document_notes')
-      .insert({
-        id: crypto.randomUUID(),
-        tenant_id: tenantId,
-        document_type: documentType,
-        document_id: documentId,
-        author_name: currentUser.fullName || currentUser.email,
-        body: content,
-        mentions: mentionedUser ? [mentionedUser.id] : []
-      })
-      .select('id, author_id, author_name, body, mentions, created_at')
-      .single();
-    if (insertError) {
-      setError(`ذخیره یادداشت ناموفق بود: ${insertError.message}`);
-    } else if (data) {
-      setNotes(previous => [...previous, data as DocumentNote]);
-      setBody('');
-      setMentionedUserId('');
+    const values = { body: content, mentions: mentionedUser ? [mentionedUser.id] : [] };
+    const result = editingId
+      ? await supabase
+          .from('document_notes')
+          .update(values)
+          .eq('tenant_id', tenantId)
+          .eq('document_type', documentType)
+          .eq('document_id', documentId)
+          .eq('id', editingId)
+          .eq('author_id', currentUser.id)
+          .select('id, author_id, author_name, body, mentions, created_at')
+          .single()
+      : await supabase
+          .from('document_notes')
+          .insert({
+            id: crypto.randomUUID(),
+            tenant_id: tenantId,
+            document_type: documentType,
+            document_id: documentId,
+            author_id: currentUser.id,
+            author_name: currentUser.fullName || currentUser.email,
+            ...values
+          })
+          .select('id, author_id, author_name, body, mentions, created_at')
+          .single();
+    if (result.error) {
+      setError(`${editingId ? 'ویرایش' : 'ذخیره'} یادداشت ناموفق بود: ${result.error.message}`);
+      setIsSaving(false);
+      return;
     }
+    if (!result.data) {
+      setError('پایگاه داده پس از ارسال یادداشت، رکوردی برنگرداند.');
+      setIsSaving(false);
+      return;
+    }
+    setNotes(previous => editingId
+      ? previous.map(note => note.id === editingId ? result.data as DocumentNote : note)
+      : [...previous, result.data as DocumentNote]);
+    setBody('');
+    setMentionedUserId('');
+    setEditingId(null);
+    setNotice(editingId ? 'یادداشت ویرایش شد.' : 'یادداشت با موفقیت ثبت شد.');
     setIsSaving(false);
   };
 
@@ -153,7 +179,18 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
             <h2 className="font-bold text-slate-900">یادداشت و پیگیری داخلی</h2>
             <p className="text-xs text-slate-500">{title}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="بستن یادداشت‌ها"><X className="h-4 w-4" /></button>
+          <div className="flex items-center gap-2">
+            {onOpenCrm && documentType === 'invoice' && (
+              <button
+                type="button"
+                onClick={onOpenCrm}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                <ArrowUpRight className="h-3.5 w-3.5" /> ارجاع به CRM
+              </button>
+            )}
+            <button type="button" onClick={onClose} aria-label="بستن یادداشت‌ها"><X className="h-4 w-4" /></button>
+          </div>
         </header>
         <div className="min-h-24 flex-1 space-y-3 overflow-y-auto p-4">
           {isLoading ? <p className="text-sm text-slate-500">در حال دریافت یادداشت‌ها…</p> : null}
@@ -165,10 +202,26 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
                 <time className="text-slate-500">{new Date(note.created_at).toLocaleString('fa-IR')}</time>
               </div>
               <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{note.body}</p>
+              {note.author_id === currentUser?.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(note.id);
+                    setBody(note.body);
+                    setMentionedUserId(note.mentions[0] || '');
+                    setNotice('');
+                    setError('');
+                  }}
+                  className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700"
+                >
+                  <Pencil className="h-3 w-3" /> ویرایش یادداشت
+                </button>
+              )}
             </article>
           ))}
         </div>
         {error && <p role="alert" className="mx-4 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
+        {notice && <p role="status" className="mx-4 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-700">{notice}</p>}
         <form onSubmit={saveNote} className="space-y-2 border-t border-slate-200 p-4">
           <label htmlFor="document-note-assignee" className="text-xs font-semibold text-slate-700">ارجاع به همکار (اختیاری)</label>
           <select
@@ -183,7 +236,7 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
               <option key={user.id} value={user.id}>{user.fullName || user.email}</option>
             ))}
           </select>
-          <label htmlFor="document-internal-note" className="text-xs font-semibold text-slate-700">یادداشت جدید</label>
+          <label htmlFor="document-internal-note" className="text-xs font-semibold text-slate-700">{editingId ? 'ویرایش یادداشت' : 'یادداشت جدید'}</label>
           <textarea
             id="document-internal-note"
             value={body}
@@ -195,8 +248,9 @@ export const DocumentNotesPanel: React.FC<DocumentNotesPanelProps> = ({
           />
           <div className="flex items-center justify-between gap-3">
             <button type="submit" disabled={isSaving || !canWrite || !body.trim()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
-              <Send className="h-3.5 w-3.5" />{isSaving ? 'در حال ثبت…' : 'ثبت یادداشت'}
+              <Send className="h-3.5 w-3.5" />{isSaving ? 'در حال ثبت…' : editingId ? 'ذخیره ویرایش' : 'ثبت یادداشت'}
             </button>
+            {editingId && <button type="button" onClick={() => { setEditingId(null); setBody(''); setMentionedUserId(''); }} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">انصراف از ویرایش</button>}
           </div>
         </form>
       </section>
