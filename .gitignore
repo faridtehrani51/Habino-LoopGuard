@@ -27,4 +27,6 @@ dev-dist/
 # IDE & OS files
 .vscode/
 .kilo/
-*.code-workspace
+*.code-workspaceai-engineering-loop/
+ai-engineering-loop-standalone.tar.gz
+habino-loopguard-skills.tar.gz
