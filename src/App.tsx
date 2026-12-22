@@ -309,9 +309,11 @@ const MainLayout: React.FC = () => {
     }
 
     setCrmNotificationState({ scope, notifications: (data || []).map(notification => ({
-      id: `crm-${notification.message_id}`,
+      id: `crm-${notification.notification_id || notification.message_id}`,
       kind: 'crm_message',
-      title: `پیام جدید در ${notification.thread_title}`,
+      title: notification.notification_type === 'thread_forwarded'
+        ? `پیام ارجاع‌شده در ${notification.thread_title}`
+        : `پیام جدید در ${notification.thread_title}`,
       detail: `${notification.author_name}: ${notification.body}`,
       overdue: false,
       moduleId: 'crm',
@@ -362,6 +364,12 @@ const MainLayout: React.FC = () => {
           event: 'INSERT',
           schema: 'public',
           table: 'crm_messages',
+          filter: `tenant_id=eq.${activeTenant.id}`
+        }, () => { void refreshCrmNotifications(); })
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'crm_thread_events',
           filter: `tenant_id=eq.${activeTenant.id}`
         }, () => { void refreshCrmNotifications(); })
         .subscribe()

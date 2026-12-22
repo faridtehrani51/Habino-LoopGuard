@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { getSupabaseClient } from '../lib/supabase';
+import { CrmMemberPicker, type CrmPickerUser } from './CrmMemberPicker';
+import { ModalPortal } from './common/ModalPortal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 type CrmThreadType = 'direct' | 'channel' | 'conference';
 type CrmDocumentType = 'invoice' | 'proforma' | 'receipt' | 'voucher' | 'contract' | 'report';
@@ -30,6 +33,9 @@ type CrmThread = {
   thread_type: CrmThreadType;
   invoice_ref: string | null;
   channel_id: string | null;
+  channel_name?: string | null;
+  member_count?: number;
+  member_preview?: Array<{ user_id: string; full_name: string }>;
   status: 'open' | 'in_progress' | 'resolved';
   archived_at: string | null;
   created_at: string;
@@ -44,14 +50,26 @@ type CrmMessage = {
 type CrmThreadEvent = {
   id: string;
   actor_id: string;
-  event_type: 'thread_forwarded' | 'thread_report_logged';
-  source_message_id: string;
+  event_type: 'thread_forwarded' | 'thread_report_logged' | 'member_added' | 'member_removed';
+  source_message_id: string | null;
   details: Record<string, unknown>;
   created_at: string;
 };
 type CrmThreadFilter = 'all' | 'open' | 'assigned' | 'archived';
 type CrmReportType = 'call' | 'agreement' | 'financial_followup' | 'approved' | 'rejected' | 'other';
 type CrmChannel = { id: string; name: string; description: string; created_by: string };
+type CrmThreadMember = {
+  user_id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  status: string;
+  joined_at: string;
+  added_by: string | null;
+  last_read_at: string | null;
+  is_creator: boolean;
+  is_owner_oversight: boolean;
+};
 type CrmReferralUser = {
   user_id: string;
   full_name: string;
@@ -187,12 +205,22 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
   const [reply, setReply] = useState('');
   const [channelName, setChannelName] = useState('');
   const [channelDescription, setChannelDescription] = useState('');
+  const [channelMemberIds, setChannelMemberIds] = useState<string[]>([]);
+  const [selectedChannelId, setSelectedChannelId] = useState('');
+  const [threadMembers, setThreadMembers] = useState<CrmThreadMember[]>([]);
+  const [showMemberPanel, setShowMemberPanel] = useState(false);
+  const [showAddMemberPicker, setShowAddMemberPicker] = useState(false);
+  const [memberIdsToAdd, setMemberIdsToAdd] = useState<string[]>([]);
+  const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState('');
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [threadDetailRefresh, setThreadDetailRefresh] = useState(0);
   const [forwardMessage, setForwardMessage] = useState<CrmMessage | null>(null);
   const [forwardRecipientIds, setForwardRecipientIds] = useState<string[]>([]);
   const [forwardNote, setForwardNote] = useState('');
+  const [showForwardModal, setShowForwardModal] = useState(false);
   const [reportMessage, setReportMessage] = useState<CrmMessage | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [reportType, setReportType] = useState<CrmReportType>('call');
   const [reportSummary, setReportSummary] = useState('');
   const [reportStatus, setReportStatus] = useState<CrmThread['status'] | ''>('');
@@ -208,6 +236,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
   const selectedThread = threads.find(thread => thread.id === selectedThreadId) || null;
   const visibleThreads = threads.filter(thread => {
     const matchesSearch = thread.title.toLocaleLowerCase().includes(threadSearch.trim().toLocaleLowerCase());
+    const matchesChannel = !selectedChannelId || thread.channel_id === selectedChannelId;
     const matchesFilter = threadFilter === 'archived'
       ? Boolean(thread.archived_at)
       : !thread.archived_at && (
@@ -215,7 +244,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
         (threadFilter === 'open' && thread.status === 'open') ||
         (threadFilter === 'assigned' && thread.is_assigned_to_me)
       );
-    return matchesSearch && matchesFilter;
+    return matchesSearch && matchesChannel && matchesFilter;
   });
   const timelineItems = useMemo(() => [
     ...messages.map(message => ({ kind: 'message' as const, id: message.id, createdAt: message.created_at, message })),
@@ -393,7 +422,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
         setAttachments([]);
         return;
       }
-      const [messageResult, eventResult, attachmentResult] = await Promise.all([
+      const [messageResult, eventResult, attachmentResult, memberResult] = await Promise.all([
         supabase
           .from('crm_messages')
           .select('id, author_id, body, created_at')
@@ -409,10 +438,14 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
         supabase.rpc('crm_list_safe_attachments', {
           p_tenant_id: tenantId,
           p_thread_id: selectedThreadId
+        }),
+        supabase.rpc('crm_list_thread_members', {
+          p_tenant_id: tenantId,
+          p_thread_id: selectedThreadId
         })
       ]);
       if (!active) return;
-      const requestError = messageResult.error || eventResult.error || attachmentResult.error;
+      const requestError = messageResult.error || eventResult.error || attachmentResult.error || memberResult.error;
       if (requestError) {
         if (requestError.code === '42501') await logDenied('crm_thread', selectedThreadId);
         if (active) setError(errorText(requestError, 'دریافت پرونده ناموفق بود'));
@@ -421,6 +454,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       setMessages((messageResult.data || []) as CrmMessage[]);
       setThreadEvents((eventResult.data || []) as CrmThreadEvent[]);
       setAttachments((attachmentResult.data || []) as CrmAttachment[]);
+      setThreadMembers((memberResult.data || []) as CrmThreadMember[]);
       if (impersonationSession?.readOnly) return;
       const { error: readError } = await supabase.rpc('crm_mark_thread_read', {
         p_tenant_id: tenantId,
@@ -440,20 +474,27 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
     event.preventDefault();
     const name = channelName.trim();
     if (!name || !currentUser || !canWrite) return;
+    if (channelMemberIds.length === 0) {
+      setError('برای کانال خصوصی دست‌کم یک عضو را انتخاب کنید.');
+      return;
+    }
     setSending(true);
     setError('');
-    const { error: insertError } = await supabase.from('crm_channels').insert({
-      tenant_id: tenantId,
-      name,
-      description: channelDescription.trim()
+    const { data, error: insertError } = await supabase.rpc('crm_create_channel_atomic', {
+      p_tenant_id: tenantId,
+      p_name: name,
+      p_description: channelDescription.trim(),
+      p_member_ids: channelMemberIds
     });
     if (insertError) {
       setError(errorText(insertError, 'ساخت کانال ناموفق بود'));
     } else {
+      const channelIdCreated = data as string | null;
       setChannelName('');
       setChannelDescription('');
+      setChannelMemberIds([]);
       setShowChannelComposer(false);
-      setNotice('کانال داخلی ساخته شد.');
+      setNotice(channelIdCreated ? 'کانال داخلی خصوصی ساخته شد.' : 'کانال داخلی ساخته شد.');
       await loadWorkspace();
     }
     setSending(false);
@@ -472,6 +513,10 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       setError('برای اتاق کنفرانس دست‌کم یک عضو را انتخاب کنید.');
       return;
     }
+    if (threadType === 'direct' && recipientIds.length === 0) {
+      setError('برای ارجاع مستقیم دست‌کم یک عضو را انتخاب کنید.');
+      return;
+    }
     if (recipientIds.some(userId => !referralUsers.some(user => user.user_id === userId))) {
       setError('دسترسی یکی از کاربران انتخاب‌شده تغییر کرده است؛ فهرست را تازه‌سازی و دوباره انتخاب کنید.');
       await refreshReferralUsers();
@@ -481,53 +526,32 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
     setError('');
     setNotice('');
     const reference = pendingReference?.tenantId === tenantId ? pendingReference : null;
-    const threadId = crypto.randomUUID();
-    const { error: threadError } = await supabase
-      .from('crm_threads')
-      .insert({
-        id: threadId,
-        tenant_id: tenantId,
-        thread_type: threadType,
-        title,
-        invoice_ref: reference?.snapshot.documentType === 'invoice' ? reference.invoiceRef : null,
-        channel_id: threadType === 'channel' ? channelId : null
-      });
-    if (threadError) {
+    const { data: threadId, error: threadError } = await supabase.rpc('crm_create_thread_atomic', {
+      p_tenant_id: tenantId,
+      p_thread_type: threadType,
+      p_title: title,
+      p_channel_id: threadType === 'channel' ? channelId : null,
+      p_invoice_ref: reference?.snapshot.documentType === 'invoice' ? reference.invoiceRef : null,
+      p_recipient_ids: threadType === 'channel' ? [] : recipientIds,
+      p_first_message: body
+    });
+    if (threadError || !threadId) {
       if (threadError?.code === '42501') await logDenied('crm_thread', 'new');
-      setError(errorText(threadError, 'ساخت پرونده ناموفق بود'));
+      setError(errorText(threadError, 'ساخت اتمیک پرونده ناموفق بود'));
       setSending(false);
       return;
     }
-
-    const recipients = recipientIds.filter(userId => userId !== currentUser.id);
-    if (recipients.length > 0) {
-      const { error: participantError } = await supabase.from('crm_thread_participants').insert(
-        recipients.map(userId => ({
-          tenant_id: tenantId,
-          thread_id: threadId,
-          user_id: userId,
-          is_conference_member: threadType === 'conference'
-        }))
-      );
-      if (participantError) {
-        setError(errorText(participantError, 'ثبت ارجاع کاربران ناموفق بود'));
-        setSending(false);
-        await loadWorkspace();
-        return;
-      }
-    }
-
-    const { data: message, error: messageError } = await supabase
+    const threadIdValue = threadId as string;
+    const { data: messageRows, error: messageLookupError } = await supabase
       .from('crm_messages')
-      .insert({
-        tenant_id: tenantId,
-        thread_id: threadId,
-        body
-      })
       .select('id')
-      .single();
-    if (messageError || !message) {
-      setError(errorText(messageError, 'پرونده ساخته شد اما پیام آغازین ذخیره نشد'));
+      .eq('tenant_id', tenantId)
+      .eq('thread_id', threadIdValue)
+      .order('created_at', { ascending: true })
+      .limit(1);
+    const message = messageRows?.[0];
+    if (messageLookupError || !message) {
+      setError(errorText(messageLookupError, 'پرونده اتمیک ساخته شد اما پیام آغازین پیدا نشد'));
       setSending(false);
       await loadWorkspace();
       return;
@@ -537,7 +561,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       const docHash = await sha256(snapshotJson);
       const { error: attachmentError } = await supabase.rpc('crm_add_attachment', {
         p_tenant_id: tenantId,
-        p_thread_id: threadId,
+        p_thread_id: threadIdValue,
         p_message_id: message.id,
         p_attachment_type: 'habino_doc',
         p_doc_type: reference.snapshot.documentType,
@@ -565,10 +589,10 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
     setRecipientIds([]);
     setChannelId('');
     setShowThreadComposer(false);
-    setSelectedThreadId(threadId);
+    setSelectedThreadId(threadIdValue);
     setNotice('پرونده و پیام با موفقیت ثبت شد.');
     await loadWorkspace();
-    setSelectedThreadId(threadId);
+    setSelectedThreadId(threadIdValue);
     setSending(false);
   };
 
@@ -619,6 +643,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       setError(errorText(forwardError, 'ارجاع پیام ناموفق بود'));
     } else {
       setForwardMessage(null);
+      setShowForwardModal(false);
       setForwardRecipientIds([]);
       setForwardNote('');
       setNotice('پیام به اعضای انتخاب‌شده ارجاع شد و رویداد آن در ممیزی ثبت شد.');
@@ -648,11 +673,73 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       setError(errorText(reportError, 'ثبت گزارش ناموفق بود'));
     } else {
       setReportMessage(null);
+      setShowReportModal(false);
       setReportSummary('');
       setReportStatus('');
       setNotice('گزارش فعالیت در تایم‌لاین و لاگ ممیزی مالک ثبت شد.');
       await loadWorkspace();
       setThreadDetailRefresh(current => current + 1);
+    }
+    setSending(false);
+  };
+
+  const addSelectedThreadMembers = async () => {
+    if (!selectedThread || !canWrite || memberIdsToAdd.length === 0) return;
+    setSending(true);
+    setError('');
+    const rpcName = selectedThread.thread_type === 'channel'
+      ? 'crm_add_channel_members'
+      : 'crm_add_thread_members';
+    const { error: addError } = await supabase.rpc(rpcName, selectedThread.thread_type === 'channel'
+      ? {
+          p_tenant_id: tenantId,
+          p_channel_id: selectedThread.channel_id,
+          p_user_ids: memberIdsToAdd
+        }
+      : {
+          p_tenant_id: tenantId,
+          p_thread_id: selectedThread.id,
+          p_user_ids: memberIdsToAdd
+        });
+    if (addError) {
+      setError(errorText(addError, 'افزودن عضو ناموفق بود'));
+    } else {
+      setMemberIdsToAdd([]);
+      setShowAddMemberPicker(false);
+      setNotice('عضوهای انتخاب‌شده افزوده شدند و رویداد ممیزی ثبت شد.');
+      setThreadDetailRefresh(current => current + 1);
+      await loadWorkspace();
+    }
+    setSending(false);
+  };
+
+  const removeThreadMember = async (memberId: string) => {
+    if (!selectedThread || !memberId) return;
+    setSending(true);
+    setError('');
+    const rpcName = selectedThread.thread_type === 'channel'
+      ? 'crm_remove_channel_member'
+      : 'crm_remove_thread_member';
+    const { error: removeError } = await supabase.rpc(rpcName, selectedThread.thread_type === 'channel'
+      ? {
+          p_tenant_id: tenantId,
+          p_channel_id: selectedThread.channel_id,
+          p_user_id: memberId
+        }
+      : {
+          p_tenant_id: tenantId,
+          p_thread_id: selectedThread.id,
+          p_user_id: memberId
+        });
+    if (removeError) {
+      setError(errorText(removeError, 'حذف عضو ناموفق بود'));
+    } else {
+      setNotice(memberId === currentUser?.id ? 'شما از گفت‌وگو خارج شدید.' : 'عضو حذف شد و رویداد ممیزی ثبت شد.');
+      setConfirmRemoveMemberId('');
+      setConfirmLeave(false);
+      setThreadDetailRefresh(current => current + 1);
+      await loadWorkspace();
+      if (memberId === currentUser?.id) returnToThreadList();
     }
     setSending(false);
   };
@@ -801,6 +888,13 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
               <div>
                 <h1 className="text-lg font-bold text-slate-950">{selectedThread.title}</h1>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-[var(--habino-ink-muted)]">
+                    {selectedThread.thread_type === 'channel'
+                      ? `کانال داخلی · ${selectedThread.channel_name || 'خصوصی'}`
+                      : selectedThread.thread_type === 'conference'
+                        ? 'اتاق کنفرانس خصوصی'
+                        : 'ارجاع مستقیم'}
+                  </span>
                   <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${selectedThread.status === 'resolved' ? 'bg-emerald-50 text-emerald-800' : selectedThread.status === 'in_progress' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
                     {selectedThread.status === 'resolved' ? 'حل‌شده' : selectedThread.status === 'in_progress' ? 'در پیگیری' : 'باز'}
                   </span>
@@ -808,6 +902,13 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMemberPanel(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--habino-card-border)] px-3.5 py-2 text-xs font-semibold text-[var(--habino-ink-body)] hover:bg-[var(--habino-surface-hover)]"
+                >
+                  <Users className="h-3.5 w-3.5" /> اعضا ({threadMembers.length})
+                </button>
                 <select aria-label="وضعیت پرونده" value={selectedThread.status} disabled={!canManageSelectedThread || Boolean(selectedThread.archived_at)} onChange={event => void changeThreadStatus(event.target.value as CrmThread['status'])} className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs">
                   <option value="open">باز</option>
                   <option value="in_progress">در پیگیری</option>
@@ -826,6 +927,16 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                 const event = item.threadEvent;
                 const sourceMessage = messages.find(message => message.id === event.source_message_id);
                 const actorName = tenantUsers.find(user => user.id === event.actor_id)?.fullName || event.actor_id;
+                if (event.event_type === 'member_added' || event.event_type === 'member_removed') {
+                  const memberId = typeof event.details.user_id === 'string' ? event.details.user_id : '';
+                  const memberName = tenantUsers.find(user => user.id === memberId)?.fullName || referralUsers.find(user => user.user_id === memberId)?.full_name || 'عضو';
+                  return (
+                    <article key={event.id} className="mx-auto max-w-2xl rounded-xl border border-[var(--habino-card-border)] bg-[var(--habino-surface-secondary)] p-3 text-xs text-[var(--habino-ink-body)]">
+                      <p>{event.event_type === 'member_added' ? `عضو «${memberName}» افزوده شد` : `عضو «${memberName}» حذف شد`} توسط {actorName}</p>
+                      <time className="mt-1 block text-[10px] text-[var(--habino-ink-muted)]">{new Date(event.created_at).toLocaleString('fa-IR')}</time>
+                    </article>
+                  );
+                }
                 if (event.event_type === 'thread_forwarded') {
                   const rawRecipients = event.details.recipient_ids;
                   const ids = Array.isArray(rawRecipients) ? rawRecipients.filter((id): id is string => typeof id === 'string') : [];
@@ -909,6 +1020,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                     <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-2">
                       <button type="button" onClick={() => {
                         setForwardMessage(message);
+                        setShowForwardModal(true);
                         setForwardRecipientIds([]);
                         setForwardNote('');
                         void refreshReferralUsers();
@@ -917,6 +1029,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                       </button>
                       <button type="button" onClick={() => {
                         setReportMessage(message);
+                        setShowReportModal(true);
                         setReportType('call');
                         setReportSummary('');
                         setReportStatus('');
@@ -969,13 +1082,20 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
 
           {showThreadComposer && <form onSubmit={createThread} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Plus className="h-4 w-4" /> پروندهٔ جدید</h2>
-            <label className="block text-xs font-semibold text-slate-700">نوع گفت‌وگو
-              <select value={threadType} onChange={event => setThreadType(event.target.value as CrmThreadType)} className="mt-1 w-full rounded-lg border border-slate-200 p-2">
-                <option value="direct">ارجاع مستقیم</option>
-                <option value="channel">کانال داخلی</option>
-                <option value="conference">اتاق کنفرانس انتخابی</option>
-              </select>
-            </label>
+            <fieldset className="grid gap-2 sm:grid-cols-3">
+              <legend className="mb-2 text-xs font-semibold text-[var(--habino-ink-body)]">نوع گفت‌وگو</legend>
+              {([
+                ['direct', 'ارجاع مستقیم', 'پیگیری متمرکز با فرد یا افراد انتخاب‌شده'],
+                ['channel', 'کانال داخلی خصوصی', 'گفت‌وگوی موضوعی پایدار برای اعضای کانال'],
+                ['conference', 'اتاق کنفرانس خصوصی', 'جلسهٔ موردی با دست‌کم یک مدعو']
+              ] as Array<[CrmThreadType, string, string]>).map(([value, label, description]) => (
+                <label key={value} className={`cursor-pointer rounded-lg border p-3 ${threadType === value ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)]' : 'border-[var(--habino-card-border)] bg-[var(--habino-surface)]'}`}>
+                  <input type="radio" name="crm-thread-type" value={value} checked={threadType === value} onChange={() => setThreadType(value)} className="ml-2" />
+                  <span className="text-xs font-bold text-[var(--habino-ink)]">{label}</span>
+                  <span className="mt-1 block text-[10px] leading-5 text-[var(--habino-ink-muted)]">{description}</span>
+                </label>
+              ))}
+            </fieldset>
             <label className="block text-xs font-semibold text-slate-700">عنوان پرونده
               <input value={threadTitle} onChange={event => setThreadTitle(event.target.value)} maxLength={200} required className="mt-1 w-full rounded-lg border border-slate-200 p-2" />
             </label>
@@ -995,12 +1115,17 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                     {referralUsersLoading ? 'در حال به‌روزرسانی…' : 'تازه‌سازی فهرست'}
                   </button>
                 </div>
-                <select id="crm-referral-users" multiple value={recipientIds} disabled={!canWrite || referralUsersLoading || Boolean(referralUsersError)} onChange={event => setRecipientIds(Array.from(event.target.selectedOptions, option => option.value))} className="mt-1 h-28 w-full rounded-lg border border-slate-200 p-2 disabled:bg-slate-50">
-                  {selectableReferralUsers.map(user => <option key={user.user_id} value={user.user_id}>{user.full_name || user.email} · {user.email} · {roleLabels[user.role] || user.role} · {userStatusLabels[user.status] || user.status}</option>)}
-                </select>
-                {referralUsersError
-                  ? <span role="alert" className="mt-1 block font-normal text-rose-700">{referralUsersError}</span>
-                  : <span className="mt-1 block font-normal text-slate-500">فقط اعضای فعال همین مستأجر نمایش داده می‌شوند؛ ارجاع سند مالی به مجوز مشاهدهٔ همان سند نیاز دارد.</span>}
+                <CrmMemberPicker
+                  users={selectableReferralUsers as CrmPickerUser[]}
+                  selectedIds={recipientIds}
+                  onChange={setRecipientIds}
+                  disabled={!canWrite}
+                  loading={referralUsersLoading}
+                  error={referralUsersError}
+                  excludeIds={[currentUser?.id || '']}
+                  roleLabels={roleLabels}
+                />
+                {!referralUsersError && <span className="mt-1 block font-normal text-[var(--habino-ink-muted)]">فقط اعضای فعال همین مستأجر نمایش داده می‌شوند؛ ارجاع سند مالی به مجوز مشاهدهٔ همان سند نیاز دارد.</span>}
               </div>
             )}
             <label className="block text-xs font-semibold text-slate-700">پیام آغازین
@@ -1015,8 +1140,136 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Users className="h-4 w-4" /> کانال داخلی</h2>
             <input value={channelName} onChange={event => setChannelName(event.target.value)} maxLength={120} required placeholder="نام کانال" className="w-full rounded-lg border border-slate-200 p-2 text-xs" />
             <input value={channelDescription} onChange={event => setChannelDescription(event.target.value)} maxLength={1000} placeholder="توضیح (اختیاری)" className="w-full rounded-lg border border-slate-200 p-2 text-xs" />
-            <button type="submit" disabled={!canWrite || sending || !channelName.trim()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50">ساخت کانال</button>
+            <CrmMemberPicker
+              users={selectableReferralUsers as CrmPickerUser[]}
+              selectedIds={channelMemberIds}
+              onChange={setChannelMemberIds}
+              disabled={!canWrite}
+              loading={referralUsersLoading}
+              error={referralUsersError}
+              excludeIds={[currentUser?.id || '']}
+              roleLabels={roleLabels}
+            />
+            <p className="text-[11px] text-[var(--habino-ink-muted)]">فقط اعضای انتخاب‌شده و مالک این کانال را می‌بینند.</p>
+            <button type="submit" disabled={!canWrite || sending || !channelName.trim() || channelMemberIds.length === 0} className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 disabled:opacity-50">ساخت کانال</button>
           </form>}
+
+          {channels.length > 0 && (
+            <section aria-label="کانال‌های من" className="rounded-xl border border-[var(--habino-card-border)] bg-[var(--habino-surface)] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-xs font-bold text-[var(--habino-ink)]">کانال‌های من</h2>
+                {selectedChannelId && (
+                  <button type="button" onClick={() => setSelectedChannelId('')} className="text-[11px] text-[var(--habino-accent)]">نمایش همهٔ پرونده‌ها</button>
+                )}
+              </div>
+              <div className="flex gap-2 overflow-x-auto">
+                {channels.map(channel => {
+                  const openCount = threads.filter(thread => thread.channel_id === channel.id && !thread.archived_at).length;
+                  return (
+                    <button
+                      type="button"
+                      key={channel.id}
+                      aria-pressed={selectedChannelId === channel.id}
+                      onClick={() => setSelectedChannelId(current => current === channel.id ? '' : channel.id)}
+                      className={`min-w-[180px] rounded-lg border px-3 py-2 text-right ${selectedChannelId === channel.id ? 'border-[var(--habino-accent)] bg-[var(--habino-accent-soft)]' : 'border-[var(--habino-card-border)] bg-[var(--habino-canvas)] hover:bg-[var(--habino-surface-hover)]'}`}
+                    >
+                      <span className="block truncate text-xs font-bold text-[var(--habino-ink)]">{channel.name}</span>
+                      <span className="mt-1 block text-[10px] text-[var(--habino-ink-muted)]">{openCount.toLocaleString('fa-IR')} پروندهٔ باز</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {showMemberPanel && selectedThread && (
+            <ModalPortal portalId="crm-member-panel" closeOnBackdrop onClose={() => setShowMemberPanel(false)}>
+              <aside dir="rtl" className="ml-auto h-full w-full max-w-md space-y-4 overflow-y-auto rounded-r-2xl border border-[var(--habino-card-border)] bg-[var(--habino-surface)] p-4 shadow-xl">
+                <header className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-bold text-[var(--habino-ink)]">اعضای گفت‌وگو</h2>
+                    <p className="mt-1 text-[10px] text-[var(--habino-ink-muted)]">مالک کسب‌وکار برای ممیزی دسترسی دارد</p>
+                  </div>
+                  <button type="button" aria-label="بستن اعضا" onClick={() => setShowMemberPanel(false)} className="rounded-lg p-2 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-hover)]"><X className="h-4 w-4" /></button>
+                </header>
+
+                <div className="space-y-2">
+                  {threadMembers.map(member => {
+                    const canRemove = Boolean(canWrite && (currentUser?.role === 'tenant_owner' || selectedThread.created_by === currentUser?.id));
+                    const canLeave = member.user_id === currentUser?.id &&
+                      member.user_id !== selectedThread.created_by &&
+                      currentUser?.role !== 'tenant_owner';
+                    return (
+                      <article key={member.user_id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--habino-card-border)] p-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-[var(--habino-ink)]">
+                            {member.full_name || member.email}
+                            {member.is_creator ? ' · سازنده' : ''}
+                            {member.role === 'tenant_owner' ? ' · مالک' : ''}
+                          </p>
+                          <p className="mt-1 text-[10px] text-[var(--habino-ink-muted)]">
+                            {roleLabels[member.role] || member.role} · فعال · آخرین مشاهده: {member.last_read_at ? new Date(member.last_read_at).toLocaleString('fa-IR') : 'هنوز ثبت نشده'}
+                          </p>
+                        </div>
+                        {canRemove && member.user_id !== selectedThread.created_by && (
+                          <button type="button" onClick={() => setConfirmRemoveMemberId(member.user_id)} className="rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--habino-danger)] hover:bg-[var(--habino-surface-hover)]">حذف</button>
+                        )}
+                        {canLeave && (
+                          <button type="button" onClick={() => setConfirmLeave(true)} className="rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--habino-danger)] hover:bg-[var(--habino-surface-hover)]">خروج</button>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {canWrite && (
+                  <div className="space-y-2 border-t border-[var(--habino-border)] pt-3">
+                    <button type="button" onClick={() => setShowAddMemberPicker(current => !current)} className="rounded-lg border border-[var(--habino-card-border)] px-3.5 py-2 text-xs font-semibold text-[var(--habino-ink-body)]">+ افزودن عضو</button>
+                    {showAddMemberPicker && (
+                      <div className="space-y-2">
+                        <CrmMemberPicker
+                          users={selectableReferralUsers as CrmPickerUser[]}
+                          selectedIds={memberIdsToAdd}
+                          onChange={setMemberIdsToAdd}
+                          disabled={!canWrite}
+                          loading={referralUsersLoading}
+                          error={referralUsersError}
+                          excludeIds={[currentUser?.id || '', ...threadMembers.map(member => member.user_id)]}
+                          roleLabels={roleLabels}
+                        />
+                        <button type="button" disabled={sending || memberIdsToAdd.length === 0} onClick={() => void addSelectedThreadMembers()} className="rounded-lg bg-[var(--habino-accent)] px-3.5 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] disabled:opacity-50">افزودن اعضای انتخاب‌شده</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </aside>
+            </ModalPortal>
+          )}
+
+          {confirmRemoveMemberId && selectedThread && (
+            <ConfirmDialog
+              isOpen
+              title="حذف عضو از گفت‌وگو"
+              message="این عضو دیگر به این گفت‌وگو یا کانال دسترسی ندارد؛ این اقدام ثبت ممیزی می‌شود."
+              confirmText="حذف عضو"
+              tone="danger"
+              isLoading={sending}
+              onCancel={() => setConfirmRemoveMemberId('')}
+              onConfirm={() => void removeThreadMember(confirmRemoveMemberId)}
+            />
+          )}
+          {confirmLeave && selectedThread && (
+            <ConfirmDialog
+              isOpen
+              title="خروج از گفت‌وگو"
+              message="با تأیید، دسترسی خودتان به این گفت‌وگو حذف می‌شود."
+              confirmText="خروج"
+              tone="danger"
+              isLoading={sending}
+              onCancel={() => setConfirmLeave(false)}
+              onConfirm={() => void removeThreadMember(currentUser?.id || '')}
+            />
+          )}
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-3">
@@ -1050,10 +1303,18 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                     <button type="button" onClick={() => openThread(thread.id)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-right transition-colors hover:bg-slate-50 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold text-slate-900">{thread.title}</span>
-                        <span className="mt-1 block truncate text-[11px] text-slate-500">{thread.assigned_to ? `مسئول: ${thread.assignee_name || 'کاربر'}` : `فرستنده: ${thread.creator_name}`}</span>
+                        <span className="mt-1 block truncate text-[11px] text-[var(--habino-ink-muted)]">
+                          {thread.thread_type === 'channel'
+                            ? `کانال: ${thread.channel_name || 'کانال داخلی'}`
+                            : thread.thread_type === 'conference'
+                              ? 'اتاق کنفرانس'
+                              : 'ارجاع مستقیم'}
+                          {' · '}اعضا: {(thread.member_count || 1).toLocaleString('fa-IR')}
+                          {' · '}{thread.assigned_to ? `مسئول: ${thread.assignee_name || 'کاربر'}` : `فرستنده: ${thread.creator_name}`}
+                        </span>
                       </span>
                       <span className={`justify-self-start rounded-full px-2.5 py-1 text-[10px] font-semibold ${thread.status === 'resolved' ? 'bg-emerald-50 text-emerald-800' : thread.status === 'in_progress' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
-                        {thread.status === 'resolved' ? 'حل‌شده' : thread.status === 'in_progress' ? 'ارجاع‌شده' : 'باز'}
+                        {thread.status === 'resolved' ? 'حل‌شده' : thread.status === 'in_progress' ? 'در پیگیری' : 'باز'}
                       </span>
                       <span className="flex items-center gap-3 text-[10px] text-slate-400">
                         {thread.has_attachments && <Paperclip aria-label="دارای پیوست" className="h-3.5 w-3.5" />}
@@ -1068,18 +1329,25 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
         </section>
       )}
 
-      {forwardMessage && selectedThread && (
-        <div role="dialog" aria-modal="true" aria-labelledby="crm-forward-title" className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4">
+      {showForwardModal && forwardMessage && selectedThread && (
+        <ModalPortal portalId="crm-forward-modal" closeOnBackdrop onClose={() => { setShowForwardModal(false); setForwardMessage(null); }}>
           <form onSubmit={forwardReceivedMessage} className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
             <header className="flex items-center justify-between gap-3">
               <h2 id="crm-forward-title" className="text-sm font-bold text-slate-950">ارجاع پیام دریافتی</h2>
-              <button type="button" aria-label="بستن" onClick={() => setForwardMessage(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="بستن" onClick={() => { setShowForwardModal(false); setForwardMessage(null); }} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
             </header>
             <p className="line-clamp-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{forwardMessage.body}</p>
             <label className="block text-xs font-semibold text-slate-700">کاربران مجاز مستأجر
-              <select multiple value={forwardRecipientIds} disabled={referralUsersLoading || Boolean(referralUsersError)} onChange={event => setForwardRecipientIds(Array.from(event.target.selectedOptions, option => option.value))} className="mt-1 h-32 w-full rounded-lg border border-slate-200 p-2">
-                {selectableReferralUsers.map(user => <option key={user.user_id} value={user.user_id}>{user.full_name || user.email} · {user.email} · {roleLabels[user.role] || user.role} · {userStatusLabels[user.status] || user.status}</option>)}
-              </select>
+              <CrmMemberPicker
+                users={selectableReferralUsers as CrmPickerUser[]}
+                selectedIds={forwardRecipientIds}
+                onChange={setForwardRecipientIds}
+                disabled={!canWrite}
+                loading={referralUsersLoading}
+                error={referralUsersError}
+                excludeIds={[currentUser?.id || '']}
+                roleLabels={roleLabels}
+              />
             </label>
             {referralUsersError && <p role="alert" className="text-xs text-rose-700">{referralUsersError}</p>}
             <label className="block text-xs font-semibold text-slate-700">یادداشت انتقال
@@ -1087,19 +1355,19 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
             </label>
             <p className="text-[11px] text-slate-500">پیوست‌های پیام با همان snapshot و کنترل دسترسی سند در پرونده قابل مشاهده خواهند بود.</p>
             <footer className="flex justify-end gap-2">
-              <button type="button" onClick={() => setForwardMessage(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">انصراف</button>
+              <button type="button" onClick={() => { setShowForwardModal(false); setForwardMessage(null); }} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">انصراف</button>
               <button type="submit" disabled={!canWrite || sending || !forwardRecipientIds.length || referralUsersLoading || Boolean(referralUsersError)} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{sending ? 'در حال ارجاع…' : 'ارجاع پیام'}</button>
             </footer>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
-      {reportMessage && selectedThread && (
-        <div role="dialog" aria-modal="true" aria-labelledby="crm-report-title" className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4">
+      {showReportModal && reportMessage && selectedThread && (
+        <ModalPortal portalId="crm-report-modal" closeOnBackdrop onClose={() => { setShowReportModal(false); setReportMessage(null); }}>
           <form onSubmit={logReceivedMessageReport} className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
             <header className="flex items-center justify-between gap-3">
               <h2 id="crm-report-title" className="text-sm font-bold text-slate-950">ثبت گزارش فعالیت</h2>
-              <button type="button" aria-label="بستن" onClick={() => setReportMessage(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="بستن" onClick={() => { setShowReportModal(false); setReportMessage(null); }} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
             </header>
             <label className="block text-xs font-semibold text-slate-700">نوع گزارش
               <select value={reportType} onChange={event => setReportType(event.target.value as CrmReportType)} className="mt-1 w-full rounded-lg border border-slate-200 p-2">
@@ -1123,11 +1391,11 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
               </select>
             </label>
             <footer className="flex justify-end gap-2">
-              <button type="button" onClick={() => setReportMessage(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">انصراف</button>
+              <button type="button" onClick={() => { setShowReportModal(false); setReportMessage(null); }} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">انصراف</button>
               <button type="submit" disabled={!canWrite || sending || !reportSummary.trim()} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{sending ? 'در حال ثبت…' : 'ثبت گزارش'}</button>
             </footer>
           </form>
-        </div>
+        </ModalPortal>
       )}
     </section>
   );
