@@ -27,6 +27,9 @@ dev-dist/
 # IDE & OS files
 .vscode/
 .kilo/
-*.code-workspaceai-engineering-loop/
+*.code-workspace
+
+# Habino LoopGuard (standalone product — keep excluded from Hubino-accounting GitHub updates)
+ai-engineering-loop/
 ai-engineering-loop-standalone.tar.gz
 habino-loopguard-skills.tar.gz
