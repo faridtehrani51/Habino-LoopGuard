@@ -3035,6 +3035,34 @@ async function createApp() {
     });
   });
 
+  const ensureUserAvatarsBucket = async (serviceClient: SupabaseClient) => {
+    const { error } = await serviceClient.storage.createBucket('user-avatars', {
+      public: false,
+      fileSizeLimit: 204800,
+      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp']
+    });
+    if (error && !/already exists/i.test(error.message || '')) {
+      throw error;
+    }
+  };
+
+  const resolveAvatarSignedUrl = async (
+    serviceClient: SupabaseClient,
+    rawAvatarUrl: unknown
+  ): Promise<string | undefined> => {
+    const raw = typeof rawAvatarUrl === 'string' ? rawAvatarUrl.trim() : '';
+    if (!raw) return undefined;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.includes('..') || raw.startsWith('/')) return undefined;
+    const { data, error } = await serviceClient.storage
+      .from('user-avatars')
+      .createSignedUrl(raw, 60 * 60 * 24 * 7);
+    if (error || !data?.signedUrl) {
+      return undefined;
+    }
+    return data.signedUrl;
+  };
+
   app.get('/api/auth/profile', async (req, res) => {
     const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
     if (!authorization.startsWith('Bearer ')) {
@@ -3143,6 +3171,7 @@ async function createApp() {
     const rolePermissionTemplates = resolveRolePermissionTemplates(tenantRow.metadata);
     const roleDashboardWidgetTemplates = resolveRoleDashboardWidgetTemplates(tenantRow.metadata);
 
+    const resolvedAvatarUrl = await resolveAvatarSignedUrl(serviceClient, profile.avatar_url);
     res.json({
       success: true,
       user: {
@@ -3155,7 +3184,7 @@ async function createApp() {
         permissions: resolveTenantUserPermissions(profile, rolePermissionTemplates),
         permissionsCustomized: profile.permissions_customized === true,
         status: profile.status || 'active',
-        avatarUrl: profile.avatar_url || undefined,
+        avatarUrl: resolvedAvatarUrl,
         notes: profile.notes || undefined,
         jobTitle: profile.job_title || undefined,
         nationalCode: profile.national_code || undefined,
@@ -3268,7 +3297,8 @@ async function createApp() {
       });
       return;
     }
-    res.json({ success: true, user: profile });
+    const resolvedAvatarUrl = await resolveAvatarSignedUrl(serviceClient, profile.avatar_url);
+    res.json({ success: true, user: { ...profile, avatarUrl: resolvedAvatarUrl } });
   });
 
   app.post('/api/auth/my-avatar', async (req, res) => {
@@ -3333,28 +3363,71 @@ async function createApp() {
     }
     const mimeType = `image/${mimeSubtype}`;
     const extension = mimeSubtype === 'jpeg' ? 'jpg' : mimeSubtype;
-    const objectPath = `${tenantId}/${avatarUser.id}/avatar.${extension}`;
-    const upload = await serviceClient.storage.from('user-avatars').upload(objectPath, bytes, {
+    const ownerPrefix = `${tenantId}/${avatarUser.id}/`;
+    const objectPath = `${ownerPrefix}avatar-${Date.now()}.${extension}`;
+
+    const { data: existingProfile, error: existingProfileError } = await serviceClient
+      .from('tenant_users')
+      .select('id,avatar_url')
+      .eq('id', avatarUser.id)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (existingProfileError || !existingProfile) {
+      res.status(existingProfileError ? 500 : 404).json({
+        success: false,
+        error: existingProfileError?.message || 'پروفایل کاربر در همین مستأجر یافت نشد.'
+      });
+      return;
+    }
+
+    let upload = await serviceClient.storage.from('user-avatars').upload(objectPath, bytes, {
       contentType: mimeType,
       upsert: true
     });
+    if (upload.error && /bucket not found/i.test(upload.error.message || '')) {
+      try {
+        await ensureUserAvatarsBucket(serviceClient);
+        upload = await serviceClient.storage.from('user-avatars').upload(objectPath, bytes, {
+          contentType: mimeType,
+          upsert: true
+        });
+      } catch (bucketError) {
+        console.error('Avatar bucket creation failed', bucketError);
+      }
+    }
     if (upload.error) {
       console.error('Avatar upload failed', upload.error);
-      res.status(400).json({ success: false, error: upload.error.message });
+      res.status(400).json({ success: false, error: upload.error.message || 'بارگذاری تصویر آواتار در فضای ذخیره‌سازی ناموفق بود.' });
       return;
     }
-    const { error: profileUpdateError } = await serviceClient
+    const { data: updatedProfile, error: profileUpdateError } = await serviceClient
       .from('tenant_users')
       .update({ avatar_url: objectPath, updated_at: new Date().toISOString() })
       .eq('id', avatarUser.id)
-      .eq('tenant_id', tenantId);
-    if (profileUpdateError) {
+      .eq('tenant_id', tenantId)
+      .select('id')
+      .maybeSingle();
+    if (profileUpdateError || !updatedProfile) {
       await serviceClient.storage.from('user-avatars').remove([objectPath]);
-      res.status(500).json({ success: false, error: 'ذخیره پیوند آواتار در پروفایل ناموفق بود.' });
+      res.status(profileUpdateError ? 500 : 404).json({
+        success: false,
+        error: profileUpdateError?.message || 'ذخیره پیوند آواتار در پروفایل ناموفق بود.'
+      });
       return;
     }
-    const signed = await serviceClient.storage.from('user-avatars').createSignedUrl(objectPath, 60 * 60 * 24 * 365);
-    res.json({ success: true, avatarUrl: signed.data?.signedUrl || objectPath });
+
+    const previousPath = typeof existingProfile.avatar_url === 'string' ? existingProfile.avatar_url.trim() : '';
+    if (previousPath && previousPath !== objectPath && previousPath.startsWith(ownerPrefix)) {
+      await serviceClient.storage.from('user-avatars').remove([previousPath]).catch(() => {});
+    }
+
+    const signed = await serviceClient.storage.from('user-avatars').createSignedUrl(objectPath, 60 * 60 * 24 * 7);
+    if (signed.error || !signed.data?.signedUrl) {
+      console.error('Avatar signed URL creation failed', signed.error);
+      res.status(500).json({ success: false, error: 'ساخت نشانی نمایش تصویر آواتار ناموفق بود.' });
+      return;
+    }
+    res.json({ success: true, avatarUrl: signed.data.signedUrl });
   });
 
   const defaultPersonalPreferences = {
@@ -5540,11 +5613,11 @@ async function createApp() {
       return;
     }
 
-    const profiles = (userRows || []).map((u: any) => ({
+    const profiles = await Promise.all((userRows || []).map(async (u: any) => ({
       id: u.id,
       fullName: u.full_name || 'کاربر',
-      avatarUrl: u.avatar_url || null
-    }));
+      avatarUrl: (await resolveAvatarSignedUrl(serviceClient, u.avatar_url)) || null
+    })));
 
     res.json({ success: true, profiles });
   });

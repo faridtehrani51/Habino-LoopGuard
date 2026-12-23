@@ -69,7 +69,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     logout,
     registerTenant,
     license,
-    impersonationSession
+    impersonationSession,
+    patchCurrentUser
   } = useAccounting();
 
   // If user is already logged in, show 'profile' view by default, else 'login' or initialMode
@@ -356,6 +357,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.success !== true) throw new Error(data?.error || 'ذخیره پروفایل ناموفق بود.');
+      patchCurrentUser({
+        fullName: profileFullName.trim(),
+        phone: profilePhone.trim(),
+        jobTitle: profileJobTitle.trim(),
+        nationalCode: profileNationalCode.trim(),
+        bio: profileBio.trim(),
+        ...(data.user?.avatarUrl ? { avatarUrl: data.user.avatarUrl } : {})
+      });
       setProfileFeedback('پروفایل کاربر با موفقیت ذخیره شد.');
     } catch (error) {
       setProfileFeedback(error instanceof Error ? error.message : 'ذخیره پروفایل ناموفق بود.');
@@ -370,6 +379,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setProfileFeedback('فرمت عکس باید JPG، PNG یا WebP باشد.');
       return;
     }
+    const previousAvatar = avatarPreview || currentUser?.avatarUrl || '';
     setAvatarUploading(true);
     setProfileFeedback('');
     try {
@@ -384,8 +394,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const sx = (bitmap.width - sourceSize) / 2;
       const sy = (bitmap.height - sourceSize) / 2;
       context.drawImage(bitmap, sx, sy, sourceSize, sourceSize, 0, 0, size, size);
-      const dataUrl = canvas.toDataURL('image/webp', 0.82);
-      setAvatarPreview(dataUrl);
+      let dataUrl = canvas.toDataURL('image/webp', 0.82);
+      if (!dataUrl.startsWith('data:image/webp;base64,') || dataUrl.length > 195_000) {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+      }
+      if (dataUrl.length > 195_000) {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      }
+      if (dataUrl.length > 195_000) {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.58);
+      }
+      if (dataUrl.length > 215_000) {
+        throw new Error('حجم تصویر پس از فشرده‌سازی بیشتر از حد مجاز است.');
+      }
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !session?.access_token) throw new Error('نشست ورود معتبر نیست.');
       const response = await fetch('/api/auth/my-avatar', {
@@ -398,10 +419,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         body: JSON.stringify({ dataUrl })
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok || data?.success !== true) throw new Error(data?.error || 'آپلود آواتار ناموفق بود.');
-      setAvatarPreview(data.avatarUrl || dataUrl);
+      if (!response.ok || data?.success !== true || !data?.avatarUrl) throw new Error(data?.error || 'آپلود آواتار ناموفق بود.');
+      setAvatarPreview(data.avatarUrl);
+      patchCurrentUser({ avatarUrl: data.avatarUrl });
       setProfileFeedback('آواتار ذخیره شد.');
     } catch (error) {
+      setAvatarPreview(previousAvatar);
       setProfileFeedback(error instanceof Error ? error.message : 'آپلود آواتار ناموفق بود.');
     } finally {
       setAvatarUploading(false);

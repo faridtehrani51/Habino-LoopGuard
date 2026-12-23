@@ -1535,5 +1535,15 @@ assert.doesNotMatch(emergencyPin, /dark:bg-\[#122329\]|bg-emerald-600/);
 
 const serverSrc = read('server.ts');
 assert.match(serverSrc, /authenticatePersonalPreferencesRequest\(req, res, \{ allowReadOnly: true \}\)/);
+assert.match(serverSrc, /const resolveAvatarSignedUrl = async/);
+assert.match(serverSrc, /const ensureUserAvatarsBucket = async/);
+assert.match(serverSrc, /const resolvedAvatarUrl = await resolveAvatarSignedUrl\(serviceClient, profile\.avatar_url\)/);
+assert.match(serverSrc, /\.update\(\{ avatar_url: objectPath, updated_at: new Date\(\)\.toISOString\(\) \}\)[\s\S]{0,120}\.select\('id'\)\s*\.maybeSingle\(\)/);
+assert.match(userProfile, /patchCurrentUser\(\{ avatarUrl: data\.avatarUrl \}\)/);
+assert.match(loginModal, /patchCurrentUser\(\{ avatarUrl: data\.avatarUrl \}\)/);
+const avatarMigrationSrc = read('supabase/migrations/20270104_ensure_user_avatars_bucket.sql');
+assert.match(avatarMigrationSrc, /'user-avatars'/);
+assert.match(avatarMigrationSrc, /file_size_limit/);
+assert.match(avatarMigrationSrc, /allowed_mime_types/);
 
 console.log('UI, BankLogoRegression.test, ExpenseChartRegression.test, FormPriceLabelAudit.test, IsolatedPaperContrastAudit.test, TableDescriptionWidthAudit.test, FloatingDropdownAutoCloseAudit.test, ExportIntegrityAudit.test, ModalFormCloseOnSubmitAudit.test, OversizedActionButtonAudit.test, TableStatusHighlightAudit.test, ModalBackgroundScrollLockAudit.test, and FullscreenModalIsolationAudit.test passed.');

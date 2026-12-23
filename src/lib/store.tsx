@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, ReactNode } from 'react';
 import {
   Invoice,
   Check,
@@ -235,6 +235,7 @@ interface AccountingContextType {
   ) => Promise<AppUser>;
   refreshTenantUsers: (tenantId?: string) => Promise<AppUser[]>;
   updateTenantUser: (id: string, updates: Partial<AppUser>) => Promise<void>;
+  patchCurrentUser: (patch: Partial<AppUser>) => void;
   updateTenantUserPermissions: (id: string, permissions: UserPermission[], customized: boolean) => Promise<void>;
   updateTenantRolePermissionTemplates: (
     templates: NonNullable<Tenant['metadata']['rolePermissionTemplates']>
@@ -1867,6 +1868,23 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       HabinoAuthEngine.saveCurrentUser(updatedUser);
     }
   };
+
+  const patchCurrentUser = useCallback((patch: Partial<AppUser>) => {
+    setCurrentUser(prev => {
+      if (!prev) return prev;
+      const next: AppUser = { ...prev, ...patch };
+      HabinoAuthEngine.saveCurrentUser(next);
+      return next;
+    });
+    const activeId = currentUser?.id;
+    if (activeId) {
+      setTenantUsers(prevUsers => {
+        const updated = prevUsers.map(user => (user.id === activeId ? { ...user, ...patch } : user));
+        HabinoAuthEngine.saveUsers(updated);
+        return updated;
+      });
+    }
+  }, [currentUser?.id]);
 
   const updateTenantUserPermissions = async (
     id: string,
@@ -6495,19 +6513,26 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
                 headers: { Authorization: `Bearer ${accessToken}` }
               });
               const profileJson = await profileRes.json().catch(() => null);
-              if (mounted && profileRes.ok && profileJson?.success && profileJson.tenant) {
-                const refreshedTenant = profileJson.tenant as Tenant;
-                setAvailableTenants(prev => {
-                  const next = [...prev.filter(t => t.id !== refreshedTenant.id), refreshedTenant];
-                  HabinoAuthEngine.saveTenants(next);
-                  return next;
-                });
-                if (refreshedTenant.subscription) {
-                  setLicense(prev => mapSubscriptionToLicenseInfo(
-                    refreshedTenant.subscription!,
-                    currentUser.fullName || refreshedTenant.ownerName || 'کاربر هابینو',
-                    prev
-                  ));
+              if (mounted && profileRes.ok && profileJson?.success) {
+                if (profileJson.user && profileJson.user.id === currentUser.id) {
+                  const refreshedUser = profileJson.user as AppUser;
+                  setCurrentUser(refreshedUser);
+                  HabinoAuthEngine.saveCurrentUser(refreshedUser);
+                }
+                if (profileJson.tenant) {
+                  const refreshedTenant = profileJson.tenant as Tenant;
+                  setAvailableTenants(prev => {
+                    const next = [...prev.filter(t => t.id !== refreshedTenant.id), refreshedTenant];
+                    HabinoAuthEngine.saveTenants(next);
+                    return next;
+                  });
+                  if (refreshedTenant.subscription) {
+                    setLicense(prev => mapSubscriptionToLicenseInfo(
+                      refreshedTenant.subscription!,
+                      profileJson.user?.fullName || currentUser.fullName || refreshedTenant.ownerName || 'کاربر هابینو',
+                      prev
+                    ));
+                  }
                 }
               }
             }
@@ -7506,6 +7531,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     createTenantUser,
     refreshTenantUsers,
     updateTenantUser,
+    patchCurrentUser,
     updateTenantUserPermissions,
     updateTenantRolePermissionTemplates,
     updateTenantRoleDashboardWidgetTemplates,
