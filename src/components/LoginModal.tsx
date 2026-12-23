@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAccounting } from '../lib/store';
 import { supabase, syncSupabaseConfigWithServer } from '../lib/supabase';
 import { SUPABASE_LOGIN_SUCCEEDED_EVENT } from '../lib/supabaseAuth';
@@ -106,6 +106,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
+  const [autoLoginPending, setAutoLoginPending] = useState(false);
+  const lastAutoLoginAttemptRef = useRef('');
+  const loginAttemptInProgressRef = useRef(false);
 
   // Register form state
   const [regFullName, setRegFullName] = useState<string>('');
@@ -415,9 +418,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     onClose();
   };
 
-  // Handle Standard Login
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performPasswordLogin = async () => {
+    if (loginAttemptInProgressRef.current) return;
     if (!identifier.trim()) {
       setErrorMsg('لطفاً ایمیل یا شماره همراه خود را وارد کنید.');
       return;
@@ -428,6 +430,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       return;
     }
 
+    loginAttemptInProgressRef.current = true;
     setIsSubmitting(true);
     setErrorMsg('');
     try {
@@ -444,9 +447,45 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     } catch (err: any) {
       setErrorMsg(err?.message || 'خطا در ورود به سامانه.');
     } finally {
+      loginAttemptInProgressRef.current = false;
       setIsSubmitting(false);
     }
   };
+
+  // Handle Standard Login
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performPasswordLogin();
+  };
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      recoveryMode ||
+      viewMode !== 'login' ||
+      !identifier.trim() ||
+      password.length < 8 ||
+      isSubmitting
+    ) {
+      setAutoLoginPending(false);
+      if (!isOpen) lastAutoLoginAttemptRef.current = '';
+      return;
+    }
+
+    const attemptKey = `${identifier.trim().toLowerCase()}\u0000${password}`;
+    if (lastAutoLoginAttemptRef.current === attemptKey) {
+      setAutoLoginPending(false);
+      return;
+    }
+
+    setAutoLoginPending(true);
+    const timer = window.setTimeout(() => {
+      lastAutoLoginAttemptRef.current = attemptKey;
+      setAutoLoginPending(false);
+      void performPasswordLogin();
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, recoveryMode, viewMode, identifier, password, isSubmitting]);
 
   // Step 1 Validation -> Go to Step 2 (Contract)
   const handleStep1Next = (e: React.FormEvent) => {
@@ -729,6 +768,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {autoLoginPending && (
+                  <p role="status" className="mt-1 text-[10px] text-slate-500">
+                    پس از مکث کوتاه در تایپ، ورود خودکار انجام می‌شود.
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-between text-xs pt-1">

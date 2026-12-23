@@ -11,7 +11,7 @@ const hashPin = async (pin: string): Promise<string> => {
     .join('');
 };
 
-export const EmergencyLockPinCard: React.FC = () => {
+export const EmergencyLockPinCard: React.FC<{ readOnly?: boolean }> = ({ readOnly = false }) => {
   const [hasPin, setHasPin] = useState<boolean>(() => Boolean(sessionStorage.getItem(PIN_HASH_KEY)));
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -84,6 +84,12 @@ export const EmergencyLockPinCard: React.FC = () => {
         </span>
       </div>
 
+      {readOnly ? (
+        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          در نشست مشاهده فقط‌خواندنی، تنظیم یا حذف پین مجاز نیست.
+        </p>
+      ) : (
+      <>
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {hasPin && (
           <input
@@ -143,6 +149,8 @@ export const EmergencyLockPinCard: React.FC = () => {
           {feedback.type === 'error' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
           {feedback.text}
         </p>
+      )}
+      </>
       )}
     </section>
   );

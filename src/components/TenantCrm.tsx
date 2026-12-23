@@ -18,6 +18,7 @@ import { getSupabaseClient } from '../lib/supabase';
 import { CrmMemberPicker, type CrmPickerUser } from './CrmMemberPicker';
 import { ModalPortal } from './common/ModalPortal';
 import { ConfirmDialog } from './common/ConfirmDialog';
+import { ListSkeleton, TableSkeleton } from './common/SkeletonUI';
 
 type CrmThreadType = 'direct' | 'channel' | 'conference';
 type CrmDocumentType = 'invoice' | 'proforma' | 'receipt' | 'voucher' | 'contract' | 'report';
@@ -196,6 +197,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  const [threadDetailsLoading, setThreadDetailsLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [threadType, setThreadType] = useState<CrmThreadType>('direct');
   const [threadTitle, setThreadTitle] = useState('');
@@ -420,8 +422,10 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
         setMessages([]);
         setThreadEvents([]);
         setAttachments([]);
+        setThreadDetailsLoading(false);
         return;
       }
+      setThreadDetailsLoading(true);
       const [messageResult, eventResult, attachmentResult, memberResult] = await Promise.all([
         supabase
           .from('crm_messages')
@@ -448,22 +452,30 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
       const requestError = messageResult.error || eventResult.error || attachmentResult.error || memberResult.error;
       if (requestError) {
         if (requestError.code === '42501') await logDenied('crm_thread', selectedThreadId);
-        if (active) setError(errorText(requestError, 'دریافت پرونده ناموفق بود'));
+        if (active) {
+          setError(errorText(requestError, 'دریافت پرونده ناموفق بود'));
+          setThreadDetailsLoading(false);
+        }
         return;
       }
       setMessages((messageResult.data || []) as CrmMessage[]);
       setThreadEvents((eventResult.data || []) as CrmThreadEvent[]);
       setAttachments((attachmentResult.data || []) as CrmAttachment[]);
       setThreadMembers((memberResult.data || []) as CrmThreadMember[]);
-      if (impersonationSession?.readOnly) return;
+      if (impersonationSession?.readOnly) {
+        setThreadDetailsLoading(false);
+        return;
+      }
       const { error: readError } = await supabase.rpc('crm_mark_thread_read', {
         p_tenant_id: tenantId,
         p_thread_id: selectedThreadId
       });
       if (readError) {
         setError(errorText(readError, 'علامت‌گذاری پیام‌ها به‌عنوان خوانده‌شده ناموفق بود'));
+        setThreadDetailsLoading(false);
         return;
       }
+      setThreadDetailsLoading(false);
       onThreadRead?.();
     };
     void loadThreadDetails();
@@ -922,6 +934,8 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
           </header>
 
           <div className="max-h-[60vh] min-h-[300px] space-y-3 overflow-y-auto p-4 sm:p-6">
+            {threadDetailsLoading ? <ListSkeleton rows={3} className="p-0" label="در حال دریافت پیام‌ها و رخدادهای پرونده..." /> : (
+            <>
             {timelineItems.map(item => {
               if (item.kind === 'event') {
                 const event = item.threadEvent;
@@ -1042,6 +1056,8 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
               );
             })}
             {timelineItems.length === 0 && <p className="py-12 text-center text-sm text-slate-500">هنوز پیامی در این پرونده ثبت نشده است.</p>}
+            </>
+            )}
           </div>
 
           <form onSubmit={sendReply} className="space-y-2 border-t border-slate-100 bg-white p-4">
@@ -1294,7 +1310,7 @@ export const TenantCrm: React.FC<TenantCrmProps> = ({
                 </button>
               ))}
             </nav>
-            {loading ? <p className="p-6 text-center text-xs text-slate-500">در حال بارگذاری پرونده‌ها…</p> : visibleThreads.length === 0 ? (
+            {loading && visibleThreads.length === 0 ? <ListSkeleton rows={5} label="در حال بارگذاری پرونده‌ها..." /> : visibleThreads.length === 0 ? (
               <p className="p-8 text-center text-xs text-slate-500">{threadSearch ? 'پرونده‌ای با این عنوان پیدا نشد.' : 'پرونده‌ای برای این فیلتر وجود ندارد.'}</p>
             ) : (
               <ul className="divide-y divide-slate-100">
@@ -1529,8 +1545,9 @@ export const TenantCrmAuditLogs: React.FC<TenantCrmAuditLogsProps> = ({ tenantId
         <input type="date" aria-label="تا تاریخ" value={toDate} onChange={event => setToDate(event.target.value)} className="rounded-lg border border-slate-200 bg-white p-2 text-xs" />
       </div>
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs text-rose-800">{error}</p>}
-      {loading ? <p className="p-4 text-xs text-slate-500">در حال دریافت رخدادها…</p> : (
+      {loading && rows.length === 0 ? <TableSkeleton rows={5} columns={5} label="در حال دریافت رخدادها..." /> : (
         <>
+          {loading && <span role="status" aria-live="polite" className="sr-only">در حال دریافت رخدادها…</span>}
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full min-w-[700px] text-right text-xs">
               <thead className="bg-slate-100 text-slate-700"><tr><th className="p-2">زمان</th><th className="p-2">کاربر</th><th className="p-2">رویداد</th><th className="p-2">منبع</th><th className="p-2">جزئیات</th></tr></thead>
@@ -1544,7 +1561,7 @@ export const TenantCrmAuditLogs: React.FC<TenantCrmAuditLogsProps> = ({ tenantId
                     <td className="max-w-[280px] break-all p-2 font-mono text-[10px]">{JSON.stringify(row.details)}</td>
                   </tr>
                 ))}
-                {rows.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-500">رویدادی برای این فیلتر نیست.</td></tr>}
+                {!loading && rows.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-500">رویدادی برای این فیلتر نیست.</td></tr>}
               </tbody>
             </table>
           </div>

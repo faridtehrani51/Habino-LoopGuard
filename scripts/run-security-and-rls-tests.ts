@@ -1543,6 +1543,7 @@ assert(hasDirectLoginSwitchSupport, {
 
 const serverSourceForAuth = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
 const securitySettingsSource = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'settings', 'SecuritySettingsTab.tsx'), 'utf8');
+const userProfileSourceForAuth = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'UserProfilePage.tsx'), 'utf8');
 
 const hasSafeRecoveryOriginGuard =
   serverSourceForAuth.includes("endsWith('.supabase.co')") &&
@@ -1562,9 +1563,9 @@ assert(hasSafeRecoveryOriginGuard, {
 });
 
 const hasRealSupabasePasswordUpdate =
-  securitySettingsSource.includes('supabase.auth.signInWithPassword') &&
-  securitySettingsSource.includes('supabase.auth.updateUser') &&
-  !securitySettingsSource.includes('localStorage.setItem(`pwd_');
+  userProfileSourceForAuth.includes('supabase.auth.signInWithPassword') &&
+  userProfileSourceForAuth.includes('supabase.auth.updateUser') &&
+  !userProfileSourceForAuth.includes('localStorage.setItem(`pwd_');
 
 assert(hasRealSupabasePasswordUpdate, {
   id: 'SEC-AUTH-PASSWORD-SYNC-01',

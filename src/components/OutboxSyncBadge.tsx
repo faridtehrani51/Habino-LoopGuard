@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import {
   offlineOutbox,
   OutboxItem,
@@ -20,9 +19,14 @@ import {
   Trash2,
   Eye,
   X,
-  RotateCw
+  RotateCw,
+  AlertTriangle,
+  PauseCircle,
+  WifiOff
 } from 'lucide-react';
 import { toPersianDigits } from '../lib/currencyUtils';
+import { ModalPortal } from './common/ModalPortal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 
 const TYPE_LABELS_FA: Record<OutboxItem['type'], string> = {
   invoice: 'فاکتور',
@@ -133,6 +137,7 @@ const summarizeOutboxItem = (item: OutboxItem): { title: string; subtitle?: stri
 export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { impersonationSession, canMutateData, activeTenantId, currentUser } = useAccounting();
   const isReadOnlySupportSession = Boolean(impersonationSession?.isActive && impersonationSession.readOnly);
+  const isSuperAdminOutsideTenant = currentUser?.role === 'super_admin' && activeTenantId === 'all';
   const [queueItems, setQueueItems] = useState<OutboxItem[]>([]);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [retryingItemId, setRetryingItemId] = useState<string | null>(null);
@@ -140,11 +145,12 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [cleanupConfirm, setCleanupConfirm] = useState<boolean>(false);
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const items = useMemo(
-    () => currentUser?.role === 'super_admin'
-      ? queueItems
-      : queueItems.filter(item => item.tenantId === activeTenantId),
-    [activeTenantId, currentUser?.role, queueItems]
+    () => queueItems.filter(item => item.tenantId === activeTenantId),
+    [activeTenantId, queueItems]
   );
 
   useEffect(() => {
@@ -152,6 +158,16 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
       setQueueItems(currentItems);
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const updateOnlineStatus = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', updateOnlineStatus);
+    window.addEventListener('offline', updateOnlineStatus);
+    return () => {
+      window.removeEventListener('online', updateOnlineStatus);
+      window.removeEventListener('offline', updateOnlineStatus);
+    };
   }, []);
 
   useEffect(() => {
@@ -173,9 +189,29 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
   const pendingCount = pendingItems.length;
   const failedItems = items.filter(i => i.status === 'failed');
   const hasUnrecoverableOrFailedItems = failedItems.length > 0;
+  const attentionItems = items.filter(item =>
+    item.status === 'failed' ||
+    Boolean(item.errorMessage && /conflict|تعارض|version|نسخه/i.test(item.errorMessage))
+  );
+  const hasAttentionItems = attentionItems.length > 0;
+  const hasVersionConflict = attentionItems.some(item =>
+    Boolean(item.errorMessage && /conflict|تعارض|version|نسخه/i.test(item.errorMessage))
+  );
   const pendingError = items.find(i =>
     (i.status === 'pending' || i.status === 'failed') && i.errorMessage
   )?.errorMessage;
+  const blockReason = offlineOutbox.getBeforeTenantFlushBlockReason(activeTenantId);
+  const firstAttentionItem = attentionItems[0];
+
+  useEffect(() => {
+    if (!drawerOpen || !firstAttentionItem) return;
+    const frame = window.requestAnimationFrame(() => {
+      const itemElement = document.getElementById(`outbox-item-${encodeURIComponent(firstAttentionItem.id)}`);
+      itemElement?.scrollIntoView({ block: 'center' });
+      itemElement?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [drawerOpen, firstAttentionItem?.id]);
 
   const handleManualSync = async () => {
     if (isSyncing || isReadOnlySupportSession || !canMutateData('update').allowed) return;
@@ -183,18 +219,17 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
     setLastSyncResult(null);
     try {
       const result = await offlineOutbox.flushQueue({ retryFailed: true });
-      const remainingItems = offlineOutbox.getPendingItems().filter(item =>
-        currentUser?.role === 'super_admin' || item.tenantId === activeTenantId
-      );
+      const remainingItems = offlineOutbox.getPendingItems().filter(item => item.tenantId === activeTenantId);
       const latestError = remainingItems.find(item => item.errorMessage)?.errorMessage;
-      if (result.synced > 0) {
+      const syncedForTenant = Math.min(result.synced, pendingCount);
+      if (syncedForTenant > 0) {
         setLastSyncResult(
           remainingItems.length > 0
-            ? `${toPersianDigits(result.synced)} سند همگام شد؛ ${toPersianDigits(remainingItems.length)} باقی ماند`
-            : `${toPersianDigits(result.synced)} سند همگام شد`
+            ? `${toPersianDigits(syncedForTenant)} سند همگام شد؛ ${toPersianDigits(remainingItems.length)} باقی ماند`
+            : `${toPersianDigits(syncedForTenant)} سند همگام شد`
         );
-      } else if (result.failed > 0) {
-        setLastSyncResult(latestError || `${toPersianDigits(result.failed)} سند با خطا مواجه شد`);
+      } else if (remainingItems.some(item => item.status === 'failed')) {
+        setLastSyncResult(latestError || `${toPersianDigits(remainingItems.length)} سند با خطا مواجه شد`);
       } else if (remainingItems.length > 0) {
         const blockReason = offlineOutbox.getBeforeTenantFlushBlockReason(activeTenantId);
         setLastSyncResult(latestError || blockReason || 'ارسال انجام نشد؛ وضعیت نشست یا همگام‌سازی ابری را بررسی کنید.');
@@ -234,72 +269,105 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
   };
 
   const handleCleanupDefective = () => {
-    if (cleanupConfirm) {
-      failedItems.forEach(item => {
-        offlineOutbox.removeItem(item.id);
-      });
-      setCleanupConfirm(false);
-      setLastSyncResult('آیتم‌های ناموفق از صف پاک‌سازی شدند');
-      setTimeout(() => setLastSyncResult(null), 4000);
-    } else {
-      setCleanupConfirm(true);
-    }
+    setCleanupConfirm(true);
   };
 
-  if (isReadOnlySupportSession) {
+  const confirmCleanupDefective = () => {
+    failedItems.forEach(item => {
+      offlineOutbox.removeItem(item.id);
+    });
+    setCleanupConfirm(false);
+    setLastSyncResult('آیتم‌های ناموفق از صف پاک‌سازی شدند');
+    setTimeout(() => setLastSyncResult(null), 4000);
+  };
+
+  if (isReadOnlySupportSession || isSuperAdminOutsideTenant) {
     return null;
   }
 
   // Show empty state when queue has no items
   if (items.length === 0 && !lastSyncResult) {
     return (
-      <button
-        onClick={handleManualSync}
-        aria-label="بررسی همگام‌سازی؛ صف خالی است"
-        className={`${compact ? 'flex' : 'hidden md:flex'} items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-medium transition-all cursor-pointer`}
-        title="صف آفلاین همگام است - کلیک جهت بررسی مجدد"
-      >
-        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-        <span className={compact ? 'hidden sm:inline text-[11px]' : 'text-[11px]'}>همگام</span>
-      </button>
+      <>
+        <span role="status" aria-live="polite" className="sr-only">صف آفلاین همگام است.</span>
+        <button
+          onClick={handleManualSync}
+          aria-label="بررسی همگام‌سازی؛ صف خالی است"
+          className={`${compact ? 'flex' : 'hidden md:flex'} items-center gap-1.5 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-2.5 py-1.5 text-xs font-medium text-[var(--habino-ink-muted)] transition-colors hover:bg-[var(--habino-surface-hover)] cursor-pointer`}
+          title="صف آفلاین همگام است - کلیک جهت بررسی مجدد"
+        >
+          <CheckCircle2 className="w-3.5 h-3.5 text-[var(--habino-positive)]" />
+          <span className={compact ? 'hidden sm:inline text-[11px]' : 'text-[11px]'}>همگام</span>
+        </button>
+      </>
     );
   }
 
+  const statusLabel = isSyncing
+    ? `در حال ارسال · ${toPersianDigits(pendingCount)} مورد`
+    : hasAttentionItems
+      ? `نیازمند بررسی · ${toPersianDigits(attentionItems.length)} مورد`
+      : pendingCount > 0 && !isOnline
+        ? `قطع ارتباط · ${toPersianDigits(pendingCount)} در صف`
+        : pendingCount > 0 && blockReason
+          ? `معلق · ${toPersianDigits(pendingCount)} در صف`
+          : pendingCount > 0
+            ? `در انتظار · ${toPersianDigits(pendingCount)} در صف`
+            : 'همگام';
+
   return (
     <>
+      <span role="status" aria-live="polite" className="sr-only">
+        {lastSyncResult || statusLabel}
+      </span>
       <div className="flex items-center gap-1.5">
         <button
-          onClick={handleManualSync}
+          onClick={hasAttentionItems
+            ? () => {
+                setDrawerOpen(true);
+              }
+            : handleManualSync}
           disabled={isSyncing}
-          aria-label={`همگام‌سازی؛ ${pendingCount} سند در صف`}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer ${
-            pendingCount > 0
-              ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
-              : 'bg-emerald-50 text-emerald-800 border border-emerald-300'
+          aria-label={hasAttentionItems
+            ? `بررسی ${toPersianDigits(attentionItems.length)} سند نیازمند رسیدگی`
+            : `همگام‌سازی؛ ${toPersianDigits(pendingCount)} سند در صف`}
+          aria-expanded={hasAttentionItems ? drawerOpen : undefined}
+          aria-haspopup={hasAttentionItems ? 'dialog' : undefined}
+          className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            isSyncing
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200'
+              : hasAttentionItems
+                ? 'border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-danger)] hover:bg-[var(--habino-surface-hover)]'
+                : pendingCount > 0
+                  ? 'border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-warning)] hover:bg-[var(--habino-surface-hover)]'
+                  : 'border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-hover)]'
           }`}
-          title={pendingCount > 0
-            ? `${toPersianDigits(pendingCount)} سند در صف ارسال آفلاین${pendingError ? `: ${pendingError}` : ' - کلیک جهت ارسال فوری'}`
+          title={hasAttentionItems
+            ? `بررسی مورد خطادار${firstAttentionItem?.errorMessage ? `: ${firstAttentionItem.errorMessage}` : ''}`
+            : pendingCount > 0
+              ? `${toPersianDigits(pendingCount)} سند در صف ارسال آفلاین${pendingError ? `: ${pendingError}` : ' - کلیک جهت ارسال فوری'}`
             : 'همگام‌سازی'}
         >
           {isSyncing ? (
-            <RefreshCw className="w-3.5 h-3.5 text-amber-600 animate-spin" />
+            <RefreshCw className="habino-sync-spin w-3.5 h-3.5 animate-spin text-[var(--habino-positive)]" />
+          ) : hasAttentionItems ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-[var(--habino-danger)]" />
+          ) : pendingCount > 0 && !isOnline ? (
+            <WifiOff className="w-3.5 h-3.5 text-[var(--habino-warning)]" />
+          ) : pendingCount > 0 && blockReason ? (
+            <PauseCircle className="w-3.5 h-3.5 text-[var(--habino-warning)]" />
           ) : pendingCount > 0 ? (
-            <CloudUpload className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
+            <CloudUpload className="w-3.5 h-3.5 text-[var(--habino-warning)]" />
           ) : (
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--habino-positive)]" />
           )}
           <span className={compact ? 'hidden sm:inline text-[11px] max-w-[190px] truncate' : 'text-[11px] max-w-[220px] truncate'}>
-            {isSyncing
-              ? 'در حال همگام‌سازی...'
-              : lastSyncResult
+            {lastSyncResult
               ? lastSyncResult
-              : `${toPersianDigits(pendingCount)} در صف آفلاین`}
+              : statusLabel}
           </span>
           {compact && pendingCount > 0 && !lastSyncResult && (
             <span className="text-[10px] sm:hidden">{toPersianDigits(pendingCount)}</span>
-          )}
-          {pendingCount > 0 && !isSyncing && (
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
           )}
         </button>
 
@@ -307,11 +375,13 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
           <button
             onClick={() => setDrawerOpen(true)}
             aria-label="مشاهده جزئیات اسناد صف آفلاین"
-            className="flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-medium bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-all cursor-pointer"
-            title="مشاهده فهرست و دلیل خطای اسناد صف آفلاین"
+            className="flex items-center gap-1 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-2 py-1.5 text-[11px] font-medium text-[var(--habino-ink-body)] transition-colors hover:bg-[var(--habino-surface-hover)] cursor-pointer"
+            title={hasAttentionItems ? 'بررسی مستقیم مورد نیازمند رسیدگی' : 'مشاهده فهرست و دلیل خطای اسناد صف آفلاین'}
           >
-            <Eye className="w-3.5 h-3.5 text-slate-600" />
-            <span className="hidden md:inline">جزئیات</span>
+            {hasAttentionItems
+              ? <AlertTriangle className="w-3.5 h-3.5 text-[var(--habino-danger)]" />
+              : <Eye className="w-3.5 h-3.5 text-[var(--habino-ink-muted)]" />}
+            <span className="hidden md:inline">{hasVersionConflict ? 'بررسی تعارض' : hasAttentionItems ? 'بررسی خطا' : 'جزئیات'}</span>
           </button>
         )}
 
@@ -319,7 +389,7 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
           <button
             onClick={handleCleanupDefective}
             aria-label="پاک‌سازی آیتم‌های ناموفق از صف آفلاین"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--habino-border)] px-3.5 py-2 text-xs font-medium text-[var(--habino-danger)] transition-colors hover:bg-[var(--habino-surface-hover)]"
             title={`${toPersianDigits(failedItems.length)} آیتم ناموفق - پاک‌سازی از حافظه محلی`}
           >
             <Trash2 className="w-3 h-3" />
@@ -329,23 +399,31 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
       </div>
 
       {/* Outbox Inspection & Recovery Modal */}
-      {drawerOpen && typeof document !== 'undefined' && createPortal(
+      {drawerOpen && (
+        <ModalPortal
+          closeOnBackdrop
+          onClose={() => {
+            setDrawerOpen(false);
+            setConfirmDeleteItemId(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
         <div
           dir="rtl"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          className="w-full max-w-2xl"
           role="dialog"
           aria-modal="true"
           aria-label="جزئیات صف همگام‌سازی آفلاین"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+          <div className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] shadow-lg">
+            <div className="flex items-center justify-between border-b border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-5 py-4">
               <div className="flex items-center gap-2.5">
-                <CloudUpload className="w-5 h-5 text-amber-600" />
+                <CloudUpload className="w-5 h-5 text-[var(--habino-accent)]" />
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                  <h3 className="text-sm font-bold text-[var(--habino-ink)]">
                     وضعیت صف همگام‌سازی آفلاین ({toPersianDigits(pendingCount)} مورد)
                   </h3>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-[var(--habino-ink-muted)]">
                     اسناد منتظر ارسال یا دارای خطا در حافظه امن مرورگر نگه‌داری می‌شوند.
                   </p>
                 </div>
@@ -356,15 +434,15 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                   setConfirmDeleteItemId(null);
                 }}
                 aria-label="بستن پنجره صف آفلاین"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-800 cursor-pointer"
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--habino-ink-muted)] hover:bg-[var(--habino-surface-hover)] hover:text-[var(--habino-ink)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto space-y-3 flex-1">
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {pendingItems.length === 0 ? (
-                <div className="text-center py-8 text-slate-500 text-sm">
+                <div role="status" aria-live="polite" className="py-8 text-center text-sm text-[var(--habino-ink-muted)]">
                   همه اسناد با موفقیت همگام‌سازی شده‌اند و صف خالی است.
                 </div>
               ) : (
@@ -384,34 +462,36 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                   return (
                     <div
                       key={item.id}
-                      className={`rounded-xl border p-3.5 transition-all ${
+                      id={`outbox-item-${encodeURIComponent(item.id)}`}
+                      tabIndex={-1}
+                      className={`rounded-xl border p-3.5 transition-colors ${
                         isFailed
-                          ? 'bg-rose-50/70 border-rose-200'
-                          : 'bg-amber-50/50 border-amber-200'
+                          ? 'border-[var(--habino-danger)] bg-[var(--habino-surface-secondary)]'
+                          : 'border-[var(--habino-border)] bg-[var(--habino-surface-secondary)]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2 mb-1">
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-white">
+                            <span className="text-[10px] font-bold text-[var(--habino-ink-muted)]">
                               {TYPE_LABELS_FA[item.type] || item.type}
                             </span>
-                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            <span className={`text-[10px] font-semibold ${
                               isFailed
-                                ? 'bg-rose-100 text-rose-800'
-                                : 'bg-amber-100 text-amber-800'
+                                ? 'text-[var(--habino-danger)]'
+                                : 'text-[var(--habino-warning)]'
                             }`}>
                               {isFailed ? 'متوقف شده / نیازمند بررسی' : 'در انتظار ارسال'}
                             </span>
-                            <span className="text-[10px] text-slate-500">
+                            <span className="text-[10px] text-[var(--habino-ink-muted)]">
                               تلاش: {toPersianDigits(item.attempts)} از {toPersianDigits(item.maxAttempts)}
                             </span>
                           </div>
-                          <div className="text-xs font-bold text-slate-900 truncate">
+                          <div className="truncate text-xs font-bold text-[var(--habino-ink)]">
                             {summary.title}
                           </div>
                           {summary.subtitle && (
-                            <div className="text-[11px] text-slate-600 mt-0.5">
+                            <div className="mt-0.5 text-[11px] text-[var(--habino-ink-body)]">
                               {summary.subtitle}
                             </div>
                           )}
@@ -421,61 +501,44 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                           <button
                             onClick={() => handleRetrySingleItem(item.id)}
                             disabled={isSyncing || retryingItemId === item.id}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3.5 py-2 text-xs font-medium text-[var(--habino-ink-body)] hover:bg-[var(--habino-surface-hover)] disabled:opacity-50"
                             title="تلاش مجدد برای ارسال این سند"
                           >
-                            <RotateCw className={`w-3 h-3 ${retryingItemId === item.id ? 'animate-spin' : ''}`} />
+                            <RotateCw className={`habino-sync-spin w-3 h-3 ${retryingItemId === item.id ? 'animate-spin' : ''}`} />
                             <span>ارسال مجدد</span>
                           </button>
                           {needsSupabaseLogin && (
                             <button
                               type="button"
                               onClick={requestSupabaseLogin}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--habino-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)]"
                               title="ورود دوباره برای تأیید نشست ابری و همگام‌سازی خودکار صف"
                             >
                               <span>ورود / تایید نشست ابری</span>
                             </button>
                           )}
-                          {confirmDeleteItemId === item.id ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                onClick={() => handleRemoveSingleItem(item.id)}
-                                className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
-                              >
-                                تایید حذف
-                              </button>
-                              <button
-                                onClick={() => setConfirmDeleteItemId(null)}
-                                className="px-2 py-1 rounded-lg text-[11px] bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                              >
-                                لغو
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setConfirmDeleteItemId(item.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="حذف این مورد از صف همگام‌سازی"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
+                          <button
+                            onClick={() => setConfirmDeleteItemId(item.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--habino-border)] px-3.5 py-2 text-xs font-medium text-[var(--habino-danger)] hover:bg-[var(--habino-surface-hover)]"
+                            title="حذف این مورد از صف همگام‌سازی"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
 
                       {item.errorMessage && (
-                        <div className="mt-2.5 rounded-lg bg-white/90 border border-rose-200/80 px-3 py-2 text-[11px] text-rose-800 flex items-start gap-2">
-                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 py-2 text-[11px] text-[var(--habino-danger)]">
+                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--habino-danger)]" />
                           <div className="space-y-1">
                             <div className="break-words">{item.errorMessage}</div>
                             {(isSchemaErr || needsDbMigrationHint) && (
-                              <div className="text-[10px] text-slate-600">
+                              <div className="text-[10px] text-[var(--habino-ink-muted)]">
                                 راهنما: برای رفع این خطا در پایگاه داده ابری، اطمینان حاصل کنید آخرین مایگریشن Supabase اجرا شده است.
                               </div>
                             )}
                             {isLogicErr && !needsDbMigrationHint && (
-                              <div className="text-[10px] text-slate-600">
+                              <div className="text-[10px] text-[var(--habino-ink-muted)]">
                                 راهنما: این خطا به دلیل اعتبارسنجی منطقی یا تداخل مالکیت مستأجر متوقف شده است.
                               </div>
                             )}
@@ -488,15 +551,15 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50">
-              <div className="text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-5 py-3.5">
+              <div role="status" aria-live="polite" className="text-[11px] text-[var(--habino-ink-muted)]">
                 {lastSyncResult || 'پس از اتصال به اینترنت و احراز هویت Supabase، ارسال خودکار انجام می‌شود.'}
               </div>
               <div className="flex items-center gap-2">
                 {hasUnrecoverableOrFailedItems && (
                   <button
                     onClick={handleCleanupDefective}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--habino-border)] px-3.5 py-2 text-xs font-medium text-[var(--habino-danger)] hover:bg-[var(--habino-surface-hover)]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>پاک‌سازی ناموفق‌ها ({toPersianDigits(failedItems.length)})</span>
@@ -505,49 +568,39 @@ export const OutboxSyncBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
                 <button
                   onClick={handleManualSync}
                   disabled={isSyncing || pendingCount === 0}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--habino-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`habino-sync-spin w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                   <span>تلاش مجدد همه</span>
                 </button>
               </div>
             </div>
           </div>
-        </div>,
-        document.body
+        </div>
+        </ModalPortal>
       )}
 
       {/* Cleanup confirmation dialog */}
-      {cleanupConfirm && typeof document !== 'undefined' && createPortal(
-        <div
-          dir="rtl"
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-xl border border-rose-200 p-6 shadow-xl max-w-sm w-full">
-            <h3 className="text-base font-bold text-rose-900 mb-2">پاک‌سازی آیتم‌های ناموفق</h3>
-            <p className="text-xs leading-relaxed text-rose-800 mb-4">
-              {toPersianDigits(failedItems.length)} آیتم دارای خطای پایدار یا متوقف‌شده در صف آفلاین وجود دارد. این آیتم‌ها به‌صورت خودکار مجدداً ارسال نمی‌شوند؛ با تایید این مرحله، این موارد از حافظه محلی و IndexedDB پاک می‌شوند.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setCleanupConfirm(false)}
-                className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                انصراف
-              </button>
-              <button
-                onClick={handleCleanupDefective}
-                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
-              >
-                بله، پاک کن
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+      <ConfirmDialog
+        isOpen={cleanupConfirm}
+        title="پاک‌سازی آیتم‌های ناموفق"
+        message={`${toPersianDigits(failedItems.length)} آیتم ناموفق از صف محلی حذف می‌شود و به‌صورت خودکار قابل‌بازیابی نخواهد بود. آیا ادامه می‌دهید؟`}
+        confirmText="پاک‌سازی آیتم‌ها"
+        tone="danger"
+        onCancel={() => setCleanupConfirm(false)}
+        onConfirm={confirmCleanupDefective}
+      />
+      <ConfirmDialog
+        isOpen={Boolean(confirmDeleteItemId)}
+        title="حذف سند از صف آفلاین"
+        message="این سند از صف محلی حذف می‌شود و دیگر برای همگام‌سازی خودکار ارسال نخواهد شد. آیا ادامه می‌دهید؟"
+        confirmText="حذف از صف"
+        tone="danger"
+        onCancel={() => setConfirmDeleteItemId(null)}
+        onConfirm={() => {
+          if (confirmDeleteItemId) handleRemoveSingleItem(confirmDeleteItemId);
+        }}
+      />
     </>
   );
 };

@@ -5,6 +5,10 @@ import path from 'node:path';
 
 const root = process.cwd();
 const serverSource = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+const personalSettingsMigration = fs.readFileSync(
+  path.join(root, 'supabase', 'migrations', '20270103_user_personal_settings.sql'),
+  'utf8'
+);
 const distServer = path.join(root, 'dist', 'server.cjs');
 
 const errors: string[] = [];
@@ -33,6 +37,31 @@ for (const guard of [
     errors.push(`Security guard helper missing in server.ts: ${guard}`);
   }
 }
+for (const requiredProfileGuard of [
+  "app.put('/api/auth/my-profile'",
+  "app.post('/api/auth/my-avatar'",
+  "app.get('/api/auth/my-preferences'",
+  "app.put('/api/auth/my-preferences'",
+  "authRole === 'hubino_support'",
+  "avatarRole === 'hubino_support'",
+  'signaturesMatch',
+  'tenant_id: identity.tenantId'
+]) {
+  if (!serverSource.includes(requiredProfileGuard)) {
+    errors.push(`Personal profile security guard missing in server.ts: ${requiredProfileGuard}`);
+  }
+}
+for (const requiredSettingsPolicy of [
+  'CREATE TABLE IF NOT EXISTS public.user_personal_settings',
+  'ENABLE ROW LEVEL SECURITY',
+  'FORCE ROW LEVEL SECURITY',
+  'user_id::text = auth.uid()::text',
+  "tenant_id = COALESCE(auth.jwt() -> 'app_metadata' ->> 'tenant_id', '')"
+]) {
+  if (!personalSettingsMigration.includes(requiredSettingsPolicy)) {
+    errors.push(`Personal settings tenant-isolation policy missing: ${requiredSettingsPolicy}`);
+  }
+}
 
 const getFreePort = async (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -47,7 +76,7 @@ const getFreePort = async (): Promise<number> =>
   });
 
 const startLoopbackServer = async (port: number): Promise<ChildProcess> => {
-  const child = spawn('node', [distServer], {
+  const child = spawn(process.execPath, [distServer], {
     cwd: root,
     env: {
       ...process.env,
@@ -63,17 +92,45 @@ const startLoopbackServer = async (port: number): Promise<ChildProcess> => {
   });
 
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out waiting for negative-RBAC test server')), 15_000);
-    child.stdout?.on('data', chunk => {
-      if (chunk.toString('utf8').includes('listening on')) {
-        clearTimeout(timer);
+    let startupOutput = '';
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) {
+        child.kill('SIGTERM');
+        reject(error);
+      } else {
         resolve();
       }
-    });
+    };
+    const timer = setTimeout(() => {
+      finish(new Error(`Timed out waiting for negative-RBAC test server. ${startupOutput}`));
+    }, 60_000);
+    child.stdout?.on('data', chunk => { startupOutput += chunk.toString('utf8'); });
+    child.stderr?.on('data', chunk => { startupOutput += chunk.toString('utf8'); });
+    child.once('error', error => finish(error));
     child.once('exit', code => {
-      clearTimeout(timer);
-      reject(new Error(`Negative-RBAC test server exited early with code ${code}`));
+      finish(new Error(`Negative-RBAC test server exited early with code ${code}. ${startupOutput}`));
     });
+
+    const probeReady = async () => {
+      if (settled) return;
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/config/supabase`, {
+          signal: AbortSignal.timeout(1_000)
+        });
+        if (response.ok) {
+          finish();
+          return;
+        }
+      } catch {
+        // Keep probing until the server is ready or the startup timeout expires.
+      }
+      if (!settled) setTimeout(() => { void probeReady(); }, 150);
+    };
+    void probeReady();
   });
 
   return child;
@@ -129,6 +186,10 @@ async function main() {
         ['POST', `/api/admin/licenses/issue`, { tenantId: tenantA, tier: 'enterprise' }],
         ['GET', `/api/system-audit/events?tenantId=${tenantA}`],
         ['POST', `/api/system-audit/events`, { tenantId: tenantA, action: 'test' }],
+        ['PUT', '/api/auth/my-profile', { fullName: 'Unauthenticated edit' }],
+        ['POST', '/api/auth/my-avatar', { dataUrl: 'data:image/webp;base64,AAAA' }],
+        ['GET', '/api/auth/my-preferences'],
+        ['PUT', '/api/auth/my-preferences', { preferences: {} }],
         ['POST', `/api/gemini/voice-synapse`, { message: 'سلام' }, authClientDependentStatuses]
       ];
       for (const [method, urlPath, body, allowed] of unauthChecks) {
@@ -175,6 +236,16 @@ async function main() {
         if (!jwt) continue;
         liveCredCount += 1;
         await assertDenied(baseUrl, method, urlPath, label, { Authorization: `Bearer ${jwt}` }, body);
+      }
+      const supportJwt = process.env.TEST_JWT_SUPPORT;
+      if (supportJwt) {
+        const supportHeaders = {
+          Authorization: `Bearer ${supportJwt}`,
+          'x-habino-readonly-impersonation': 'false'
+        };
+        await assertDenied(baseUrl, 'PUT', '/api/auth/my-profile', 'support-profile-write', supportHeaders, { fullName: 'forbidden' });
+        await assertDenied(baseUrl, 'POST', '/api/auth/my-avatar', 'support-avatar-write', supportHeaders, { dataUrl: 'data:image/webp;base64,AAAA' });
+        await assertDenied(baseUrl, 'PUT', '/api/auth/my-preferences', 'support-preferences-write', supportHeaders, { preferences: {} });
       }
       if (liveCredCount > 0) {
         console.log(`✔ Credentialed JWT negative-RBAC / cross-tenant B→A checks passed (${liveCredCount} probes)`);

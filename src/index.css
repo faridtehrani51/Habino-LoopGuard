@@ -1,6 +1,39 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+.habino-skeleton {
+  background-image: linear-gradient(
+    100deg,
+    var(--habino-surface-secondary, #f1f5f9) 25%,
+    var(--habino-surface-hover, #e2e8f0) 50%,
+    var(--habino-surface-secondary, #f1f5f9) 75%
+  );
+  background-size: 200% 100%;
+  animation: habino-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+
+html[data-table-density='compact'] table th,
+html[data-table-density='compact'] table td {
+  padding-block: 0.375rem !important;
+}
+
+@keyframes habino-skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habino-skeleton {
+    animation: none;
+    background-image: none;
+    background-color: var(--habino-surface-secondary, #f1f5f9);
+  }
+
+  .habino-sync-spin {
+    animation: none !important;
+  }
+}
+
 .habino-privacy-mode [data-private="true"] {
   color: transparent !important;
   text-shadow: none !important;
@@ -47,6 +80,9 @@
     --habino-brand-soft: var(--habino-accent-soft);
     --habino-brand-border: #fed7aa;
     --habino-positive: #047857;
+    --habino-danger: #b91c1c;
+    --habino-warning: #b45309;
+    --habino-info: #1d4ed8;
     --habino-chart-amber: var(--habino-accent);
     --habino-chart-sky: #0284c7;
   }
@@ -76,8 +112,51 @@
     --habino-brand-soft: var(--habino-accent-soft);
     --habino-brand-border: #334155;
     --habino-positive: #34d399;
+    --habino-danger: #fca5a5;
+    --habino-warning: #fcd34d;
+    --habino-info: #93c5fd;
     --habino-chart-amber: var(--habino-accent);
     --habino-chart-sky: #38bdf8;
+  }
+
+  /* Internal text labels use semantic text color, not colored highlight pills; navigation is exempt. */
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class~="text-white"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-ink-body) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-emerald-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-green-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-teal-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-positive) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-rose-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-red-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-danger) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-amber-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-yellow-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-orange-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-warning) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-blue-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-sky-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-cyan-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-indigo-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-info) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-purple-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-violet-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-accent) !important;
   }
 
   :root[data-theme-preset='turquoise-gold'] {

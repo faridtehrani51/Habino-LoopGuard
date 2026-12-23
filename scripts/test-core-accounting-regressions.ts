@@ -5441,7 +5441,12 @@ await (async () => {
     assert.match(outboxQueueSrc, /retryItem\(id:\s*string\)/);
     assert.equal(syncEngineSrc.includes('deuxطرفه'), false, 'supabaseSyncEngine.ts must not contain garbled French/Persian typo');
     assert.equal(outboxBadgeSource.includes('Continue'), false, 'OutboxSyncBadge.tsx must not contain mixed English typo');
-    assert.match(outboxBadgeSource, /createPortal/);
+    assert.match(outboxBadgeSource, /<ModalPortal/);
+    assert.equal(outboxBadgeSource.includes('createPortal'), false, 'OutboxSyncBadge must use ModalPortal for queue inspection');
+    assert.match(outboxBadgeSource, /<ConfirmDialog/);
+    assert.match(outboxBadgeSource, /getBeforeTenantFlushBlockReason\(activeTenantId\)/);
+    assert.match(outboxBadgeSource, /navigator\.onLine/);
+    assert.doesNotMatch(outboxBadgeSource, /animate-bounce|animate-ping/);
     assert.match(outboxBadgeSource, /drawerOpen/);
 
     // Duplicate root SQL cleanup invariant

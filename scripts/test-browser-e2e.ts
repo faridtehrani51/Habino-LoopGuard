@@ -48,7 +48,7 @@ const buildProductionArtifacts = () => {
 };
 
 const startTestServer = async (port: number): Promise<ChildProcess> => {
-  const child = spawn('node', [DIST_SERVER], {
+  const child = spawn(process.execPath, [DIST_SERVER], {
     cwd: ROOT,
     env: {
       ...process.env,
@@ -62,29 +62,51 @@ const startTestServer = async (port: number): Promise<ChildProcess> => {
   });
 
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error(`Timed out waiting for E2E test server on port ${port}`));
-    }, 15_000);
-
-    const onData = (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      if (text.includes('listening on')) {
-        clearTimeout(timeout);
+    let startupOutput = '';
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (error) {
+        child.kill('SIGTERM');
+        reject(error);
+      } else {
         resolve();
       }
     };
-
-    child.stdout?.on('data', onData);
+    const timeout = setTimeout(() => {
+      finish(new Error(`Timed out waiting for E2E test server on port ${port}. ${startupOutput}`));
+    }, 60_000);
+    child.stdout?.on('data', chunk => { startupOutput += chunk.toString('utf8'); });
     child.stderr?.on('data', chunk => {
       const msg = chunk.toString('utf8');
+      startupOutput += msg;
       if (msg.toLowerCase().includes('error') && !msg.includes('ExperimentalWarning')) {
         console.error('[E2E Server stderr]', msg.trim());
       }
     });
+    child.once('error', error => finish(error));
     child.once('exit', code => {
-      clearTimeout(timeout);
-      reject(new Error(`E2E test server exited early with code ${code}`));
+      finish(new Error(`E2E test server exited early with code ${code}. ${startupOutput}`));
     });
+
+    const probeReady = async () => {
+      if (settled) return;
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/config/supabase`, {
+          signal: AbortSignal.timeout(1_000)
+        });
+        if (response.ok) {
+          finish();
+          return;
+        }
+      } catch {
+        // Continue probing until the server responds or startup times out.
+      }
+      if (!settled) setTimeout(() => { void probeReady(); }, 150);
+    };
+    void probeReady();
   });
 
   return child;

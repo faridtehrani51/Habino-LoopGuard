@@ -32,7 +32,7 @@ import {
   SubscriptionPlanType,
   TenantSubscription
 } from '../types';
-import { supabase, getIsSupabaseConfigured, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
+import { supabase, getIsSupabaseConfigured, getSupabaseClient, getSupabaseConfig, syncSupabaseConfigWithServer, testSupabaseDirectConnection } from './supabase';
 import { SupabaseSyncEngine } from './supabaseSyncEngine';
 import { offlineOutbox } from './offlineOutboxQueue';
 import { findInventoryDuplicate } from './inventoryInputUtils';
@@ -7083,6 +7083,23 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     confirmationPhrase: string = 'حذف داده‌های مالی'
   ): Promise<{ success: boolean; message: string; details?: any }> => {
     assertCanMutateData('delete');
+    if (currentUser?.role === 'tenant_owner') {
+      try {
+        const { data: assurance, error: assuranceError } =
+          await getSupabaseClient().auth.mfa.getAuthenticatorAssuranceLevel();
+        if (assuranceError || assurance?.currentLevel !== 'aal2') {
+          return {
+            success: false,
+            message: 'برای ریست فکتوری، احراز هویت دومرحله‌ای TOTP را تایید کنید.'
+          };
+        }
+      } catch {
+        return {
+          success: false,
+          message: 'اعتبار احراز هویت دومرحله‌ای قابل بررسی نیست؛ ریست فکتوری متوقف شد.'
+        };
+      }
+    }
     const preserveInventory = mode === 'preserve_inventory';
     const rawTargetTenant = currentUser && currentUser.role !== 'super_admin'
       ? currentUser.tenantId || activeTenantId || 'tenant-main'
@@ -7107,6 +7124,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     }
 
     const cloudResetRequired = getSupabaseConfig().isConfigured;
+    const cloudResetErrorCode = cloudPurgeResult?.details?.serverCall?.data?.code;
+    if (cloudResetErrorCode === 'MFA_AAL2_REQUIRED') {
+      return {
+        success: false,
+        message: cloudPurgeResult?.message || 'برای ریست فکتوری، احراز هویت دومرحله‌ای TOTP را تایید کنید.',
+        details: { mode, tenantId: targetTenant, cloudPurgeResult }
+      };
+    }
 
     // Local cleanup ALWAYS runs — cloud purge failure must never block local data purging.
     const localCleanupErrors: string[] = [];

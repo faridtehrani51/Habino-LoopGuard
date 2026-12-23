@@ -555,6 +555,28 @@ const verifySupabaseBridgeTenantAccess = async (
   };
 };
 
+const hasVerifiedSupabaseTotpAal2 = (accessToken: string): boolean => {
+  const tokenParts = accessToken.split('.');
+  if (tokenParts.length !== 3 || !tokenParts[1]) return false;
+  try {
+    const encodedPayload = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64').toString('utf8')) as {
+      aal?: unknown;
+      amr?: unknown;
+    };
+    return payload.aal === 'aal2' &&
+      Array.isArray(payload.amr) &&
+      payload.amr.some((method: unknown) =>
+        typeof method === 'object' &&
+        method !== null &&
+        'method' in method &&
+        (method as { method?: unknown }).method === 'totp'
+      );
+  } catch {
+    return false;
+  }
+};
+
 interface VerifiedAiAuth {
   userId: string | null;
   role: string | null;
@@ -2452,6 +2474,18 @@ async function createApp() {
       });
       return;
     }
+    if (
+      isSupabaseTenantOwner &&
+      !isDevelopment &&
+      !hasVerifiedSupabaseTotpAal2(authHeader.slice(7).trim())
+    ) {
+      res.status(403).json({
+        success: false,
+        code: 'MFA_AAL2_REQUIRED',
+        error: 'برای ریست فکتوری، ابتدا احراز هویت دومرحله‌ای TOTP را تایید کنید.'
+      });
+      return;
+    }
 
     const ctx = getEffectiveSupabaseServerContext();
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ctx.serviceKey;
@@ -3169,6 +3203,11 @@ async function createApp() {
       return;
     }
     const authUser = authData.user;
+    const authRole = String(authUser.app_metadata?.role || '');
+    if (authRole === 'super_admin' || authRole === 'hubino_support') {
+      res.status(403).json({ success: false, error: 'ویرایش پروفایل مستأجر برای حساب‌های پلتفرم مجاز نیست.' });
+      return;
+    }
     const tenantId = String(authUser.app_metadata?.tenant_id || '');
     if (!tenantId) {
       res.status(403).json({ success: false, error: 'کاربر به مستأجر معتبر متصل نیست.' });
@@ -3179,14 +3218,41 @@ async function createApp() {
       res.status(403).json({ success: false, error: 'فیلدهای امنیتی در ویرایش پروفایل مجاز نیستند.' });
       return;
     }
+    const allowedFields = new Set(['fullName', 'phone', 'jobTitle', 'nationalCode', 'bio']);
+    if (Object.keys(req.body || {}).some(key => !allowedFields.has(key))) {
+      res.status(400).json({ success: false, error: 'فیلد ارسالی در ویرایش پروفایل پشتیبانی نمی‌شود.' });
+      return;
+    }
     const patch: Record<string, unknown> = {};
-    if (typeof req.body?.fullName === 'string') patch.full_name = req.body.fullName.trim();
-    if (typeof req.body?.phone === 'string') patch.phone = req.body.phone.trim();
-    if (typeof req.body?.jobTitle === 'string') patch.job_title = req.body.jobTitle.trim();
-    if (typeof req.body?.nationalCode === 'string') patch.national_code = req.body.nationalCode.trim();
-    if (typeof req.body?.bio === 'string') patch.bio = req.body.bio.trim();
-    if (typeof req.body?.notes === 'string') patch.notes = req.body.notes.trim();
-    if (typeof req.body?.avatarUrl === 'string') patch.avatar_url = req.body.avatarUrl.trim();
+    const profileFields: Array<[string, string, number]> = [
+      ['fullName', 'full_name', 120],
+      ['phone', 'phone', 40],
+      ['jobTitle', 'job_title', 100],
+      ['nationalCode', 'national_code', 40],
+      ['bio', 'bio', 500]
+    ];
+    for (const [inputKey, column, maxLength] of profileFields) {
+      const value = req.body?.[inputKey];
+      if (value === undefined) continue;
+      if (typeof value !== 'string' || value.trim().length > maxLength) {
+        res.status(400).json({ success: false, error: `مقدار ${inputKey} نامعتبر یا بیش از حد طولانی است.` });
+        return;
+      }
+      const normalized = value.trim();
+      if (inputKey === 'fullName' && !normalized) {
+        res.status(400).json({ success: false, error: 'نام و نام خانوادگی نمی‌تواند خالی باشد.' });
+        return;
+      }
+      if (inputKey === 'phone' && normalized && !/^[0-9٠-٩۰-۹+().\s-]+$/.test(normalized)) {
+        res.status(400).json({ success: false, error: 'قالب شماره تماس معتبر نیست.' });
+        return;
+      }
+      patch[column] = normalized;
+    }
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ success: false, error: 'هیچ مشخصه‌ای برای ذخیره ارسال نشده است.' });
+      return;
+    }
 
     const { data: profile, error: profileError } = await serviceClient
       .from('tenant_users')
@@ -3227,25 +3293,49 @@ async function createApp() {
       res.status(401).json({ success: false, error: 'نشست ورود نامعتبر است.' });
       return;
     }
-    const tenantId = String(authData.user.app_metadata?.tenant_id || '');
+    const avatarUser = authData.user;
+    const avatarRole = String(avatarUser.app_metadata?.role || '');
+    if (avatarRole === 'super_admin' || avatarRole === 'hubino_support') {
+      res.status(403).json({ success: false, error: 'تغییر آواتار مستأجر برای حساب‌های پلتفرم مجاز نیست.' });
+      return;
+    }
+    const tenantId = String(avatarUser.app_metadata?.tenant_id || '');
     if (!tenantId) {
       res.status(403).json({ success: false, error: 'کاربر به مستأجر معتبر متصل نیست.' });
       return;
     }
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
-    const match = /^data:image\/(jpeg|png|webp);base64,(.+)$/i.exec(dataUrl);
+    if (dataUrl.length > 220_000) {
+      res.status(400).json({ success: false, error: 'حجم تصویر باید زیر ۱۵۰ کیلوبایت باشد.' });
+      return;
+    }
+    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(dataUrl);
     if (!match) {
       res.status(400).json({ success: false, error: 'فرمت تصویر معتبر نیست.' });
       return;
     }
+    const mimeSubtype = match[1].toLowerCase();
     const bytes = Buffer.from(match[2], 'base64');
-    if (bytes.length > 150 * 1024) {
+    if (!bytes.length || bytes.length > 150 * 1024 || bytes.toString('base64') !== match[2]) {
       res.status(400).json({ success: false, error: 'حجم تصویر باید زیر ۱۵۰ کیلوبایت باشد.' });
       return;
     }
-    const objectPath = `${tenantId}/${authData.user.id}.webp`;
+    const signaturesMatch = mimeSubtype === 'png'
+      ? bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : mimeSubtype === 'jpeg'
+        ? bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+        : bytes.length >= 12 &&
+          bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!signaturesMatch) {
+      res.status(400).json({ success: false, error: 'محتوای فایل با نوع تصویر اعلام‌شده هم‌خوانی ندارد.' });
+      return;
+    }
+    const mimeType = `image/${mimeSubtype}`;
+    const extension = mimeSubtype === 'jpeg' ? 'jpg' : mimeSubtype;
+    const objectPath = `${tenantId}/${avatarUser.id}/avatar.${extension}`;
     const upload = await serviceClient.storage.from('user-avatars').upload(objectPath, bytes, {
-      contentType: 'image/webp',
+      contentType: mimeType,
       upsert: true
     });
     if (upload.error) {
@@ -3253,13 +3343,125 @@ async function createApp() {
       res.status(400).json({ success: false, error: upload.error.message });
       return;
     }
-    await serviceClient
+    const { error: profileUpdateError } = await serviceClient
       .from('tenant_users')
       .update({ avatar_url: objectPath, updated_at: new Date().toISOString() })
-      .eq('id', authData.user.id)
+      .eq('id', avatarUser.id)
       .eq('tenant_id', tenantId);
+    if (profileUpdateError) {
+      await serviceClient.storage.from('user-avatars').remove([objectPath]);
+      res.status(500).json({ success: false, error: 'ذخیره پیوند آواتار در پروفایل ناموفق بود.' });
+      return;
+    }
     const signed = await serviceClient.storage.from('user-avatars').createSignedUrl(objectPath, 60 * 60 * 24 * 365);
     res.json({ success: true, avatarUrl: signed.data?.signedUrl || objectPath });
+  });
+
+  const defaultPersonalPreferences = {
+    tableDensity: 'comfortable',
+    shortcutHints: true,
+    notifications: {
+      crmMessages: true,
+      roleDeadlines: true,
+      inventoryAlerts: true
+    }
+  };
+
+  const isPersonalPreferences = (value: unknown): value is typeof defaultPersonalPreferences => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const preferences = value as Record<string, unknown>;
+    const notifications = preferences.notifications;
+    if (typeof notifications !== 'object' || notifications === null || Array.isArray(notifications)) return false;
+    const notificationOptions = notifications as Record<string, unknown>;
+    return (preferences.tableDensity === 'comfortable' || preferences.tableDensity === 'compact')
+      && typeof preferences.shortcutHints === 'boolean'
+      && typeof notificationOptions.crmMessages === 'boolean'
+      && typeof notificationOptions.roleDeadlines === 'boolean'
+      && typeof notificationOptions.inventoryAlerts === 'boolean';
+  };
+
+  const authenticatePersonalPreferencesRequest = async (req: Request, res: Response) => {
+    if (String(req.headers['x-habino-readonly-impersonation'] || '') === 'true') {
+      res.status(403).json({ success: false, error: 'ویرایش ترجیحات در نشست فقط‌خواندنی مجاز نیست.' });
+      return null;
+    }
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!authorization.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, error: 'نشست ورود ارسال نشده است.' });
+      return null;
+    }
+    const authClient = createAuthVerificationClient();
+    const serviceClient = createServiceSupabaseClient();
+    if (!authClient || !serviceClient) {
+      res.status(503).json({ success: false, error: 'پیکربندی Supabase در سرور کامل نیست.' });
+      return null;
+    }
+    const { data: authData, error: authError } = await authClient.auth.getUser(authorization.slice(7).trim());
+    if (authError || !authData?.user) {
+      res.status(401).json({ success: false, error: 'نشست ورود نامعتبر است.' });
+      return null;
+    }
+    const role = String(authData.user.app_metadata?.role || '');
+    if (role === 'super_admin' || role === 'hubino_support') {
+      res.status(403).json({ success: false, error: 'ترجیحات مستأجر برای حساب‌های پلتفرم قابل‌ویرایش نیست.' });
+      return null;
+    }
+    const tenantId = String(authData.user.app_metadata?.tenant_id || '');
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: 'کاربر به مستأجر معتبر متصل نیست.' });
+      return null;
+    }
+    return {
+      userId: authData.user.id,
+      tenantId,
+      serviceClient
+    };
+  };
+
+  app.get('/api/auth/my-preferences', async (req, res) => {
+    const identity = await authenticatePersonalPreferencesRequest(req, res);
+    if (!identity) return;
+    const { data, error } = await identity.serviceClient
+      .from('user_personal_settings')
+      .select('preferences')
+      .eq('user_id', identity.userId)
+      .eq('tenant_id', identity.tenantId)
+      .maybeSingle();
+    if (error) {
+      res.status(500).json({ success: false, error: 'دریافت ترجیحات شخصی ناموفق بود.' });
+      return;
+    }
+    const preferences = data?.preferences;
+    if (preferences && !isPersonalPreferences(preferences)) {
+      res.status(500).json({ success: false, error: 'ساختار ترجیحات شخصی ذخیره‌شده معتبر نیست.' });
+      return;
+    }
+    res.json({ success: true, preferences: preferences || defaultPersonalPreferences });
+  });
+
+  app.put('/api/auth/my-preferences', async (req, res) => {
+    const identity = await authenticatePersonalPreferencesRequest(req, res);
+    if (!identity) return;
+    const preferences = req.body?.preferences;
+    if (!isPersonalPreferences(preferences)) {
+      res.status(400).json({ success: false, error: 'ساختار ترجیحات شخصی معتبر نیست.' });
+      return;
+    }
+    const { data, error } = await identity.serviceClient
+      .from('user_personal_settings')
+      .upsert({
+        user_id: identity.userId,
+        tenant_id: identity.tenantId,
+        preferences,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'user_id,tenant_id' })
+      .select('preferences')
+      .single();
+    if (error || !data) {
+      res.status(500).json({ success: false, error: 'ذخیره ترجیحات شخصی ناموفق بود.' });
+      return;
+    }
+    res.json({ success: true, preferences: data.preferences });
   });
 
   app.put('/api/auth/theme-preferences', async (req, res) => {

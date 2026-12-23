@@ -199,17 +199,21 @@ BEGIN
   RETURNING id INTO v_channel_id;
 
   FOREACH v_member_id IN ARRAY COALESCE(p_member_ids, ARRAY[]::uuid[]) LOOP
-    IF EXISTS (
+    IF v_member_id IS NULL THEN
+      CONTINUE;
+    END IF;
+    IF NOT EXISTS (
       SELECT 1 FROM public.tenant_users tu
       WHERE tu.tenant_id::text = p_tenant_id
         AND tu.id::text = v_member_id::text
         AND tu.status = 'active'
         AND tu.role <> 'tenant_auditor'
     ) THEN
-      INSERT INTO public.crm_channel_members (tenant_id, channel_id, user_id, added_by)
-      VALUES (p_tenant_id, v_channel_id, v_member_id, auth.uid())
-      ON CONFLICT (tenant_id, channel_id, user_id) DO NOTHING;
+      RAISE EXCEPTION 'کاربر انتخاب‌شده فعال و مجاز نیست';
     END IF;
+    INSERT INTO public.crm_channel_members (tenant_id, channel_id, user_id, added_by)
+    VALUES (p_tenant_id, v_channel_id, v_member_id, auth.uid())
+    ON CONFLICT (tenant_id, channel_id, user_id) DO NOTHING;
   END LOOP;
 
   RETURN v_channel_id;
@@ -276,6 +280,17 @@ BEGIN
 
   FOREACH v_recipient_id IN ARRAY COALESCE(p_recipient_ids, ARRAY[]::uuid[]) LOOP
     IF v_recipient_id IS NULL OR v_recipient_id::text = auth.uid()::text THEN
+      CONTINUE;
+    END IF;
+    IF p_thread_type = 'channel' THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM public.crm_channel_members m
+        WHERE m.tenant_id = p_tenant_id
+          AND m.channel_id = p_channel_id
+          AND m.user_id = v_recipient_id
+      ) THEN
+        RAISE EXCEPTION 'افزودن غیرعضو به گفت‌وگوی کانال خصوصی مجاز نیست' USING ERRCODE = '42501';
+      END IF;
       CONTINUE;
     END IF;
     IF NOT EXISTS (
@@ -419,13 +434,15 @@ BEGIN
     )
     ON CONFLICT (tenant_id, thread_id, user_id) DO NOTHING;
 
-    INSERT INTO public.crm_thread_events (
-      tenant_id, thread_id, actor_id, event_type, source_message_id, details
-    )
-    VALUES (
-      p_tenant_id, p_thread_id, auth.uid(), 'member_added', NULL,
-      jsonb_build_object('user_id', v_user_id)
-    );
+    IF FOUND THEN
+      INSERT INTO public.crm_thread_events (
+        tenant_id, thread_id, actor_id, event_type, source_message_id, details
+      )
+      VALUES (
+        p_tenant_id, p_thread_id, auth.uid(), 'member_added', NULL,
+        jsonb_build_object('user_id', v_user_id)
+      );
+    END IF;
   END LOOP;
 END;
 $$;
@@ -662,7 +679,19 @@ BEGIN
   SELECT * INTO v_thread FROM public.crm_threads
   WHERE tenant_id = p_tenant_id AND id = p_thread_id;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM public.crm_messages m
+    WHERE m.tenant_id = p_tenant_id
+      AND m.thread_id = p_thread_id
+      AND m.id = p_message_id
+  ) THEN
+    RAISE EXCEPTION 'پیام موردنظر در این پرونده یافت نشد';
+  END IF;
+
   FOREACH v_recipient IN ARRAY COALESCE(p_recipient_ids, ARRAY[]::uuid[]) LOOP
+    IF v_recipient IS NULL THEN
+      CONTINUE;
+    END IF;
     IF v_thread.thread_type = 'channel' THEN
       IF NOT EXISTS (
         SELECT 1 FROM public.crm_channel_members m
@@ -673,6 +702,15 @@ BEGIN
         RAISE EXCEPTION 'ارجاع در کانال بدون عضویت گیرنده مجاز نیست';
       END IF;
     ELSE
+      IF NOT EXISTS (
+        SELECT 1 FROM public.tenant_users tu
+        WHERE tu.tenant_id::text = p_tenant_id
+          AND tu.id::text = v_recipient::text
+          AND tu.status = 'active'
+          AND tu.role <> 'tenant_auditor'
+      ) THEN
+        RAISE EXCEPTION 'گیرنده ارجاع فعال و مجاز نیست';
+      END IF;
       INSERT INTO public.crm_thread_participants (
         tenant_id, thread_id, user_id, is_conference_member
       )

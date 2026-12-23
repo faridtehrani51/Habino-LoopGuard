@@ -401,6 +401,18 @@ async function runTestSuite() {
       directResetFlow.includes('success: (!cloudResetRequired || cloudResetConfirmed) && localCleanupErrors.length === 0'),
     'در صورت شکست ابر، پاکسازی صف و داده محلی همچنان انجام می‌شود اما نتیجه صریحاً ناموفق گزارش می‌شود و نسخه ابری جلو نمی‌رود.'
   );
+  const ownerMfaFailsClosedBeforeLocalPurge =
+    directResetFlow.includes("currentUser?.role === 'tenant_owner'") &&
+    directResetFlow.includes('getAuthenticatorAssuranceLevel') &&
+    directResetFlow.includes("if (cloudResetErrorCode === 'MFA_AAL2_REQUIRED')") &&
+    directResetFlow.indexOf("if (cloudResetErrorCode === 'MFA_AAL2_REQUIRED')") <
+      directResetFlow.indexOf('clearStoredPayrollDataForTenant(localTargetTenant)');
+  assertTest(
+    'CLI-16-OWNER-RESET-MFA-FAIL-CLOSED',
+    'توقف ریست مالک پیش از حذف محلی در صورت نبود MFA معتبر',
+    ownerMfaFailsClosedBeforeLocalPurge,
+    'سطح aal2 پیش از شروع ریست بررسی می‌شود و پاسخ رد MFA از سرور پیش از هر پاک‌سازی محلی بازگردانده می‌شود.'
+  );
 
   const hasOutboxClear = storeCode.includes('offlineOutbox.clearTenant(targetTenant)') && storeCode.includes('HabinoOfflineQueue.clearQueue');
   assertTest(

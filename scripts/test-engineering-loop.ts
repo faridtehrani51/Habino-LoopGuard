@@ -245,7 +245,11 @@ function runCliSmokeTest() {
   );
 
   const runCli = (args: string[]) =>
-    spawnSync('npx', ['tsx', 'scripts/eng-loop.ts', ...args], {
+    spawnSync(process.execPath, [
+      path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      'scripts/eng-loop.ts',
+      ...args,
+    ], {
       encoding: 'utf8',
       cwd: process.cwd(),
     });

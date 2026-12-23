@@ -11,9 +11,11 @@ const defaultCrmAccessMigration = read('supabase/migrations/20261228_crm_default
 const unreadNotificationsMigration = read('supabase/migrations/20261229_crm_unread_notifications.sql');
 const crmWorkflowMigration = read('supabase/migrations/20261230_crm_thread_workflow.sql');
 const crmAllTenantAccessMigration = read('supabase/migrations/20261231_crm_all_tenant_access.sql');
+const crmMembershipMigration = read('supabase/migrations/20270101_crm_private_channels_and_membership.sql');
 const preview = read('src/components/InvoicePreview.tsx');
 const notes = read('src/components/DocumentNotesPanel.tsx');
 const crm = read('src/components/TenantCrm.tsx');
+const crmMemberPicker = read('src/components/CrmMemberPicker.tsx');
 const settings = read('src/components/Settings.tsx');
 const invoices = read('src/components/Invoices.tsx');
 const app = read('src/App.tsx');
@@ -122,7 +124,8 @@ assert.match(crm, /type CrmThreadType = 'direct' \| 'channel' \| 'conference'/);
 assert.match(crm, /archived_at: restoring \? null : new Date\(\)\.toISOString\(\)/);
 assert.match(crm, /setThreadFilter/);
 assert.match(crm, /restoring \? null : new Date\(\)\.toISOString\(\)/);
-assert.match(crm, /multiple[\s\S]{0,100}value=\{recipientIds\}/);
+assert.match(crm, /CrmMemberPicker[\s\S]{0,250}selectedIds=\{recipientIds\}[\s\S]{0,100}onChange=\{setRecipientIds\}/);
+assert.match(crm, /import \{ CrmMemberPicker, type CrmPickerUser \} from '\.\/CrmMemberPicker'/);
 assert.match(crm, /conference/);
 assert.match(crm, /crm_add_attachment/);
 assert.match(crm, /crypto\.subtle\.digest\('SHA-256'/);
@@ -140,11 +143,15 @@ assert.match(crm, /crm_log_document_access_request/);
 assert.doesNotMatch(crm, /(?:created_by|author_id|assigned_by):\s*currentUser\.id/);
 assert.match(crm, /\.rpc\('crm_list_referral_users'/);
 assert.match(crm, /window\.setInterval\(\(\) => void refreshReferralUsers\(\), 30_000\)/);
-assert.match(crm, /roleLabels\[user\.role\][\s\S]*userStatusLabels\[user\.status\]/);
-assert.match(crm, /const threadId = crypto\.randomUUID\(\)[\s\S]*from\('crm_threads'\)\s*\.insert\(\{\s*id: threadId/);
-const threadInsert = crm.match(/from\('crm_threads'\)\s*\.insert\(\{[\s\S]*?\n\s*\}\);/);
-assert.ok(threadInsert, 'thread creation should issue an insert');
-assert.doesNotMatch(threadInsert[0], /\.select\(/);
+assert.match(crmMemberPicker, /roleLabels\[user\.role\] \|\| user\.role/);
+assert.match(crmMemberPicker, /user\.status === 'active'/);
+assert.match(crm, /roleLabels=\{roleLabels\}/);
+assert.match(crm, /\.rpc\('crm_create_thread_atomic',\s*\{/);
+assert.match(crm, /p_recipient_ids: threadType === 'channel' \? \[\] : recipientIds/);
+assert.match(
+  crmMembershipMigration,
+  /CREATE OR REPLACE FUNCTION public\.crm_create_thread_atomic[\s\S]*INSERT INTO public\.crm_threads[\s\S]*auth\.uid\(\)[\s\S]*INSERT INTO public\.crm_thread_participants[\s\S]*INSERT INTO public\.crm_messages/
+);
 assert.match(crm, /crm-attachments/);
 assert.match(crm, /crm_log_audit_export/);
 assert.match(crm, /exportLogs\('csv'\)/);

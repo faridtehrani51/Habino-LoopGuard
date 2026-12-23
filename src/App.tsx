@@ -21,9 +21,18 @@ import { useAccountingShortcuts } from './hooks/useAccountingShortcuts';
 import { useGlobalFormEnterNavigation } from './hooks/useFormEnterNavigation';
 import { HabinoBrandLogo } from './components/common/HabinoBrandLogo';
 import { NotificationBellPopover, SmartNotification } from './components/common/NotificationBellPopover';
+import { PageSkeleton } from './components/common/SkeletonUI';
 import type { LedgerViewId } from './components/ledger/types';
 import type { CrmInitialReference } from './components/TenantCrm';
 import { recordSystemAuditEvent } from './lib/systemAuditService';
+import {
+  DEFAULT_USER_PERSONAL_SETTINGS,
+  getPersonalThemeKey,
+  loadUserPersonalSettings,
+  parseUserPersonalSettings,
+  USER_PERSONAL_SETTINGS_UPDATED_EVENT
+} from './lib/userPersonalSettings';
+import type { UserPersonalSettings } from './lib/userPersonalSettings';
 import {
   applyThemePreset,
   getStoredThemePreset,
@@ -36,9 +45,15 @@ const ISOLATED_ENGINEERING_MODULES = new Set([
 ]);
 
 const ThemeSynchronizer: React.FC = () => {
+  const { currentUser } = useAccounting();
   useEffect(() => {
     const applyTheme = () => {
-      const preference = localStorage.getItem('habino_desktop_theme') || localStorage.getItem('habino_landing_theme');
+      const personalTheme = currentUser
+        ? localStorage.getItem(getPersonalThemeKey(currentUser.id))
+        : null;
+      const preference = personalTheme !== null
+        ? personalTheme === 'system' ? null : personalTheme
+        : localStorage.getItem('habino_desktop_theme') || localStorage.getItem('habino_landing_theme');
       const themePreset = getStoredThemePreset();
       const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
       const hour = new Date().getHours();
@@ -63,7 +78,7 @@ const ThemeSynchronizer: React.FC = () => {
       mediaQuery.removeEventListener?.('change', applyTheme);
       window.removeEventListener('habino-theme-change', handleThemeChange);
     };
-  }, []);
+  }, [currentUser?.id]);
 
   return null;
 };
@@ -126,6 +141,7 @@ import {
   FolderKanban,
   BookOpen,
   Settings as SettingsIcon,
+  User,
   Activity,
   Bot,
   Grid,
@@ -158,7 +174,8 @@ import {
   Search,
   Command,
   Pin,
-  Lock
+  Lock,
+  CheckCircle2
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -223,8 +240,15 @@ const MainLayout: React.FC = () => {
   const [emergencyLocked, setEmergencyLocked] = useState<boolean>(() => sessionStorage.getItem('habino_emergency_locked') === 'true');
   const [lockPinUnlock, setLockPinUnlock] = useState('');
   const [lockPinError, setLockPinError] = useState('');
-  const [lockFailedAttempts, setLockFailedAttempts] = useState(0);
+  const [lockFailedAttempts, setLockFailedAttempts] = useState<number>(() => {
+    const raw = Number(sessionStorage.getItem('habino_emergency_lock_attempts') || '0');
+    return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 4) : 0;
+  });
+  const [lockPinMatched, setLockPinMatched] = useState(false);
   const activateEmergencyLockRef = useRef<(() => void) | null>(null);
+  const unlockEmergencyLockRef = useRef<((pinOverride?: string) => Promise<void>) | null>(null);
+  const lockPinInputRef = useRef<HTMLInputElement | null>(null);
+  const lastWrongFullPinRef = useRef('');
   useEffect(() => {
     sessionStorage.setItem('habino_emergency_locked', emergencyLocked ? 'true' : 'false');
   }, [emergencyLocked]);
@@ -255,6 +279,71 @@ const MainLayout: React.FC = () => {
     installments,
     inventory
   } = useAccounting();
+  useEffect(() => {
+    sessionStorage.setItem('habino_emergency_lock_attempts', String(lockFailedAttempts));
+  }, [lockFailedAttempts]);
+  useEffect(() => {
+    if (!emergencyLocked) {
+      setLockPinMatched(false);
+      lastWrongFullPinRef.current = '';
+      return;
+    }
+    const storedPinHash = sessionStorage.getItem('habino_emergency_pin_hash');
+    if (!storedPinHash || lockPinUnlock.length < 4) {
+      setLockPinMatched(false);
+      if (lockPinUnlock.length < 8) lastWrongFullPinRef.current = '';
+      return;
+    }
+    let active = true;
+    void hashEmergencyPin(lockPinUnlock).then(hashed => {
+      if (!active) return;
+      if (hashed === storedPinHash) {
+        setLockPinMatched(true);
+        setLockPinError('');
+        void unlockEmergencyLockRef.current?.(lockPinUnlock);
+      } else {
+        setLockPinMatched(false);
+        if (lockPinUnlock.length === 8 && lastWrongFullPinRef.current !== lockPinUnlock) {
+          lastWrongFullPinRef.current = lockPinUnlock;
+          void unlockEmergencyLockRef.current?.(lockPinUnlock);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [emergencyLocked, lockPinUnlock]);
+  const [personalSettings, setPersonalSettings] = useState<UserPersonalSettings>(DEFAULT_USER_PERSONAL_SETTINGS);
+  useEffect(() => {
+    if (!currentUser) {
+      setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
+      return;
+    }
+    let active = true;
+    const loadSettings = () => {
+      void loadUserPersonalSettings()
+        .then(value => {
+          if (active) setPersonalSettings(value);
+        })
+        .catch(error => {
+          console.error('Unable to load personal notification preferences.', error);
+          if (active) setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
+        });
+    };
+    const handleSettingsUpdated = (event: Event) => {
+      const value = parseUserPersonalSettings((event as CustomEvent<unknown>).detail);
+      if (value) setPersonalSettings(value);
+    };
+    loadSettings();
+    window.addEventListener(USER_PERSONAL_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(USER_PERSONAL_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+    };
+  }, [currentUser?.id]);
+  useEffect(() => {
+    document.documentElement.dataset.tableDensity = personalSettings.tableDensity;
+  }, [personalSettings.tableDensity]);
   const [mentionNotifications, setMentionNotifications] = useState<SmartNotification[]>([]);
   const [crmNotificationState, setCrmNotificationState] = useState<{
     scope: string;
@@ -455,8 +544,15 @@ const MainLayout: React.FC = () => {
     const scopedCrmNotifications = crmNotificationState.scope === crmScope
       ? crmNotificationState.notifications
       : [];
-    return [...scopedCrmNotifications, ...items, ...mentionNotifications];
-  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule, crmNotificationState, mentionNotifications]);
+    return [...scopedCrmNotifications, ...items, ...mentionNotifications].filter(notification => {
+      if ((notification.kind === 'crm_message' || notification.kind === 'mention') &&
+        !personalSettings.notifications.crmMessages) return false;
+      if ((notification.kind === 'check' || notification.kind === 'installment') &&
+        !personalSettings.notifications.roleDeadlines) return false;
+      if (notification.kind === 'inventory' && !personalSettings.notifications.inventoryAlerts) return false;
+      return true;
+    });
+  }, [currentUser, activeTenant, checks, installments, inventory, canShowNavModule, crmNotificationState, mentionNotifications, personalSettings.notifications]);
 
   useEffect(() => {
     let active = true;
@@ -983,7 +1079,7 @@ const MainLayout: React.FC = () => {
   // If a public link token is present in the URL, render Public Invoice View directly (No login required)
   if (publicInvoiceToken) {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-slate-900 flex items-center justify-center text-white text-sm">در حال بارگذاری صورت‌حساب آنلاین...</div>}>
+      <Suspense fallback={<PageSkeleton className="min-h-screen" label="در حال بارگذاری صورت‌حساب آنلاین..." />}>
         <PublicInvoiceView
           token={publicInvoiceToken}
           onBackToApp={() => {
@@ -1024,7 +1120,7 @@ const MainLayout: React.FC = () => {
             onShowTenantPreview={enterTenantPreview}
             onBackToAdmin={navigateToAdminRoute}
           />
-          <Suspense fallback={<div className="flex min-h-[50vh] items-center justify-center text-sm text-slate-500">در حال بارگذاری کنسول مدیریت...</div>}>
+          <Suspense fallback={<PageSkeleton label="در حال بارگذاری کنسول مدیریت..." />}>
             <HabinoAdminPanel
               onExitAdmin={impersonationSession?.isActive ? leaveAdminRoute : undefined}
               onEnterTenantPreview={enterTenantPreview}
@@ -1095,7 +1191,7 @@ const MainLayout: React.FC = () => {
     return (
       <>
         {stableLocalOrigin && <StableLocalPwaNotice stableLocalOrigin={stableLocalOrigin} />}
-        <Suspense fallback={<div className="h-screen bg-slate-900 flex items-center justify-center text-white text-sm">در حال بارگذاری میزکار دسکتاپ...</div>}>
+        <Suspense fallback={<PageSkeleton className="min-h-screen" label="در حال بارگذاری میزکار دسکتاپ..." />}>
           <HabinoDesktop
             onSwitchToClassicView={() => handleToggleViewMode('classic')}
             onSwitchToLandingView={() => handleToggleViewMode('landing')}
@@ -1146,6 +1242,11 @@ const MainLayout: React.FC = () => {
     ? modularHubItems.filter(item => canShowNavModule(item.id))
     : [];
   const visibleSettingsNavItems = settingsNavItems.filter(item => canShowNavModule(item.id));
+  const canAccessPersonalSettings = Boolean(
+    currentUser &&
+    !isPlatformOperator &&
+    activeTenant?.id !== 'all'
+  );
 
   // ۴. افزونه‌ها و استودیوهای پیشرفته تخصصی (Advanced Studios & Add-ons)
   const advancedStudioItems = [
@@ -1256,6 +1357,7 @@ const MainLayout: React.FC = () => {
     ...visibleCrmNavItems.map(item => item.id),
     ...visibleModularHubItems.map(item => item.id),
     ...visibleSettingsNavItems.map(item => item.id),
+    ...(canAccessPersonalSettings ? ['profile'] : []),
     'studios-toggle',
     ...(activeFlyout === 'studios' ? visibleAdvancedStudioItems.map(item => item.id) : [])
   ];
@@ -1274,10 +1376,13 @@ const MainLayout: React.FC = () => {
 
   const forceReloginFromEmergencyLock = () => {
     sessionStorage.removeItem('habino_emergency_locked');
+    sessionStorage.removeItem('habino_emergency_lock_attempts');
     setEmergencyLocked(false);
     setLockPinUnlock('');
+    setLockPinMatched(false);
     setLockPinError('');
     setLockFailedAttempts(0);
+    lastWrongFullPinRef.current = '';
     void logout().finally(() => {
       setHasDismissedAdminRoute(true);
       navigateToWorkspaceRoute('landing');
@@ -1287,10 +1392,13 @@ const MainLayout: React.FC = () => {
   };
 
   const activateEmergencyLock = () => {
+    sessionStorage.removeItem('habino_emergency_lock_attempts');
     setEmergencyLocked(true);
     setLockPinUnlock('');
+    setLockPinMatched(false);
     setLockPinError('');
     setLockFailedAttempts(0);
+    lastWrongFullPinRef.current = '';
     void recordSystemAuditEvent({
       action: 'EMERGENCY_DESKTOP_LOCKED',
       tenantId: activeTenant?.id || null,
@@ -1300,28 +1408,40 @@ const MainLayout: React.FC = () => {
   };
   activateEmergencyLockRef.current = activateEmergencyLock;
 
-  const unlockEmergencyLock = async () => {
+  const unlockEmergencyLock = async (pinOverride?: string) => {
+    const candidatePin = pinOverride ?? lockPinUnlock;
     const storedPinHash = sessionStorage.getItem('habino_emergency_pin_hash');
     if (!storedPinHash) {
       forceReloginFromEmergencyLock();
       return;
     }
-    const suppliedHash = await hashEmergencyPin(lockPinUnlock);
+    if (!candidatePin) {
+      setLockPinError('پین ورود را وارد کنید.');
+      lockPinInputRef.current?.focus();
+      return;
+    }
+    const suppliedHash = await hashEmergencyPin(candidatePin);
     if (suppliedHash !== storedPinHash) {
       const nextAttempts = lockFailedAttempts + 1;
       setLockPinUnlock('');
+      setLockPinMatched(false);
+      lastWrongFullPinRef.current = '';
       if (nextAttempts >= 5) {
         forceReloginFromEmergencyLock();
         return;
       }
       setLockFailedAttempts(nextAttempts);
       setLockPinError(`پین نامعتبر است (${nextAttempts} از ۵ تلاش مجاز).`);
+      lockPinInputRef.current?.focus();
       return;
     }
+    sessionStorage.removeItem('habino_emergency_lock_attempts');
     setEmergencyLocked(false);
     setLockPinUnlock('');
+    setLockPinMatched(false);
     setLockPinError('');
     setLockFailedAttempts(0);
+    lastWrongFullPinRef.current = '';
     void recordSystemAuditEvent({
       action: 'EMERGENCY_DESKTOP_UNLOCKED',
       tenantId: activeTenant?.id || null,
@@ -1329,44 +1449,78 @@ const MainLayout: React.FC = () => {
       outcome: 'succeeded'
     });
   };
+  unlockEmergencyLockRef.current = unlockEmergencyLock;
 
   if (emergencyLocked) {
     const pinConfigured = Boolean(sessionStorage.getItem('habino_emergency_pin_hash'));
+    const displayUserName = currentUser?.fullName || currentUser?.email || 'کاربر هابینو';
     return (
       <div className="fixed inset-0 z-[200] grid place-items-center bg-slate-950 px-4 text-white" dir="rtl" data-emergency-lock>
         <section role="dialog" aria-modal="true" aria-label="قفل اضطراری میز" className="w-full max-w-sm rounded-3xl border border-white/10 bg-slate-900 p-6 shadow-2xl">
-          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-rose-500/15 text-rose-300">
-            <Lock className="h-7 w-7" />
+          <div className="mx-auto mb-3 grid h-16 w-16 place-items-center overflow-hidden rounded-full border border-white/15 bg-white/10 text-xl font-black text-white">
+            {currentUser?.avatarUrl ? (
+              <img src={currentUser.avatarUrl} alt={displayUserName} className="h-full w-full object-cover" />
+            ) : (
+              <span>{displayUserName.trim().charAt(0)}</span>
+            )}
           </div>
-          <h1 className="text-center text-lg font-black">میز حسابداری قفل شد</h1>
-          <p className="mt-2 text-center text-xs leading-6 text-slate-300">
-            {pinConfigured
-              ? 'تمامی فرم‌ها، داشبورد و اطلاعات مالی از نمایش خارج شده‌اند. برای بازگشایی، پین یا رمز حساب خود را وارد کنید.'
-              : 'تمامی فرم‌ها، داشبورد و اطلاعات مالی از نمایش خارج شده‌اند. برای ادامه، باید با رمز عبور حساب مجدداً وارد شوید.'}
+          <h1 className="text-center text-base font-black">{displayUserName}</h1>
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-center text-xs text-slate-300">
+            <Lock className="h-3.5 w-3.5 text-rose-300" />
+            <span>
+              {pinConfigured
+                ? 'میز کار موقتاً قفل شد · برای بازگشت سریع، پین را وارد کنید'
+                : 'میز کار قفل شد · برای ادامه با رمز عبور حساب وارد شوید'}
+            </span>
           </p>
           {pinConfigured ? (
             <div className="mt-5 space-y-3">
-              <input
-                type="password"
-                inputMode="numeric"
-                autoFocus
-                value={lockPinUnlock}
-                onChange={event => setLockPinUnlock(event.target.value.replace(/\D/g, '').slice(0, 8))}
-                onKeyDown={event => { if (event.key === 'Enter') void unlockEmergencyLock(); }}
-                placeholder="پین بازگشایی"
-                aria-label="پین بازگشایی میز"
-                className="h-12 w-full rounded-xl border border-white/10 bg-slate-950 px-3 text-center text-sm tracking-[0.35em]"
-              />
-              <button type="button" onClick={() => void unlockEmergencyLock()} className="h-12 w-full rounded-xl bg-emerald-600 text-sm font-bold transition-colors hover:bg-emerald-500">
-                بازگشایی میز
-              </button>
-              <button type="button" onClick={forceReloginFromEmergencyLock} className="h-11 w-full rounded-xl border border-white/15 bg-white/5 text-xs font-bold text-slate-200 transition-colors hover:bg-white/10">
-                خروج و ورود مجدد با رمز عبور
+              <div className="relative">
+                <input
+                  ref={lockPinInputRef}
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  autoFocus
+                  autoComplete="off"
+                  value={lockPinUnlock}
+                  onChange={event => {
+                    const digits = event.target.value.replace(/\D/g, '').slice(0, 8);
+                    setLockPinUnlock(digits);
+                    if (lockPinError && digits.length > 0) setLockPinError('');
+                  }}
+                  onKeyDown={event => { if (event.key === 'Enter') void unlockEmergencyLock(); }}
+                  placeholder="پین ورود (۴ تا ۸ رقم)"
+                  aria-label="پین بازگشایی میز"
+                  className={`h-12 w-full rounded-xl border bg-slate-950 px-10 text-center text-base tracking-[0.45em] transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400/40 ${
+                    lockPinMatched ? 'border-emerald-400' : lockPinError ? 'border-rose-400/70' : 'border-white/15'
+                  }`}
+                />
+                {lockPinMatched && (
+                  <CheckCircle2
+                    aria-label="پین تایید شد"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-400"
+                  />
+                )}
+              </div>
+              <p className="text-center text-[11px] leading-5 text-slate-400">
+                با تکمیل پین صحیح، میز بلافاصله باز می‌شود · پس از ۵ تلاش اشتباه، ورود مجدد با رمز عبور الزامی است.
+              </p>
+              <button
+                type="button"
+                onClick={forceReloginFromEmergencyLock}
+                className="h-10 w-full cursor-pointer rounded-xl border border-white/15 bg-white/5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10"
+              >
+                پین را فراموش کرده‌ام / ورود با رمز عبور
               </button>
             </div>
           ) : (
             <div className="mt-5 space-y-3">
-              <button type="button" onClick={forceReloginFromEmergencyLock} className="h-12 w-full rounded-xl bg-rose-600 text-sm font-bold transition-colors hover:bg-rose-500">
+              <button
+                type="button"
+                onClick={forceReloginFromEmergencyLock}
+                className="h-11 w-full cursor-pointer rounded-xl bg-rose-600 text-xs font-bold transition-colors hover:bg-rose-500"
+              >
                 خروج و ورود مجدد با رمز عبور
               </button>
             </div>
@@ -1449,7 +1603,7 @@ const MainLayout: React.FC = () => {
             {themeSaveFeedback && (
               <span role="status" aria-live="polite" className="sr-only">{themeSaveFeedback}</span>
             )}
-            <button
+            {personalSettings.shortcutHints && <button
               type="button"
               onClick={() => shortcuts.setHelpOpen(true)}
               className="hidden h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-muted)] transition-colors hover:text-[var(--habino-accent)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] sm:flex"
@@ -1457,11 +1611,11 @@ const MainLayout: React.FC = () => {
               aria-label="نمایش راهنمای میانبرهای کیبورد"
             >
               <Keyboard className="h-4 w-4" />
-            </button>
+            </button>}
             <button
               type="button"
               onClick={activateEmergencyLock}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 transition-colors hover:bg-rose-100 focus-visible:ring-2 focus-visible:ring-rose-500"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] text-[var(--habino-ink-muted)] transition-colors hover:bg-[var(--habino-surface-hover)] hover:text-[var(--habino-danger)] focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)]"
               title="قفل اضطراری میز (Alt+L)"
               aria-label="قفل اضطراری میز"
             >
@@ -1819,7 +1973,7 @@ const MainLayout: React.FC = () => {
             )}
 
             {/* ۳. تنظیمات و نگهداری */}
-            {visibleSettingsNavItems.length > 0 && (
+            {(visibleSettingsNavItems.length > 0 || canAccessPersonalSettings) && (
               <div className="space-y-1 pt-2 border-t border-[#dce8e7] dark:border-[#23454c]">
                 {isDesktopSidebarExpanded && (
                   <span className="block px-3 mb-1 text-[10px] font-bold text-[#78909a]">
@@ -1905,6 +2059,29 @@ const MainLayout: React.FC = () => {
                     </div>
                   );
                 })}
+                {canAccessPersonalSettings && (
+                  <button
+                    type="button"
+                    onClick={event => {
+                      shortcuts.engageMenuNavigation(event.currentTarget);
+                      setActiveTab('profile');
+                      closeSidebarFlyout();
+                      setMobileMenuOpen(false);
+                    }}
+                    onKeyDown={shortcuts.handleNavigationKeyDown}
+                    data-accounting-nav
+                    tabIndex={effectiveRovingNavId === 'profile' ? 0 : -1}
+                    aria-current={activeTab === 'profile' ? 'page' : undefined}
+                    className={`w-full flex items-center ${isDesktopSidebarExpanded ? 'justify-start' : 'justify-center'} gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      activeTab === 'profile'
+                        ? 'bg-[#1e877d] text-white'
+                        : 'text-[#4c646c] dark:text-[#b7d0ce] hover:bg-[#e8f6f4] dark:hover:bg-[#163338] hover:text-[#1e877d]'
+                    } focus-visible:ring-2 focus-visible:ring-[var(--habino-accent)] focus-visible:outline-none`}
+                  >
+                    <User className={`w-4 h-4 shrink-0 ${activeTab === 'profile' ? 'text-white' : 'text-[#78909a]'}`} />
+                    {isDesktopSidebarExpanded ? <span>تنظیمات من</span> : <span className="lg:hidden">تنظیمات من</span>}
+                  </button>
+                )}
               </div>
             )}
 
@@ -2038,10 +2215,7 @@ const MainLayout: React.FC = () => {
         >
           {activeTab === 'profile' ? (
             <Suspense fallback={
-              <div className="flex flex-col items-center justify-center p-12 min-h-[400px] text-slate-500 gap-3">
-                <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                <span className="text-xs font-semibold">در حال بارگذاری پروفایل کاربر...</span>
-              </div>
+              <PageSkeleton label="در حال بارگذاری پروفایل کاربر..." />
             }>
               <UserProfilePage
                 onBack={() => setActiveTab('dashboard')}
@@ -2068,10 +2242,7 @@ const MainLayout: React.FC = () => {
             onOpenLicenseModal={() => setUpgradeModalOpen(true)}
           >
             <Suspense fallback={
-              <div className="flex flex-col items-center justify-center p-12 min-h-[400px] text-slate-500 gap-3">
-                <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                <span className="text-xs font-semibold">در حال بارگذاری ماژول تخصصی...</span>
-              </div>
+              <PageSkeleton label="در حال بارگذاری ماژول تخصصی..." />
             }>
               {activeTab === 'dashboard' && (
                 <Dashboard

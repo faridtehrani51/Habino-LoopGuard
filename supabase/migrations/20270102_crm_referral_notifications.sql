@@ -1,8 +1,5 @@
 BEGIN;
 
-ALTER TABLE public.crm_messages REPLICA IDENTITY FULL;
-ALTER TABLE public.crm_thread_events REPLICA IDENTITY FULL;
-
 DO $publication$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -123,6 +120,7 @@ AS $$
      AND author.id::text = message.author_id::text
     WHERE referral.tenant_id = p_tenant_id
       AND referral.event_type = 'thread_forwarded'
+      AND referral.actor_id::text <> auth.uid()::text
       AND thread.archived_at IS NULL
       AND public.crm_can_access_thread(p_tenant_id, thread.id)
       AND COALESCE(referral.details->'recipient_ids', '[]'::jsonb)

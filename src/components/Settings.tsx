@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAccounting } from '../lib/store';
 import { requestSupabaseLogin } from '../lib/supabaseAuth';
+import { supabase } from '../lib/supabase';
 import { EmergencyLockPinCard } from './EmergencyLockPinCard';
 import { CurrencyType, InvoiceTemplate, InvoiceDesignConfig, SSODisketteConfig } from '../types';
 import {
@@ -289,12 +290,39 @@ export const Settings: React.FC<SettingsProps> = ({
     currentUser?.themePreset || settings.themePreset || getStoredThemePreset()
   );
   const [showResetModal, setShowResetModal] = useState(false);
+  const [resetMfaFactorId, setResetMfaFactorId] = useState<string | null>(null);
+  const [resetMfaCode, setResetMfaCode] = useState('');
+  const [resetMfaStatus, setResetMfaStatus] = useState<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle');
   const [resetMode, setResetMode] = useState<'preserve_inventory' | 'full'>('preserve_inventory');
   const [isResetting, setIsResetting] = useState(false);
   const [confirmPhraseInput, setConfirmPhraseInput] = useState('');
   const [acknowledgedRisk, setAcknowledgedRisk] = useState(false);
   const [resetProgressStep, setResetProgressStep] = useState('');
   const [resetNotice, setResetNotice] = useState<{ message: string; kind: 'success' | 'error' | 'warning' } | null>(null);
+
+  useEffect(() => {
+    if (!showResetModal || currentUser?.role !== 'tenant_owner') return;
+    let active = true;
+    setResetMfaStatus('loading');
+    Promise.resolve()
+      .then(() => supabase.auth.mfa.listFactors())
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setResetMfaStatus('error');
+          return;
+        }
+        const verifiedFactor = data.totp.find(factor => factor.status === 'verified');
+        setResetMfaFactorId(verifiedFactor?.id || null);
+        setResetMfaStatus(verifiedFactor ? 'ready' : 'missing');
+      })
+      .catch(() => {
+        if (active) setResetMfaStatus('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [showResetModal, currentUser?.role]);
 
   const handleThemePreferenceChange = async (preference: 'auto' | 'light' | 'dark') => {
     setThemePreference(preference);
@@ -555,6 +583,9 @@ export const Settings: React.FC<SettingsProps> = ({
     setShowResetModal(false);
     setConfirmPhraseInput('');
     setAcknowledgedRisk(false);
+    setResetMfaCode('');
+    setResetMfaFactorId(null);
+    setResetMfaStatus('idle');
   };
 
   const handleConfirmFactoryReset = async () => {
@@ -574,9 +605,33 @@ export const Settings: React.FC<SettingsProps> = ({
 
     setIsResetting(true);
     setResetNotice(null);
-    setResetProgressStep('در حال ابطال صف‌های آفلاین و پاکسازی کش محلی...');
     let completedResetMessage = '';
     try {
+      if (currentUser?.role === 'tenant_owner') {
+        if (!resetMfaFactorId || resetMfaStatus !== 'ready') {
+          throw new Error(
+            resetMfaStatus === 'missing'
+              ? 'برای ریست فکتوری ابتدا TOTP را از «تنظیمات من > امنیت» فعال کنید.'
+              : 'وضعیت MFA قابل تایید نیست؛ ریست فکتوری تا آماده‌شدن احراز هویت دومرحله‌ای متوقف شد.'
+          );
+        }
+        if (!/^\d{6}$/.test(resetMfaCode)) {
+          throw new Error('کد شش‌رقمی برنامه احراز هویت را وارد کنید.');
+        }
+        const { data: challenge, error: challengeError } = await supabase.auth.mfa.challenge({
+          factorId: resetMfaFactorId
+        });
+        if (challengeError) throw new Error(challengeError.message);
+        const { error: verifyError } = await supabase.auth.mfa.verify({
+          factorId: resetMfaFactorId,
+          challengeId: challenge.id,
+          code: resetMfaCode
+        });
+        if (verifyError) throw new Error('کد احراز هویت دومرحله‌ای صحیح نیست.');
+        setResetMfaCode('');
+      }
+
+      setResetProgressStep('در حال ابطال صف‌های آفلاین و پاکسازی کش محلی...');
       const progressTimer = window.setTimeout(() => {
         setResetProgressStep('در حال پاکسازی و همگام‌سازی نهایی با سرور...');
       }, 700);
@@ -773,7 +828,13 @@ export const Settings: React.FC<SettingsProps> = ({
             <button
               type="button"
               id="factory-reset-btn"
-              onClick={() => setShowResetModal(true)}
+              onClick={() => {
+                setResetNotice(null);
+                setResetMfaCode('');
+                setResetMfaFactorId(null);
+                setResetMfaStatus(currentUser?.role === 'tenant_owner' ? 'loading' : 'idle');
+                setShowResetModal(true);
+              }}
               disabled={isReadOnlyImpersonation}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-rose-300 bg-white text-rose-700 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
             >
@@ -935,7 +996,7 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
             </section>
           )}
-          <EmergencyLockPinCard />
+          <EmergencyLockPinCard readOnly={isReadOnlyImpersonation} />
           <SecuritySettingsTab />
         </div>
       )}
@@ -2298,6 +2359,40 @@ export const Settings: React.FC<SettingsProps> = ({
               />
             </div>
 
+            {currentUser?.role === 'tenant_owner' && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3.5 space-y-2" dir="rtl">
+                <p className="text-xs font-bold text-sky-950">تایید دومرحله‌ای مالک (Supabase TOTP)</p>
+                {resetMfaStatus === 'loading' && (
+                  <p role="status" className="text-[11px] text-sky-900">در حال بررسی عامل احراز هویت...</p>
+                )}
+                {resetMfaStatus === 'missing' && (
+                  <p role="alert" className="text-[11px] text-rose-800">
+                    برای اجرای ریست فکتوری، ابتدا احراز هویت TOTP را از «تنظیمات من &gt; امنیت» فعال کنید.
+                  </p>
+                )}
+                {resetMfaStatus === 'error' && (
+                  <p role="alert" className="text-[11px] text-rose-800">
+                    وضعیت MFA از Supabase قابل دریافت نیست؛ عملیات تا رفع مشکل غیرفعال است.
+                  </p>
+                )}
+                {resetMfaStatus === 'ready' && (
+                  <>
+                    <p className="text-[11px] text-sky-900">کد شش‌رقمی برنامه احراز هویت را برای این عملیات وارد کنید.</p>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={resetMfaCode}
+                      onChange={event => setResetMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      disabled={isResetting}
+                      aria-label="کد شش‌رقمی MFA برای ریست فکتوری"
+                      className="h-10 w-full rounded-lg border border-sky-300 bg-white px-3 text-center tracking-[0.3em] text-xs"
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
             <label className="flex items-start gap-2.5 p-2 rounded-lg cursor-pointer text-xs text-slate-700 hover:bg-slate-50">
               <input
                 type="checkbox"
@@ -2333,11 +2428,15 @@ export const Settings: React.FC<SettingsProps> = ({
                 disabled={
                   isResetting ||
                   !acknowledgedRisk ||
+                  (currentUser?.role === 'tenant_owner' &&
+                    (resetMfaStatus !== 'ready' || !resetMfaFactorId || !/^\d{6}$/.test(resetMfaCode))) ||
                   (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
                 }
                 className={`px-5 py-2 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   isResetting ||
                   !acknowledgedRisk ||
+                  (currentUser?.role === 'tenant_owner' &&
+                    (resetMfaStatus !== 'ready' || !resetMfaFactorId || !/^\d{6}$/.test(resetMfaCode))) ||
                   (confirmPhraseInput.trim() !== 'حذف داده‌های مالی' && confirmPhraseInput.trim().toUpperCase() !== 'RESET')
                     ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
                     : resetMode === 'full'
