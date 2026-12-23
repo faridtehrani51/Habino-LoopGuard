@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   User,
   Building2,
@@ -12,7 +12,6 @@ import {
   Loader2,
   Camera,
   SlidersHorizontal,
-  Settings2,
   ShieldCheck,
   Bell,
   MessageSquare,
@@ -38,6 +37,18 @@ interface UserProfilePageProps {
   onSwitchAccount: () => void;
   onLogout: () => void;
 }
+
+const INPUT_CLASS =
+  'h-10 w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 text-xs text-[var(--habino-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--habino-accent)]/25 disabled:opacity-60';
+
+const SECONDARY_BTN_CLASS =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3.5 py-2 text-xs font-bold text-[var(--habino-ink-body)] transition-colors hover:bg-[var(--habino-surface-hover)] disabled:cursor-not-allowed disabled:opacity-50';
+
+const PRIMARY_BTN_CLASS =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--habino-accent)] px-3.5 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] transition-colors hover:bg-[var(--habino-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50';
+
+const DANGER_BTN_CLASS =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3.5 py-2 text-xs font-bold text-[var(--habino-danger)] transition-colors hover:bg-[var(--habino-surface-hover)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export const UserProfilePage: React.FC<UserProfilePageProps> = ({
   onBack,
@@ -69,6 +80,7 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
   const [mfaLoading, setMfaLoading] = useState(false);
   const [mfaAvailable, setMfaAvailable] = useState<boolean | null>(null);
   const [mfaFeedback, setMfaFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const lastAutoMfaAttemptRef = useRef('');
   const [settings, setSettings] = useState<UserPersonalSettings>(DEFAULT_USER_PERSONAL_SETTINGS);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
@@ -142,23 +154,6 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       active = false;
     };
   }, [currentUser?.id, isReadOnlyImpersonation]);
-
-  if (!currentUser) {
-    return (
-      <div className="mx-auto max-w-2xl p-6" dir="rtl">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center dark:border-[#23454c] dark:bg-[#122329]">
-          <p className="text-sm font-bold text-slate-800 dark:text-white">برای مشاهده پروفایل کاربری ابتدا وارد سامانه شوید.</p>
-          <button
-            type="button"
-            onClick={onSwitchAccount}
-            className="mt-4 rounded-xl bg-[var(--habino-accent)] px-5 py-2.5 text-xs font-bold text-[var(--habino-accent-contrast)]"
-          >
-            ورود به حساب
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,9 +282,9 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       }
       void recordSystemAuditEvent({
         action: 'PASSWORD_CHANGED',
-        tenantId: currentUser.tenantId || activeTenant?.id || null,
+        tenantId: currentUser?.tenantId || activeTenant?.id || null,
         resourceType: 'auth_account',
-        resourceId: currentUser.id,
+        resourceId: currentUser?.id,
         outcome: 'succeeded'
       });
       setCurrentPassword('');
@@ -307,7 +302,7 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
   };
 
   const handleSavePreferences = async () => {
-    if (isReadOnlyImpersonation) return;
+    if (isReadOnlyImpersonation || !currentUser) return;
     setSettingsSaving(true);
     setSettingsFeedback(null);
     try {
@@ -330,6 +325,7 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
     if (isReadOnlyImpersonation) return;
     setMfaLoading(true);
     setMfaFeedback(null);
+    lastAutoMfaAttemptRef.current = '';
     try {
       const { data, error } = await supabase.auth.mfa.enroll({
         factorType: 'totp',
@@ -353,9 +349,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
     }
   };
 
-  const handleVerifyMfaEnrollment = async () => {
+  const handleVerifyMfaEnrollment = async (codeOverride?: string) => {
     if (isReadOnlyImpersonation) return;
-    if (!mfaEnrollment || !/^\d{6}$/.test(mfaCode)) {
+    const candidateCode = (codeOverride ?? mfaCode).trim();
+    if (!mfaEnrollment || !/^\d{6}$/.test(candidateCode)) {
       setMfaFeedback({ type: 'error', text: 'کد شش‌رقمی برنامه احراز هویت را وارد کنید.' });
       return;
     }
@@ -369,12 +366,13 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       const { error: verifyError } = await supabase.auth.mfa.verify({
         factorId: mfaEnrollment.id,
         challengeId: challenge.id,
-        code: mfaCode
+        code: candidateCode
       });
       if (verifyError) throw new Error('کد تایید معتبر نیست.');
       setMfaFactorId(mfaEnrollment.id);
       setMfaEnrollment(null);
       setMfaCode('');
+      lastAutoMfaAttemptRef.current = '';
       setMfaFeedback({ type: 'success', text: 'احراز هویت دومرحله‌ای TOTP فعال شد.' });
     } catch (error) {
       setMfaFeedback({
@@ -386,9 +384,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
     }
   };
 
-  const handleDisableMfa = async () => {
+  const handleDisableMfa = async (codeOverride?: string) => {
     if (isReadOnlyImpersonation) return;
-    if (!mfaFactorId || !/^\d{6}$/.test(mfaCode)) {
+    const candidateCode = (codeOverride ?? mfaCode).trim();
+    if (!mfaFactorId || !/^\d{6}$/.test(candidateCode)) {
       setMfaFeedback({ type: 'error', text: 'برای غیرفعال‌سازی، کد فعلی برنامه احراز هویت را وارد کنید.' });
       return;
     }
@@ -402,13 +401,14 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       const { error: verifyError } = await supabase.auth.mfa.verify({
         factorId: mfaFactorId,
         challengeId: challenge.id,
-        code: mfaCode
+        code: candidateCode
       });
       if (verifyError) throw new Error('کد فعلی معتبر نیست.');
       const { error: unenrollError } = await supabase.auth.mfa.unenroll({ factorId: mfaFactorId });
       if (unenrollError) throw new Error(unenrollError.message);
       setMfaFactorId(null);
       setMfaCode('');
+      lastAutoMfaAttemptRef.current = '';
       setMfaFeedback({ type: 'success', text: 'احراز هویت دومرحله‌ای غیرفعال شد.' });
     } catch (error) {
       setMfaFeedback({
@@ -419,6 +419,25 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       setMfaLoading(false);
     }
   };
+
+  // Auto-submit TOTP codes once all 6 digits are entered without requiring an extra click.
+  useEffect(() => {
+    if (isReadOnlyImpersonation || mfaLoading) return;
+    if (!/^\d{6}$/.test(mfaCode)) {
+      if (mfaCode.length < 6) lastAutoMfaAttemptRef.current = '';
+      return;
+    }
+    const mode = mfaEnrollment ? `enroll:${mfaEnrollment.id}` : mfaFactorId ? `disable:${mfaFactorId}` : '';
+    if (!mode) return;
+    const attemptKey = `${mode}:${mfaCode}`;
+    if (lastAutoMfaAttemptRef.current === attemptKey) return;
+    lastAutoMfaAttemptRef.current = attemptKey;
+    if (mfaEnrollment) {
+      void handleVerifyMfaEnrollment(mfaCode);
+    } else if (mfaFactorId) {
+      void handleDisableMfa(mfaCode);
+    }
+  }, [mfaCode, mfaEnrollment, mfaFactorId, isReadOnlyImpersonation, mfaLoading]);
 
   const handleSignOutOtherSessions = async () => {
     if (isReadOnlyImpersonation) return;
@@ -439,6 +458,23 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
     }
   };
 
+  if (!currentUser) {
+    return (
+      <div className="mx-auto max-w-2xl p-6" dir="rtl">
+        <div className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-6 text-center">
+          <p className="text-sm font-bold text-[var(--habino-ink)]">برای مشاهده پروفایل کاربری ابتدا وارد سامانه شوید.</p>
+          <button
+            type="button"
+            onClick={onSwitchAccount}
+            className={`mt-4 ${PRIMARY_BTN_CLASS}`}
+          >
+            ورود به حساب
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const passwordStrength = newPassword.length === 0 ? 0
     : Math.min(100,
       (newPassword.length >= 8 ? 25 : 0) +
@@ -449,20 +485,36 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
   const passwordStrengthLabel = passwordStrength <= 25 ? 'ضعیف'
     : passwordStrength <= 50 ? 'متوسط'
       : passwordStrength <= 75 ? 'خوب' : 'قوی';
+  const passwordStrengthWidthClass = passwordStrength === 0
+    ? 'w-0'
+    : passwordStrength <= 25
+      ? 'w-1/4'
+      : passwordStrength <= 50
+        ? 'w-1/2'
+        : passwordStrength <= 75
+          ? 'w-3/4'
+          : 'w-full';
+  const passwordStrengthColorClass = passwordStrength <= 25
+    ? 'bg-rose-500'
+    : passwordStrength <= 50
+      ? 'bg-amber-500'
+      : passwordStrength <= 75
+        ? 'bg-sky-500'
+        : 'bg-emerald-500';
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6" dir="rtl" data-user-profile-page>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-black text-slate-900 dark:text-white">پروفایل و امنیت حساب من</h2>
-          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+          <h2 className="text-lg font-black text-[var(--habino-ink)]">پروفایل و امنیت حساب من</h2>
+          <p className="mt-0.5 text-xs text-[var(--habino-ink-muted)]">
             مدیریت مشخصات شخصی، تغییر رمز عبور و پین قفل اضطراری میز کار؛ کاملاً مجزا از تنظیمات سازمان.
           </p>
         </div>
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 dark:border-[#23454c] dark:bg-[#122329] dark:text-slate-200 dark:hover:bg-[#193038]"
+          className={SECONDARY_BTN_CLASS}
         >
           <ArrowRight className="h-4 w-4" />
           بازگشت به داشبورد
@@ -481,10 +533,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
             type="button"
             aria-current={activeSection === section ? 'page' : undefined}
             onClick={() => setActiveSection(section)}
-            className={`inline-flex h-11 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+            className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-bold transition-colors ${
               activeSection === section
                 ? 'border-[var(--habino-accent)] bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)]'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#23454c] dark:bg-[#122329] dark:text-slate-200 dark:hover:bg-[#193038]'
+                : 'border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-body)] hover:bg-[var(--habino-surface-hover)]'
             }`}
           >
             <Icon className="h-4 w-4" />
@@ -494,403 +546,487 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       </nav>
 
       {activeSection === 'profile' && (
-      <div className="space-y-5">
-      {isReadOnlyImpersonation && (
-        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          این نشست پشتیبانی فقط‌خواندنی است؛ تغییر مشخصات، تنظیمات امنیتی و ترجیحات غیرفعال هستند.
-        </p>
-      )}
-      {/* Identity Summary */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="relative">
-            {avatarPreview ? (
-              <img
-                src={avatarPreview}
-                alt={currentUser.fullName}
-                className="h-20 w-20 rounded-2xl object-cover ring-2 ring-slate-200 dark:ring-[#23454c]"
-              />
-            ) : (
-              <div className="grid h-20 w-20 place-items-center rounded-2xl bg-[var(--habino-accent)] text-2xl font-black text-[var(--habino-accent-contrast)]">
-                {(fullName || currentUser.fullName || 'ک').trim().charAt(0)}
-              </div>
-            )}
-            {!isReadOnlyImpersonation && (
-              <label
-                className="absolute -bottom-1.5 -left-1.5 grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs hover:bg-slate-50 dark:border-[#23454c] dark:bg-[#193038] dark:text-white"
-                title="تغییر تصویر پروفایل"
-              >
-                {avatarUploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={event => void handleAvatarFile(event.target.files?.[0])}
-                />
-              </label>
-            )}
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="truncate text-base font-black text-slate-900 dark:text-white">{currentUser.fullName}</h3>
-            <p className="truncate text-xs text-slate-600 dark:text-slate-300" dir="ltr">
-              {currentUser.email || currentUser.phone}
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
-                <Shield className="h-3 w-3" />
-                {ROLE_DETAILS_FA[currentUser.role]?.title || currentUser.role}
-              </span>
-              {activeTenant && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-slate-200">
-                  <Building2 className="h-3 w-3" />
-                  {activeTenant.name}
-                </span>
-              )}
-              {activeTenant?.subscription?.planNameFa && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
-                  <Briefcase className="h-3 w-3" />
-                  {activeTenant.subscription.planNameFa}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Personal Info Form */}
-      <form
-        onSubmit={e => void handleSaveProfile(e)}
-        className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]"
-      >
-        <div className="mb-4 flex items-center gap-2">
-          <User className="h-4 w-4 text-[var(--habino-accent)]" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">مشخصات فردی</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>نام و نام خانوادگی</span>
-            <input
-              value={fullName}
-              onChange={e => setFullName(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>شماره تماس</span>
-            <input
-              value={phone}
-              onChange={e => setPhone(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              dir="ltr"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>عنوان شغلی</span>
-            <input
-              value={jobTitle}
-              onChange={e => setJobTitle(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>کد ملی / پرسنلی</span>
-            <input
-              value={nationalCode}
-              onChange={e => setNationalCode(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              dir="ltr"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200 sm:col-span-2">
-            <span>شرح کوتاه شغلی</span>
-            <textarea
-              value={bio}
-              onChange={e => setBio(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              rows={3}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="submit"
-            disabled={profileSaving || isReadOnlyImpersonation}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-xs font-bold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
-          >
-            {profileSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {profileSaving ? 'در حال ذخیره...' : 'ذخیره مشخصات من'}
-          </button>
-          {profileFeedback && (
+        <div className="space-y-5">
+          {isReadOnlyImpersonation && (
             <p
-              role={profileFeedback.type === 'error' ? 'alert' : 'status'}
-              className={`flex items-center gap-1.5 text-xs font-semibold ${profileFeedback.type === 'error' ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}
+              role="status"
+              className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-4 py-3 text-xs text-[var(--habino-warning)]"
             >
-              {profileFeedback.type === 'error' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
-              {profileFeedback.text}
+              این نشست پشتیبانی فقط‌خواندنی است؛ تغییر مشخصات، تنظیمات امنیتی و ترجیحات غیرفعال هستند.
             </p>
           )}
+          {/* Identity Summary */}
+          <section className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="relative">
+                {avatarPreview ? (
+                  <img
+                    src={avatarPreview}
+                    alt={currentUser.fullName}
+                    className="h-20 w-20 rounded-2xl object-cover ring-2 ring-[var(--habino-border)]"
+                  />
+                ) : (
+                  <div className="grid h-20 w-20 place-items-center rounded-2xl bg-[var(--habino-accent)] text-2xl font-black text-[var(--habino-accent-contrast)]">
+                    {(fullName || currentUser.fullName || 'ک').trim().charAt(0)}
+                  </div>
+                )}
+                {!isReadOnlyImpersonation && (
+                  <label
+                    className="absolute -bottom-1.5 -left-1.5 grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-body)] hover:bg-[var(--habino-surface-hover)]"
+                    title="تغییر تصویر پروفایل"
+                  >
+                    {avatarUploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={event => void handleAvatarFile(event.target.files?.[0])}
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <h3 className="truncate text-base font-black text-[var(--habino-ink)]">{currentUser.fullName}</h3>
+                <p className="truncate text-xs text-[var(--habino-ink-muted)]" dir="ltr">
+                  {currentUser.email || currentUser.phone}
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-semibold text-[var(--habino-ink-body)]">
+                  <span className="inline-flex items-center gap-1 text-[var(--habino-accent)]">
+                    <Shield className="h-3 w-3" />
+                    {ROLE_DETAILS_FA[currentUser.role]?.title || currentUser.role}
+                  </span>
+                  {activeTenant && (
+                    <span className="inline-flex items-center gap-1 text-[var(--habino-ink-muted)]">
+                      <Building2 className="h-3 w-3" />
+                      {activeTenant.name}
+                    </span>
+                  )}
+                  {activeTenant?.subscription?.planNameFa && (
+                    <span className="inline-flex items-center gap-1 text-[var(--habino-positive)]">
+                      <Briefcase className="h-3 w-3" />
+                      {activeTenant.subscription.planNameFa}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Personal Info Form */}
+          <form
+            onSubmit={e => void handleSaveProfile(e)}
+            className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5"
+          >
+            <div className="mb-4 flex items-center gap-2">
+              <User className="h-4 w-4 text-[var(--habino-accent)]" />
+              <h3 className="text-sm font-bold text-[var(--habino-ink)]">مشخصات فردی</h3>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>نام و نام خانوادگی</span>
+                <input
+                  value={fullName}
+                  onChange={e => setFullName(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>شماره تماس</span>
+                <input
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  dir="ltr"
+                  className={`${INPUT_CLASS} text-left`}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>عنوان شغلی</span>
+                <input
+                  value={jobTitle}
+                  onChange={e => setJobTitle(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>کد ملی / پرسنلی</span>
+                <input
+                  value={nationalCode}
+                  onChange={e => setNationalCode(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  dir="ltr"
+                  className={`${INPUT_CLASS} text-left`}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)] sm:col-span-2">
+                <span>شرح کوتاه شغلی</span>
+                <textarea
+                  value={bio}
+                  onChange={e => setBio(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  rows={3}
+                  className="w-full rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] px-3 py-2 text-xs text-[var(--habino-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--habino-accent)]/25 disabled:opacity-60"
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={profileSaving || isReadOnlyImpersonation}
+                className={PRIMARY_BTN_CLASS}
+              >
+                {profileSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {profileSaving ? 'در حال ذخیره...' : 'ذخیره مشخصات من'}
+              </button>
+              {profileFeedback && (
+                <p
+                  role={profileFeedback.type === 'error' ? 'alert' : 'status'}
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    profileFeedback.type === 'error'
+                      ? 'text-[var(--habino-danger)]'
+                      : 'text-[var(--habino-positive)]'
+                  }`}
+                >
+                  {profileFeedback.type === 'error' ? (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  )}
+                  {profileFeedback.text}
+                </p>
+              )}
+            </div>
+          </form>
         </div>
-      </form>
-      </div>
       )}
 
       {activeSection === 'security' && (
-      <div className="space-y-5">
-      <form
-        onSubmit={e => void handleChangePassword(e)}
-        className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]"
-      >
-        <div className="mb-4 flex items-center gap-2">
-          <KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">تغییر رمز عبور حساب</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>رمز عبور فعلی (برای تایید هویت)</span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={e => setCurrentPassword(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              required
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>رمز عبور جدید</span>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              placeholder="حداقل ۸ کاراکتر"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-          <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <span>تکرار رمز عبور جدید</span>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              disabled={isReadOnlyImpersonation}
-              placeholder="تکرار دقیق رمز جدید"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white disabled:opacity-60"
-            />
-          </label>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="submit"
-            disabled={passwordSaving || isReadOnlyImpersonation}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+        <div className="space-y-5">
+          <form
+            onSubmit={e => void handleChangePassword(e)}
+            className="rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5"
           >
-            {passwordSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {passwordSaving ? 'در حال تغییر رمز...' : 'به‌روزرسانی رمز عبور'}
-          </button>
-          {passwordFeedback && (
-            <p
-              role={passwordFeedback.type === 'error' ? 'alert' : 'status'}
-              className={`flex items-center gap-1.5 text-xs font-semibold ${passwordFeedback.type === 'error' ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}
-            >
-              {passwordFeedback.type === 'error' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
-              {passwordFeedback.text}
-            </p>
-          )}
-        </div>
-        {newPassword && (
-          <div className="mt-3" aria-label={`قدرت رمز: ${passwordStrengthLabel}`}>
-            <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
-              <span>قدرت رمز عبور</span><span>{passwordStrengthLabel}</span>
+            <div className="mb-4 flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-[var(--habino-positive)]" />
+              <h3 className="text-sm font-bold text-[var(--habino-ink)]">تغییر رمز عبور حساب</h3>
             </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-              <div
-                className={`h-full transition-all ${passwordStrength <= 25 ? 'bg-rose-500' : passwordStrength <= 50 ? 'bg-amber-500' : passwordStrength <= 75 ? 'bg-sky-500' : 'bg-emerald-500'}`}
-                style={{ width: `${passwordStrength}%` }}
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>رمز عبور فعلی (برای تایید هویت)</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={e => setCurrentPassword(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  required
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>رمز عبور جدید</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  placeholder="حداقل ۸ کاراکتر"
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>تکرار رمز عبور جدید</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  disabled={isReadOnlyImpersonation}
+                  placeholder="تکرار دقیق رمز جدید"
+                  className={INPUT_CLASS}
+                />
+              </label>
             </div>
-          </div>
-        )}
-      </form>
-
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">احراز هویت دومرحله‌ای با TOTP</h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-            اتصال واقعی به احراز هویت Supabase؛ وضعیت محلی یا کلید نمایشی استفاده نمی‌شود.
-          </p>
-        </div>
-        {mfaAvailable === false ? (
-          <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-            وضعیت MFA قابل تایید نیست یا سرویس آن در دسترس نیست؛ این صفحه فعال‌بودن آن را فرض نمی‌کند.
-          </p>
-        ) : mfaFactorId ? (
-          <div className="space-y-3">
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">برنامه احراز هویت متصل و تایید شده است.</p>
-            <label className="block space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <span>کد فعلی برای غیرفعال‌سازی</span>
-              <input
-                value={mfaCode}
-                onChange={event => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                disabled={isReadOnlyImpersonation || mfaLoading}
-                className="h-11 w-full max-w-xs rounded-xl border border-slate-200 bg-slate-50 px-3 text-center tracking-[0.3em] dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white"
-                aria-label="کد فعلی احراز هویت"
-              />
-            </label>
-            <button type="button" onClick={() => void handleDisableMfa()} disabled={isReadOnlyImpersonation || mfaLoading}
-              className="h-10 rounded-xl border border-rose-200 bg-rose-50 px-4 text-xs font-bold text-rose-700 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-              غیرفعال‌سازی با تایید کد
-            </button>
-          </div>
-        ) : mfaEnrollment ? (
-          <div className="space-y-3">
-            <p className="text-xs text-slate-700 dark:text-slate-200">کد QR را با برنامه احراز هویت اسکن کنید و کد شش‌رقمی آن را وارد کنید.</p>
-            <img src={mfaEnrollment.qrCode} alt="کد QR برای احراز هویت TOTP" className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2" />
-            <p className="break-all font-mono text-xs text-slate-600 dark:text-slate-300" dir="ltr">کلید دستی: {mfaEnrollment.secret}</p>
-            <div className="flex flex-wrap gap-2">
-              <input value={mfaCode} onChange={event => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                inputMode="numeric" autoComplete="one-time-code" aria-label="کد شش‌رقمی برنامه احراز هویت"
-                disabled={isReadOnlyImpersonation || mfaLoading}
-                className="h-11 w-full max-w-xs rounded-xl border border-slate-200 bg-slate-50 px-3 text-center tracking-[0.3em] dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white" />
-              <button type="button" onClick={() => void handleVerifyMfaEnrollment()} disabled={isReadOnlyImpersonation || mfaLoading}
-                className="h-11 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white disabled:opacity-50">
-                تایید و فعال‌سازی
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={passwordSaving || isReadOnlyImpersonation}
+                className={PRIMARY_BTN_CLASS}
+              >
+                {passwordSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {passwordSaving ? 'در حال تغییر رمز...' : 'به‌روزرسانی رمز عبور'}
               </button>
+              {passwordFeedback && (
+                <p
+                  role={passwordFeedback.type === 'error' ? 'alert' : 'status'}
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    passwordFeedback.type === 'error'
+                      ? 'text-[var(--habino-danger)]'
+                      : 'text-[var(--habino-positive)]'
+                  }`}
+                >
+                  {passwordFeedback.type === 'error' ? (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  )}
+                  {passwordFeedback.text}
+                </p>
+              )}
             </div>
-          </div>
-        ) : (
-          <button type="button" onClick={() => void handleStartMfaEnrollment()} disabled={isReadOnlyImpersonation || mfaLoading || mfaAvailable === null}
-            className="h-10 rounded-xl bg-[var(--habino-accent)] px-4 text-xs font-bold text-[var(--habino-accent-contrast)] disabled:opacity-50">
-            {mfaLoading ? 'در حال اتصال...' : 'اتصال برنامه احراز هویت'}
-          </button>
-        )}
-        {mfaFeedback && (
-          <p role={mfaFeedback.type === 'error' ? 'alert' : 'status'}
-            className={`text-xs ${mfaFeedback.type === 'error' ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-            {mfaFeedback.text}
-          </p>
-        )}
-      </section>
+            {newPassword && (
+              <div className="mt-3" aria-label={`قدرت رمز: ${passwordStrengthLabel}`}>
+                <div className="flex justify-between text-[11px] text-[var(--habino-ink-muted)]">
+                  <span>قدرت رمز عبور</span><span>{passwordStrengthLabel}</span>
+                </div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--habino-surface-secondary)]">
+                  <div className={`h-full transition-all ${passwordStrengthWidthClass} ${passwordStrengthColorClass}`} />
+                </div>
+              </div>
+            )}
+          </form>
 
-      <EmergencyLockPinCard readOnly={isReadOnlyImpersonation} />
-      </div>
+          <section className="space-y-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--habino-ink)]">احراز هویت دومرحله‌ای با TOTP</h3>
+              <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
+                اتصال واقعی به احراز هویت Supabase؛ با تکمیل ۶ رقم کد، بررسی به‌صورت خودکار انجام می‌شود.
+              </p>
+            </div>
+            {mfaAvailable === false ? (
+              <p
+                role="status"
+                className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 text-xs text-[var(--habino-warning)]"
+              >
+                وضعیت MFA قابل تایید نیست یا سرویس آن در دسترس نیست؛ این صفحه فعال‌بودن آن را فرض نمی‌کند.
+              </p>
+            ) : mfaFactorId ? (
+              <div className="space-y-3">
+                <p className="text-xs font-semibold text-[var(--habino-positive)]">برنامه احراز هویت متصل و تایید شده است.</p>
+                <label className="block space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                  <span>کد فعلی برای غیرفعال‌سازی</span>
+                  <input
+                    value={mfaCode}
+                    onChange={event => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    disabled={isReadOnlyImpersonation || mfaLoading}
+                    className={`${INPUT_CLASS} max-w-xs text-center tracking-[0.3em]`}
+                    aria-label="کد فعلی احراز هویت"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleDisableMfa()}
+                  disabled={isReadOnlyImpersonation || mfaLoading}
+                  className={DANGER_BTN_CLASS}
+                >
+                  {mfaLoading ? 'در حال بررسی...' : 'غیرفعال‌سازی با تایید کد'}
+                </button>
+              </div>
+            ) : mfaEnrollment ? (
+              <div className="space-y-3">
+                <p className="text-xs text-[var(--habino-ink-body)]">
+                  کد QR را با برنامه احراز هویت اسکن کنید؛ پس از وارد کردن ۶ رقم، تایید به‌صورت خودکار انجام می‌شود.
+                </p>
+                <img
+                  src={mfaEnrollment.qrCode}
+                  alt="کد QR برای احراز هویت TOTP"
+                  className="h-44 w-44 rounded-xl border border-[var(--habino-border)] bg-white p-2"
+                />
+                <p className="break-all font-mono text-xs text-[var(--habino-ink-muted)]" dir="ltr">
+                  کلید دستی: {mfaEnrollment.secret}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={mfaCode}
+                    onChange={event => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    aria-label="کد شش‌رقمی برنامه احراز هویت"
+                    disabled={isReadOnlyImpersonation || mfaLoading}
+                    className={`${INPUT_CLASS} max-w-xs text-center tracking-[0.3em]`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyMfaEnrollment()}
+                    disabled={isReadOnlyImpersonation || mfaLoading}
+                    className={PRIMARY_BTN_CLASS}
+                  >
+                    {mfaLoading ? 'در حال تایید...' : 'تایید و فعال‌سازی'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleStartMfaEnrollment()}
+                disabled={isReadOnlyImpersonation || mfaLoading || mfaAvailable === null}
+                className={PRIMARY_BTN_CLASS}
+              >
+                {mfaLoading ? 'در حال اتصال...' : 'اتصال برنامه احراز هویت'}
+              </button>
+            )}
+            {mfaFeedback && (
+              <p
+                role={mfaFeedback.type === 'error' ? 'alert' : 'status'}
+                className={`text-xs font-semibold ${
+                  mfaFeedback.type === 'error'
+                    ? 'text-[var(--habino-danger)]'
+                    : 'text-[var(--habino-positive)]'
+                }`}
+              >
+                {mfaFeedback.text}
+              </p>
+            )}
+          </section>
+
+          <EmergencyLockPinCard readOnly={isReadOnlyImpersonation} />
+        </div>
       )}
 
       {activeSection === 'preferences' && (
-      <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">نمایش و اعلان‌های شخصی</h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">این انتخاب‌ها به حساب کاربری شما تعلق دارند، نه تنظیمات کل سازمان.</p>
-        </div>
-        {settingsLoading ? (
-          <p role="status" className="text-xs text-slate-600 dark:text-slate-300">در حال بارگذاری ترجیحات...</p>
-        ) : (
-          <>
-            <label className="block space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <span>تم نمایش</span>
-              <select value={themePreference} disabled={isReadOnlyImpersonation}
-                onChange={event => setThemePreference(event.target.value as 'system' | 'light' | 'dark')}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white">
-                <option value="system">مطابق تنظیم دستگاه</option>
-                <option value="light">روشن</option>
-                <option value="dark">تیره</option>
-              </select>
-            </label>
-            <label className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-3 text-xs font-semibold text-slate-700 dark:border-[#23454c] dark:text-slate-200">
-              <span>تراکم جدول‌ها</span>
-              <select value={settings.tableDensity} disabled={isReadOnlyImpersonation}
-                onChange={event => setSettings(current => ({ ...current, tableDensity: event.target.value as UserPersonalSettings['tableDensity'] }))}
-                className="h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-white">
-                <option value="comfortable">راحت</option>
-                <option value="compact">فشرده</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <input type="checkbox" checked={settings.shortcutHints} disabled={isReadOnlyImpersonation}
-                onChange={event => setSettings(current => ({ ...current, shortcutHints: event.target.checked }))}
-                className="h-4 w-4 accent-[var(--habino-accent)]" />
-              نمایش راهنماهای میانبر صفحه‌کلید
-            </label>
-            <div className="space-y-2 border-t border-slate-200 pt-4 dark:border-[#23454c]">
-              <h4 className="text-xs font-bold text-slate-900 dark:text-white">اعلان‌ها</h4>
-              {([
-                ['crmMessages', 'پیام‌ها و ارجاع‌های CRM', MessageSquare],
-                ['roleDeadlines', 'یادآور چک‌ها و اقساط', Bell],
-                ['inventoryAlerts', 'هشدارهای موجودی انبار', Package]
-              ] as const).map(([key, label, Icon]) => (
-                <label key={key} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                  <input type="checkbox" checked={settings.notifications[key]} disabled={isReadOnlyImpersonation}
-                    onChange={event => setSettings(current => ({
-                      ...current,
-                      notifications: { ...current.notifications, [key]: event.target.checked }
-                    }))}
-                    className="h-4 w-4 accent-[var(--habino-accent)]" />
-                  <Icon className="h-4 w-4 text-slate-500" />
-                  {label}
-                </label>
-              ))}
-            </div>
-            <button type="button" onClick={() => void handleSavePreferences()} disabled={settingsSaving || isReadOnlyImpersonation}
-              className="h-11 rounded-xl bg-[var(--habino-accent)] px-5 text-xs font-bold text-[var(--habino-accent-contrast)] disabled:opacity-50">
-              {settingsSaving ? 'در حال ذخیره...' : 'ذخیره ترجیحات'}
-            </button>
-          </>
-        )}
-        {settingsFeedback && (
-          <p role={settingsFeedback.type === 'error' ? 'alert' : 'status'}
-            className={`text-xs ${settingsFeedback.type === 'error' ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-            {settingsFeedback.text}
-          </p>
-        )}
-      </section>
+        <section className="space-y-5 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--habino-ink)]">نمایش و اعلان‌های شخصی</h3>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">این انتخاب‌ها به حساب کاربری شما تعلق دارند، نه تنظیمات کل سازمان.</p>
+          </div>
+          {settingsLoading ? (
+            <p role="status" className="text-xs text-[var(--habino-ink-muted)]">در حال بارگذاری ترجیحات...</p>
+          ) : (
+            <>
+              <label className="block space-y-1 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>تم نمایش</span>
+                <select
+                  value={themePreference}
+                  disabled={isReadOnlyImpersonation}
+                  onChange={event => setThemePreference(event.target.value as 'system' | 'light' | 'dark')}
+                  className={INPUT_CLASS}
+                >
+                  <option value="system">مطابق تنظیم دستگاه</option>
+                  <option value="light">روشن</option>
+                  <option value="dark">تیره</option>
+                </select>
+              </label>
+              <label className="flex items-center justify-between gap-4 rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <span>تراکم جدول‌ها</span>
+                <select
+                  value={settings.tableDensity}
+                  disabled={isReadOnlyImpersonation}
+                  onChange={event => setSettings(current => ({ ...current, tableDensity: event.target.value as UserPersonalSettings['tableDensity'] }))}
+                  className="h-9 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] px-3 text-xs text-[var(--habino-ink)]"
+                >
+                  <option value="comfortable">راحت</option>
+                  <option value="compact">فشرده</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[var(--habino-ink-body)]">
+                <input
+                  type="checkbox"
+                  checked={settings.shortcutHints}
+                  disabled={isReadOnlyImpersonation}
+                  onChange={event => setSettings(current => ({ ...current, shortcutHints: event.target.checked }))}
+                  className="h-4 w-4 accent-[var(--habino-accent)]"
+                />
+                نمایش راهنماهای میانبر صفحه‌کلید
+              </label>
+              <div className="space-y-2 border-t border-[var(--habino-border)] pt-4">
+                <h4 className="text-xs font-bold text-[var(--habino-ink)]">اعلان‌ها</h4>
+                {([
+                  ['crmMessages', 'پیام‌ها و ارجاع‌های CRM', MessageSquare],
+                  ['roleDeadlines', 'یادآور چک‌ها و اقساط', Bell],
+                  ['inventoryAlerts', 'هشدارهای موجودی انبار', Package]
+                ] as const).map(([key, label, Icon]) => (
+                  <label key={key} className="flex items-center gap-2 text-xs text-[var(--habino-ink-body)]">
+                    <input
+                      type="checkbox"
+                      checked={settings.notifications[key]}
+                      disabled={isReadOnlyImpersonation}
+                      onChange={event => setSettings(current => ({
+                        ...current,
+                        notifications: { ...current.notifications, [key]: event.target.checked }
+                      }))}
+                      className="h-4 w-4 accent-[var(--habino-accent)]"
+                    />
+                    <Icon className="h-4 w-4 text-[var(--habino-ink-muted)]" />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSavePreferences()}
+                disabled={settingsSaving || isReadOnlyImpersonation}
+                className={PRIMARY_BTN_CLASS}
+              >
+                {settingsSaving ? 'در حال ذخیره...' : 'ذخیره ترجیحات'}
+              </button>
+            </>
+          )}
+          {settingsFeedback && (
+            <p
+              role={settingsFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`text-xs font-semibold ${
+                settingsFeedback.type === 'error'
+                  ? 'text-[var(--habino-danger)]'
+                  : 'text-[var(--habino-positive)]'
+              }`}
+            >
+              {settingsFeedback.text}
+            </p>
+          )}
+        </section>
       )}
 
       {activeSection === 'sessions' && (
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#23454c] dark:bg-[#122329]">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">نشست‌های ورود</h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-            سابقه دستگاه‌ها در این سامانه برای حساب شما در دسترس نیست. می‌توانید نشست‌های دیگر را از حساب خارج کنید.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 p-3 text-xs text-slate-700 dark:border-[#23454c] dark:text-slate-200">
-          نشست فعلی: <span className="font-semibold">فعال</span> · {currentUser.email || currentUser.phone}
-        </div>
-        <button type="button" onClick={() => setConfirmSignOutOthers(true)} disabled={isReadOnlyImpersonation}
-          className="h-10 rounded-xl border border-rose-200 bg-rose-50 px-4 text-xs font-bold text-rose-700 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-          خروج از نشست‌های دیگر
-        </button>
-        {sessionFeedback && (
-          <p role={sessionFeedback.type === 'error' ? 'alert' : 'status'}
-            className={`text-xs ${sessionFeedback.type === 'error' ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-            {sessionFeedback.text}
-          </p>
-        )}
-      </section>
+        <section className="space-y-4 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-5">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--habino-ink)]">نشست‌های ورود</h3>
+            <p className="mt-1 text-xs text-[var(--habino-ink-muted)]">
+              سابقه دستگاه‌ها در این سامانه برای حساب شما در دسترس نیست. می‌توانید نشست‌های دیگر را از حساب خارج کنید.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface-secondary)] p-3 text-xs text-[var(--habino-ink-body)]">
+            نشست فعلی: <span className="font-semibold text-[var(--habino-positive)]">فعال</span> · {currentUser.email || currentUser.phone}
+          </div>
+          <button
+            type="button"
+            onClick={() => setConfirmSignOutOthers(true)}
+            disabled={isReadOnlyImpersonation}
+            className={DANGER_BTN_CLASS}
+          >
+            خروج از نشست‌های دیگر
+          </button>
+          {sessionFeedback && (
+            <p
+              role={sessionFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`text-xs font-semibold ${
+                sessionFeedback.type === 'error'
+                  ? 'text-[var(--habino-danger)]'
+                  : 'text-[var(--habino-positive)]'
+              }`}
+            >
+              {sessionFeedback.text}
+            </p>
+          )}
+        </section>
       )}
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#23454c] dark:bg-[#122329]">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
         <button
           type="button"
           onClick={onSwitchAccount}
-          className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#23454c] dark:bg-[#0f1f24] dark:text-slate-200 dark:hover:bg-[#193038]"
+          className={SECONDARY_BTN_CLASS}
         >
           ورود با حساب کاربری دیگر
         </button>
         <button
           type="button"
           onClick={onLogout}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+          className={DANGER_BTN_CLASS}
         >
           <LogOut className="h-4 w-4" />
           خروج از حساب کاربری

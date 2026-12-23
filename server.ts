@@ -3380,8 +3380,12 @@ async function createApp() {
       && typeof notificationOptions.inventoryAlerts === 'boolean';
   };
 
-  const authenticatePersonalPreferencesRequest = async (req: Request, res: Response) => {
-    if (String(req.headers['x-habino-readonly-impersonation'] || '') === 'true') {
+  const authenticatePersonalPreferencesRequest = async (
+    req: Request,
+    res: Response,
+    options: { allowReadOnly?: boolean } = {}
+  ) => {
+    if (!options.allowReadOnly && String(req.headers['x-habino-readonly-impersonation'] || '') === 'true') {
       res.status(403).json({ success: false, error: 'ویرایش ترجیحات در نشست فقط‌خواندنی مجاز نیست.' });
       return null;
     }
@@ -3419,7 +3423,7 @@ async function createApp() {
   };
 
   app.get('/api/auth/my-preferences', async (req, res) => {
-    const identity = await authenticatePersonalPreferencesRequest(req, res);
+    const identity = await authenticatePersonalPreferencesRequest(req, res, { allowReadOnly: true });
     if (!identity) return;
     const { data, error } = await identity.serviceClient
       .from('user_personal_settings')

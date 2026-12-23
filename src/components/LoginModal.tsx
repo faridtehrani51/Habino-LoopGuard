@@ -203,8 +203,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     };
   }, []);
 
-  if (!isOpen && !recoveryMode && !keepOpenAfterRecovery) return null;
-
   const handlePasswordResetRequest = async () => {
     const email = identifier
       .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
@@ -582,6 +580,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setIsSubmitting(false);
     }
   };
+
+  if (!isOpen && !recoveryMode && !keepOpenAfterRecovery) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" dir="rtl">

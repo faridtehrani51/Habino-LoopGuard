@@ -270,11 +270,10 @@ assert.match(privacyAndLockSource, /data-emergency-lock/);
 assert.match(privacyAndLockSource, /event\.code === 'KeyL'/);
 assert.match(privacyAndLockSource, /UserProfilePage/);
 assert.match(privacyAndLockSource, /habino_emergency_pin_hash/);
+assert.match(privacyAndLockSource, /habino_emergency_lock_attempts/);
 assert.match(privacyAndLockSource, /EMERGENCY_DESKTOP_LOCKED/);
 assert.match(privacyAndLockSource, /EMERGENCY_DESKTOP_UNLOCKED/);
-assert.match(privacyAndLockSource, /auth\.mfa\.challenge/);
-assert.match(privacyAndLockSource, /auth\.mfa\.verify/);
-assert.match(privacyAndLockSource, /کد دومرحله‌ای بازکردن قفل/);
+assert.doesNotMatch(privacyAndLockSource, /auth\.mfa\.challenge|auth\.mfa\.verify|کد دومرحله‌ای بازکردن قفل/);
 assert.doesNotMatch(privacyAndLockSource, /event\.code === 'KeyH'/);
 assert.match(loginModal, /lastAutoLoginAttemptRef/);
 assert.match(loginModal, /setTimeout\(\(\) => \{\s*lastAutoLoginAttemptRef\.current = attemptKey/);
@@ -1517,5 +1516,24 @@ const FullscreenModalIsolationAudit = {
 };
 
 FullscreenModalIsolationAudit.test();
+
+const skeletonUiSrc = read('src/components/common/SkeletonUI.tsx');
+assert.match(skeletonUiSrc, /overflow-x-auto rounded-xl border border-\[var\(--habino-border\)\]/);
+assert.match(skeletonUiSrc, /embedded\?: boolean/);
+assert.match(skeletonUiSrc, /<TableSkeleton rows=\{4\} columns=\{4\} className="p-2" embedded \/>/);
+
+assert.match(privacyAndLockSource, /lockPinMatched/);
+assert.match(privacyAndLockSource, /unlockEmergencyLockRef/);
+assert.match(privacyAndLockSource, /lockPinInputRef/);
+assert.match(privacyAndLockSource, /پین را فراموش کرده‌ام/);
+
+assert.match(userProfile, /lastAutoMfaAttemptRef/);
+assert.doesNotMatch(userProfile, /dark:bg-\[#122329\]|bg-blue-600|bg-emerald-600|style=\{\{ width:/);
+
+assert.match(emergencyPin, /currentPinVerified/);
+assert.doesNotMatch(emergencyPin, /dark:bg-\[#122329\]|bg-emerald-600/);
+
+const serverSrc = read('server.ts');
+assert.match(serverSrc, /authenticatePersonalPreferencesRequest\(req, res, \{ allowReadOnly: true \}\)/);
 
 console.log('UI, BankLogoRegression.test, ExpenseChartRegression.test, FormPriceLabelAudit.test, IsolatedPaperContrastAudit.test, TableDescriptionWidthAudit.test, FloatingDropdownAutoCloseAudit.test, ExportIntegrityAudit.test, ModalFormCloseOnSubmitAudit.test, OversizedActionButtonAudit.test, TableStatusHighlightAudit.test, ModalBackgroundScrollLockAudit.test, and FullscreenModalIsolationAudit.test passed.');

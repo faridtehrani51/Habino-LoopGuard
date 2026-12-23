@@ -27,33 +27,46 @@ const SkeletonStatus: React.FC<SkeletonProps & { children: React.ReactNode }> = 
   </div>
 );
 
-export const TableSkeleton: React.FC<SkeletonProps & { rows?: number; columns?: number }> = ({
+export const TableSkeleton: React.FC<SkeletonProps & { rows?: number; columns?: number; embedded?: boolean }> = ({
   rows = 5,
   columns = 5,
   className,
-  label
-}) => (
-  <SkeletonStatus className={className} label={label}>
-    <div className="habino-skeleton h-9 rounded-lg" aria-hidden="true" />
-    <div className="overflow-hidden rounded-xl border border-[var(--habino-border)]">
-      {Array.from({ length: rows }, (_, row) => (
-        <div
-          key={row}
-          aria-hidden="true"
-          className="grid min-w-[700px] gap-3 border-b border-[var(--habino-border)] p-3 last:border-b-0"
-          style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-        >
-          {Array.from({ length: columns }, (_, column) => (
-            <SkeletonBlock
-              key={column}
-              className={`h-4 ${column === 0 ? 'w-3/4' : column === columns - 1 ? 'w-1/2' : 'w-full'}`}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  </SkeletonStatus>
-);
+  label,
+  embedded = false
+}) => {
+  const content = (
+    <>
+      <div className="habino-skeleton h-9 rounded-lg" aria-hidden="true" />
+      <div className="overflow-x-auto rounded-xl border border-[var(--habino-border)]">
+        {Array.from({ length: rows }, (_, row) => (
+          <div
+            key={row}
+            aria-hidden="true"
+            className="grid min-w-[700px] gap-3 border-b border-[var(--habino-border)] p-3 last:border-b-0"
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+          >
+            {Array.from({ length: columns }, (_, column) => (
+              <SkeletonBlock
+                key={column}
+                className={`h-4 ${column === 0 ? 'w-3/4' : column === columns - 1 ? 'w-1/2' : 'w-full'}`}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className={`w-full space-y-4 ${className || ''}`}>{content}</div>;
+  }
+
+  return (
+    <SkeletonStatus className={className} label={label}>
+      {content}
+    </SkeletonStatus>
+  );
+};
 
 export const ListSkeleton: React.FC<SkeletonProps & { rows?: number }> = ({
   rows = 4,
@@ -96,7 +109,7 @@ export const PageSkeleton: React.FC<SkeletonProps> = ({ className, label }) => (
       ))}
     </div>
     <div className="rounded-xl border border-[var(--habino-border)] p-2">
-      <TableSkeleton rows={4} columns={4} className="p-2" label={label} />
+      <TableSkeleton rows={4} columns={4} className="p-2" embedded />
     </div>
   </SkeletonStatus>
 );
