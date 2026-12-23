@@ -34,8 +34,10 @@ import {
   ChevronRight,
   HelpCircle,
   Info,
-  ShieldCheck
+  ShieldCheck,
+  Camera
 } from 'lucide-react';
+import { AvatarCropModal } from './common/AvatarCropModal';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -93,7 +95,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [profileSaving, setProfileSaving] = useState<boolean>(false);
   const [profileFeedback, setProfileFeedback] = useState<string>('');
   const [avatarPreview, setAvatarPreview] = useState<string>(currentUser?.avatarUrl || '');
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
   const [avatarUploading, setAvatarUploading] = useState<boolean>(false);
+  const avatarUploadControllerRef = useRef<AbortController | null>(null);
 
   // 4-Step Registration Stepper
   const [regStep, setRegStep] = useState<1 | 2 | 3 | 4>(1);
@@ -373,40 +377,28 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
-  const handleAvatarFile = async (file: File | undefined) => {
-    if (!file) return;
+  const handleAvatarFile = (file: File | undefined) => {
+    if (!file || (impersonationSession?.isActive && impersonationSession.readOnly)) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setProfileFeedback('فرمت عکس باید JPG، PNG یا WebP باشد.');
       return;
     }
+    if (file.size > 20 * 1024 * 1024) {
+      setProfileFeedback('حجم تصویر بیش از ۲۰ مگابایت است؛ لطفاً فایل کوچک‌تری انتخاب کنید.');
+      return;
+    }
+    setProfileFeedback('');
+    setAvatarCropFile(file);
+  };
+
+  const handleAvatarUpload = async (dataUrl: string) => {
+    if (impersonationSession?.isActive && impersonationSession.readOnly) return;
     const previousAvatar = avatarPreview || currentUser?.avatarUrl || '';
+    const controller = new AbortController();
+    avatarUploadControllerRef.current = controller;
     setAvatarUploading(true);
     setProfileFeedback('');
     try {
-      const bitmap = await createImageBitmap(file);
-      const size = 256;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('پردازش تصویر در مرورگر پشتیبانی نمی‌شود.');
-      const sourceSize = Math.min(bitmap.width, bitmap.height);
-      const sx = (bitmap.width - sourceSize) / 2;
-      const sy = (bitmap.height - sourceSize) / 2;
-      context.drawImage(bitmap, sx, sy, sourceSize, sourceSize, 0, 0, size, size);
-      let dataUrl = canvas.toDataURL('image/webp', 0.82);
-      if (!dataUrl.startsWith('data:image/webp;base64,') || dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-      }
-      if (dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      }
-      if (dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.58);
-      }
-      if (dataUrl.length > 215_000) {
-        throw new Error('حجم تصویر پس از فشرده‌سازی بیشتر از حد مجاز است.');
-      }
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !session?.access_token) throw new Error('نشست ورود معتبر نیست.');
       const response = await fetch('/api/auth/my-avatar', {
@@ -416,19 +408,33 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           'Content-Type': 'application/json',
           'x-habino-readonly-impersonation': impersonationSession?.isActive && impersonationSession.readOnly ? 'true' : 'false'
         },
-        body: JSON.stringify({ dataUrl })
+        body: JSON.stringify({ dataUrl }),
+        signal: controller.signal
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.success !== true || !data?.avatarUrl) throw new Error(data?.error || 'آپلود آواتار ناموفق بود.');
       setAvatarPreview(data.avatarUrl);
       patchCurrentUser({ avatarUrl: data.avatarUrl });
+      setAvatarCropFile(null);
       setProfileFeedback('آواتار ذخیره شد.');
     } catch (error) {
       setAvatarPreview(previousAvatar);
-      setProfileFeedback(error instanceof Error ? error.message : 'آپلود آواتار ناموفق بود.');
+      setProfileFeedback(
+        error instanceof DOMException && error.name === 'AbortError'
+          ? 'بارگذاری تصویر لغو شد؛ تصویر قبلی حفظ شده است.'
+          : error instanceof Error ? error.message : 'آپلود آواتار ناموفق بود.'
+      );
+      throw error;
     } finally {
+      if (avatarUploadControllerRef.current === controller) avatarUploadControllerRef.current = null;
       setAvatarUploading(false);
     }
+  };
+
+  const cancelAvatarCrop = () => {
+    avatarUploadControllerRef.current?.abort();
+    avatarUploadControllerRef.current = null;
+    setAvatarCropFile(null);
   };
 
   const handleClose = () => {
@@ -1293,32 +1299,77 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {!recoveryMode && viewMode === 'profile' && currentUser && (
             <div className="space-y-4">
               {/* Profile Card */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="rounded-xl border border-[var(--habino-border)] bg-[var(--habino-surface)] p-4">
                 <div className="flex items-center gap-3">
-                  {currentUser.fullName ? (
-                    <div className="w-12 h-12 rounded-xl bg-blue-600 text-white font-bold text-lg flex items-center justify-center shadow-xs shrink-0">
-                      {currentUser.fullName[0]}
-                    </div>
-                  ) : (
-                    <HabinoBrandLogo className="h-12 w-12 shrink-0" />
-                  )}
+                  <div className="relative shrink-0">
+                    {avatarPreview ? (
+                      <img
+                        src={avatarPreview}
+                        alt={currentUser.fullName || 'تصویر پروفایل'}
+                        className="h-12 w-12 rounded-xl border border-[var(--habino-border)] object-cover"
+                      />
+                    ) : currentUser.fullName ? (
+                      <div className="grid h-12 w-12 place-items-center rounded-xl bg-[var(--habino-accent)] text-lg font-bold text-[var(--habino-accent-contrast)]">
+                        {currentUser.fullName[0]}
+                      </div>
+                    ) : (
+                      <HabinoBrandLogo className="h-12 w-12" />
+                    )}
+                    <label
+                      title={impersonationSession?.isActive && impersonationSession.readOnly ? 'در نشست فقط‌خواندنی امکان تغییر تصویر نیست' : 'تغییر تصویر پروفایل'}
+                      className={`absolute -bottom-1 -left-1 grid h-7 w-7 place-items-center rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink-body)] ${
+                        impersonationSession?.isActive && impersonationSession.readOnly
+                          ? 'cursor-not-allowed opacity-50'
+                          : 'cursor-pointer hover:bg-[var(--habino-surface-hover)]'
+                      }`}
+                    >
+                      {avatarUploading ? <span className="text-[10px]">…</span> : <Camera className="h-3.5 w-3.5" />}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={avatarUploading || Boolean(impersonationSession?.isActive && impersonationSession.readOnly)}
+                        className="hidden"
+                        onChange={event => {
+                          handleAvatarFile(event.target.files?.[0]);
+                          event.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-bold text-slate-900 truncate">
+                    <h3 className="truncate text-sm font-bold text-[var(--habino-ink)]">
                       {currentUser.fullName}
                     </h3>
-                    <p className="text-xs text-slate-500 truncate mt-0.5" dir="ltr">
+                    <p className="mt-0.5 truncate text-xs text-[var(--habino-ink-muted)]" dir="ltr">
                       {currentUser.email || currentUser.phone}
                     </p>
                     <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                      <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                      <span className="rounded-lg border border-[var(--habino-border)] bg-[var(--habino-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--habino-accent)]">
                         {ROLE_DETAILS_FA[currentUser.role]?.title || currentUser.role}
                       </span>
                       {activeTenant && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-slate-200 text-slate-700">
+                        <span className="rounded-lg bg-[var(--habino-surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-[var(--habino-ink-body)]">
                           {activeTenant.name}
                         </span>
                       )}
                     </div>
+                    {profileFeedback && (
+                      <p
+                        role={profileFeedback.includes('ناموفق') || profileFeedback.includes('لغو') || profileFeedback.includes('بیش از') || profileFeedback.includes('فرمت') ? 'alert' : 'status'}
+                        className={`mt-3 text-xs ${
+                          profileFeedback.includes('ناموفق') || profileFeedback.includes('لغو') || profileFeedback.includes('بیش از') || profileFeedback.includes('فرمت')
+                            ? 'text-[var(--habino-danger)]'
+                            : 'text-[var(--habino-ink-muted)]'
+                        }`}
+                      >
+                        {profileFeedback}
+                      </p>
+                    )}
+                    {impersonationSession?.isActive && impersonationSession.readOnly && (
+                      <p role="status" className="mt-3 text-xs text-[var(--habino-ink-muted)]">
+                        این نشست پشتیبانی فقط‌خواندنی است و تغییر تصویر پروفایل امکان‌پذیر نیست.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1433,6 +1484,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           <span>نسخه استاندارد ابری</span>
         </div>
       </div>
+      {avatarCropFile && !(impersonationSession?.isActive && impersonationSession.readOnly) && (
+        <AvatarCropModal
+          file={avatarCropFile}
+          isUploading={avatarUploading}
+          onCancel={cancelAvatarCrop}
+          onConfirm={handleAvatarUpload}
+        />
+      )}
     </div>
   );
 };

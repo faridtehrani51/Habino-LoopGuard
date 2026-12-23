@@ -23,6 +23,7 @@ import { ROLE_DETAILS_FA } from '../lib/authEngine';
 import { supabase } from '../lib/supabase';
 import { EmergencyLockPinCard } from './EmergencyLockPinCard';
 import { ConfirmDialog } from './common/ConfirmDialog';
+import { AvatarCropModal } from './common/AvatarCropModal';
 import { recordSystemAuditEvent } from '../lib/systemAuditService';
 import {
   DEFAULT_USER_PERSONAL_SETTINGS,
@@ -64,8 +65,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
   const [nationalCode, setNationalCode] = useState(currentUser?.nationalCode || '');
   const [bio, setBio] = useState(currentUser?.bio || '');
   const [avatarPreview, setAvatarPreview] = useState<string>(currentUser?.avatarUrl || '');
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
   const [profileSaving, setProfileSaving] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const avatarUploadControllerRef = useRef<AbortController | null>(null);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [newPassword, setNewPassword] = useState('');
@@ -204,40 +207,28 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
     }
   };
 
-  const handleAvatarFile = async (file: File | undefined) => {
+  const handleAvatarFile = (file: File | undefined) => {
     if (!file || isReadOnlyImpersonation) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setProfileFeedback({ type: 'error', text: 'فرمت تصویر باید JPG، PNG یا WebP باشد.' });
       return;
     }
+    if (file.size > 20 * 1024 * 1024) {
+      setProfileFeedback({ type: 'error', text: 'حجم تصویر بیش از ۲۰ مگابایت است؛ لطفاً فایل کوچک‌تری انتخاب کنید.' });
+      return;
+    }
+    setProfileFeedback(null);
+    setAvatarCropFile(file);
+  };
+
+  const handleAvatarUpload = async (dataUrl: string) => {
+    if (isReadOnlyImpersonation) return;
     const previousAvatar = avatarPreview || currentUser?.avatarUrl || '';
+    const controller = new AbortController();
+    avatarUploadControllerRef.current = controller;
     setAvatarUploading(true);
     setProfileFeedback(null);
     try {
-      const bitmap = await createImageBitmap(file);
-      const size = 256;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('پردازش تصویر در مرورگر پشتیبانی نمی‌شود.');
-      const sourceSize = Math.min(bitmap.width, bitmap.height);
-      const sx = (bitmap.width - sourceSize) / 2;
-      const sy = (bitmap.height - sourceSize) / 2;
-      context.drawImage(bitmap, sx, sy, sourceSize, sourceSize, 0, 0, size, size);
-      let dataUrl = canvas.toDataURL('image/webp', 0.82);
-      if (!dataUrl.startsWith('data:image/webp;base64,') || dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-      }
-      if (dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      }
-      if (dataUrl.length > 195_000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.58);
-      }
-      if (dataUrl.length > 215_000) {
-        throw new Error('حجم تصویر پس از فشرده‌سازی هنوز بیشتر از حد مجاز است؛ لطفاً تصویر کوچک‌تری انتخاب کنید.');
-      }
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !session?.access_token) throw new Error('نشست ورود معتبر نیست.');
       const response = await fetch('/api/auth/my-avatar', {
@@ -247,7 +238,8 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
           'Content-Type': 'application/json',
           'x-habino-readonly-impersonation': 'false'
         },
-        body: JSON.stringify({ dataUrl })
+        body: JSON.stringify({ dataUrl }),
+        signal: controller.signal
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.success !== true || !data?.avatarUrl) {
@@ -255,16 +247,27 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       }
       setAvatarPreview(data.avatarUrl);
       patchCurrentUser({ avatarUrl: data.avatarUrl });
+      setAvatarCropFile(null);
       setProfileFeedback({ type: 'success', text: 'تصویر پروفایل با موفقیت ذخیره شد.' });
     } catch (error) {
       setAvatarPreview(previousAvatar);
       setProfileFeedback({
         type: 'error',
-        text: error instanceof Error ? error.message : 'بارگذاری آواتار ناموفق بود.'
+        text: error instanceof DOMException && error.name === 'AbortError'
+          ? 'بارگذاری تصویر لغو شد؛ تصویر قبلی حفظ شده است.'
+          : error instanceof Error ? error.message : 'بارگذاری آواتار ناموفق بود.'
       });
+      throw error;
     } finally {
+      if (avatarUploadControllerRef.current === controller) avatarUploadControllerRef.current = null;
       setAvatarUploading(false);
     }
+  };
+
+  const cancelAvatarCrop = () => {
+    avatarUploadControllerRef.current?.abort();
+    avatarUploadControllerRef.current = null;
+    setAvatarCropFile(null);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -602,7 +605,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       className="hidden"
-                      onChange={event => void handleAvatarFile(event.target.files?.[0])}
+                      onChange={event => {
+                        handleAvatarFile(event.target.files?.[0]);
+                        event.target.value = '';
+                      }}
                     />
                   </label>
                 )}
@@ -1066,6 +1072,14 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
           if (!signingOutOthers) setConfirmSignOutOthers(false);
         }}
       />
+      {avatarCropFile && !isReadOnlyImpersonation && (
+        <AvatarCropModal
+          file={avatarCropFile}
+          isUploading={avatarUploading}
+          onCancel={cancelAvatarCrop}
+          onConfirm={handleAvatarUpload}
+        />
+      )}
     </div>
   );
 };

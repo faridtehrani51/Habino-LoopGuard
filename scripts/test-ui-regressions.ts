@@ -263,6 +263,7 @@ assert.match(fieldHelpTooltip, /onClick/);
 const privacyAndLockSource = read('src/App.tsx');
 const loginModal = read('src/components/LoginModal.tsx');
 const userProfile = read('src/components/UserProfilePage.tsx');
+const avatarCropModal = read('src/components/common/AvatarCropModal.tsx');
 const securitySettings = read('src/components/settings/SecuritySettingsTab.tsx');
 const emergencyPin = read('src/components/EmergencyLockPinCard.tsx');
 const personalSettingsMigration = read('supabase/migrations/20270103_user_personal_settings.sql');
@@ -294,6 +295,56 @@ assert.match(userProfile, /scope: 'others'/);
 assert.match(userProfile, /<ConfirmDialog/);
 assert.match(userProfile, /isReadOnlyImpersonation/);
 assert.doesNotMatch(userProfile, /window\.confirm/);
+for (const [file, source] of [['UserProfilePage.tsx', userProfile], ['LoginModal.tsx', loginModal]] as const) {
+  assert.match(source, /import \{ AvatarCropModal \} from '\.\/common\/AvatarCropModal';/);
+  assert.match(source, /<AvatarCropModal/);
+  assert.match(source, /event\.target\.value = ''/);
+  assert.doesNotMatch(source, /createImageBitmap|toDataURL\(/, `${file} must delegate crop and compression`);
+}
+assert.match(loginModal, /if \(!file \|\| \(impersonationSession\?\.isActive && impersonationSession\.readOnly\)\) return;/);
+assert.match(loginModal, /impersonationSession\?\.isActive && impersonationSession\.readOnly\) && \(\s*<AvatarCropModal/);
+assert.match(avatarCropModal, /onPointerDown/);
+assert.match(avatarCropModal, /onPointerMove/);
+assert.match(avatarCropModal, /setPointerCapture/);
+const avatarPanHandler = avatarCropModal.slice(
+  avatarCropModal.indexOf('const handlePointerMove'),
+  avatarCropModal.indexOf('const handleConfirm')
+);
+assert.match(avatarPanHandler, /setOffset/);
+assert.doesNotMatch(avatarPanHandler, /setZoom/);
+assert.match(avatarPanHandler, /current\.x \+ deltaX/);
+assert.match(avatarPanHandler, /current\.y \+ deltaY/);
+assert.doesNotMatch(avatarPanHandler, /clamp/);
+const avatarCropGeometry = avatarCropModal.slice(
+  avatarCropModal.indexOf('const getCropGeometry'),
+  avatarCropModal.indexOf('const drawCrop')
+);
+assert.doesNotMatch(avatarCropGeometry, /clamp|maxX|maxY/);
+assert.match(avatarCropModal, /onWheel=\{event => \{/);
+assert.match(avatarCropModal, /aria-label="تنظیم بزرگ‌نمایی تصویر پروفایل"/);
+const avatarWheelZoom = avatarCropModal.slice(
+  avatarCropModal.indexOf('onWheel={event => {'),
+  avatarCropModal.indexOf('className="block h-full')
+);
+assert.doesNotMatch(avatarWheelZoom, /setOffset/);
+const avatarSliderZoom = avatarCropModal.slice(
+  avatarCropModal.indexOf('aria-label="تنظیم بزرگ‌نمایی تصویر پروفایل"'),
+  avatarCropModal.indexOf('className="w-full accent-')
+);
+assert.doesNotMatch(avatarSliderZoom, /setOffset/);
+assert.match(avatarCropModal, /offset\.x \* \(canvas\.width \/ PREVIEW_SIZE\)/);
+assert.match(avatarCropModal, /bitmapRef\.current\?\.close\(\)/);
+assert.match(avatarCropModal, /revokeObjectURL|ImageBitmap/);
+assert.match(avatarCropModal, /imageOrientation: 'from-image'/);
+assert.match(avatarCropModal, /MAX_SOURCE_DIMENSION = 4000/);
+assert.match(avatarCropModal, /toDataURL\('image\/webp', 0\.82\)/);
+assert.match(avatarCropModal, /toDataURL\('image\/jpeg', quality\)/);
+assert.match(avatarCropModal, /aria-modal="true"/);
+assert.match(avatarCropModal, /role="dialog"/);
+assert.match(avatarCropModal, /data-avatar-crop-frame/);
+assert.doesNotMatch(avatarCropModal, /radial-gradient\(circle|rounded-full border/);
+assert.match(avatarCropModal, /onConfirm\(makeUploadDataUrl\(bitmap, rotation, zoom, offset\)\)/);
+assert.match(avatarCropModal, /context\.drawImage\(bitmap, -bitmap\.width \/ 2, -bitmap\.height \/ 2\)/);
 assert.match(emergencyPin, /readOnly\?: boolean/);
 assert.match(emergencyPin, /در نشست مشاهده فقط‌خواندنی/);
 assert.doesNotMatch(securitySettings, /habino_2fa_enabled|currentPassword|handlePasswordChange/);
