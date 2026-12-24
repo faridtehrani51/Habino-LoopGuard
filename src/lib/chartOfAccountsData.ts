@@ -173,6 +173,23 @@ export function getAllAccountMoeins(): AccountMoein[] {
   }
 }
 
+export async function migrateCustomMoeinsToCloud(
+  tenantId: string,
+  upsert: (rows: Array<{ tenantId: string; code: string; data: AccountMoein }>) => Promise<boolean>
+): Promise<{ success: boolean; uploadedRows: number }> {
+  if (!tenantId || tenantId === 'all' || typeof window === 'undefined') {
+    return { success: false, uploadedRows: 0 };
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_CUSTOM_MOEINS_KEY);
+    const rows: AccountMoein[] = raw ? JSON.parse(raw) : [];
+    const ok = await upsert(rows.map(row => ({ tenantId, code: row.code, data: row })));
+    return { success: ok, uploadedRows: ok ? rows.length : 0 };
+  } catch {
+    return { success: false, uploadedRows: 0 };
+  }
+}
+
 /**
  * افزودن حساب معین جدید کاربرساز
  */

@@ -700,6 +700,50 @@ const saveTenantRows = <T>(key: string, rows: T[], tenantId?: string): void => {
   localStorage.setItem(tenantStorageKey(key, tenantId), JSON.stringify(rows));
 };
 
+export interface PayrollCloudMigrationResult {
+  success: boolean;
+  uploadedRows: number;
+  uploadedTables: string[];
+}
+
+export async function migratePayrollStorageToCloud(
+  tenantId: string,
+  upsert: (table: 'payroll_employees' | 'payroll_periods' | 'payroll_slips' | 'payroll_sso_configs', rows: unknown[]) => Promise<boolean>
+): Promise<PayrollCloudMigrationResult> {
+  if (!tenantId || tenantId === 'all') {
+    return { success: false, uploadedRows: 0, uploadedTables: [] };
+  }
+
+  const employees = readTenantRows<Employee>(PAYROLL_EMPLOYEES_KEY, tenantId);
+  const periods = readTenantRows<PayrollPeriod>(PAYROLL_PERIODS_KEY, tenantId);
+  const slips = readTenantRows<PayrollSlip & { tenantId?: string }>(PAYROLL_SLIPS_KEY, tenantId);
+  const ssoConfigRaw = localStorage.getItem(tenantStorageKey(PAYROLL_SSO_CONFIG_KEY, tenantId));
+  const ssoConfig = ssoConfigRaw ? [JSON.parse(ssoConfigRaw)] : [];
+
+  const collections: Array<[
+    'payroll_employees' | 'payroll_periods' | 'payroll_slips' | 'payroll_sso_configs',
+    unknown[]
+  ]> = [
+    ['payroll_employees', employees],
+    ['payroll_periods', periods],
+    ['payroll_slips', slips],
+    ['payroll_sso_configs', ssoConfig]
+  ];
+
+  const uploadedTables: string[] = [];
+  let uploadedRows = 0;
+  for (const [table, rows] of collections) {
+    const ok = await upsert(table, rows.map(row => ({ tenantId, data: row })));
+    if (!ok) {
+      return { success: false, uploadedRows, uploadedTables };
+    }
+    uploadedTables.push(table);
+    uploadedRows += rows.length;
+  }
+
+  return { success: true, uploadedRows, uploadedTables };
+}
+
 export const clearStoredPayrollDataForTenant = (tenantId: string): void => {
   const employeeKey = tenantStorageKey(PAYROLL_EMPLOYEES_KEY, tenantId);
   const periodKey = tenantStorageKey(PAYROLL_PERIODS_KEY, tenantId);
