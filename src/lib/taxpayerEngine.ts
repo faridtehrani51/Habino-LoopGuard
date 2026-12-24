@@ -13,6 +13,9 @@
 
 import { getCurrentJalaliDate } from './dateUtils';
 
+export const TAXPAYER_SIMULATOR_LABEL =
+  'پیش‌نویس/شبیه‌ساز — نیازمند اتصال به معتمد مالیاتی (TSP) و امضای کلید سرور';
+
 // Helper to generate UUID v4
 function generateUUID(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -216,6 +219,7 @@ export class TaxpayerEngine {
    */
   public static createTaxpayerInvoiceFromBazaarPurchase(params: {
     tenantId: string;
+    sellerEconomicId?: string;
     fiscalMemoryId?: string;
     clientName: string;
     clientNationalId?: string;
@@ -228,6 +232,7 @@ export class TaxpayerEngine {
   }): ITaxpayerInvoicePacket {
     const {
       tenantId,
+      sellerEconomicId,
       fiscalMemoryId = 'HAB001',
       clientName,
       clientNationalId = '10100000000',
@@ -238,6 +243,9 @@ export class TaxpayerEngine {
       purchaseToken,
       pattern = 'pattern_2_cash_retail'
     } = params;
+    const resolvedSellerTin = sellerEconomicId && /^\d{10,14}$/.test(sellerEconomicId)
+      ? sellerEconomicId
+      : '';
 
     const totalAmountRial = amountToman * 10;
     // خالص = کل تقسیم بر (1 + نرخ مالیات)
@@ -270,7 +278,7 @@ export class TaxpayerEngine {
       inty: pattern === 'pattern_1_goods_services' ? 1 : 2,
       inp: pattern === 'pattern_1_goods_services' ? 1 : 2,
       ins: 1, // اصلی
-      tins: '14008899001', // شماره اقتصادی شرکت هابینو
+      tins: resolvedSellerTin,
       tinb: clientNationalId,
       tob: clientNationalId.length === 11 ? 2 : 1, // ۱: حقیقی | ۲: حقوقی
       setm: 1, // نقدی (درگاه بازار)

@@ -11,6 +11,7 @@
  */
 
 export type ApiKeyEnvironment = 'live' | 'test';
+export const OPEN_COMMERCE_BETA_LABEL = 'نسخه بتا — داده محلی';
 
 export type ApiScope =
   | 'invoices.read'
@@ -492,8 +493,8 @@ export function getStoredApiKeys(): CommerceApiKey[] {
   } catch (e) {
     console.error('Failed to load api keys', e);
   }
-  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(INITIAL_API_KEYS));
-  return INITIAL_API_KEYS;
+  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify([]));
+  return [];
 }
 
 export function saveApiKeys(keys: CommerceApiKey[]): void {
@@ -507,8 +508,8 @@ export function getStoredWebhooks(): WebhookSubscription[] {
   } catch (e) {
     console.error('Failed to load webhooks', e);
   }
-  localStorage.setItem(WEBHOOKS_STORAGE_KEY, JSON.stringify(INITIAL_WEBHOOKS));
-  return INITIAL_WEBHOOKS;
+  localStorage.setItem(WEBHOOKS_STORAGE_KEY, JSON.stringify([]));
+  return [];
 }
 
 export function saveWebhooks(hooks: WebhookSubscription[]): void {

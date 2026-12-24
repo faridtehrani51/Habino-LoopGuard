@@ -50,7 +50,8 @@ import {
   saveGuildPlugins,
   INITIAL_GUILD_PLUGINS,
   generateWooCommerceBridgeSnippet,
-  generateApiCodeSnippet
+  generateApiCodeSnippet,
+  OPEN_COMMERCE_BETA_LABEL
 } from '../lib/commerceApiEngine';
 import { useAccounting } from '../lib/store';
 
@@ -405,6 +406,9 @@ export const OpenCommerceStudio: React.FC = () => {
               <Globe className="w-8 h-8 text-blue-400" />
               وب‌سرویس تجاری باز و اکوسیستم اصناف
             </h1>
+            <p className="mt-2 inline-flex rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-200">
+              {OPEN_COMMERCE_BETA_LABEL}
+            </p>
             <p className="text-slate-300 text-sm max-w-3xl leading-relaxed">
               پایانه امن API کلیدهای چندمستأجری، گیت‌وی وب‌هوک‌های HMAC SHA-256، افزونه‌های تخصصی اصناف (طلا، عمران، املاک) و پل یکپارچه‌سازی با ووکامرس و نرم‌افزارهای مالی.
             </p>

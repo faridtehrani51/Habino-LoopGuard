@@ -53,7 +53,10 @@ export interface PosPaymentRequest {
   clientName?: string;
   terminalConfig: PosTerminalConfig;
   additionalData?: Record<string, any>;
+  allowSimulator?: boolean;
 }
+
+export const POS_SIMULATOR_LABEL = 'شبیه‌ساز آزمایش کارت‌خوان';
 
 export interface PosPaymentReceipt {
   success: boolean;
@@ -227,6 +230,9 @@ export async function executePcPosPayment(
   onStatusUpdate: (update: PosStatusUpdate) => void
 ): Promise<PosPaymentReceipt> {
   const terminal = request.terminalConfig;
+  if (terminal.protocol === 'simulator' && request.allowSimulator !== true) {
+    throw new Error(`${POS_SIMULATOR_LABEL}: استفاده از تراکنش ساختگی در حساب واقعی مستأجر ممنوع است.`);
+  }
   const timeoutMs = (terminal.timeoutSeconds || 45) * 1000;
 
   // مرحله ۱: برقراری ارتباط با درگاه پوز
