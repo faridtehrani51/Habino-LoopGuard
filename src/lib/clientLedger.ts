@@ -1,7 +1,18 @@
 import { AccountingEntry, Invoice } from '../types';
 import { getInvoiceBalanceDelta } from './invoiceBalance';
 
-export const CLIENT_CONTROL_ACCOUNT_CODES = new Set(['10201', '10401', '10402', '20101', '20201']);
+export const CLIENT_LOAN_ACCOUNT_CODES = new Set(['10404', '20503', '40501']);
+
+export const CLIENT_CONTROL_ACCOUNT_CODES = new Set([
+  '10201',
+  '10401',
+  '10402',
+  '10404',
+  '20101',
+  '20201',
+  '20503',
+  '40501'
+]);
 
 const normalizeOpeningReference = (value: string): string =>
   value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -139,7 +150,26 @@ export const getClientEntryDocumentLabel = (
         return 'سند فاکتور';
     }
   }
-  if (entry.documentNumber?.startsWith('DOC-TX')) return 'دریافت / پرداخت';
+  if (entry.documentNumber?.startsWith('DOC-CHK-LOAN-BOUNCE')) return 'برگشت چک قسط وام';
+  if (entry.documentNumber?.startsWith('LOAN-ISSUE-')) {
+    return entry.accountCode === '10404' ? 'پرداخت وام به طرف‌حساب' : 'دریافت وام / تسهیلات';
+  }
+  if (entry.documentNumber?.startsWith('LOAN-PAY-')) {
+    return entry.accountCode === '10404' ? 'وصول قسط وام پرداختی' : 'پرداخت قسط وام';
+  }
+  if (entry.documentNumber?.startsWith('LOAN-EARLY-')) {
+    return entry.accountCode === '10404' ? 'وصول زودهنگام وام' : 'تسویه زودهنگام وام';
+  }
+  if (entry.documentNumber?.startsWith('LATE-PEN-')) return 'جریمه دیرکرد وام';
+  if (entry.documentNumber?.startsWith('DOC-TX')) {
+    if (entry.accountCode === '10404') {
+      return (Number(entry.debit) || 0) > 0 ? 'پرداخت وام به طرف‌حساب' : 'وصول قسط وام';
+    }
+    if (entry.accountCode === '20503' || entry.accountCode === '40501') {
+      return (Number(entry.credit) || 0) > 0 ? 'دریافت وام / تسهیلات' : 'بازپرداخت وام / تسهیلات';
+    }
+    return 'دریافت / پرداخت';
+  }
   if (entry.documentNumber?.startsWith('DOC-CHK')) return 'سند چک';
   return 'سند حسابداری';
 };

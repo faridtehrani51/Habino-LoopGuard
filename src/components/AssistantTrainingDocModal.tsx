@@ -22,6 +22,8 @@ import {
   HabinoAssistantTrainingEngine,
   LearnedTrainingRule
 } from '../lib/assistantTrainingDoc';
+import { ConfirmDialog } from './common/ConfirmDialog';
+import { ModalPortal } from './common/ModalPortal';
 
 export interface AssistantTrainingDocModalProps {
   isOpen: boolean;
@@ -43,6 +45,8 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
   const [newRuleText, setNewRuleText] = useState('');
   const [newReason, setNewReason] = useState('');
   const [newCategory, setNewCategory] = useState<LearnedTrainingRule['category']>('custom_voice');
+  const [rulePendingDelete, setRulePendingDelete] = useState<string | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const refreshRules = () => {
     setRules(HabinoAssistantTrainingEngine.getLearnedRules());
@@ -53,8 +57,6 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
       refreshRules();
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleAddRule = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,10 +82,14 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
   };
 
   const handleDeleteRule = (id: string) => {
-    if (confirm('آیا از حذف این اصل آموزشی از سند یادگیری عمیق اطمینان دارید؟')) {
-      HabinoAssistantTrainingEngine.deleteLearnedRule(id);
-      refreshRules();
-    }
+    setRulePendingDelete(id);
+  };
+
+  const confirmDeleteRule = () => {
+    if (!rulePendingDelete) return;
+    HabinoAssistantTrainingEngine.deleteLearnedRule(rulePendingDelete);
+    setRulePendingDelete(null);
+    refreshRules();
   };
 
   const handleToggleRule = (id: string) => {
@@ -92,10 +98,13 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
   };
 
   const handleResetDefaults = () => {
-    if (confirm('آیا مایلید تمام قواعد سند آموزش به مقادیر مصوب بنیانگذار بازنشانی شوند؟')) {
-      HabinoAssistantTrainingEngine.resetToDefaults();
-      refreshRules();
-    }
+    setConfirmResetOpen(true);
+  };
+
+  const confirmResetDefaults = () => {
+    HabinoAssistantTrainingEngine.resetToDefaults();
+    setConfirmResetOpen(false);
+    refreshRules();
   };
 
   const handleCopyMarkdown = () => {
@@ -114,9 +123,11 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
     custom_voice: { label: 'آموزش‌های صوتی کاربر', color: 'bg-slate-100 text-slate-700 border-slate-200' }
   };
 
+  if (!isOpen) return null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden text-right">
+    <ModalPortal onClose={onClose} className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+      <div role="dialog" aria-modal="true" className="bg-[var(--habino-surface)] text-[var(--habino-ink)] rounded-2xl border border-[var(--habino-border)] max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden text-right">
         {/* Modal Header */}
         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-slate-900 to-indigo-950 text-white">
           <div className="flex items-center gap-3">
@@ -360,12 +371,30 @@ export const AssistantTrainingDocModal: React.FC<AssistantTrainingDocModalProps>
           </span>
           <button
             onClick={onClose}
-            className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+            className="px-3.5 py-2 bg-[var(--habino-accent)] hover:bg-[var(--habino-accent-hover)] text-[var(--habino-accent-contrast)] rounded-lg text-xs font-semibold cursor-pointer transition-colors"
           >
             بستن سند آموزش
           </button>
         </div>
       </div>
-    </div>
+      <ConfirmDialog
+        isOpen={Boolean(rulePendingDelete)}
+        title="حذف اصل آموزشی"
+        message="آیا از حذف این اصل آموزشی از سند یادگیری عمیق اطمینان دارید؟"
+        confirmText="حذف قاعده"
+        tone="danger"
+        onConfirm={confirmDeleteRule}
+        onCancel={() => setRulePendingDelete(null)}
+      />
+      <ConfirmDialog
+        isOpen={confirmResetOpen}
+        title="بازنشانی سند آموزش"
+        message="آیا مایلید تمام قواعد سند آموزش به مقادیر مصوب بنیانگذار بازنشانی شوند؟"
+        confirmText="بازنشانی قواعد"
+        tone="warning"
+        onConfirm={confirmResetDefaults}
+        onCancel={() => setConfirmResetOpen(false)}
+      />
+    </ModalPortal>
   );
 };

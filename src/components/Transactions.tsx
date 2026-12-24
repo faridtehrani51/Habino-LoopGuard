@@ -111,6 +111,8 @@ export const Transactions: React.FC<TransactionsProps> = ({
     if (nextPurpose === 'expense') return '60102';
     if (nextPurpose === 'customer_advance') return '20201';
     if (nextPurpose === 'supplier_advance') return '10401';
+    if (nextPurpose === 'loan_proceeds' || nextPurpose === 'loan_repayment') return '40501';
+    if (nextPurpose === 'loan_disbursement' || nextPurpose === 'loan_collection') return '10404';
     if (nextPurpose === 'owner_contribution' || nextPurpose === 'owner_withdrawal') return '30102';
     const groups = getTransactionPurposeGroups(nextPurpose);
     return getAllAccountMoeins().find(account => groups.includes(account.groupCode))?.code || '';

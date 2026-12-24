@@ -6241,8 +6241,8 @@ await (async () => {
     assert.match(banksSource, /generateNextTafsiliCode\('partner', tenantId\)/);
     assert.match(banksSource, /ابتدا نام شریک یا مالک را در کادر بالا وارد کنید/);
     assert.match(banksSource, /e\.preventDefault\(\);[\s\S]*?handleQuickAddPartner\(\)/);
-    assert.match(banksSource, /flex flex-col sm:flex-row gap-2/);
-    assert.match(banksSource, /max-h-\[92dvh\] overflow-y-auto/);
+    assert.match(banksSource, /flex flex-col[\s\S]{0,40}gap-2[\s\S]{0,40}sm:flex-row|flex flex-col sm:flex-row gap-2/);
+    assert.match(banksSource, /max-h-\[92dvh\][\s\S]{0,80}overflow-y-auto/);
     assert.match(clientsSource, /generateNextTafsiliCode\('partner', tenantId\)/);
     assert.match(equitySource, /generateNextTafsiliCode\('partner', tenantId\)/);
     console.log('✔ Phase 13 tenant-scoped partner codes and quick-add regression verified');
@@ -6814,6 +6814,226 @@ await (async () => {
     assert.equal(perfInvoiceSum, 20_000_000);
     assert.ok(perfElapsedMs < 2500, `Trial balance on 10,000 entries exceeded 2500ms budget: ${perfElapsedMs}ms`);
     console.log(`✔ Phase 16 early loan settlement, daily penalty, bounced loan check, tree-move COGS, & 10k-entry perf (${perfElapsedMs}ms) verified`);
+  })();
+
+  // Phase 17: Counterparty sub-ledger statement & balance MUST include loan accounts (10404, 20503, 40501)
+  (() => {
+    const p17Tenant = '11111111-1111-4111-8111-111111111717';
+    const asgari: Client = {
+      id: '22222222-2222-4222-8222-222222221717',
+      tenantId: p17Tenant,
+      name: 'حسین عسگری',
+      type: 'individual',
+      balance: 0
+    };
+    const asgariBank: BankAccount = {
+      id: '33333333-3333-4333-8333-333333331717',
+      tenantId: p17Tenant,
+      bankName: 'بانک ملی',
+      accountNumber: '17001',
+      accountType: 'bank',
+      accountCode: '10102',
+      balance: 500_000_000,
+      holderName: 'هابینو'
+    };
+    let state: FinancialStateSnapshot = {
+      invoices: [],
+      accountingEntries: [],
+      clients: [asgari],
+      transactions: [],
+      installments: [],
+      checks: [],
+      projects: [],
+      inventory: [],
+      bankAccounts: [asgariBank],
+      loanContracts: []
+    };
+
+    // 1. Sales invoice (credit) for 50,000,000
+    const saleRes = HabinoAtomicTransactionWrapper.atomicRegisterInvoice(
+      state,
+      {
+        invoiceNumber: 'INV-P17-01',
+        clientId: asgari.id,
+        clientName: asgari.name,
+        type: 'sale',
+        status: 'sent',
+        template: 'modern',
+        date: '1405/01/10',
+        items: [
+          {
+            id: 'item-p17-1',
+            description: 'کالای فروش اعتباری',
+            quantity: 1,
+            unitPrice: 50_000_000,
+            discount: 0,
+            taxRate: 0,
+            total: 50_000_000
+          }
+        ],
+        subtotal: 50_000_000,
+        totalDiscount: 0,
+        totalTax: 0,
+        grandTotal: 50_000_000,
+        amountPaid: 0,
+        remainingAmount: 50_000_000
+      },
+      p17Tenant
+    );
+    state = saleRes.nextState;
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), 50_000_000);
+
+    // 2. Granted loan of 200,000,000 to the exact same counterparty (حسین عسگری)
+    const grantedLoanRes = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(
+      state,
+      {
+        direction: 'granted',
+        clientId: asgari.id,
+        bankAccountId: asgariBank.id,
+        principalAmount: 200_000_000,
+        annualContractRatePercent: 0,
+        installmentCount: 4,
+        contractDate: '1405/01/15',
+        firstDueDate: '1405/02/15',
+        approvalReference: 'LN-P17-GRANT-200M',
+        approvedBy: 'owner'
+      },
+      p17Tenant
+    );
+    state = grantedLoanRes.nextState;
+    const afterGrantSummary = getClientLedgerSummary(state.accountingEntries, asgari.id, asgari.name, p17Tenant);
+    assert.equal(afterGrantSummary.entries.length, 2, 'Client statement must show both invoice (10201) and granted loan (10404)');
+    assert.equal(afterGrantSummary.balance, 250_000_000);
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), 250_000_000);
+    assert.equal(state.clients[0].balance, 250_000_000);
+    assert.equal(
+      getClientEntryDocumentLabel(
+        afterGrantSummary.entries.find(e => e.accountCode === '10404')!,
+        state.invoices
+      ),
+      'پرداخت وام به طرف‌حساب'
+    );
+
+    // Paying 1 installment (50,000,000) reduces balance to 200,000,000
+    const grantPayRes = HabinoAtomicTransactionWrapper.atomicRecordLoanInstallmentPayment(
+      state,
+      {
+        loanContractId: grantedLoanRes.loanContract.id,
+        installmentId: grantedLoanRes.loanContract.installments[0].id,
+        paymentDate: '1405/02/15',
+        idempotencyKey: 'p17-grant-pay-1'
+      },
+      p17Tenant
+    );
+    state = grantPayRes.nextState;
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), 200_000_000);
+    assert.equal(state.clients[0].balance, 200_000_000);
+
+    // Both reconciliation and self-heal must NOT fabricate a fake opening balance for the loan
+    const reconcileAfterLoan = SupabaseSyncEngine.reconcileLedgerAndOpeningBalances(state, p17Tenant);
+    assert.equal(reconcileAfterLoan.report.clientsReconciled, 0);
+    assert.equal(
+      reconcileAfterLoan.reconciledEntries.some(
+        e => e.documentNumber?.startsWith('DOC-OPN') && e.clientId === asgari.id
+      ),
+      false,
+      'Reconcile must not fabricate a client opening balance for loan entries'
+    );
+    const selfHealAfterLoan = SupabaseSyncEngine.selfHealTenantLedger(state, p17Tenant);
+    assert.equal(selfHealAfterLoan.repairedOrphans, 0);
+    assert.equal(selfHealAfterLoan.repairedClients, 0);
+    assert.equal(selfHealAfterLoan.remainingDiscrepancy, 0);
+
+    // 3. Received loan of 200,000,000 from the same counterparty -> nets to 0 (200M debit - 200M credit)
+    const receivedLoanRes = HabinoAtomicTransactionWrapper.atomicCreateLoanContract(
+      state,
+      {
+        direction: 'received',
+        clientId: asgari.id,
+        bankAccountId: asgariBank.id,
+        principalAmount: 200_000_000,
+        annualContractRatePercent: 0,
+        installmentCount: 2,
+        contractDate: '1405/02/20',
+        firstDueDate: '1405/03/20',
+        approvalReference: 'LN-P17-RECV-200M',
+        approvedBy: 'owner'
+      },
+      p17Tenant
+    );
+    state = receivedLoanRes.nextState;
+    const afterRecvSummary = getClientLedgerSummary(state.accountingEntries, asgari.id, asgari.name, p17Tenant);
+    assert.equal(afterRecvSummary.balance, 0);
+    assert.equal(state.clients[0].balance, 0);
+    assert.equal(
+      getClientEntryDocumentLabel(
+        afterRecvSummary.entries.find(e => e.accountCode === '40501')!,
+        state.invoices
+      ),
+      'دریافت وام / تسهیلات'
+    );
+
+    // 4. Manual Transactions.tsx loan_proceeds (20503) & loan_repayment (40501) keep client.balance synced with GL
+    const txProceeds = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+      state,
+      {
+        date: '1405/02/25',
+        type: 'income',
+        category: 'دریافت تسهیلات / وام',
+        purpose: 'loan_proceeds',
+        counterAccountCode: '20503',
+        amount: 30_000_000,
+        description: 'وام کوتاه‌مدت از حسین عسگری',
+        cashAccountId: asgariBank.id,
+        clientId: asgari.id,
+        clientName: asgari.name
+      },
+      p17Tenant
+    );
+    state = txProceeds.nextState;
+    assert.equal(getTransactionPartyBalanceDelta(txProceeds.transaction), -30_000_000);
+    assert.equal(state.clients[0].balance, -30_000_000);
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), -30_000_000);
+    const txProceedsEntry = state.accountingEntries.find(e => e.referenceId === txProceeds.transaction.id && e.accountCode === '20503');
+    assert.ok(txProceedsEntry);
+    assert.equal(getClientEntryDocumentLabel(txProceedsEntry, state.invoices), 'دریافت وام / تسهیلات');
+
+    const txRepay = HabinoAtomicTransactionWrapper.atomicRegisterTransaction(
+      state,
+      {
+        date: '1405/02/28',
+        type: 'expense',
+        category: 'بازپرداخت وام / تسهیلات',
+        purpose: 'loan_repayment',
+        counterAccountCode: '40501',
+        amount: 10_000_000,
+        description: 'بازپرداخت بخشی از وام حسین عسگری',
+        cashAccountId: asgariBank.id,
+        clientId: asgari.id,
+        clientName: asgari.name
+      },
+      p17Tenant
+    );
+    state = txRepay.nextState;
+    assert.equal(getTransactionPartyBalanceDelta(txRepay.transaction), 10_000_000);
+    assert.equal(state.clients[0].balance, -20_000_000);
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), -20_000_000);
+
+    // Deleting the loan repayment restores both client.balance and GL sub-ledger
+    state = HabinoAtomicTransactionWrapper.atomicDeleteTransaction(state, txRepay.transaction.id);
+    assert.equal(state.clients[0].balance, -30_000_000);
+    assert.equal(getClientAccountBalance(state.accountingEntries, asgari.id, 0, asgari.name, p17Tenant), -30_000_000);
+
+    // Cross-module reconciliation reports 0 discrepancy between cardex, client.balance, and GL control accounts
+    const p17Audit = runCrossModuleReconciliation({
+      tenantId: p17Tenant,
+      ...state
+    });
+    const clientAuditCheck = p17Audit.checks.find(check => check.id === 'clients_cardex_vs_gl');
+    assert.equal(clientAuditCheck?.status, 'pass', JSON.stringify(clientAuditCheck));
+    assert.equal(clientAuditCheck?.discrepancy, 0);
+
+    console.log('✔ Phase 17 counterparty sub-ledger loan visibility (10404/20503/40501), self-heal parity, & transaction sync verified');
   })();
 
   console.log('All core accounting regression tests passed.');

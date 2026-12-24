@@ -1,4 +1,5 @@
 import { Transaction, TransactionPurpose } from '../types';
+import { CLIENT_CONTROL_ACCOUNT_CODES } from './clientLedger';
 
 const PURPOSE_GROUPS: Partial<Record<TransactionPurpose, string[]>> = {
   revenue: ['6'],
@@ -64,6 +65,16 @@ export function getTransactionPartyBalanceDelta(tx: Transaction): number {
     case 'payable_settlement':
     case 'supplier_advance':
       return tx.amount;
+    case 'loan_proceeds':
+    case 'loan_collection':
+      return tx.counterAccountCode && CLIENT_CONTROL_ACCOUNT_CODES.has(tx.counterAccountCode)
+        ? -tx.amount
+        : 0;
+    case 'loan_repayment':
+    case 'loan_disbursement':
+      return tx.counterAccountCode && CLIENT_CONTROL_ACCOUNT_CODES.has(tx.counterAccountCode)
+        ? tx.amount
+        : 0;
     default:
       return 0;
   }

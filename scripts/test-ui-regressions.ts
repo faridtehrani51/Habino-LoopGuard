@@ -314,24 +314,26 @@ assert.match(avatarPanHandler, /setOffset/);
 assert.doesNotMatch(avatarPanHandler, /setZoom/);
 assert.match(avatarPanHandler, /current\.x \+ deltaX/);
 assert.match(avatarPanHandler, /current\.y \+ deltaY/);
-assert.doesNotMatch(avatarPanHandler, /clamp/);
+assert.match(avatarPanHandler, /clampCropOffset/);
 const avatarCropGeometry = avatarCropModal.slice(
   avatarCropModal.indexOf('const getCropGeometry'),
   avatarCropModal.indexOf('const drawCrop')
 );
-assert.doesNotMatch(avatarCropGeometry, /clamp|maxX|maxY/);
-assert.match(avatarCropModal, /onWheel=\{event => \{/);
+assert.match(avatarCropGeometry, /clampCropOffset/);
+assert.match(avatarCropModal, /addEventListener\('wheel',\s*handleWheel,\s*\{\s*passive:\s*false\s*\}\)/);
 assert.match(avatarCropModal, /aria-label="تنظیم بزرگ‌نمایی تصویر پروفایل"/);
 const avatarWheelZoom = avatarCropModal.slice(
-  avatarCropModal.indexOf('onWheel={event => {'),
-  avatarCropModal.indexOf('className="block h-full')
+  avatarCropModal.indexOf('const handleWheel ='),
+  avatarCropModal.indexOf("canvas.addEventListener('wheel'")
 );
-assert.doesNotMatch(avatarWheelZoom, /setOffset/);
+assert.match(avatarWheelZoom, /clampCropOffset/);
+assert.match(avatarCropModal, /const \[loadError, setLoadError\]/);
+assert.match(avatarCropModal, /const \[submitError, setSubmitError\]/);
 const avatarSliderZoom = avatarCropModal.slice(
   avatarCropModal.indexOf('aria-label="تنظیم بزرگ‌نمایی تصویر پروفایل"'),
   avatarCropModal.indexOf('className="w-full accent-')
 );
-assert.doesNotMatch(avatarSliderZoom, /setOffset/);
+assert.match(avatarSliderZoom, /clampCropOffset/);
 assert.match(avatarCropModal, /offset\.x \* \(canvas\.width \/ PREVIEW_SIZE\)/);
 assert.match(avatarCropModal, /bitmapRef\.current\?\.close\(\)/);
 assert.match(avatarCropModal, /revokeObjectURL|ImageBitmap/);
@@ -497,6 +499,35 @@ assert.match(banks, /habino-cardex-header bg-\[var\(--habino-surface-secondary\)
 assert.match(banks, /habino-cardex-kpis bg-\[var\(--habino-surface-secondary\)\]/);
 assert.match(css, /\.habino-cardex-modal\s*\{[\s\S]*background-color:\s*var\(--habino-surface\)/);
 assert.doesNotMatch(css, /#banks-module\s+\.habino-cardex/);
+assert.match(banks, /<ConfirmDialog[\s\S]*?onConfirm=\{handleDeleteAccount\}/);
+assert.match(banks, /setAccountPendingDelete\(account\)/);
+assert.doesNotMatch(banks, /onClick=\{\(\) => handleDeleteAccount\(/);
+assert.match(banks, /canMutateData\('create'\)/);
+assert.match(banks, /canMutateData\('update'\)/);
+assert.match(banks, /canMutateData\('delete'\)/);
+assert.match(banks, /impersonationSession\?\.readOnly/);
+assert.match(banks, /aria-label=\{copiedAccountId === account\.id/);
+assert.match(banks, /navigator\.clipboard\.writeText\(value\)/);
+assert.match(banks, /aria-label="جستجوی نام، کد معین یا شماره حساب"/);
+assert.match(banks, /کل نقدینگی/);
+assert.match(banks, /data-allow-surface-override="true"/);
+assert.match(banks, /min-w-\[240px\]/);
+assert.match(banks, /role="alert"/);
+assert.match(banks, /role="status"/);
+assert.doesNotMatch(banks, /\bbg-white\b|\bbg-slate-50\b|focus:border-blue-500|shadow-2xl|rounded-3xl/);
+const bankCardStyles = css.slice(
+  css.indexOf('#banks-module .habino-bank-card'),
+  css.indexOf('.habino-cardex-modal')
+);
+assert.doesNotMatch(bankCardStyles, /linear-gradient|inset|shadow:\s*0\s+\d+px|border-top:\s*4px/);
+assert.match(bankCardStyles, /box-shadow:\s*none/);
+assert.match(css, /#banks-cardex-printable\s*\{[\s\S]*max-height:\s*none/);
+assert.match(css, /\.habino-bank-modal-backdrop\s*\{[\s\S]*var\(--habino-ink\)/);
+assert.match(banks, /data-banks-view="list"/);
+assert.match(banks, /data-banks-view="cards"/);
+assert.match(banks, /habino_banks_view_mode/);
+assert.match(css, /#banks-module \[data-banks-view='list'\]/);
+assert.match(bankLogo, /data-allow-surface-override="true"/);
 assert.match(invoicePreview, /<ModalPortal onClose=\{onClose\}/);
 assert.match(invoicePreview, /id="invoice-paper-format-select"/);
 assert.match(invoicePreview, /id="print-second-thermal-btn"/);

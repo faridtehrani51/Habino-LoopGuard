@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Client, Invoice, Transaction, AccountingEntry, Check, CompanySettings } from '../types';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
 import { exportClientStatementToCsv, buildClientBalanceReminderMessage } from '../lib/exportUtils';
-import { getClientEntryDocumentLabel, getClientLedgerSummary } from '../lib/clientLedger';
+import { CLIENT_LOAN_ACCOUNT_CODES, getClientEntryDocumentLabel, getClientLedgerSummary } from '../lib/clientLedger';
 import { formatDocumentTime } from '../lib/documentTime';
 import { ModalPortal } from './common/ModalPortal';
 import {
@@ -33,7 +33,7 @@ interface StatementRow {
   id: string;
   date: string;
   created_at?: string;
-  type: 'invoice' | 'payment' | 'check' | 'opening' | 'entry';
+  type: 'invoice' | 'payment' | 'check' | 'loan' | 'opening' | 'entry';
   typeFa: string;
   referenceNumber: string;
   description: string;
@@ -60,7 +60,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
   accountingEntries,
   settings
 }) => {
-  const [activeFilter, setActiveFilter] = useState<'all' | 'invoices' | 'payments' | 'checks' | 'opening'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'invoices' | 'payments' | 'checks' | 'loans' | 'opening'>('all');
   const [isMaximized, setIsMaximized] = useState(false);
 
   // Build the complete chronological statement rows
@@ -71,10 +71,16 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
         ? 'opening'
         : entry.documentNumber?.startsWith('DOC-INV')
         ? 'invoice'
-        : entry.documentNumber?.startsWith('DOC-TX')
-        ? 'payment'
         : entry.documentNumber?.startsWith('DOC-CHK')
         ? 'check'
+        : (
+          entry.documentNumber?.startsWith('LOAN-') ||
+          entry.documentNumber?.startsWith('LATE-PEN-') ||
+          CLIENT_LOAN_ACCOUNT_CODES.has(entry.accountCode)
+        )
+        ? 'loan'
+        : entry.documentNumber?.startsWith('DOC-TX')
+        ? 'payment'
         : 'entry';
 
       return {
@@ -146,6 +152,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
       invoices: 'invoice',
       payments: 'payment',
       checks: 'check',
+      loans: 'loan',
       opening: 'opening'
     } as const;
     return statementRows.filter(r => r.type === typeByFilter[activeFilter]);
@@ -246,7 +253,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 print:text-slate-600 mt-0.5">
-                {settings.name} | مانده بر پایه حساب‌های دریافتنی/پرداختنی دفترکل؛ بدون جمع‌زدن درآمد، مالیات یا سرمایه
+                {settings.name} | مانده بر پایه حساب‌های دریافتنی، پرداختنی و وام/تسهیلات دفترکل؛ بدون جمع‌زدن درآمد، مالیات یا سرمایه
               </p>
             </div>
           </div>
@@ -438,6 +445,17 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveFilter('loans')}
+            className={`shrink-0 whitespace-nowrap px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              activeFilter === 'loans'
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            وام و تسهیلات ({statementRows.filter(r => r.type === 'loan').length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveFilter('opening')}
             className={`shrink-0 whitespace-nowrap px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
               activeFilter === 'opening'
@@ -470,6 +488,8 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                         ? 'bg-emerald-50 text-emerald-700'
                         : row.type === 'check'
                         ? 'bg-amber-50 text-amber-700'
+                        : row.type === 'loan'
+                        ? 'bg-violet-50 text-violet-700'
                         : 'bg-blue-50 text-blue-700'
                     }`}>
                       {row.typeFa}
@@ -593,6 +613,8 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({
                             ? 'text-emerald-700'
                             : row.type === 'check'
                             ? 'text-amber-700'
+                            : row.type === 'loan'
+                            ? 'text-violet-700'
                             : 'text-blue-700'
                         }`}>
                           {row.typeFa}

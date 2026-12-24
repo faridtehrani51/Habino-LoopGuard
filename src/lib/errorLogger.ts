@@ -3,6 +3,8 @@
  * سامانه هوشمند ثبت لاگ، پالایش داده‌های محرمانه و رهگیری رویدادهای مالی (Financial Audit Trail)
  */
 
+import { recordSystemAuditEvent } from './systemAuditService';
+
 export interface HabinoLogEntry {
   id: string;
   timestamp: string;
@@ -400,22 +402,20 @@ class HabinoErrorLogger {
     const now = Date.now();
     if (now - this.lastRemoteRuntimeErrorAt < 60_000) return;
     this.lastRemoteRuntimeErrorAt = now;
-    void import('./systemAuditService')
-      .then(({ recordSystemAuditEvent }) => recordSystemAuditEvent({
-        action: 'CLIENT_RUNTIME_ERROR',
-        resourceType: source === 'window.onerror'
-          ? 'window_error'
-          : source === 'unhandledrejection'
-            ? 'unhandled_rejection'
-            : source === 'console.error'
-              ? 'console_error'
-              : 'application',
-        outcome: 'failed',
-        reasonCode: 'CLIENT_RUNTIME_ERROR'
-      }))
-      .catch(() => {
-        console.warn('[SystemAudit] Could not initialize remote runtime-error reporting.');
-      });
+    void recordSystemAuditEvent({
+      action: 'CLIENT_RUNTIME_ERROR',
+      resourceType: source === 'window.onerror'
+        ? 'window_error'
+        : source === 'unhandledrejection'
+          ? 'unhandled_rejection'
+          : source === 'console.error'
+            ? 'console_error'
+            : 'application',
+      outcome: 'failed',
+      reasonCode: 'CLIENT_RUNTIME_ERROR'
+    }).catch(() => {
+      console.warn('[SystemAudit] Could not initialize remote runtime-error reporting.');
+    });
   }
 
   public logCustom(level: 'error' | 'warn' | 'info', message: string, source?: string, details?: any): void {

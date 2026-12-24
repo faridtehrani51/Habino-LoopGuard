@@ -9,6 +9,7 @@ export const BankLogo: React.FC<{ bankName?: string }> = ({ bankName }) => {
   return (
     <span
       data-bank-logo={logoAsset ? 'official' : 'fallback'}
+      data-allow-surface-override="true"
       role="img"
       aria-label={logoAsset ? label : `${label} (نشان عمومی)`}
       title={label}

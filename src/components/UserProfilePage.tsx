@@ -104,6 +104,16 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
 
   useEffect(() => {
     if (!currentUser) return;
+    const isPlatformRole =
+      currentUser.role === 'super_admin' || currentUser.role === 'hubino_support';
+    const storedTheme = localStorage.getItem(getPersonalThemeKey(currentUser.id));
+    if (storedTheme === 'light' || storedTheme === 'dark') setThemePreference(storedTheme);
+    else setThemePreference('system');
+    if (isPlatformRole || isReadOnlyImpersonation) {
+      setSettings(DEFAULT_USER_PERSONAL_SETTINGS);
+      setSettingsLoading(false);
+      return;
+    }
     let active = true;
     setSettingsLoading(true);
     loadUserPersonalSettings()
@@ -121,13 +131,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
       .finally(() => {
         if (active) setSettingsLoading(false);
       });
-    const storedTheme = localStorage.getItem(getPersonalThemeKey(currentUser.id));
-    if (storedTheme === 'light' || storedTheme === 'dark') setThemePreference(storedTheme);
-    else setThemePreference('system');
     return () => {
       active = false;
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.role, isReadOnlyImpersonation]);
 
   useEffect(() => {
     if (!currentUser) {

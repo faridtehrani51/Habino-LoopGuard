@@ -1059,15 +1059,6 @@ html[data-table-density='compact'] table td {
   background-color: var(--habino-accent-hover) !important;
 }
 
-#banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #fffdfa 0%, #f8eee1 40%, #e8ac69 72%, #bd7042 100%);
-  --habino-cash-card-bg: linear-gradient(135deg, #fff8e8 0%, #f5dfb6 52%, #d7a36c 100%);
-  --habino-card-ink: #172033;
-  --habino-card-muted: #475569;
-  --habino-card-border: #f59e0b;
-  --habino-card-value: #7c2d12;
-}
-
 .invoice-template-thumb {
   --invoice-thumb-brand: #1e40af;
   position: relative;
@@ -1503,128 +1494,161 @@ html[data-table-density='compact'] table td {
   color: var(--habino-ink);
 }
 
-[data-theme='dark'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #0b111e 0%, #111827 56%, #34281d 100%);
-  --habino-cash-card-bg: linear-gradient(135deg, #111827 0%, #25251f 58%, #43301c 100%);
-  --habino-card-ink: #f8fafc;
-  --habino-card-muted: #cbd5e1;
-  --habino-card-border: #f59e0b;
-  --habino-card-value: #fbbf24;
-}
-
-:root[data-theme-preset='turquoise-gold'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #e6f6f3 46%, #b8e4dc 78%, #15847b 135%);
-  --habino-cash-card-bg: linear-gradient(135deg, #f3fbf9 0%, #d4f0ea 50%, #98d8cc 85%, #d4af37 140%);
-  --habino-card-ink: #0f292c;
-  --habino-card-muted: #3b5e61;
-  --habino-card-border: #0f766e;
-  --habino-card-value: #0f766e;
-}
-
-:root[data-theme-preset='turquoise-gold'][data-theme='dark'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #071a1d 0%, #0f292c 56%, #1b4346 100%);
-  --habino-cash-card-bg: linear-gradient(135deg, #0b2225 0%, #143639 58%, #3b351b 100%);
-  --habino-card-ink: #f8fafc;
-  --habino-card-muted: #cbd5e1;
-  --habino-card-border: #d4af37;
-  --habino-card-value: #f1d77a;
-}
-
-:root[data-theme-preset='royal-navy'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #eaf1fe 46%, #c6dbfd 80%, #1d4ed8 135%);
-  --habino-cash-card-bg: linear-gradient(135deg, #f8fbff 0%, #e1edfe 52%, #b6d1fc 88%, #d97706 145%);
-  --habino-card-ink: #0f172a;
-  --habino-card-muted: #475569;
-  --habino-card-border: #1d4ed8;
-  --habino-card-value: #1e40af;
-}
-
-:root[data-theme-preset='royal-navy'][data-theme='dark'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #071326 0%, #0e1b31 56%, #1b3158 100%);
-  --habino-cash-card-bg: linear-gradient(135deg, #0d1a30 0%, #142646 58%, #2e291d 100%);
-  --habino-card-ink: #f8fafc;
-  --habino-card-muted: #cbd5e1;
-  --habino-card-border: #60a5fa;
-  --habino-card-value: #93c5fd;
-}
-
-:root[data-theme-preset='monochrome-slate'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #ffffff 0%, #f8fafc 48%, #e2e8f0 80%, #94a3b8 125%);
-  --habino-cash-card-bg: linear-gradient(135deg, #ffffff 0%, #f1f5f9 55%, #cbd5e1 100%);
-  --habino-card-ink: #0f172a;
-  --habino-card-muted: #475569;
-  --habino-card-border: #475569;
-  --habino-card-value: #0f172a;
-}
-
-:root[data-theme-preset='monochrome-slate'][data-theme='dark'] #banks-module {
-  --habino-bank-card-bg: linear-gradient(135deg, #090e1a 0%, #111827 56%, #273244 100%);
-  --habino-cash-card-bg: linear-gradient(135deg, #0f172a 0%, #1e293b 58%, #334155 100%);
-  --habino-card-ink: #f8fafc;
-  --habino-card-muted: #cbd5e1;
-  --habino-card-border: #94a3b8;
-  --habino-card-value: #f8fafc;
-}
-
 #banks-module .habino-bank-card {
-  background: var(--habino-bank-card-bg) !important;
-  border: 1px solid color-mix(in srgb, var(--habino-card-border) 52%, transparent);
-  color: var(--habino-card-ink) !important;
-  box-shadow: 0 16px 34px rgb(15 23 42 / 14%), inset 0 1px rgb(255 255 255 / 55%);
+  background: var(--habino-surface);
+  border: 1px solid var(--habino-border);
+  color: var(--habino-ink);
+  box-shadow: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 #banks-module .habino-cash-card {
-  background: var(--habino-cash-card-bg) !important;
-  border: 1px solid color-mix(in srgb, var(--habino-card-border) 42%, transparent);
-  border-top: 4px solid var(--habino-accent);
-  color: var(--habino-card-ink) !important;
-  box-shadow: 0 14px 30px rgb(15 23 42 / 12%);
+  background: var(--habino-surface);
+  border: 1px solid var(--habino-border);
+  color: var(--habino-ink);
+  box-shadow: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 #banks-module .bank-card-ink {
-  color: var(--habino-card-ink) !important;
+  color: var(--habino-ink);
 }
 
 #banks-module .bank-card-muted {
-  color: var(--habino-card-muted) !important;
+  color: var(--habino-ink-muted);
 }
 
 #banks-module .bank-card-balance {
-  color: var(--habino-card-value) !important;
+  color: var(--habino-ink);
 }
 
 #banks-module .bank-card-action {
-  border-color: color-mix(in srgb, var(--habino-card-ink) 24%, transparent);
-  background-color: color-mix(in srgb, var(--habino-card-ink) 8%, transparent);
-  color: var(--habino-card-ink);
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface-secondary);
+  color: var(--habino-ink);
 }
 
 .habino-cardex-modal {
-  border-color: var(--habino-border) !important;
-  background-color: var(--habino-surface) !important;
-  color: var(--habino-ink) !important;
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+  color: var(--habino-ink);
 }
 
 .habino-cardex-header,
 .habino-cardex-kpis,
 .habino-cardex-filters {
-  border-color: var(--habino-border) !important;
-  background-color: var(--habino-surface-secondary) !important;
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface-secondary);
 }
 
 .habino-cardex-kpi {
-  border-color: var(--habino-border) !important;
-  background-color: var(--habino-surface) !important;
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
 }
 
 .habino-cardex-filter[aria-pressed='true'] {
-  border-color: var(--habino-accent) !important;
-  background-color: var(--habino-accent) !important;
-  color: var(--habino-accent-contrast) !important;
+  border-color: var(--habino-accent);
+  background-color: var(--habino-accent);
+  color: var(--habino-accent-contrast);
 }
 
 #banks-module .bank-card-action:hover {
-  background-color: color-mix(in srgb, var(--habino-card-ink) 14%, transparent);
+  border-color: var(--habino-accent);
+  background-color: var(--habino-surface-secondary);
+}
+
+#banks-module :is(.habino-bank-card, .habino-cash-card):hover {
+  border-color: color-mix(in srgb, var(--habino-accent) 48%, var(--habino-border));
+  background-color: var(--habino-surface-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #banks-module :is(.habino-bank-card, .habino-cash-card) {
+    transition: none;
+  }
+}
+
+.habino-bank-modal-backdrop {
+  background: color-mix(in srgb, var(--habino-ink) 55%, transparent);
+}
+
+.habino-bank-danger-surface,
+.habino-bank-warning-surface,
+.habino-bank-success-surface {
+  border-color: color-mix(in srgb, currentColor 24%, var(--habino-border));
+}
+
+.habino-bank-danger-surface {
+  color: var(--habino-danger);
+  background-color: color-mix(in srgb, var(--habino-danger) 8%, var(--habino-surface));
+}
+
+.habino-bank-warning-surface {
+  color: var(--habino-ink-body);
+  background-color: color-mix(in srgb, var(--habino-accent) 9%, var(--habino-surface));
+}
+
+.habino-bank-success-surface {
+  color: var(--habino-positive);
+  background-color: color-mix(in srgb, var(--habino-positive) 8%, var(--habino-surface));
+}
+
+#banks-module [data-banks-view='list'] :is(.habino-bank-card, .habino-cash-card) {
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#banks-module [data-banks-view='list'] :is(.habino-bank-card, .habino-cash-card):hover {
+  border-color: transparent;
+  background-color: var(--habino-surface-secondary);
+}
+
+@media print {
+  body:has(#banks-cardex-printable) > *:not([data-modal-portal='true']),
+  body:has(#banks-cardex-printable) > [data-modal-portal='true']:not(:has(#banks-cardex-printable)) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body:has(#banks-cardex-printable) > [data-modal-portal='true']:has(#banks-cardex-printable) {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  #banks-cardex-printable,
+  #banks-cardex-printable * {
+    visibility: visible !important;
+  }
+
+  #banks-cardex-printable {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    color: #111 !important;
+    box-shadow: none !important;
+  }
+
+  #banks-cardex-printable .habino-cardex-print-hide,
+  #banks-cardex-printable [data-print-hidden='true'] {
+    display: none !important;
+  }
+
+  #banks-cardex-printable .overflow-auto,
+  #banks-cardex-printable .overflow-x-auto {
+    overflow: visible !important;
+  }
 }
 
 #equity-capital-management {

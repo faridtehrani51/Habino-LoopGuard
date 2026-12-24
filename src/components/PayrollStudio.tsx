@@ -71,6 +71,7 @@ import { OnlineAddressMapPicker } from './common/OnlineAddressMapPicker';
 import { PayrollSummaryCards } from './PayrollSummaryCards';
 import { CalendarJalaliDateInput } from './CalendarJalaliDateInput';
 import { ModalPortal } from './common/ModalPortal';
+import { ConfirmDialog } from './common/ConfirmDialog';
 import { getCurrentJalaliDate } from '../lib/dateUtils';
 import { PhysicalSignatureCanvas, SignatureDataPayload } from './PhysicalSignatureCanvas';
 import { printElementInPortal } from '../lib/printPortal';
@@ -143,6 +144,7 @@ export const PayrollStudio: React.FC = () => {
   // UI state for modals
   const [showEmployeeModal, setShowEmployeeModal] = useState<boolean>(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [employeePendingDelete, setEmployeePendingDelete] = useState<Employee | null>(null);
   const [showNewPeriodModal, setShowNewPeriodModal] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [notificationMsg, setNotificationMsg] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
@@ -1189,9 +1191,11 @@ export const PayrollStudio: React.FC = () => {
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => handleDeleteEmployee(emp.id)}
+                      type="button"
+                      onClick={() => setEmployeePendingDelete(emp)}
                       className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                       title="حذف پرونده"
+                      aria-label={`حذف پرونده ${emp.firstName} ${emp.lastName}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -2758,6 +2762,20 @@ export const PayrollStudio: React.FC = () => {
           onCancel={() => setContractSignatureRole(null)}
         />
       )}
+      <ConfirmDialog
+        isOpen={Boolean(employeePendingDelete)}
+        title="حذف پرونده پرسنل"
+        message={`آیا از حذف پرونده «${employeePendingDelete ? `${employeePendingDelete.firstName} ${employeePendingDelete.lastName}`.trim() : ''}» و فیش‌های حقوقی وابسته اطمینان دارید؟`}
+        confirmText="حذف پرونده"
+        tone="danger"
+        onConfirm={() => {
+          if (employeePendingDelete) {
+            handleDeleteEmployee(employeePendingDelete.id);
+            setEmployeePendingDelete(null);
+          }
+        }}
+        onCancel={() => setEmployeePendingDelete(null)}
+      />
     </div>
   );
 };

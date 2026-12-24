@@ -20,6 +20,27 @@ interface AvatarCropModalProps {
   onConfirm: (dataUrl: string) => Promise<void>;
 }
 
+const clampCropOffset = (
+  bitmap: ImageBitmap,
+  rotation: number,
+  zoom: number,
+  offset: CropOffset,
+  frameSize: number
+): CropOffset => {
+  const swapsDimensions = Math.abs(rotation % 180) === 90;
+  const rotatedWidth = swapsDimensions ? bitmap.height : bitmap.width;
+  const rotatedHeight = swapsDimensions ? bitmap.width : bitmap.height;
+  const baseScale = Math.max(frameSize / rotatedWidth, frameSize / rotatedHeight);
+  const scale = baseScale * zoom;
+  const maxX = Math.max(0, (rotatedWidth * scale - frameSize) / 2);
+  const maxY = Math.max(0, (rotatedHeight * scale - frameSize) / 2);
+
+  return {
+    x: Math.max(-maxX, Math.min(maxX, offset.x)),
+    y: Math.max(-maxY, Math.min(maxY, offset.y))
+  };
+};
+
 const getCropGeometry = (
   bitmap: ImageBitmap,
   rotation: number,
@@ -35,7 +56,7 @@ const getCropGeometry = (
 
   return {
     scale,
-    offset
+    offset: clampCropOffset(bitmap, rotation, zoom, offset, frameSize)
   };
 };
 
@@ -140,7 +161,8 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [submitError, setSubmitError] = useState('');
   const [rotation, setRotation] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<CropOffset>({ x: 0, y: 0 });
@@ -148,7 +170,8 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
+    setLoadError('');
+    setSubmitError('');
     setBitmap(null);
     void loadOrientedBitmap(file)
       .then(loadedBitmap => {
@@ -162,10 +185,10 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
         setZoom(1);
         setOffset({ x: 0, y: 0 });
       })
-      .catch(loadError => {
+      .catch(err => {
         if (active) {
           setBitmap(null);
-          setError(loadError instanceof Error ? loadError.message : 'خواندن تصویر ناموفق بود.');
+          setLoadError(err instanceof Error ? err.message : 'خواندن تصویر ناموفق بود.');
         }
       })
       .finally(() => {
@@ -185,6 +208,24 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     drawCrop(canvas, bitmap, rotation, zoom, offset);
   }, [bitmap, rotation, zoom, offset]);
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (!bitmap || isUploading) return;
+      setSubmitError('');
+      const nextZoom = Number(Math.max(1, Math.min(3, zoomRef.current + (event.deltaY < 0 ? 0.05 : -0.05))).toFixed(2));
+      setZoom(nextZoom);
+      setOffset(prev => clampCropOffset(bitmap, rotation, nextZoom, prev, PREVIEW_SIZE));
+    };
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', handleWheel);
+  }, [bitmap, isUploading, rotation]);
+
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (isUploading || !bitmap) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -193,22 +234,23 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag || drag.pointerId !== event.pointerId || !bitmap) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const scaleX = PREVIEW_SIZE / Math.max(1, rect.width);
     const scaleY = PREVIEW_SIZE / Math.max(1, rect.height);
     const deltaX = (event.clientX - drag.x) * scaleX;
     const deltaY = (event.clientY - drag.y) * scaleY;
     dragRef.current = { ...drag, x: event.clientX, y: event.clientY };
-    setOffset(current => ({ x: current.x + deltaX, y: current.y + deltaY }));
+    setOffset(current => clampCropOffset(bitmap, rotation, zoom, { x: current.x + deltaX, y: current.y + deltaY }, PREVIEW_SIZE));
   };
 
   const handleConfirm = async () => {
     if (!bitmap || isUploading || loading) return;
+    setSubmitError('');
     try {
       await onConfirm(makeUploadDataUrl(bitmap, rotation, zoom, offset));
     } catch (confirmError) {
-      setError(confirmError instanceof Error ? confirmError.message : 'آماده‌سازی تصویر ناموفق بود.');
+      setSubmitError(confirmError instanceof Error ? confirmError.message : 'آماده‌سازی تصویر ناموفق بود.');
     }
   };
 
@@ -258,13 +300,6 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
               if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
             }}
             onPointerCancel={() => { dragRef.current = null; }}
-            onWheel={event => {
-              event.preventDefault();
-              setZoom(current => {
-                const nextZoom = Math.max(1, Math.min(3, current + (event.deltaY < 0 ? 0.05 : -0.05)));
-                return Number(nextZoom.toFixed(2));
-              });
-            }}
             className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
           />
           <div
@@ -272,9 +307,9 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             aria-hidden="true"
             className="pointer-events-none absolute inset-[1%] rounded-2xl border-2 border-[var(--habino-accent-contrast)]/80"
           />
-          {(loading || error) && (
+          {(loading || loadError) && (
             <div className="absolute inset-0 grid place-items-center bg-[var(--habino-surface)]/90 p-4 text-center text-xs">
-              {loading ? 'در حال آماده‌سازی تصویر...' : error}
+              {loading ? 'در حال آماده‌سازی تصویر...' : loadError}
             </div>
           )}
         </div>
@@ -294,7 +329,9 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             aria-label="تنظیم بزرگ‌نمایی تصویر پروفایل"
             onChange={event => {
               const nextZoom = Number(event.target.value);
+              setSubmitError('');
               setZoom(nextZoom);
+              if (bitmap) setOffset(prev => clampCropOffset(bitmap, rotation, nextZoom, prev, PREVIEW_SIZE));
             }}
             className="w-full accent-[var(--habino-accent)]"
           />
@@ -305,7 +342,9 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             type="button"
             onClick={() => {
               const nextRotation = (rotation + 90) % 360;
+              setSubmitError('');
               setRotation(nextRotation);
+              if (bitmap) setOffset(prev => clampCropOffset(bitmap, nextRotation, zoom, prev, PREVIEW_SIZE));
             }}
             disabled={!bitmap || isUploading}
             aria-label="چرخش ۹۰ درجه ساعت‌گرد"
@@ -317,6 +356,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           <button
             type="button"
             onClick={() => {
+              setSubmitError('');
               setRotation(0);
               setZoom(1);
               setOffset({ x: 0, y: 0 });
@@ -330,8 +370,8 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           </button>
         </div>
 
-        {error && !loading && (
-          <p role="alert" className="text-xs font-semibold text-[var(--habino-danger)]">{error}</p>
+        {(submitError || (loadError && !loading)) && (
+          <p role="alert" className="text-xs font-semibold text-[var(--habino-danger)]">{submitError || loadError}</p>
         )}
 
         <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--habino-border)] pt-3">
@@ -345,7 +385,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           <button
             type="button"
             onClick={() => void handleConfirm()}
-            disabled={!bitmap || loading || Boolean(error) || isUploading}
+            disabled={!bitmap || loading || Boolean(loadError) || isUploading}
             className="rounded-lg bg-[var(--habino-accent)] px-3.5 py-2 text-xs font-bold text-[var(--habino-accent-contrast)] hover:bg-[var(--habino-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isUploading ? 'در حال آماده‌سازی...' : 'تأیید و بارگذاری تصویر'}

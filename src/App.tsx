@@ -315,32 +315,45 @@ const MainLayout: React.FC = () => {
   }, [emergencyLocked, lockPinUnlock]);
   const [personalSettings, setPersonalSettings] = useState<UserPersonalSettings>(DEFAULT_USER_PERSONAL_SETTINGS);
   useEffect(() => {
-    if (!currentUser) {
+    const isPlatformRole =
+      currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support';
+    if (!currentUser || isPlatformRole || impersonationSession?.isActive) {
       setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
       return;
     }
     let active = true;
-    const loadSettings = () => {
-      void loadUserPersonalSettings()
-        .then(value => {
-          if (active) setPersonalSettings(value);
-        })
-        .catch(error => {
-          console.error('Unable to load personal notification preferences.', error);
+    const loadSettings = async () => {
+      try {
+        const client = getSupabaseClient();
+        if (!client) {
           if (active) setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
-        });
+          return;
+        }
+        const { data: { session }, error: sessionError } = await client.auth.getSession();
+        if (!active || sessionError || !session?.access_token) {
+          if (active) setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
+          return;
+        }
+        const value = await loadUserPersonalSettings();
+        if (active) setPersonalSettings(value);
+      } catch (error) {
+        if (active) {
+          console.warn('Unable to load personal notification preferences.', error);
+          setPersonalSettings(DEFAULT_USER_PERSONAL_SETTINGS);
+        }
+      }
     };
     const handleSettingsUpdated = (event: Event) => {
       const value = parseUserPersonalSettings((event as CustomEvent<unknown>).detail);
       if (value) setPersonalSettings(value);
     };
-    loadSettings();
+    void loadSettings();
     window.addEventListener(USER_PERSONAL_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
     return () => {
       active = false;
       window.removeEventListener(USER_PERSONAL_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.role, impersonationSession?.isActive]);
   useEffect(() => {
     document.documentElement.dataset.tableDensity = personalSettings.tableDensity;
   }, [personalSettings.tableDensity]);

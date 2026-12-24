@@ -23,7 +23,7 @@ import { HabinoConflictResolutionEngine } from './conflictResolutionEngine';
 import { HabinoJsonbSchemaValidator } from './jsonbSchemaValidator';
 import { isNonRetriableSchemaError, offlineOutbox } from './offlineOutboxQueue';
 import { HabinoAuthEngine } from './authEngine';
-import { isClientOpeningEntry } from './clientLedger';
+import { CLIENT_CONTROL_ACCOUNT_CODES, isClientOpeningEntry } from './clientLedger';
 import { clearClientDeletedPending, getPendingDeletedClientIds, ensureDeterministicClientUuid } from './clientLifecycle';
 import { isInventoryTombstoneRow, parseInventoryMetadata, recordInventoryTombstones } from './inventoryLifecycle';
 import { getInvoiceAccountingEntries } from './invoiceSync';
@@ -1600,6 +1600,10 @@ export class SupabaseSyncEngine {
         const cid = r?.client_id || r?.clientId;
         if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
       });
+      (loanRows || []).forEach((r: any) => {
+        const cid = r?.client_id || r?.clientId;
+        if (r?.id && cid) refClientLookup.set(String(r.id), String(cid));
+      });
 
       const normalizedEntries: AccountingEntry[] = [];
       (entryRows || []).forEach((row: any, idx: number) => {
@@ -1627,7 +1631,7 @@ export class SupabaseSyncEngine {
           if (!accCode) {
             accCode = debitVal > 0 ? '10101' : (resolvedClientId ? '20101' : '40101');
           }
-          if ((accCode.startsWith('102') || accCode.startsWith('201')) && !resolvedClientId && refId) {
+          if ((CLIENT_CONTROL_ACCOUNT_CODES.has(accCode) || accCode.startsWith('102') || accCode.startsWith('201')) && !resolvedClientId && refId) {
             resolvedClientId = refClientLookup.get(String(refId)) || resolvedClientId;
           }
 
@@ -2143,7 +2147,8 @@ export class SupabaseSyncEngine {
           const refType = e.documentNumber?.startsWith('DOC-INV') ? 'INVOICE' :
                           e.documentNumber?.startsWith('DOC-CHK') ? 'CHECK' :
                           e.documentNumber?.startsWith('DOC-OPN') ? 'OPENING' :
-                          e.documentNumber?.startsWith('DOC-PRJ') ? 'PROJECT' : 'MANUAL';
+                          e.documentNumber?.startsWith('DOC-PRJ') ? 'PROJECT' :
+                          (e.documentNumber?.startsWith('LOAN-') || e.documentNumber?.startsWith('LATE-PEN-')) ? 'LOAN' : 'MANUAL';
 
           return {
             id: ensureValidUuid(e.id, 'entry'),
@@ -4841,7 +4846,7 @@ export class SupabaseSyncEngine {
         .filter(entry =>
           entry.clientId === client.id &&
           !entry.documentNumber?.startsWith('DOC-OPN') &&
-          (entry.accountCode === '10201' || entry.accountCode === '20101')
+          CLIENT_CONTROL_ACCOUNT_CODES.has(entry.accountCode)
         )
         .reduce(
           (total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
@@ -4866,7 +4871,7 @@ export class SupabaseSyncEngine {
       const groupCredit = existingGroupEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
       const isExistingGroupBalanced = Math.abs(groupDebit - groupCredit) <= 0.01;
       const existingOpeningBalance = existingOpening
-        .filter(entry => entry.accountCode === '10201' || entry.accountCode === '20101')
+        .filter(entry => CLIENT_CONTROL_ACCOUNT_CODES.has(entry.accountCode))
         .reduce(
           (total, entry) => total + (Number(entry.debit) || 0) - (Number(entry.credit) || 0),
           0

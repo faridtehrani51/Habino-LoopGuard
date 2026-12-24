@@ -589,13 +589,17 @@ export class HabinoAtomicTransactionWrapper {
     const entries: AccountingEntry[] = contract.direction === 'received'
       ? [
           this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '40501', 'تسهیلات و وام‌های دریافتی', carryingReduction, 0, client, contract.id),
-          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '60105', 'هزینه بهره تسهیلات دریافتی', installment.effectiveInterestAmount, 0, client, contract.id),
+          ...(installment.effectiveInterestAmount > 0
+            ? [this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '60105', 'هزینه بهره تسهیلات دریافتی', installment.effectiveInterestAmount, 0, client, contract.id)]
+            : []),
           this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, cashCode, cashTitle, 0, payment, client, contract.id, bankAccount)
         ]
       : [
           this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, cashCode, cashTitle, payment, 0, client, contract.id, bankAccount),
           this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '10404', 'وام و تسهیلات پرداختی به اشخاص', 0, carryingReduction, client, contract.id),
-          this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '40106', 'درآمد بهره وام‌های پرداختی', 0, installment.effectiveInterestAmount, client, contract.id)
+          ...(installment.effectiveInterestAmount > 0
+            ? [this.loanEntry(tenantId, documentNumber, input.paymentDate, transaction.description, '40106', 'درآمد بهره وام‌های پرداختی', 0, installment.effectiveInterestAmount, client, contract.id)]
+            : [])
         ];
     HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, documentNumber);
 
