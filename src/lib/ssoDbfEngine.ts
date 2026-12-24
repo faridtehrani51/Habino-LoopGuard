@@ -13,6 +13,8 @@ export interface DbfFieldDescriptor {
   decimals: number;  // تعداد ارقام اعشار (برای C و اعداد صحیح برابر 0)
 }
 
+export type SsoDbfEncoding = 'cp1256';
+
 /**
  * نگاشت کاراکترهای یونیکد فارسی به کدپیج Windows-1256 سازگار با FoxPro / dBase III
  */
@@ -48,9 +50,9 @@ const CP1256_TABLE: Record<number, number> = {
   0x0638: 0xd8, // ظ
   0x0639: 0xd9, // ع
   0x063a: 0xda, // غ
-  0x0641: 0xfa, // ف
-  0x0642: 0xfb, // ق
-  0x0643: 0xd9, // ك عربی
+  0x0641: 0xdd, // ف
+  0x0642: 0xde, // ق
+  0x0643: 0xdf, // ك عربی
   0x06a9: 0x98, // ک فارسی
   0x06af: 0x90, // گ فارسی
   0x0644: 0xe1, // ل
@@ -72,7 +74,10 @@ const CP1256_TABLE: Record<number, number> = {
 /**
  * تبدیل رشته یونیکد به آرایه بایت‌های Windows-1256
  */
-export function encodeToWindows1256(text: string): Uint8Array {
+export function encodeToWindows1256(text: string, encoding: SsoDbfEncoding = 'cp1256'): Uint8Array {
+  if (encoding !== 'cp1256') {
+    throw new Error('کدگذاری DBF فقط CP1256 پشتیبانی می‌شود.');
+  }
   const bytes = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -92,7 +97,8 @@ export function encodeToWindows1256(text: string): Uint8Array {
  */
 export function createDbfBinary(
   fields: DbfFieldDescriptor[],
-  records: Record<string, string | number | boolean>[]
+  records: Record<string, string | number | boolean>[],
+  encoding: SsoDbfEncoding = 'cp1256'
 ): Uint8Array {
   const recordCount = records.length;
   const fieldCount = fields.length;
@@ -193,7 +199,7 @@ export function createDbfBinary(
         }
       } else {
         // فیلد متنی: چپ‌چین، انکود شده با Windows-1256، پر شده از سمت راست با فاصله (0x20)
-        const encodedBytes = encodeToWindows1256(valStr);
+        const encodedBytes = encodeToWindows1256(valStr, encoding);
         for (let i = 0; i < field.length; i++) {
           if (i < encodedBytes.length) {
             buffer[offset + i] = encodedBytes[i];
