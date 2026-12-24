@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../lib/store';
 import { formatCurrency, toPersianDigits } from '../lib/currencyUtils';
+import { PayrollStatusBadge } from './payroll/PayrollStatusBadge';
 import {
   Employee,
   PayrollPeriod,
@@ -1044,7 +1045,16 @@ export const PayrollStudio: React.FC = () => {
                           {formatCurrency(slip.netPayable, 'IRR')}
                         </td>
                         <td className="py-3.5 px-3 text-xs">
-                          {currentPeriod?.status === 'posted_to_ledger' ? 'ثبت در دفتر کل' : currentPeriod?.status === 'approved' ? 'تأییدشده' : 'آماده پرداخت'}
+                          <PayrollStatusBadge
+                            status={
+                              currentPeriod?.status === 'posted_to_ledger'
+                                ? 'posted_to_ledger'
+                                : currentPeriod?.status === 'approved'
+                                  ? 'approved'
+                                  : 'calculated'
+                            }
+                            compact
+                          />
                         </td>
                         <td className="py-3.5 px-3 text-center">
                           <button
