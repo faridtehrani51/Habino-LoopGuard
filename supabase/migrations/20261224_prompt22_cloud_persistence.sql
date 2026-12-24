@@ -49,6 +49,12 @@ CREATE INDEX IF NOT EXISTS idx_payroll_slips_tenant ON public.payroll_slips (ten
 CREATE INDEX IF NOT EXISTS idx_payroll_sso_configs_tenant ON public.payroll_sso_configs (tenant_id);
 CREATE INDEX IF NOT EXISTS idx_tenant_custom_moeins_tenant ON public.tenant_custom_moeins (tenant_id, code);
 
+ALTER TABLE public.payroll_employees ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payroll_periods ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payroll_slips ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payroll_sso_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_custom_moeins ENABLE ROW LEVEL SECURITY;
+
 DO $$
 DECLARE
   table_name text;
