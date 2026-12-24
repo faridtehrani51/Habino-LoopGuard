@@ -84,6 +84,7 @@ import {
   ReturnSettlementMethod
 } from '../lib/invoiceReturns';
 import { validateInvoiceClientId } from '../lib/invoiceClientValidation';
+import { InvoiceTypeBadge } from './invoices/InvoiceTypeBadge';
 export { validateInvoiceClientId };
 
 export const INVOICE_TYPE_METADATA: Record<InvoiceType, {
@@ -2273,9 +2274,10 @@ export const Invoices: React.FC<InvoicesProps> = ({
                         )}
                       </td>
                       <td className="p-4">
-                        <span className={`text-xs font-semibold whitespace-nowrap ${typeMeta.textColor}`}>
-                          {typeMeta.label}
-                        </span>
+                        <InvoiceTypeBadge
+                          label={typeMeta.label}
+                          textColor={typeMeta.textColor}
+                        />
                       </td>
                       <td className="p-4 font-medium text-slate-800">
                         <div>{inv.clientName}</div>
