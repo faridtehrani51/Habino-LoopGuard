@@ -36,14 +36,49 @@ interface HealthCheckItem {
   id: string;
   category: 'reconciliation' | 'integrity' | 'dates' | 'infrastructure';
   title: string;
-  status: 'passed' | 'warning' | 'error';
+  status: 'passed' | 'warning' | 'error' | 'not_applicable';
   value: string;
   description: string;
   autoFixAvailable?: boolean;
 }
 
+export interface DiagnosticTenantRow {
+  tenantId?: string;
+  tenant_id?: string;
+}
+
+export function evaluateTenantIsolationCheck(
+  tenantId: string,
+  rows: DiagnosticTenantRow[],
+  outsideTenantObservation: boolean
+): 'passed' | 'warning' | 'error' | 'not_applicable' {
+  if (outsideTenantObservation) return 'not_applicable';
+  if (!tenantId || tenantId === 'all') return 'warning';
+  const mismatches = rows.filter(row => {
+    const rowTenant = row.tenantId || row.tenant_id;
+    return Boolean(rowTenant && rowTenant !== tenantId);
+  });
+  return mismatches.length === 0 ? 'passed' : 'error';
+}
+
+export function evaluateSynapseCheck(hasAiConfigured: boolean): 'passed' | 'warning' {
+  return hasAiConfigured ? 'passed' : 'warning';
+}
+
+export async function evaluateOfflineCheck(isOnline: boolean): Promise<'passed' | 'warning' | 'error'> {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
+    return 'warning';
+  }
+
+  const hasController = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller);
+  const hasIndexedDb = Boolean(window.indexedDB);
+  if (!hasIndexedDb) return 'error';
+  if (!hasController) return 'warning';
+  return isOnline ? 'passed' : 'warning';
+}
+
 export const DiagnosticModule: React.FC = () => {
-  const { invoices, checks, transactions, clients, inventory, installments, accountingEntries, isOnline, repairAndSelfHealSystem, activeTenantId, currentUser } = useAccounting();
+  const { invoices, checks, transactions, clients, inventory, installments, accountingEntries, isOnline, repairAndSelfHealSystem, activeTenantId, currentUser, impersonationSession } = useAccounting();
   const currentTenant = (activeTenantId && activeTenantId !== 'all')
     ? activeTenantId
     : (currentUser?.tenantId && currentUser.tenantId !== 'all' ? currentUser.tenantId : 'tenant-main');
@@ -198,34 +233,67 @@ export const DiagnosticModule: React.FC = () => {
       });
 
       // 6. Multi-Tenant Isolation Verification
+      const outsideTenantObservation =
+        (currentUser?.role === 'super_admin' || currentUser?.role === 'hubino_support') &&
+        !impersonationSession?.isActive;
+      const tenantRows: DiagnosticTenantRow[] = [
+        ...invoices,
+        ...transactions,
+        ...accountingEntries,
+        ...installments,
+        ...clients
+      ];
+      const tenantIsolationStatus = evaluateTenantIsolationCheck(
+        currentTenant,
+        tenantRows,
+        outsideTenantObservation
+      );
       items.push({
         id: 'chk-tenant',
         category: 'infrastructure',
         title: 'ایزولاسیون داده‌ها و امنیت ردیف (Tenant Isolation & RLS)',
-        status: 'passed',
-        value: `ایزوله (${currentTenant})`,
-        description: 'کلیه اسناد و تراکنش‌ها با شناسه مستأجر یکتا برچسب‌گذاری شده و تداخلی با سایر دفاتر ندارند.'
+        status: tenantIsolationStatus,
+        value: tenantIsolationStatus === 'not_applicable'
+          ? 'بیرون از نشست مشاهده مستأجر'
+          : `ایزوله (${currentTenant})`,
+        description: tenantIsolationStatus === 'not_applicable'
+          ? 'سوپرادمین یا اپراتور خارج از نشست مشاهده مستأجر مجاز به ممیزی داده‌های آن نیست.'
+          : tenantIsolationStatus === 'passed'
+            ? 'کلیه اسناد و تراکنش‌ها با شناسه مستأجر یکتا برچسب‌گذاری شده و تداخلی با سایر دفاتر ندارند.'
+            : 'ردیف‌هایی با شناسه مستأجر مغایر از snapshot فعلی شناسایی شدند.'
       });
 
       // 7. AI Synapse Core Status
       const hasAi = serverStatus.gemini === 'configured' || serverStatus.status === 'healthy';
+      const synapseStatus = evaluateSynapseCheck(hasAi);
       items.push({
         id: 'chk-synapse',
         category: 'infrastructure',
         title: 'موتور تحلیلی و دستیار صوتی سیناپس AI',
-        status: 'passed',
-        value: hasAi ? 'آنلاین و آماده پردازش' : 'آماده به کار (محاسبات هوشمند محلی)',
-        description: 'فرمول‌های تحلیل نقدینگی، نسبت جاری، نقطه سربه‌سر و پیش‌بینی وجوه در دسترس هستند.'
+        status: synapseStatus,
+        value: hasAi ? 'آنلاین و آماده پردازش' : 'حالت محلی بدون هوش ابری',
+        description: hasAi
+          ? 'سرویس هوش ابری پیکربندی و پاسخگو است.'
+          : 'کلید یا سرویس هوش ابری پیکربندی نشده است؛ فقط محاسبات محلی قابل اتکا هستند.'
       });
 
       // 8. Offline-First PWA Cache & Local Sovereignty
+      const offlineStatus = await evaluateOfflineCheck(isOnline);
       items.push({
         id: 'chk-offline',
         category: 'infrastructure',
         title: 'تاب‌آوری آفلاین و حاکمیت داده‌ها (Offline & PWA)',
-        status: 'passed',
-        value: isOnline ? 'آنلاین (کش فعال)' : 'آفلاین ایمن',
-        description: 'نسخه محلی دفاتر آماده است؛ در صورت قطعی اینترنت هیچ داده‌ای از دست نخواهد رفت.'
+        status: offlineStatus,
+        value: offlineStatus === 'passed'
+          ? 'آنلاین با Service Worker و IndexedDB'
+          : offlineStatus === 'warning'
+            ? 'تاب‌آوری محدود یا آفلاین'
+            : 'IndexedDB در دسترس نیست',
+        description: offlineStatus === 'passed'
+          ? 'Service Worker و IndexedDB هر دو در دسترس هستند.'
+          : offlineStatus === 'warning'
+            ? 'پایه‌های آفلاین به‌طور کامل فعال نیستند؛ Service Worker یا اتصال فعلی بررسی شود.'
+            : 'IndexedDB در مرورگر در دسترس نیست.'
       });
 
       // 9. Supabase Cloud Live Connection Health Watchdog
@@ -272,7 +340,8 @@ export const DiagnosticModule: React.FC = () => {
 
       // Compute score
       const passedCount = items.filter(i => i.status === 'passed').length;
-      const score = Math.round((passedCount / items.length) * 100);
+      const applicableCount = items.filter(i => i.status !== 'not_applicable').length;
+      const score = applicableCount > 0 ? Math.round((passedCount / applicableCount) * 100) : 100;
       setOverallScore(score);
 
     } finally {
@@ -387,7 +456,7 @@ export const DiagnosticModule: React.FC = () => {
       )}
 
       {/* Warning & Immediate Auto-Fix Banner if any check needs attention */}
-      {healthItems.some(i => i.status !== 'passed') && (
+      {healthItems.some(i => i.status === 'warning' || i.status === 'error') && (
         <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900 animate-fade-in shadow-xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 shrink-0">
@@ -427,7 +496,7 @@ export const DiagnosticModule: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                {healthItems.some(i => i.status !== 'passed')
+                {healthItems.some(i => i.status === 'warning' || i.status === 'error')
                   ? `تعداد ${healthItems.length} لایه امنیتی، حسابداری و ارتباط ابری ممیزی شدند؛ برخی موارد نیازمند بازبینی یا اجرای فیکس خودکار هستند.`
                   : `تعداد ${healthItems.length} لایه امنیتی، حسابداری و ارتباط ابری ممیزی شدند. هیچ مغایرت یا انحراف ترازنامه‌ای در سیستم وجود ندارد.`}
               </p>
@@ -1105,6 +1174,8 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;`}
                         ? 'bg-emerald-50 text-emerald-600'
                         : item.status === 'warning'
                         ? 'bg-amber-50 text-amber-600'
+                        : item.status === 'not_applicable'
+                        ? 'bg-slate-100 text-slate-500'
                         : 'bg-rose-50 text-rose-600'
                     }`}
                   >
@@ -1112,6 +1183,8 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;`}
                       <CheckCircle className="w-5 h-5" />
                     ) : item.status === 'warning' ? (
                       <AlertTriangle className="w-5 h-5" />
+                    ) : item.status === 'not_applicable' ? (
+                      <ShieldCheck className="w-5 h-5" />
                     ) : (
                       <AlertTriangle className="w-5 h-5" />
                     )}
@@ -1128,10 +1201,18 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;`}
                       ? 'bg-emerald-50 text-emerald-700'
                       : item.status === 'warning'
                       ? 'bg-amber-50 text-amber-700'
+                      : item.status === 'not_applicable'
+                      ? 'bg-slate-100 text-slate-600'
                       : 'bg-rose-50 text-rose-700'
                   }`}
                 >
-                  {item.status === 'passed' ? 'تایید شده' : item.status === 'warning' ? 'نیاز به توجه' : 'خطا'}
+                  {item.status === 'passed'
+                    ? 'تایید شده'
+                    : item.status === 'warning'
+                    ? 'نیاز به توجه'
+                    : item.status === 'not_applicable'
+                    ? 'قابل اعمال نیست'
+                    : 'خطا'}
                 </span>
               </div>
 
@@ -1139,7 +1220,7 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;`}
                 {item.description}
               </p>
 
-              {item.status !== 'passed' && (
+              {(item.status === 'warning' || item.status === 'error') && (
                 <div className="pt-1 flex justify-end">
                   <button
                     type="button"
