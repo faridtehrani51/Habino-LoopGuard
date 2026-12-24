@@ -656,7 +656,7 @@ assert.deepEqual(
     headInterest: true,
     operationCost: 123.45
   }),
-  { commission: 7_000, operationCost: 123.45, totalPayable: 107_123.45 }
+  { commission: 6_000, operationCost: 123.45, totalPayable: 106_123.45 }
 );
 assert.deepEqual(
   calculateInstallmentPlanAmounts(100_000, {

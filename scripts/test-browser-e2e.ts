@@ -1423,10 +1423,10 @@ async function run() {
       await inputs.nth(0).fill('۵'); // installmentCount = 5 (Persian digit)
       await inputs.nth(2).fill('۲'); // monthlyCommissionRate = 2 (Persian digit)
       await inputs.nth(3).fill('۱۰۰۰۰۰'); // operationCost = 100,000
-      await page.locator('form[data-enter-nav="true"] input[type="checkbox"]').check(); // headInterest => (5/2 + 1) = 3.5 * 2% = 7% -> 700,000
+      await page.locator('form[data-enter-nav="true"] input[type="checkbox"]').check(); // headInterest => (5+1)/2 = 3 * 2% = 6% -> 600,000
 
       const estimateText = await page.locator('form[data-enter-nav="true"]').innerText();
-      assert.match(estimateText, /۱۰٬۸۰۰٬۰۰۰|10,800,000/); // 10,000,000 + 700,000 + 100,000
+      assert.match(estimateText, /۱۰٬۷۰۰٬۰۰۰|10,700,000/); // 10,000,000 + 600,000 + 100,000
       await page.keyboard.press('Escape');
 
       // Navigate to Transactions and verify simplified purpose/counter account labels

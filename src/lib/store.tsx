@@ -883,6 +883,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     clients,
     transactions,
     installments,
+    loanContracts,
     checks,
     projects,
     inventory,
@@ -896,12 +897,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       clients,
       transactions,
       installments,
+      loanContracts,
       checks,
       projects,
       inventory,
       bankAccounts
     };
-  }, [invoices, accountingEntries, clients, transactions, installments, checks, projects, inventory, bankAccounts]);
+  }, [invoices, accountingEntries, clients, transactions, installments, loanContracts, checks, projects, inventory, bankAccounts]);
 
   useEffect(() => {
     if (
@@ -2386,6 +2388,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
             bankAccounts: snapshot.bankAccounts || [],
             clients: snapshot.clients || [],
             installments: snapshot.installments || [],
+            loanContracts: (snapshot.loanContracts || []) as LoanContract[],
             projects: snapshot.projects || [],
             accountingEntries: snapshot.accountingEntries || [],
             floatingTafsilis
@@ -5694,6 +5697,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       clients: remainingClients,
       transactions: remainingTransactions,
       installments: remainingInstallments,
+      loanContracts: loanContractsRef.current,
       checks: remainingChecks,
       projects: remainingProjects,
       inventory: remainingInventory,
@@ -6856,7 +6860,6 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const reconcileLedgerAndOpeningBalances = (): any => {
-    assertCanMutateData('update');
     const currentTenant = resolveTenantId();
     const tenantClients = filterRowsForTenant(financialStateRef.current.clients, currentTenant);
     const tenantInventory = filterRowsForTenant(financialStateRef.current.inventory, currentTenant);
@@ -6880,40 +6883,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       },
       currentTenant
     );
-
-    const mergedEntries = [
-      ...removeRowsForTenant(financialStateRef.current.accountingEntries, currentTenant),
-      ...reconciledEntries
-    ];
-
-    financialStateRef.current = {
-      ...financialStateRef.current,
-      accountingEntries: mergedEntries
+    return {
+      ...report,
+      readOnly: true,
+      correctiveJournalDraft: reconciledEntries.length !== tenantEntries.length
+        ? { status: 'draft_only', entries: reconciledEntries }
+        : null
     };
-    setAccountingEntries(mergedEntries);
-    try {
-      localStorage.setItem('habino_entries', JSON.stringify(mergedEntries));
-    } catch (e) {
-      console.warn('LocalStorage save failed on reconcile:', e);
-    }
-    if (getSupabaseConfig().isConfigured) {
-      const previousEntries = new Map(tenantEntries.map(entry => [entry.id, JSON.stringify(entry)]));
-      const nextEntryIds = new Set(reconciledEntries.map(entry => entry.id));
-      const removedEntryIds = tenantEntries
-        .filter(entry => !nextEntryIds.has(entry.id))
-        .map(entry => entry.id);
-      const changedEntries = reconciledEntries.filter(entry =>
-        previousEntries.get(entry.id) !== JSON.stringify(entry)
-      );
-      offlineOutbox.clearTenantItemsByType(currentTenant, ['entries', 'entries_delete']);
-      if (removedEntryIds.length > 0) {
-        offlineOutbox.enqueue('entries_delete', removedEntryIds, currentTenant);
-      }
-      if (changedEntries.length > 0) {
-        offlineOutbox.enqueue('entries', changedEntries, currentTenant);
-      }
-    }
-    return report;
   };
 
   const repairAndSelfHealSystem = async (): Promise<{
@@ -6925,7 +6901,6 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     repairedMetadata: number;
     message: string;
   }> => {
-    assertCanMutateData('update');
     const currentTenant = resolveTenantId();
     const tenantClients = filterRowsForTenant(financialStateRef.current.clients, currentTenant);
     const tenantInventory = filterRowsForTenant(financialStateRef.current.inventory, currentTenant);
@@ -6935,101 +6910,25 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const tenantTransactions = filterRowsForTenant(financialStateRef.current.transactions, currentTenant);
     const tenantChecks = filterRowsForTenant(financialStateRef.current.checks, currentTenant);
     const tenantInstallments = filterRowsForTenant(financialStateRef.current.installments, currentTenant);
-
-    const healResult = SupabaseSyncEngine.selfHealTenantLedger(
-      {
-        clients: tenantClients,
-        inventory: tenantInventory,
-        bankAccounts: tenantBanks,
-        accountingEntries: tenantEntries,
-        invoices: tenantInvoices,
-        transactions: tenantTransactions,
-        checks: tenantChecks,
-        installments: tenantInstallments
-      },
-      currentTenant
-    );
-
-    const mergedEntries = [
-      ...removeRowsForTenant(financialStateRef.current.accountingEntries, currentTenant),
-      ...healResult.nextEntries
-    ];
-    const mergedClients = [
-      ...removeRowsForTenant(financialStateRef.current.clients, currentTenant),
-      ...healResult.nextClients
-    ];
-
-    const nextSnapshot = {
-      ...financialStateRef.current,
-      accountingEntries: mergedEntries,
-      clients: mergedClients
-    };
-    financialStateRef.current = nextSnapshot;
-    setAccountingEntries(mergedEntries);
-    setClients(mergedClients);
-
-    try {
-      localStorage.setItem('habino_entries', JSON.stringify(mergedEntries));
-      localStorage.setItem('habino_clients', JSON.stringify(mergedClients));
-    } catch (e) {
-      console.warn('LocalStorage save failed on self-heal:', e);
-    }
-
-    try {
-      await HabinoIndexedDbEngine.persistFullSnapshot({
-        invoices: nextSnapshot.invoices,
-        transactions: nextSnapshot.transactions,
-        clients: mergedClients,
-        checks: nextSnapshot.checks,
-        inventory: nextSnapshot.inventory,
-        bankAccounts: nextSnapshot.bankAccounts,
-        installments: nextSnapshot.installments,
-        projects: nextSnapshot.projects,
-        accountingEntries: mergedEntries,
-        settings
-      });
-    } catch (e) {
-      console.warn('IndexedDB persist failed on self-heal:', e);
-    }
-
-    if (getSupabaseConfig().isConfigured) {
-      const previousEntries = new Map(tenantEntries.map(entry => [entry.id, JSON.stringify(entry)]));
-      const changedEntries = healResult.nextEntries.filter(entry =>
-        previousEntries.get(entry.id) !== JSON.stringify(entry)
-      );
-      offlineOutbox.clearTenantItemsByType(currentTenant, ['entries', 'entries_delete']);
-
-      if (healResult.removedEntryIds.length > 0) {
-        try {
-          const deleted = await SupabaseSyncEngine.deleteAccountingEntries(
-            healResult.removedEntryIds,
-            currentTenant
-          );
-          if (!deleted) {
-            offlineOutbox.enqueue('entries_delete', healResult.removedEntryIds, currentTenant);
-          }
-        } catch {
-          offlineOutbox.enqueue('entries_delete', healResult.removedEntryIds, currentTenant);
-        }
-      }
-
-      if (changedEntries.length > 0) {
-        try {
-          await SupabaseSyncEngine.syncAccountingEntries(changedEntries, currentTenant);
-        } catch {
-          offlineOutbox.enqueue('entries', changedEntries, currentTenant);
-        }
-      }
-    }
+    const reconciliation = SupabaseSyncEngine.reconcileLedgerAndOpeningBalances({
+      clients: tenantClients,
+      inventory: tenantInventory,
+      bankAccounts: tenantBanks,
+      accountingEntries: tenantEntries,
+      invoices: tenantInvoices,
+      transactions: tenantTransactions,
+      checks: tenantChecks,
+      installments: tenantInstallments
+    }, currentTenant);
 
     return {
-      success: healResult.repairedLedger,
-      repairedOrphans: healResult.repairedOrphans,
-      repairedClients: healResult.repairedClients,
-      repairedLedger: healResult.repairedLedger,
+      success: false,
+      repairedOrphans: 0,
+      repairedClients: 0,
+      repairedLedger: false,
       repairedDates: 0,
       repairedMetadata: 0,
-      message: healResult.message
+      message: `تشخیص فقط‌خواندنی: هیچ تغییری اعمال نشد. ${reconciliation.report.details.join(' ')}`
     };
   };
 
@@ -7332,6 +7231,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       clients: remainingClients,
       transactions: remainingTransactions,
       installments: remainingInstallments,
+      loanContracts: loanContractsRef.current,
       checks: remainingChecks,
       projects: remainingProjects,
       inventory: remainingInventory,

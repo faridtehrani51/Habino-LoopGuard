@@ -9,6 +9,7 @@ import {
   Installment,
   InventoryItem,
   Invoice,
+  LoanContract,
   PayrollSlip,
   Project,
   Transaction
@@ -25,7 +26,7 @@ import { calculateFloatingTafsiliStatement } from './floatingTafsiliEngine';
 import { getProjectFinancialSummary } from './projectFinancials';
 import { ITaxpayerInvoicePacket, validateVerhoeffChecksum } from './taxpayerEngine';
 import { affectsProfitAndLoss } from './transactionAccounting';
-import { getAllAccountMoeins } from './chartOfAccountsData';
+import { getAccountPostingContract, getAllAccountMoeins } from './chartOfAccountsData';
 import { resolveInvoiceFinancialSummary } from './calculations';
 import { ensureValidUuid } from './accountingEntryNormalization';
 import { buildBankAccountCardex } from './bankCardexEngine';
@@ -79,6 +80,7 @@ export interface CrossModuleAuditInput {
   bankAccounts?: BankAccount[];
   clients?: Client[];
   installments?: Installment[];
+  loanContracts?: LoanContract[];
   projects?: Project[];
   accountingEntries?: AccountingEntry[];
   floatingTafsilis?: FloatingTafsiliAccount[];
@@ -118,6 +120,7 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
   const bankAccounts = filterByTenant(input.bankAccounts || [], tenantId);
   const clients = filterByTenant(input.clients || [], tenantId).filter(c => !c.is_deleted);
   const installments = filterByTenant(input.installments || [], tenantId);
+  const loanContracts = filterByTenant(input.loanContracts || [], tenantId);
   const projects = filterByTenant(input.projects || [], tenantId);
   const entries = filterByTenant(input.accountingEntries || [], tenantId);
   const floatingTafsilis = filterByTenant(input.floatingTafsilis || [], tenantId);
@@ -626,9 +629,15 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
     installments,
     accountingEntries: entries
   });
-  const glRevenue = round2(sumGlNetCredit(entries, e => e.accountCode.startsWith('4') && e.accountCode.length === 5));
-  const glCogs = round2(sumGlNetDebit(entries, e => e.accountCode.startsWith('5') && e.accountCode.length === 5));
-  const glOpex = round2(sumGlNetDebit(entries, e => e.accountCode.startsWith('6') && e.accountCode.length === 5));
+  const glRevenue = round2(sumGlNetCredit(entries, e => {
+    const section = getAccountPostingContract(e.accountCode)?.statementSection;
+    return section === 'revenue' || section === 'other_income';
+  }));
+  const glCogs = round2(sumGlNetDebit(entries, e => getAccountPostingContract(e.accountCode)?.statementSection === 'cogs'));
+  const glOpex = round2(sumGlNetDebit(entries, e => {
+    const section = getAccountPostingContract(e.accountCode)?.statementSection;
+    return section === 'opex' || section === 'finance_cost';
+  }));
   const glNetProfit = round2(glRevenue - glCogs - glOpex);
   const pnlDetails: string[] = [];
 
@@ -737,23 +746,23 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
   const glAssetsTotal = round2(
     sumGlNetDebit(
       entries,
-      e =>
-        e.accountCode.length === 5 &&
-        (e.accountCode.startsWith('10') || e.accountCode.startsWith('206') || e.accountCode.startsWith('211'))
+      e => {
+        const section = getAccountPostingContract(e.accountCode)?.statementSection;
+        return section === 'current_asset' || section === 'fixed_asset' || section === 'contra_asset';
+      }
     )
   );
   const glLiabilitiesTotal = round2(
     sumGlNetCredit(
       entries,
-      e =>
-        e.accountCode.length === 5 &&
-        e.accountCode.startsWith('2') &&
-        !e.accountCode.startsWith('206') &&
-        !e.accountCode.startsWith('211')
+      e => {
+        const section = getAccountPostingContract(e.accountCode)?.statementSection;
+        return section === 'current_liability' || section === 'long_term_liability';
+      }
     )
   );
   const glEquityTotal = round2(
-    sumGlNetCredit(entries, e => e.accountCode.length === 5 && e.accountCode.startsWith('3'))
+    sumGlNetCredit(entries, e => getAccountPostingContract(e.accountCode)?.statementSection === 'equity')
   );
   const rightSideTotal = round2(glLiabilitiesTotal + glEquityTotal + glNetProfit);
   const eqEquationDiff = entries.length > 0 ? round2(Math.abs(glAssetsTotal - rightSideTotal)) : 0;
@@ -1078,6 +1087,33 @@ export function runCrossModuleReconciliation(input: CrossModuleAuditInput): Cros
         ? 'تمامی کالاها، کدهای SKU، اسناد افتتاحیه و ارجاعات فاکتور به انبار کاملاً یکپارچه‌اند.'
         : `${inventoryIntegrityDetails.length} گسست بین اقلام فاکتور، سند افتتاحیه و کاردکس انبار یافت شد.`,
     details: inventoryIntegrityDetails.slice(0, 10)
+  });
+
+  const activeLoanContracts = loanContracts.filter(contract => contract.status === 'active');
+  const contractCarryings = round2(activeLoanContracts.reduce((sum, contract) => {
+    const lastClosing = contract.installments?.length
+      ? Number(contract.installments[contract.installments.length - 1].closingCarryingAmount || 0)
+      : Number(contract.initialCarryingAmount || contract.principalAmount || 0);
+    return sum + Math.max(0, lastClosing);
+  }, 0));
+  const loanGlCarryings = round2(
+    sumGlNetCredit(entries, e => e.accountCode === '40501') +
+    sumGlNetDebit(entries, e => e.accountCode === '10404') +
+    sumGlNetCredit(entries, e => e.accountCode === '20503')
+  );
+  const loanDiff = round2(Math.abs(contractCarryings - loanGlCarryings));
+  results.push({
+    id: 'loans_vs_gl',
+    domain: 'gl_core',
+    titleFa: 'تطبیق مانده قراردادهای فعال وام با دفتر کل',
+    status: loanDiff <= EPSILON ? 'pass' : 'critical',
+    expectedValue: contractCarryings,
+    actualValue: loanGlCarryings,
+    discrepancy: loanDiff,
+    summaryFa: loanDiff <= EPSILON
+      ? 'مانده اصل قراردادهای فعال وام با گردش حساب‌های کنترلی دفتر کل تطابق دارد.'
+      : 'مانده قراردادهای فعال وام با حساب‌های 10404، 20503 و 40501 دفتر کل مغایرت دارد.',
+    details: loanDiff <= EPSILON ? [] : ['کار کرد اصل وام‌ها با ارزش دفتری GL تطبیق نشده است.']
   });
 
   const passedCount = results.filter(r => r.status === 'pass').length;

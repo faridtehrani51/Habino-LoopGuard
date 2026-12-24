@@ -97,7 +97,7 @@ function main() {
   }
   assert.equal(cleanAudit.criticalProbes, 0, 'اجرای تمیز موتور عیب‌یابی نباید هیچ خطای بحرانی داشته باشد');
   assert.equal(cleanAudit.warningProbes, 0, 'اجرای تمیز موتور عیب‌یابی نباید هیچ هشدار غیرمنتظره‌ای داشته باشد');
-  assert.equal(cleanAudit.liveCrossModuleReport.totalChecks, 21, 'ممیزی عرضی باید ۲۱ کنترل فعال داشته باشد');
+  assert.equal(cleanAudit.liveCrossModuleReport.totalChecks, 22, 'ممیزی عرضی باید ۲۲ کنترل فعال داشته باشد');
   const installmentRoundTrip = cleanAudit.layers
     .find(layer => layer.id === 'layer1_sync_roundtrip')
     ?.probes.find(probe => probe.id === 'l1_installment_bank_payment_cardex_sync_roundtrip');

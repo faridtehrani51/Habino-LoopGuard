@@ -470,7 +470,7 @@ function runCleanCrossModuleVerification() {
     }
   }
 
-  assert.equal(cleanReport.checks.length, 21, 'موتور ممیزی باید دقیقاً ۲۱ بررسی عرضی انجام دهد');
+  assert.equal(cleanReport.checks.length, 22, 'موتور ممیزی باید دقیقاً ۲۲ بررسی عرضی انجام دهد');
   for (const chk of cleanReport.checks) {
     assert(
       chk.status === 'pass',
@@ -623,7 +623,7 @@ function runCleanCrossModuleVerification() {
     tenantId: TENANT_ID,
     ...wmaPurchase2.nextState
   });
-  assert.equal(wmaReport.checks.length, 21);
+  assert.equal(wmaReport.checks.length, 22);
   assert.equal(wmaReport.criticalCount, 0, `سناریوی میانگین موزون باید بدون خطای بحرانی باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
   assert.equal(wmaReport.warningCount, 0, `سناریوی میانگین موزون باید بدون هشدار باشد: ${wmaReport.checks.filter(c => c.status !== 'pass').map(c => c.id + ':' + c.details.join(',')).join(' | ')}`);
   console.log('  [VERIFIED] فرمول میانگین موزون متحرک چندخریده، تثبیت COGS تاریخی فروش، تراز ۱۰۳۰۱ و معادله اساسی ترازنامه ۲۱/۲۱ PASS شد.');

@@ -37,6 +37,8 @@ import {
   toMinorUnits
 } from '../src/lib/currencyUtils';
 import { getComplianceProfile } from '../src/lib/compliancePack';
+import { getAccountPostingContract } from '../src/lib/chartOfAccountsData';
+import { calculateAnnuityPayment, calculateInstallmentPlanAmounts } from '../src/lib/installmentCalculations';
 import { INITIAL_ROADMAP_MILESTONES } from '../src/lib/roadmapEngine';
 import { HabinoAuthEngine, ROLE_DEFAULT_PERMISSIONS } from '../src/lib/authEngine';
 import { orderOutboxItemsForSync } from '../src/lib/offlineOutboxOrdering';
@@ -6596,7 +6598,7 @@ await (async () => {
     // 2. Daily late penalty on 2nd installment (+ idempotency)
     const secondInst = state.loanContracts![0].installments[1];
     const penCalc = calculateLatePaymentPenalty({
-      overdueAmount: secondInst.paymentAmount,
+      overdueAmount: secondInst.principalAmount,
       daysOverdue: 15,
       annualPenaltyRatePercent: 24
     });
@@ -7035,6 +7037,35 @@ await (async () => {
 
     console.log('✔ Phase 17 counterparty sub-ledger loan visibility (10404/20503/40501), self-heal parity, & transaction sync verified');
   })();
+
+  assert.equal(
+    getAccountPostingContract('40501')?.statementSection,
+    'long_term_liability',
+    '40501 must be classified as long-term liability, never revenue'
+  );
+  assert.equal(
+    getAccountPostingContract('40102')?.statementSection,
+    'revenue',
+    '40102 must remain an operating revenue account'
+  );
+  const plan12 = calculateInstallmentPlanAmounts(1_200_000, {
+    monthlyCommissionRate: 1,
+    installmentCount: 12,
+    headInterest: true,
+    operationCost: 0
+  });
+  const plan6 = calculateInstallmentPlanAmounts(600_000, {
+    monthlyCommissionRate: 1,
+    installmentCount: 6,
+    headInterest: true,
+    operationCost: 0
+  });
+  assert.equal(plan12.commission, 78_000, '12-month declining simple formula must use 6.5 effective months');
+  assert.equal(plan6.commission, 21_000, '6-month declining simple formula must use 3.5 effective months');
+  assert.ok(
+    Math.abs(calculateAnnuityPayment(100_000, 12, 12) - 8884.88) <= 0.02,
+    'PMT annuity payment must match the effective monthly-rate formula'
+  );
 
   console.log('All core accounting regression tests passed.');
 })().catch((err) => {

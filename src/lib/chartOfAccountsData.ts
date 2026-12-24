@@ -247,3 +247,98 @@ export function generateNextMoeinCode(kolCode: string): string {
   const max = Math.max(...numericCodes);
   return (max + 1).toString();
 }
+
+export type AccountStatementSection =
+  | 'current_asset'
+  | 'fixed_asset'
+  | 'contra_asset'
+  | 'current_liability'
+  | 'long_term_liability'
+  | 'equity'
+  | 'revenue'
+  | 'contra_revenue'
+  | 'cogs'
+  | 'opex'
+  | 'finance_cost'
+  | 'other_income';
+
+export interface AccountPostingContract {
+  statementSection: AccountStatementSection;
+  naturalBalance: 'debit' | 'credit' | 'both';
+  isClientControlAccount: boolean;
+  requiresClientTafsili: boolean;
+  isContraAccount: boolean;
+}
+
+export const ACCOUNT_POSTING_CONTRACT_OVERRIDES: Record<string, AccountPostingContract> = {
+  '40501': { statementSection: 'long_term_liability', naturalBalance: 'credit', isClientControlAccount: true, requiresClientTafsili: true, isContraAccount: false },
+  '40101': { statementSection: 'revenue', naturalBalance: 'credit', isClientControlAccount: true, requiresClientTafsili: true, isContraAccount: false },
+  '40102': { statementSection: 'revenue', naturalBalance: 'credit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '40103': { statementSection: 'contra_revenue', naturalBalance: 'debit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: true },
+  '40104': { statementSection: 'other_income', naturalBalance: 'credit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '40105': { statementSection: 'other_income', naturalBalance: 'credit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '40106': { statementSection: 'other_income', naturalBalance: 'credit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '50101': { statementSection: 'cogs', naturalBalance: 'debit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '50102': { statementSection: 'cogs', naturalBalance: 'debit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '60105': { statementSection: 'finance_cost', naturalBalance: 'debit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '10404': { statementSection: 'current_asset', naturalBalance: 'debit', isClientControlAccount: true, requiresClientTafsili: true, isContraAccount: false },
+  '20503': { statementSection: 'current_liability', naturalBalance: 'credit', isClientControlAccount: true, requiresClientTafsili: true, isContraAccount: false },
+  '20504': { statementSection: 'current_liability', naturalBalance: 'credit', isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false },
+  '10205': { statementSection: 'current_asset', naturalBalance: 'debit', isClientControlAccount: true, requiresClientTafsili: true, isContraAccount: false },
+};
+
+export function getAccountPostingContract(accountCode: string): AccountPostingContract | undefined {
+  const code = String(accountCode || '').trim();
+  if (ACCOUNT_POSTING_CONTRACT_OVERRIDES[code]) {
+    return ACCOUNT_POSTING_CONTRACT_OVERRIDES[code];
+  }
+
+  const moein = STANDARD_ACCOUNT_MOEINS.find(item => item.code === code);
+  if (!moein) return undefined;
+
+  if (moein.groupCode === '1') {
+    const fixedAsset = code.startsWith('206');
+    const contraAsset = code === '21101';
+    return {
+      statementSection: contraAsset ? 'contra_asset' : fixedAsset ? 'fixed_asset' : 'current_asset',
+      naturalBalance: moein.nature,
+      isClientControlAccount: moein.isFloatingTafsiliAllowed && ['102', '104'].some(prefix => code.startsWith(prefix)),
+      requiresClientTafsili: moein.isFloatingTafsiliAllowed,
+      isContraAccount: contraAsset
+    };
+  }
+  if (moein.groupCode === '2') {
+    return {
+      statementSection: code === '21101' ? 'contra_asset' : 'fixed_asset',
+      naturalBalance: moein.nature,
+      isClientControlAccount: moein.isFloatingTafsiliAllowed,
+      requiresClientTafsili: moein.isFloatingTafsiliAllowed,
+      isContraAccount: code === '21101'
+    };
+  }
+  if (moein.groupCode === '3') {
+    return {
+      statementSection: code === '20501' || code === '20502' ? 'current_liability' : 'current_liability',
+      naturalBalance: moein.nature,
+      isClientControlAccount: moein.isFloatingTafsiliAllowed && (code.startsWith('201') || code.startsWith('202') || code.startsWith('204') || code.startsWith('205')),
+      requiresClientTafsili: moein.isFloatingTafsiliAllowed,
+      isContraAccount: false
+    };
+  }
+  if (moein.groupCode === '4') {
+    return { statementSection: 'long_term_liability', naturalBalance: moein.nature, isClientControlAccount: moein.isFloatingTafsiliAllowed, requiresClientTafsili: moein.isFloatingTafsiliAllowed, isContraAccount: false };
+  }
+  if (moein.groupCode === '5') {
+    return { statementSection: 'equity', naturalBalance: moein.nature, isClientControlAccount: moein.isFloatingTafsiliAllowed, requiresClientTafsili: moein.isFloatingTafsiliAllowed, isContraAccount: false };
+  }
+  if (moein.groupCode === '6') {
+    return { statementSection: code === '40103' ? 'contra_revenue' : 'revenue', naturalBalance: moein.nature, isClientControlAccount: moein.isFloatingTafsiliAllowed, requiresClientTafsili: moein.isFloatingTafsiliAllowed, isContraAccount: code === '40103' };
+  }
+  if (moein.groupCode === '7') {
+    return { statementSection: 'cogs', naturalBalance: moein.nature, isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false };
+  }
+  if (moein.groupCode === '8') {
+    return { statementSection: code === '60105' ? 'finance_cost' : 'opex', naturalBalance: moein.nature, isClientControlAccount: false, requiresClientTafsili: false, isContraAccount: false };
+  }
+  return undefined;
+}

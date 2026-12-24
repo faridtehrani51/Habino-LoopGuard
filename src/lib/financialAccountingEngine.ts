@@ -12,6 +12,7 @@
 
 import { AccountingEntry, BankAccount, Check, Client, Installment, InventoryItem, Invoice, Project, Transaction } from '../types';
 import { affectsProfitAndLoss } from './transactionAccounting';
+import { getAccountPostingContract } from './chartOfAccountsData';
 
 export interface IncomeStatementBreakdown {
   // ۱. فروش و درآمدهای عملیاتی
@@ -346,30 +347,31 @@ export function calculateAccountingCycle({
   let effectiveNetMarginPercent = netMarginPercent;
 
   if (hasStandardGl) {
-    const glPrimarySales = sumGlCredit(e => e.accountCode === '40101' || e.accountCode === '40103');
+    const isRevenue = (entry: AccountingEntry) => getAccountPostingContract(entry.accountCode)?.statementSection === 'revenue';
+    const isOtherIncome = (entry: AccountingEntry) => getAccountPostingContract(entry.accountCode)?.statementSection === 'other_income';
+    const isCogs = (entry: AccountingEntry) => getAccountPostingContract(entry.accountCode)?.statementSection === 'cogs';
+    const isOpex = (entry: AccountingEntry) => {
+      const section = getAccountPostingContract(entry.accountCode)?.statementSection;
+      return section === 'opex' || section === 'finance_cost';
+    };
+    const glPrimarySales = sumGlCredit(isRevenue);
     const glDiscounts = Math.max(0, sumGlDebit(e => e.accountCode === '40103'));
-    const glOtherRev = sumGlCredit(e => e.accountCode.startsWith('4') && !['40101', '40103'].includes(e.accountCode));
+    const glOtherRev = sumGlCredit(isOtherIncome);
     const glGoodsCost = sumGlDebit(e => e.accountCode === '50101');
     const glServicesCost = sumGlDebit(e => e.accountCode === '50102');
-    const glOtherDirectCost = sumGlDebit(
-      e => e.accountCode.startsWith('5') && e.accountCode !== '50101' && e.accountCode !== '50102'
-    );
-    const glOpex = sumGlDebit(e => e.accountCode.startsWith('6'));
+    const glOtherDirectCost = sumGlDebit(e => isCogs(e) && e.accountCode !== '50101' && e.accountCode !== '50102');
+    const glOpex = sumGlDebit(isOpex);
 
-    const hasGlSales = standardGlEntries.some(e => e.accountCode === '40101' || e.accountCode === '40103');
+    const hasGlSales = standardGlEntries.some(e => isRevenue(e) || e.accountCode === '40103');
     const hasGlGoodsCogs = standardGlEntries.some(e => e.accountCode === '50101');
     const hasGlServiceCogs = standardGlEntries.some(e => e.accountCode === '50102');
-    const hasGlOtherDirectCost = standardGlEntries.some(
-      e => e.accountCode.startsWith('5') && e.accountCode !== '50101' && e.accountCode !== '50102'
-    );
-    const hasGlOpex = standardGlEntries.some(e => e.accountCode.startsWith('6'));
-    const hasGlOtherRev = standardGlEntries.some(
-      e => e.accountCode.startsWith('4') && !['40101', '40103'].includes(e.accountCode)
-    );
+    const hasGlOtherDirectCost = standardGlEntries.some(e => isCogs(e) && e.accountCode !== '50101' && e.accountCode !== '50102');
+    const hasGlOpex = standardGlEntries.some(isOpex);
+    const hasGlOtherRev = standardGlEntries.some(isOtherIncome);
 
-    if (hasGlSales || standardGlEntries.some(e => e.accountCode.startsWith('4'))) {
+    if (hasGlSales || standardGlEntries.some(isRevenue)) {
       effectiveNetSales = glPrimarySales;
-      effectiveSalesDiscounts = Math.max(salesDiscounts, glDiscounts);
+      effectiveSalesDiscounts = glDiscounts;
       effectiveGrossSales = Math.max(grossSales, glPrimarySales + effectiveSalesDiscounts + effectiveSalesReturns);
     }
     if (hasGlGoodsCogs) {
@@ -461,12 +463,20 @@ export function calculateAccountingCycle({
     ? Math.max(0, unearnedInstallmentFromGl)
     : (installments.length > 0 ? unearnedInstallmentFromSchedule : 0);
 
-  const glCurrentAssets = sumGlDebit(e => e.accountCode.startsWith('10'));
-  const glFixedAssetsNet = sumGlDebit(e => e.accountCode.startsWith('206') || e.accountCode.startsWith('211'));
-  const glLiabilities = sumGlCredit(
-    e => e.accountCode.startsWith('2') && !e.accountCode.startsWith('206') && !e.accountCode.startsWith('211')
+  const glCurrentAssets = sumGlDebit(
+    e => getAccountPostingContract(e.accountCode)?.statementSection === 'current_asset'
   );
-  const glStatutoryEquity = sumGlCredit(e => e.accountCode.startsWith('3'));
+  const glFixedAssetsNet = sumGlDebit(e => {
+    const section = getAccountPostingContract(e.accountCode)?.statementSection;
+    return section === 'fixed_asset' || section === 'contra_asset';
+  });
+  const glLiabilities = sumGlCredit(e => {
+    const section = getAccountPostingContract(e.accountCode)?.statementSection;
+    return section === 'current_liability' || section === 'long_term_liability';
+  });
+  const glStatutoryEquity = sumGlCredit(
+    e => getAccountPostingContract(e.accountCode)?.statementSection === 'equity'
+  );
 
   const operationalCurrentAssets = cashAndBanks + pendingReceivableChecks + accountsReceivable + inventoryValuation;
   const currentAssets = hasStandardGl ? glCurrentAssets : operationalCurrentAssets;

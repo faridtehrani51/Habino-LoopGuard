@@ -233,7 +233,7 @@ function testCrossModuleReconciliationTenantIsolation() {
   };
 
   const betaReport = runCrossModuleReconciliation({ ...mixedPayload, tenantId: TENANT_BETA });
-  assert.equal(betaReport.totalChecks, 21);
+  assert.equal(betaReport.totalChecks, 22);
   assert.equal(
     betaReport.criticalCount,
     0,

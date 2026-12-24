@@ -843,9 +843,9 @@ export class HabinoAtomicTransactionWrapper {
       const client = snapshot.clients.find(item => item.id === contract.clientId && (!item.tenantId || item.tenantId === tenantId));
       if (!client) throw new Error('طرف‌حساب قرارداد وام یافت نشد.');
       const inst = contract.installments[instIndex];
-      const overdueAmount = this.roundMoney(Math.max(0, inst.paymentAmount - Number(inst.paidAmount || 0)));
+      const overduePrincipal = this.roundMoney(Math.max(0, Number(inst.principalAmount || 0)));
       const result = calculateLatePaymentPenalty({
-        overdueAmount,
+        overdueAmount: overduePrincipal,
         daysOverdue: input.daysOverdue,
         annualPenaltyRatePercent: input.annualPenaltyRatePercent,
         daysInYear: input.daysInYear
@@ -857,11 +857,11 @@ export class HabinoAtomicTransactionWrapper {
       const description = `جریمه دیرکرد ${result.daysOverdue} روز قسط ${inst.installmentNumber} قرارداد وام ${contract.id}`;
       const entries: AccountingEntry[] = contract.direction === 'received'
         ? [
-            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '60105', 'هزینه جریمه و بهره دیرکرد تسهیلات', result.penaltyAmount, 0, client, contract.id),
-            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '40501', 'تسهیلات و وام‌های دریافتی', 0, result.penaltyAmount, client, contract.id)
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '60105', 'هزینه جریمه دیرکرد تسهیلات', result.penaltyAmount, 0, client, contract.id),
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '20504', 'وجه التزام و جریمه دیرکرد پرداختنی', 0, result.penaltyAmount, client, contract.id)
           ]
         : [
-            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '10404', 'وام و تسهیلات پرداختی به اشخاص', result.penaltyAmount, 0, client, contract.id),
+            this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '10205', 'جریمه دیرکرد دریافتنی وام‌های پرداختی', result.penaltyAmount, 0, client, contract.id),
             this.loanEntry(tenantId, docNumber, input.penaltyDate, description, '40106', 'درآمد جریمه دیرکرد وام‌های پرداختی', 0, result.penaltyAmount, client, contract.id)
           ];
       HabinoAccountingKernel.assertDoubleEntryBalanceInvariant(entries, docNumber);
