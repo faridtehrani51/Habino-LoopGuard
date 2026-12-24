@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+  <defs>
+    <linearGradient id="habinoDeskH" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#2DD4BF" />
+    </linearGradient>
+    <linearGradient id="habinoDeskArrow" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4AF37" />
+      <stop offset="100%" stop-color="#FDE047" />
+    </linearGradient>
+    <clipPath id="habinoDeskClipH">
+      <rect x="16" y="14" width="26" height="92" rx="9" />
+      <rect x="78" y="14" width="26" height="92" rx="9" />
+      <rect x="34" y="49" width="52" height="22" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#habinoDeskClipH)">
+    <rect x="16" y="14" width="88" height="92" fill="url(#habinoDeskH)" />
+    <path d="M 76 14 L 104 14 L 104 50 C 90 48, 82 36, 76 14 Z" fill="#FFFFFF" opacity="0.14" />
+    <path d="M 16 106 L 44 106 C 36 88, 28 78, 16 74 Z" fill="#000000" opacity="0.12" />
+  </g>
+  <path
+    d="M 42 74 C 31.5 74, 27 65, 29.5 56 C 31.5 48.5, 38.5 45, 45 46.8 C 47.5 35.5, 56.5 30.5, 65.5 32.8 C 73 34.7, 78 40.5, 79.2 47.5 C 87.2 48.5, 91.5 55.5, 90.2 63.5 C 89 70.2, 83.8 74, 76.5 74 Z"
+    fill="#0B1D24"
+    stroke="#EAB308"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+  <path d="M 35 77 Q 53 71 63 53" fill="none" stroke="#0B1D24" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M 35 77 Q 53 71 63 53" fill="none" stroke="url(#habinoDeskArrow)" stroke-width="4.8" stroke-linecap="round" />
+  <path d="M 55.2 51.4 L 69.8 43.2 L 66.8 59.6 L 62.1 53.6 Z" fill="url(#habinoDeskArrow)" />
+</svg>

@@ -1,0 +1,2276 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+.habino-skeleton {
+  background-image: linear-gradient(
+    100deg,
+    var(--habino-surface-secondary, #f1f5f9) 25%,
+    var(--habino-surface-hover, #e2e8f0) 50%,
+    var(--habino-surface-secondary, #f1f5f9) 75%
+  );
+  background-size: 200% 100%;
+  animation: habino-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+
+html[data-table-density='compact'] table th,
+html[data-table-density='compact'] table td {
+  padding-block: 0.375rem !important;
+}
+
+@keyframes habino-skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habino-skeleton {
+    animation: none;
+    background-image: none;
+    background-color: var(--habino-surface-secondary, #f1f5f9);
+  }
+
+  .habino-sync-spin {
+    animation: none !important;
+  }
+}
+
+.habino-privacy-mode [data-private="true"] {
+  color: transparent !important;
+  text-shadow: none !important;
+  position: relative;
+  user-select: none;
+}
+
+.habino-privacy-mode [data-private="true"]::after {
+  content: "••••";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  color: var(--habino-ink-muted);
+  background: var(--habino-canvas);
+  font-family: "Vazirmatn", sans-serif;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+}
+
+@layer base {
+  :root {
+    --habino-accent: #ea580c;
+    --habino-accent-hover: #c2410c;
+    --habino-accent-contrast: #0f172a;
+    --habino-accent-soft: #fff7ed;
+    --habino-chart-secondary: #0f172a;
+    --habino-surface: #ffffff;
+    --habino-surface-secondary: #ffffff;
+    --habino-canvas: #ffffff;
+    --habino-border: #e2e8f0;
+    --habino-ink: #0f172a;
+    --habino-ink-body: #475569;
+    --habino-ink-muted: #475569;
+    --habino-turquoise: var(--habino-accent);
+    --habino-turquoise-deep: var(--habino-accent-hover);
+    --habino-turquoise-soft: var(--habino-accent-soft);
+    --habino-mustard: var(--habino-accent);
+    --habino-mustard-soft: var(--habino-accent-soft);
+    --habino-brand-ink: var(--habino-accent-contrast);
+    --habino-brand: var(--habino-accent);
+    --habino-brand-hover: var(--habino-accent-hover);
+    --habino-brand-soft: var(--habino-accent-soft);
+    --habino-brand-border: #fed7aa;
+    --habino-positive: #047857;
+    --habino-danger: #b91c1c;
+    --habino-warning: #b45309;
+    --habino-info: #1d4ed8;
+    --habino-chart-amber: var(--habino-accent);
+    --habino-chart-sky: #0284c7;
+  }
+
+  .dark,
+  [data-theme='dark'] {
+    --habino-accent: #f59e0b;
+    --habino-accent-hover: #fbbf24;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1a2438;
+    --habino-chart-secondary: #38bdf8;
+    --habino-surface: #111827;
+    --habino-surface-secondary: #162032;
+    --habino-canvas: #0b111e;
+    --habino-border: #1e293b;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+    --habino-turquoise: var(--habino-accent);
+    --habino-turquoise-deep: var(--habino-accent-hover);
+    --habino-turquoise-soft: var(--habino-accent-soft);
+    --habino-mustard: var(--habino-accent);
+    --habino-mustard-soft: var(--habino-accent-soft);
+    --habino-brand-ink: var(--habino-accent-contrast);
+    --habino-brand: var(--habino-accent);
+    --habino-brand-hover: var(--habino-accent-hover);
+    --habino-brand-soft: var(--habino-accent-soft);
+    --habino-brand-border: #334155;
+    --habino-positive: #34d399;
+    --habino-danger: #fca5a5;
+    --habino-warning: #fcd34d;
+    --habino-info: #93c5fd;
+    --habino-chart-amber: var(--habino-accent);
+    --habino-chart-sky: #38bdf8;
+  }
+
+  /* Internal text labels use semantic text color, not colored highlight pills; navigation is exempt. */
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class~="text-white"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-ink-body) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-emerald-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-green-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-teal-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-positive) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-rose-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-red-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-danger) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-amber-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-yellow-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-orange-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-warning) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-blue-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-sky-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-cyan-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-indigo-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-info) !important;
+  }
+
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-purple-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]),
+  .habino-internal-theme :is(span, div)[class*="rounded-full"][class*="bg-"][class*="px-"][class*="py-"][class*="text-violet-"]:not(aside[aria-label="منوی ناوبری حسابداری"] *):not([class~="absolute"]) {
+    color: var(--habino-accent) !important;
+  }
+
+  :root[data-theme-preset='turquoise-gold'] {
+    --habino-accent: #0f766e;
+    --habino-accent-hover: #115e59;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #ccfbf1;
+    --habino-chart-secondary: #d4af37;
+    --habino-brand-border: #99f6e4;
+  }
+
+  :root[data-theme-preset='turquoise-gold'][data-theme='dark'] {
+    --habino-accent: #d4af37;
+    --habino-accent-hover: #f1d77a;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1b2c31;
+    --habino-canvas: #071a1d;
+    --habino-surface: #0f292c;
+    --habino-surface-secondary: #153438;
+    --habino-border: #245052;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+    --habino-chart-secondary: #2dd4bf;
+    --habino-brand-border: #42615b;
+  }
+
+  :root[data-theme-preset='royal-navy'] {
+    --habino-accent: #1d4ed8;
+    --habino-accent-hover: #1e40af;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #dbeafe;
+    --habino-chart-secondary: #d97706;
+    --habino-brand-border: #bfdbfe;
+  }
+
+  :root[data-theme-preset='royal-navy'][data-theme='dark'] {
+    --habino-accent: #60a5fa;
+    --habino-accent-hover: #93c5fd;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #172a46;
+    --habino-canvas: #071326;
+    --habino-surface: #0e1b31;
+    --habino-surface-secondary: #142541;
+    --habino-border: #1e3556;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+    --habino-chart-secondary: #f59e0b;
+    --habino-brand-border: #344b6a;
+  }
+
+  :root[data-theme-preset='monochrome-slate'] {
+    --habino-accent: #334155;
+    --habino-accent-hover: #1e293b;
+    --habino-accent-contrast: #ffffff;
+    --habino-accent-soft: #e2e8f0;
+    --habino-chart-secondary: #64748b;
+    --habino-brand-border: #cbd5e1;
+  }
+
+  :root[data-theme-preset='monochrome-slate'][data-theme='dark'] {
+    --habino-accent: #f8fafc;
+    --habino-accent-hover: #e2e8f0;
+    --habino-accent-contrast: #0b111e;
+    --habino-accent-soft: #1e293b;
+    --habino-chart-secondary: #94a3b8;
+    --habino-brand-border: #475569;
+  }
+
+  .habino-admin-theme {
+    --habino-canvas: #fafafa;
+    --habino-surface: #ffffff;
+    --habino-surface-secondary: #f8fafc;
+    --habino-border: #e2e8f0;
+    --habino-ink: #0f172a;
+    --habino-ink-body: #334155;
+    --habino-ink-muted: #475569;
+  }
+
+  .dark .habino-admin-theme,
+  [data-theme='dark'] .habino-admin-theme {
+    --habino-canvas: #0b111e;
+    --habino-surface: #111827;
+    --habino-surface-secondary: #162032;
+    --habino-border: #1e293b;
+    --habino-ink: #f8fafc;
+    --habino-ink-body: #cbd5e1;
+    --habino-ink-muted: #94a3b8;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  html,
+  body {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  html {
+    direction: ltr;
+  }
+
+  body {
+    direction: rtl;
+    overflow-x: clip;
+    font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  }
+
+  @media screen {
+    html[data-modal-scroll-locked='true'],
+    html[data-modal-scroll-locked='true'] body,
+    html:has([data-modal-portal='true']),
+    html:has([data-modal-portal='true']) body,
+    html:has([role='dialog'][aria-modal='true']),
+    html:has([role='dialog'][aria-modal='true']) body,
+    html:has(.fixed.inset-0:is([class*='bg-slate-900/'], [class*='bg-slate-950/'], [class*='bg-black/']):not(.lg\:hidden)),
+    html:has(.fixed.inset-0:is([class*='bg-slate-900/'], [class*='bg-slate-950/'], [class*='bg-black/']):not(.lg\:hidden)) body {
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+    }
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: var(--habino-surface) !important;
+    border-color: var(--habino-border) !important;
+    color: var(--habino-ink) !important;
+    accent-color: var(--habino-turquoise);
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder {
+    color: var(--habino-ink-muted) !important;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    border-color: var(--habino-brand) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--habino-brand) 16%, transparent) !important;
+    outline: none;
+  }
+
+  :where(input[type='checkbox'], input[type='radio']) {
+    accent-color: var(--habino-turquoise);
+  }
+
+  :where(input:disabled, select:disabled, textarea:disabled) {
+    background-color: var(--habino-canvas) !important;
+    color: var(--habino-ink-muted) !important;
+    border-color: var(--habino-border) !important;
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea),
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: #0d1524 !important;
+    border-color: #263349 !important;
+    color: #f8fafc !important;
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder,
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea)::placeholder {
+    color: #94a3b8 !important;
+  }
+
+  .dark :where(input:disabled, select:disabled, textarea:disabled),
+  [data-theme='dark'] :where(input:disabled, select:disabled, textarea:disabled) {
+    background-color: #111827 !important;
+    color: #94a3b8 !important;
+    border-color: #1e293b !important;
+  }
+
+  [data-theme='dark'] form,
+  [data-theme='dark'] [role='dialog'] {
+    color: var(--habino-ink-body);
+  }
+
+  [data-theme='dark'] form :where(.bg-white, .bg-slate-50, .bg-slate-100),
+  [data-theme='dark'] [role='dialog'] :where(.bg-white, .bg-slate-50, .bg-slate-100),
+  [data-theme='dark'] main :where(.bg-white, .bg-slate-50, .bg-slate-100):not([data-invoice-isolated="true"] *) {
+    background-color: var(--habino-surface);
+  }
+
+  [data-theme='dark'] main :where(.border-slate-200, .border-slate-300):not([data-invoice-isolated="true"] *),
+  [data-theme='dark'] form :where(.border-slate-200, .border-slate-300),
+  [data-theme='dark'] [role='dialog'] :where(.border-slate-200, .border-slate-300) {
+    border-color: var(--habino-border);
+  }
+
+  [data-theme='dark'] form :where(.text-slate-700, .text-slate-800, .text-slate-900),
+  [data-theme='dark'] [role='dialog'] :where(.text-slate-700, .text-slate-800, .text-slate-900),
+  [data-theme='dark'] main :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900):not([data-invoice-isolated="true"] *) {
+    color: var(--habino-ink-body);
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'],
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] {
+    background-color: var(--habino-surface);
+    border-color: var(--habino-border);
+    color: var(--habino-ink);
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.bg-white, .bg-slate-50, .bg-slate-100, .bg-slate-200),
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.bg-white, .bg-slate-50, .bg-slate-100, .bg-slate-200) {
+    background-color: var(--habino-surface);
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.border-slate-200, .border-slate-300, .border-slate-400),
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.border-slate-200, .border-slate-300, .border-slate-400) {
+    border-color: var(--habino-border);
+  }
+
+  [data-theme='dark'] #habino-desktop-environment [role='dialog'] :where(.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900),
+  [data-theme='dark'] #habino-desktop-environment [data-desktop-window] :where(.text-slate-400, .text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900) {
+    color: var(--habino-ink-body);
+  }
+
+  .dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus,
+  [data-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    border-color: var(--habino-brand) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--habino-brand) 22%, transparent) !important;
+  }
+}
+
+/* Habino Accounting Brand & Landing Utilities */
+.ai-gradient {
+  background: var(--habino-brand);
+  color: var(--habino-brand-ink);
+}
+
+.gradient-text {
+  color: var(--habino-brand);
+}
+.dark .gradient-text {
+  color: var(--habino-brand);
+}
+
+.grid-pattern {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 80%);
+  pointer-events: none;
+}
+.dark .grid-pattern {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+}
+
+.section-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #cbd5e1, transparent);
+}
+.dark .section-divider {
+  background: linear-gradient(90deg, transparent, #1e293b, transparent);
+}
+
+/* Ensure invoice customization modal always floats with highest priority above any invoice preview */
+#habino-invoice-settings-modal {
+  z-index: 99999 !important;
+}
+
+#habino-invoice-print-portal {
+  display: none;
+}
+
+#habino-client-statement-print-portal {
+  display: none;
+}
+
+.trial-balance-print-header {
+  display: none;
+}
+
+.analytics-print-header {
+  display: none;
+}
+
+@layer utilities {
+  .touch-pan-x-pinch-zoom {
+    touch-action: pan-x pinch-zoom;
+  }
+
+  .ledger-horizontal-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--habino-ink-muted) var(--habino-border);
+    touch-action: pan-x pan-y pinch-zoom;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ledger-horizontal-scroll::-webkit-scrollbar {
+    height: 10px;
+  }
+
+  .ledger-horizontal-scroll::-webkit-scrollbar-track {
+    background: var(--habino-border);
+    border-radius: 9999px;
+  }
+
+  .ledger-horizontal-scroll::-webkit-scrollbar-thumb {
+    background: var(--habino-ink-muted);
+    border: 2px solid var(--habino-border);
+    border-radius: 9999px;
+  }
+
+  .ledger-scroll-range {
+    appearance: none;
+    height: 18px;
+    border: 0;
+    background: transparent;
+    cursor: ew-resize;
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  .ledger-scroll-range::-webkit-slider-runnable-track {
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--habino-border);
+  }
+
+  .ledger-scroll-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 36px;
+    height: 14px;
+    margin-top: -3px;
+    border: 2px solid var(--habino-surface);
+    border-radius: 9999px;
+    background: var(--habino-accent);
+    box-shadow: 0 1px 3px rgb(15 23 42 / 25%);
+  }
+
+  .ledger-scroll-range::-moz-range-track {
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--habino-border);
+  }
+
+  .ledger-scroll-range::-moz-range-thumb {
+    width: 32px;
+    height: 10px;
+    border: 2px solid var(--habino-surface);
+    border-radius: 9999px;
+    background: var(--habino-accent);
+    box-shadow: 0 1px 3px rgb(15 23 42 / 25%);
+  }
+
+  .touch-pan-y-pinch-zoom {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  @media (max-width: 767px) {
+    .invoice-preview-zoomed {
+      touch-action: pinch-zoom !important;
+    }
+  }
+}
+
+:root[data-habino-view='workspace'] #root > .habino-internal-theme {
+  background-color: var(--habino-canvas) !important;
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body {
+  background-color: var(--habino-canvas) !important;
+  color: var(--habino-ink) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='bg-white'], [class*=' bg-white'],
+  [class^='bg-slate-50'], [class*=' bg-slate-50'],
+  [class^='bg-slate-100'], [class*=' bg-slate-100'],
+  [class^='bg-slate-200'], [class*=' bg-slate-200'],
+  [class^='bg-gray-50'], [class*=' bg-gray-50'],
+  [class^='bg-gray-100'], [class*=' bg-gray-100'],
+  [class^='bg-gray-200'], [class*=' bg-gray-200'],
+  [class^='bg-neutral-50'], [class*=' bg-neutral-50'],
+  [class^='bg-neutral-100'],   [class*=' bg-neutral-100']
+):not([data-invoice-isolated="true"] *) {
+  background-color: var(--habino-surface) !important;
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='bg-purple-'], [class*=' bg-purple-'],
+  [class^='bg-indigo-'], [class*=' bg-indigo-'],
+  [class^='bg-violet-'], [class*=' bg-violet-'],
+  [class^='bg-pink-'], [class*=' bg-pink-'],
+  [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
+  [class^='bg-blue-'], [class*=' bg-blue-'],
+  [class*='bg-gradient-to-'], [class*='bg-linear-to-']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
+  background: var(--habino-surface) !important;
+  border-color: var(--habino-border) !important;
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:where(
+  [class^='bg-purple-'], [class*=' bg-purple-'],
+  [class^='bg-indigo-'], [class*=' bg-indigo-'],
+  [class^='bg-violet-'], [class*=' bg-violet-'],
+  [class^='bg-pink-'], [class*=' bg-pink-'],
+  [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
+  [class^='bg-blue-'], [class*=' bg-blue-'],
+  [class*='bg-gradient-to-'], [class*='bg-linear-to-']
+):not([data-invoice-isolated="true"] *) {
+  background: var(--habino-brand) !important;
+  border-color: var(--habino-brand) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:where(
+  [class^='bg-slate-900'], [class*=' bg-slate-900']
+):not([data-invoice-isolated="true"] *) {
+  background-color: var(--habino-brand) !important;
+  border-color: var(--habino-brand) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:hover:where(
+  [class*='hover:bg-slate-900']
+):not([data-invoice-isolated="true"] *) {
+  background-color: var(--habino-brand-hover) !important;
+  border-color: var(--habino-brand-hover) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:where(
+  [class^='bg-purple-'], [class*=' bg-purple-'],
+  [class^='bg-indigo-'], [class*=' bg-indigo-'],
+  [class^='bg-violet-'], [class*=' bg-violet-'],
+  [class^='bg-pink-'], [class*=' bg-pink-'],
+  [class^='bg-fuchsia-'], [class*=' bg-fuchsia-'],
+  [class^='bg-blue-'], [class*=' bg-blue-'],
+  [class*='bg-gradient-to-'], [class*='bg-linear-to-']
+):not([data-invoice-isolated="true"] *) :where(
+  [class^='text-purple-'], [class*=' text-purple-'],
+  [class^='text-indigo-'], [class*=' text-indigo-'],
+  [class^='text-violet-'], [class*=' text-violet-'],
+  [class^='text-pink-'], [class*=' text-pink-'],
+  [class^='text-fuchsia-'], [class*=' text-fuchsia-'],
+  [class^='text-blue-'], [class*=' text-blue-']
+):not([data-invoice-isolated="true"] *) {
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:hover:where(
+  [class*='hover:bg-purple-'], [class*='hover:bg-indigo-'],
+  [class*='hover:bg-violet-'], [class*='hover:bg-pink-'],
+  [class*='hover:bg-fuchsia-'],   [class*='hover:bg-blue-']
+):not([data-invoice-isolated="true"] *) {
+  background-color: var(--habino-brand-hover) !important;
+  border-color: var(--habino-brand-hover) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='text-purple-'], [class*=' text-purple-'],
+  [class^='text-indigo-'], [class*=' text-indigo-'],
+  [class^='text-violet-'], [class*=' text-violet-'],
+  [class^='text-pink-'], [class*=' text-pink-'],
+  [class^='text-fuchsia-'], [class*=' text-fuchsia-'],
+  [class^='text-blue-'], [class*=' text-blue-'],
+  [class*='text-purple-'], [class*='text-indigo-'],
+  [class*='text-violet-'], [class*='text-pink-'],
+  [class*='text-fuchsia-'],   [class*='text-blue-']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
+  color: var(--habino-brand) !important;
+}
+
+:root[data-habino-view='workspace'] body button:hover:where(
+  [class*='hover:text-purple-'], [class*='hover:text-indigo-'],
+  [class*='hover:text-violet-'], [class*='hover:text-pink-'],
+  [class*='hover:text-fuchsia-'],   [class*='hover:text-blue-']
+):not([data-invoice-isolated="true"] *) {
+  color: var(--habino-brand-hover) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='border-purple-'], [class*=' border-purple-'],
+  [class^='border-indigo-'], [class*=' border-indigo-'],
+  [class^='border-violet-'], [class*=' border-violet-'],
+  [class^='border-pink-'], [class*=' border-pink-'],
+  [class^='border-fuchsia-'], [class*=' border-fuchsia-'],
+  [class^='border-blue-'], [class*=' border-blue-']
+):not([data-invoice-isolated="true"] *) {
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='text-black'], [class*=' text-black'],
+  [class^='text-slate-900'], [class*=' text-slate-900'],
+  [class^='text-slate-800'], [class*=' text-slate-800'],
+  [class^='text-slate-700'], [class*=' text-slate-700'],
+  [class^='text-gray-900'], [class*=' text-gray-900'],
+  [class^='text-gray-800'], [class*=' text-gray-800'],
+  [class^='text-gray-700'], [class*=' text-gray-700'],
+  [class^='text-neutral-900'],   [class*=' text-neutral-900']
+):not([data-invoice-isolated="true"] *) {
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='text-slate-500'], [class*=' text-slate-500'],
+  [class^='text-slate-600'], [class*=' text-slate-600'],
+  [class^='text-slate-400'], [class*=' text-slate-400'],
+  [class^='text-gray-500'], [class*=' text-gray-500'],
+  [class^='text-gray-600'], [class*=' text-gray-600'],
+  [class^='text-gray-400'], [class*=' text-gray-400'],
+  [class^='text-neutral-500'], [class*=' text-neutral-500'],
+  [class^='text-neutral-600'],   [class*=' text-neutral-600']
+):not([data-invoice-isolated="true"] *) {
+  color: var(--habino-ink-muted) !important;
+}
+
+:root[data-habino-view='workspace'] body :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *):not(button):not(a) {
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body a :where([class^='text-white'], [class*=' text-white']):not([data-invoice-isolated="true"] *) {
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='bg-slate-900'], [class*=' bg-slate-900'],
+  [class^='bg-gray-900'], [class*=' bg-gray-900'],
+  [class^='bg-indigo-950'],   [class*=' bg-indigo-950']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
+  background-color: var(--habino-surface) !important;
+  border-color: var(--habino-border) !important;
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body [role='tab'][aria-selected='true']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [role='tab'][data-state='active']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [data-state='active'][role='tab']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [aria-selected='true']:not([data-invoice-isolated="true"] *),
+:root[data-habino-view='workspace'] body [aria-current='page']:not([data-invoice-isolated="true"] *) {
+  background-color: var(--habino-brand) !important;
+  border-color: var(--habino-brand) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='shadow-lg'], [class*='shadow-xl'],   [class*='shadow-2xl']
+):not([data-invoice-isolated="true"] *):not(button):not(input) {
+  box-shadow: 0 1px 2px rgb(23 43 51 / 6%) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class^='bg-white'], [class*=' bg-white'],
+  [class^='bg-slate-50'], [class*=' bg-slate-50'],
+  [class^='bg-slate-100'], [class*=' bg-slate-100'],
+  [class^='bg-slate-200'], [class*=' bg-slate-200'],
+  [class^='bg-gray-50'], [class*=' bg-gray-50'],
+  [class^='bg-gray-100'], [class*=' bg-gray-100'],
+  [class^='bg-gray-200'],   [class*=' bg-gray-200']
+):not([data-invoice-isolated="true"] *):not(button):not(a) {
+  border: 1px solid var(--habino-border);
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#f6f9f9]'], [class*='bg-[#f7fbfa]'],
+  [class*='bg-[#f6f9f9]/'], [class*='bg-[#eff9f7]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#f6f9f9]'], [class*='bg-[#f7fbfa]'],
+  [class*='bg-[#f6f9f9]/'], [class*='bg-[#eff9f7]']
+) {
+  background-color: var(--habino-canvas) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#0b161a]'], [class*='dark:bg-[#0b161a]'],
+  [class*='bg-[#0b161a]/'], [class*='dark:bg-[#0b161a]/']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#0b161a]'], [class*='dark:bg-[#0b161a]'],
+  [class*='bg-[#0b161a]/'], [class*='dark:bg-[#0b161a]/']
+) {
+  background-color: var(--habino-canvas) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#122329]'], [class*='dark:bg-[#122329]'],
+  [class*='bg-[#162d34]'], [class*='dark:bg-[#162d34]'],
+  [class*='bg-[#142b31]'], [class*='dark:bg-[#142b31]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#122329]'], [class*='dark:bg-[#122329]'],
+  [class*='bg-[#162d34]'], [class*='dark:bg-[#162d34]'],
+  [class*='bg-[#142b31]'], [class*='dark:bg-[#142b31]']
+) {
+  background-color: var(--habino-surface) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#0f1f24]'], [class*='dark:bg-[#0f1f24]'],
+  [class*='bg-[#163338]'], [class*='dark:bg-[#163338]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#0f1f24]'], [class*='dark:bg-[#0f1f24]'],
+  [class*='bg-[#163338]'], [class*='dark:bg-[#163338]']
+) {
+  background-color: var(--habino-surface-secondary) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#e8f6f4]'], [class*='bg-[#fbf4df]'],
+  [class*='bg-[#fff7ed]'],   [class*='bg-[#eaf2f1]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#e8f6f4]'], [class*='bg-[#fbf4df]'],
+  [class*='bg-[#fff7ed]'], [class*='bg-[#eaf2f1]']
+) {
+  background-color: var(--habino-brand-soft) !important;
+  border-color: var(--habino-brand-border) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='border-[#dce8e7]'], [class*='border-[#dcebea]'],
+  [class*='border-[#edf2f1]'], [class*='border-[#e1eceb]'],
+  [class*='border-[#e2eceb]'], [class*='border-[#eef4f4]'],
+  [class*='border-[#23454c]'], [class*='border-[#1f3b41]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='border-[#dce8e7]'], [class*='border-[#dcebea]'],
+  [class*='border-[#edf2f1]'], [class*='border-[#e1eceb]'],
+  [class*='border-[#e2eceb]'], [class*='border-[#eef4f4]'],
+  [class*='border-[#23454c]'], [class*='border-[#1f3b41]']
+) {
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
+  [class*='bg-[#b79a4a]'],   [class*='bg-[#967b2f]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
+  [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
+) {
+  background-color: var(--habino-brand) !important;
+  border-color: var(--habino-brand) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
+  [class*='hover:bg-[#9f8439]']
+):not([data-invoice-isolated="true"] *):hover,
+#root [data-habino-landing] :where(
+  [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
+  [class*='hover:bg-[#9f8439]']
+):hover {
+  background-color: var(--habino-brand-hover) !important;
+  border-color: var(--habino-brand-hover) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='text-[#1e877d]'], [class*='text-[#2aa99d]'],
+  [class*='text-[#5fd3c6]'], [class*='text-[#67cfc4]'],
+  [class*='text-[#967b2f]'],   [class*='text-[#d4bd70]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='text-[#1e877d]'], [class*='text-[#2aa99d]'],
+  [class*='text-[#5fd3c6]'], [class*='text-[#67cfc4]'],
+  [class*='text-[#967b2f]'], [class*='text-[#d4bd70]']
+) {
+  color: var(--habino-brand-hover) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='text-[#172b33]'], [class*='text-[#193b4a]'],
+  [class*='text-[#315866]'], [class*='text-[#314a52]'],
+  [class*='dark:text-[#172b33]'],   [class*='dark:text-[#edf5f4]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='text-[#172b33]'], [class*='text-[#193b4a]'],
+  [class*='text-[#315866]'], [class*='text-[#314a52]'],
+  [class*='dark:text-[#172b33]'], [class*='dark:text-[#edf5f4]']
+) {
+  color: var(--habino-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='text-[#4c646c]'], [class*='text-[#5a727a]'],
+  [class*='text-[#78909a]'], [class*='text-[#82979a]'],
+  [class*='text-[#718b91]'], [class*='text-[#698087]'],
+  [class*='text-[#8fb0ae]'], [class*='text-[#9bb8b6]'],
+  [class*='text-[#b7d0ce]'],   [class*='text-[#d0e4e2]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='text-[#4c646c]'], [class*='text-[#5a727a]'],
+  [class*='text-[#78909a]'], [class*='text-[#82979a]'],
+  [class*='text-[#718b91]'], [class*='text-[#698087]'],
+  [class*='text-[#8fb0ae]'], [class*='text-[#9bb8b6]'],
+  [class*='text-[#b7d0ce]'], [class*='text-[#d0e4e2]']
+) {
+  color: var(--habino-ink-muted) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='border-[#2aa99d]'], [class*='border-[#1e877d]'],
+  [class*='hover:border-[#2aa99d]'],   [class*='hover:border-[#1e877d]']
+):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where(
+  [class*='border-[#2aa99d]'], [class*='border-[#1e877d]'],
+  [class*='hover:border-[#2aa99d]'], [class*='hover:border-[#1e877d]']
+) {
+  border-color: var(--habino-brand-border) !important;
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='hover:text-[#2aa99d]'],   [class*='hover:text-[#238e83]']
+):not([data-invoice-isolated="true"] *):hover,
+#root [data-habino-landing] :where(
+  [class*='hover:text-[#2aa99d]'], [class*='hover:text-[#238e83]']
+):hover {
+  color: var(--habino-brand-hover) !important;
+}
+
+:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']):not([data-invoice-isolated="true"] *),
+#root [data-habino-landing] :where([aria-selected='true']) {
+  background-color: var(--habino-brand) !important;
+  border-color: var(--habino-brand) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] body button:where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
+  [class*='bg-[#b79a4a]'],   [class*='bg-[#967b2f]']
+):not([data-invoice-isolated="true"] *) :where([class*='text-white']),
+#root [data-habino-landing] button:where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#2aa99d]'],
+  [class*='bg-[#b79a4a]'], [class*='bg-[#967b2f]']
+) :where([class*='text-white']),
+:root[data-habino-view='workspace'] body :where([aria-selected='true'], [aria-current='page']):not([data-invoice-isolated="true"] *) :where([class*='text-white']),
+#root [data-habino-landing] :where([aria-selected='true']) :where([class*='text-white']) {
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-habino-view='workspace'] #accounting-sidebar-nav [data-accounting-nav]:not([aria-current='page']) {
+  transition-property: background-color, border-color !important;
+  color: var(--habino-ink-body) !important;
+}
+
+:root[data-habino-view='workspace'] #accounting-sidebar-nav [data-accounting-nav]:not([aria-current='page']):hover {
+  background-color: var(--habino-accent-soft) !important;
+  color: var(--habino-ink) !important;
+}
+
+.habino-impersonation-banner {
+  border-color: var(--habino-brand-border);
+  background-color: var(--habino-brand-soft);
+  color: #7c2d12;
+}
+
+.dark .habino-impersonation-banner,
+[data-theme='dark'] .habino-impersonation-banner {
+  border-color: var(--habino-border);
+  background-color: #1a2438;
+  color: var(--habino-ink-body);
+}
+
+.habino-impersonation-banner__separator {
+  color: var(--habino-brand);
+}
+
+.dark .habino-impersonation-banner__separator,
+[data-theme='dark'] .habino-impersonation-banner__separator {
+  color: var(--habino-brand-hover);
+}
+
+.habino-brand-button {
+  border-color: var(--habino-brand);
+  background-color: var(--habino-brand);
+  color: var(--habino-brand-ink);
+}
+
+.habino-brand-button:hover {
+  border-color: var(--habino-brand-hover);
+  background-color: var(--habino-brand-hover);
+  color: var(--habino-brand-ink);
+}
+
+.habino-neutral-button {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+  color: var(--habino-ink);
+}
+
+.habino-neutral-button:hover {
+  background-color: var(--habino-brand-soft);
+  color: var(--habino-brand-hover);
+}
+
+:root[data-habino-view='workspace'] body :where(
+  [class*='dark:bg-white'], [class*='dark:bg-slate-50'],
+  [class*='dark:bg-slate-100'], [class*='dark:bg-slate-200'],
+  [class*='dark:bg-gray-50'], [class*='dark:bg-gray-100'],
+  [class*='dark:bg-gray-200'], [class*='dark:bg-neutral-50'],
+  [class*='dark:bg-neutral-100'], [class*='dark:bg-slate-900'],
+  [class*='dark:bg-gray-900']
+):not([data-invoice-isolated="true"] *),
+:root[data-theme='dark'] #root [data-habino-landing] :where(
+  [class*='dark:bg-white'], [class*='dark:bg-slate-50'],
+  [class*='dark:bg-slate-100'], [class*='dark:bg-slate-200'],
+  [class*='dark:bg-gray-50'], [class*='dark:bg-gray-100'],
+  [class*='dark:bg-gray-200'], [class*='dark:bg-neutral-50'],
+  [class*='dark:bg-neutral-100'], [class*='dark:bg-slate-900'],
+  [class*='dark:bg-gray-900']
+) {
+  background-color: var(--habino-surface) !important;
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-theme='dark'][data-habino-view='workspace'] body :where(
+  [class*='dark:bg-indigo-'], [class*='dark:bg-purple-'],
+  [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
+  [class*='dark:bg-fuchsia-'],   [class*='dark:bg-blue-']
+):not([data-invoice-isolated="true"] *):not(button):not(a),
+:root[data-theme='dark'] #root [data-habino-landing] :where(
+  [class*='dark:bg-indigo-'], [class*='dark:bg-purple-'],
+  [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
+  [class*='dark:bg-fuchsia-'], [class*='dark:bg-blue-']
+):not(button):not(a) {
+  background-color: var(--habino-surface) !important;
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-theme='dark'][data-habino-view='workspace'] body :where(
+  [class*='dark:border-indigo-'], [class*='dark:border-purple-'],
+  [class*='dark:border-violet-'], [class*='dark:border-pink-'],
+  [class*='dark:border-fuchsia-'],   [class*='dark:border-blue-']
+):not([data-invoice-isolated="true"] *),
+:root[data-theme='dark'] #root [data-habino-landing] :where(
+  [class*='dark:border-indigo-'], [class*='dark:border-purple-'],
+  [class*='dark:border-violet-'], [class*='dark:border-pink-'],
+  [class*='dark:border-fuchsia-'], [class*='dark:border-blue-']
+) {
+  border-color: var(--habino-border) !important;
+}
+
+:root[data-theme='dark'][data-habino-view='workspace'] body button:where(
+  [class*='dark:bg-indigo-'], [class*='dark:bg-purple-'],
+  [class*='dark:bg-violet-'], [class*='dark:bg-pink-'],
+  [class*='dark:bg-fuchsia-'], [class*='dark:bg-blue-'],
+  [class*='dark:bg-amber-']
+):not([data-invoice-isolated="true"] *) :where([class*='text-white']) {
+  color: var(--habino-brand-ink) !important;
+}
+
+:root[data-theme='dark'][data-habino-view='workspace'] body button:where(
+  [class*='dark:hover:bg-indigo-'], [class*='dark:hover:bg-purple-'],
+  [class*='dark:hover:bg-violet-'], [class*='dark:hover:bg-pink-'],
+  [class*='dark:hover:bg-fuchsia-'], [class*='dark:hover:bg-blue-'],
+  [class*='dark:hover:bg-amber-']
+):not([data-invoice-isolated="true"] *):hover {
+  background-color: var(--habino-brand-hover) !important;
+  border-color: var(--habino-brand-hover) !important;
+  color: var(--habino-brand-ink) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='bg-[#1e877d]'], [class*='bg-[#238e83]'],
+  [class*='bg-[#2aa99d]']
+) {
+  background-color: var(--habino-accent) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='text-[#1e877d]'], [class*='text-[#238e83]'],
+  [class*='text-[#2aa99d]']
+) {
+  color: var(--habino-accent-hover) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='border-[#1e877d]'], [class*='border-[#238e83]'],
+  [class*='border-[#2aa99d]']
+) {
+  border-color: var(--habino-accent) !important;
+}
+
+#root [data-habino-landing] :where(
+  [class*='hover:bg-[#187067]'], [class*='hover:bg-[#238e83]'],
+  [class*='hover:bg-[#25776f]']
+):hover {
+  background-color: var(--habino-accent-hover) !important;
+}
+
+.invoice-template-thumb {
+  --invoice-thumb-brand: #1e40af;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 98px;
+  overflow: hidden;
+  padding: 8px;
+  border: 1px solid #dbe2ea;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.invoice-template-thumb span {
+  display: block;
+  border-radius: 2px;
+  background: #dbe2ea;
+}
+
+.invoice-template-thumb-header {
+  display: grid;
+  grid-template-columns: 14px 1fr 30%;
+  align-items: center;
+  gap: 5px;
+  min-height: 15px;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 4px;
+}
+
+.invoice-template-thumb-logo {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px !important;
+  background: var(--invoice-thumb-brand) !important;
+}
+
+.invoice-template-thumb-title { width: 62%; height: 5px; background: #64748b !important; }
+.invoice-template-thumb-meta { width: 100%; height: 4px; }
+.invoice-template-thumb-parties { display: flex; justify-content: space-between; gap: 6px; }
+.invoice-template-thumb-parties span { width: 47%; height: 14px; border: 1px solid #e2e8f0; background: #f8fafc; }
+.invoice-template-thumb-table { display: flex; flex-direction: column; gap: 3px; }
+.invoice-template-thumb-table span { height: 5px; }
+.invoice-template-thumb-table span:first-child { background: color-mix(in srgb, var(--invoice-thumb-brand) 82%, white); }
+.invoice-template-thumb-footer { display: flex; justify-content: space-between; margin-top: auto; }
+.invoice-template-thumb-footer span:first-child { width: 32%; height: 8px; }
+.invoice-template-thumb-footer span:last-child { width: 24%; height: 8px; background: var(--invoice-thumb-brand); }
+
+.invoice-template-thumb-professional {
+  border-top: 3px solid var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-professional .invoice-template-thumb-parties span {
+  border-inline-start: 2px solid var(--invoice-thumb-brand);
+}
+
+.invoice-template-thumb-modern {
+  border: 0;
+  padding-top: 24px;
+  box-shadow: 0 2px 10px #0f172a18;
+}
+.invoice-template-thumb-modern .invoice-template-thumb-header {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 5px 8px;
+  border: 0;
+  background: linear-gradient(120deg, var(--invoice-thumb-brand), color-mix(in srgb, var(--invoice-thumb-brand) 65%, #0f172a));
+}
+.invoice-template-thumb-modern .invoice-template-thumb-header span {
+  background: rgba(255, 255, 255, 0.85) !important;
+}
+.invoice-template-thumb-modern .invoice-template-thumb-parties span {
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 8%, #f8fafc);
+}
+.invoice-template-thumb-modern .invoice-template-thumb-parties span:last-child {
+  display: none;
+}
+
+.invoice-template-thumb-minimal {
+  border-color: #e2e8f0;
+  border-radius: 0;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-header {
+  border-bottom: 1px solid #94a3b8;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-parties span {
+  border: 0;
+  border-bottom: 1px solid #e2e8f0;
+  background: transparent;
+}
+.invoice-template-thumb-minimal .invoice-template-thumb-table span:first-child {
+  background: transparent !important;
+  border-bottom: 2px solid var(--invoice-thumb-brand);
+  border-radius: 0;
+}
+
+.invoice-template-thumb-classic {
+  border: 3px double #475569;
+  border-radius: 2px;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-header {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  border-bottom: 2px solid #475569;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-logo {
+  display: none;
+}
+.invoice-template-thumb-classic .invoice-template-thumb-table span {
+  border: 1px solid #94a3b8;
+  border-radius: 0;
+}
+
+.invoice-template-thumb-executive {
+  padding-top: 24px;
+  border-color: #cbd5e1;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-header {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 5px 8px 4px;
+  background: #0f172a;
+  border-bottom: 2px solid #d4af37;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-header span {
+  background: #d4af37 !important;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-parties span {
+  border-inline-start: 2px solid #d4af37;
+}
+.invoice-template-thumb-executive .invoice-template-thumb-table span:first-child {
+  background: #0f172a !important;
+}
+
+.invoice-template-thumb-atelier {
+  background: #fffaf3;
+  border-color: #f2d9cb;
+}
+.invoice-template-thumb-atelier::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 5px;
+  background: var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-atelier .invoice-template-thumb-header {
+  border-bottom-style: double;
+  border-bottom-color: #d6b4a1;
+}
+.invoice-template-thumb-atelier .invoice-template-thumb-parties span {
+  border-color: #f2d9cb;
+  background: #fff4eb;
+  border-radius: 6px;
+}
+
+.invoice-template-thumb-nordic::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 4px;
+  background: var(--invoice-thumb-brand);
+}
+.invoice-template-thumb-nordic .invoice-template-thumb-header {
+  border-bottom-style: dashed;
+}
+.invoice-template-thumb-nordic .invoice-template-thumb-parties span {
+  border: 0;
+  border-bottom: 1px solid #99f6e4;
+  border-radius: 0;
+  background: #f0fdfa;
+}
+
+.invoice-template-thumb-ledger {
+  border: 1px solid #64748b;
+  border-radius: 3px;
+  background: #ffffff;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-header {
+  grid-template-columns: 28% 1fr 28%;
+  border: 1px solid #94a3b8;
+  padding: 3px 5px;
+  background: #f8fafc;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-parties span {
+  border: 1px solid #94a3b8;
+  border-radius: 0;
+  background: #ffffff;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-table span {
+  border: 1px solid #cbd5e1;
+  border-radius: 0;
+}
+.invoice-template-thumb-ledger .invoice-template-thumb-table span:first-child {
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 22%, #f1f5f9);
+}
+
+.invoice-template-thumb-studio {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-header {
+  grid-template-columns: 1fr 42%;
+  border-bottom: 2px solid #0f172a;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-logo {
+  display: none;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-title {
+  width: 80%;
+  height: 7px;
+  background: #0f172a !important;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-meta {
+  height: 11px;
+  border-radius: 4px !important;
+  background: color-mix(in srgb, var(--invoice-thumb-brand) 16%, #f8fafc) !important;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-parties span {
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+  background: transparent;
+}
+.invoice-template-thumb-studio .invoice-template-thumb-footer span:last-child {
+  background: #0f172a;
+  height: 10px;
+}
+
+.invoice-toolbar-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: .6rem;
+  border-radius: .65rem;
+  padding: .6rem .7rem;
+  text-align: right;
+  font-size: .75rem;
+}
+
+.invoice-toolbar-menu-item:hover,
+.invoice-toolbar-menu-item:focus-visible {
+  background: var(--habino-brand-soft);
+  color: var(--habino-brand-hover);
+  outline: none;
+}
+
+.invoice-toolbar-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+:root[data-habino-view='workspace'] body [data-invoice-isolated='true'].bg-white,
+:root[data-habino-view='workspace'] body [data-invoice-isolated='true'] :where(
+  .bg-white, .bg-slate-50, .bg-slate-100, .bg-slate-200
+) {
+  background-color: #ffffff !important;
+}
+
+:root[data-habino-view='workspace'] body [data-invoice-isolated='true'].bg-white {
+  color: #0f172a !important;
+}
+
+[data-invoice-preview-frame] > :is(div, section) {
+  color: var(--habino-ink);
+}
+
+[data-invoice-template] {
+  --invoice-brand-color: #1e40af;
+}
+
+[data-invoice-template] .invoice-document-header {
+  border-bottom: 2px solid var(--invoice-brand-color);
+}
+
+.invoice-document-items {
+  table-layout: fixed;
+}
+
+.invoice-item-description {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+[data-invoice-template='professional'] .invoice-document-parties {
+  border-inline-start: 4px solid var(--invoice-brand-color);
+}
+
+[data-invoice-template='modern'] .invoice-document-header {
+  margin: -1.5rem -1.5rem 0;
+  padding: 1.5rem;
+  border-radius: 1rem 1rem 0 0;
+}
+
+[data-invoice-template='modern'] .invoice-document-header :where(*) {
+  color: inherit;
+}
+
+[data-invoice-template='modern'] .invoice-document-parties {
+  border: 0;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--invoice-brand-color) 5%, white);
+}
+
+[data-invoice-template='modern'] .invoice-document-items tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+
+[data-invoice-template='minimal'] .invoice-document-header {
+  border-bottom-width: 1px;
+  border-bottom-color: #cbd5e1;
+}
+
+[data-invoice-template='minimal'] .invoice-document-parties,
+[data-invoice-template='minimal'] .invoice-document-total {
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+[data-invoice-template='classic'] {
+  border: 4px double var(--invoice-brand-color);
+  outline: 1px solid color-mix(in srgb, var(--invoice-brand-color) 45%, transparent);
+  outline-offset: -9px;
+}
+
+[data-invoice-template='classic'] .invoice-document-header {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border-bottom: 3px double var(--invoice-brand-color);
+}
+
+[data-invoice-template='classic'] .invoice-document-items th,
+[data-invoice-template='classic'] .invoice-document-items td {
+  border: 1px solid #94a3b8;
+}
+
+[data-invoice-template='executive'] .invoice-document-header {
+  margin: -1.5rem -1.5rem 0;
+  padding: 1.25rem 1.5rem;
+  background: #0f172a;
+  color: #fff;
+  border-bottom: 4px solid #d4af37;
+}
+
+[data-invoice-template='executive'] .invoice-document-header :where(*) {
+  color: inherit;
+}
+
+[data-invoice-template='atelier'] {
+  background: #fffaf3;
+  border-color: #f1d8c8;
+  border-inline-end: 6px solid var(--invoice-brand-color);
+}
+
+[data-invoice-template='atelier'] .invoice-document-header {
+  border-bottom-style: double;
+}
+
+[data-invoice-template='atelier'] .invoice-item-number {
+  display: inline-flex;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--invoice-brand-color) 12%, white);
+  color: var(--invoice-brand-color);
+}
+
+[data-invoice-template='nordic'] {
+  border-inline-start: 4px solid var(--invoice-brand-color);
+}
+
+[data-invoice-template='nordic'] .invoice-document-header {
+  border-bottom-style: dashed;
+}
+
+[data-invoice-template='nordic'] .invoice-document-parties {
+  border-inline-start: 3px solid var(--invoice-brand-color);
+  background: #f0fdfa;
+}
+
+[data-invoice-template='nordic'] .invoice-document-meta {
+  letter-spacing: .03em;
+  font-size: .68rem;
+}
+
+[data-invoice-template='ledger'] {
+  border: 1px solid #64748b;
+  border-radius: 4px;
+}
+
+[data-invoice-template='ledger'] .invoice-document-header {
+  border-bottom: 2px solid #0f172a;
+}
+
+[data-invoice-template='ledger'] .invoice-document-parties {
+  border-radius: 2px;
+  border-color: #94a3b8;
+}
+
+[data-invoice-template='ledger'] .invoice-document-items th,
+[data-invoice-template='ledger'] .invoice-document-items td {
+  border: 1px solid #cbd5e1;
+}
+
+[data-invoice-template='studio'] {
+  border: 1px solid #e2e8f0;
+  border-radius: 1.25rem;
+}
+
+[data-invoice-template='studio'] .invoice-document-header {
+  border-bottom: 3px solid #0f172a;
+}
+
+[data-invoice-template='studio'] .invoice-document-parties {
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-invoice-template='studio'] .invoice-document-items thead tr {
+  border-bottom: 2px solid #0f172a;
+}
+
+[data-habino-public-invoice] {
+  background: var(--habino-canvas);
+  color: var(--habino-ink);
+}
+
+#banks-module .habino-bank-card {
+  background: var(--habino-surface);
+  border: 1px solid var(--habino-border);
+  color: var(--habino-ink);
+  box-shadow: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+#banks-module .habino-cash-card {
+  background: var(--habino-surface);
+  border: 1px solid var(--habino-border);
+  color: var(--habino-ink);
+  box-shadow: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+#banks-module .bank-card-ink {
+  color: var(--habino-ink);
+}
+
+#banks-module .bank-card-muted {
+  color: var(--habino-ink-muted);
+}
+
+#banks-module .bank-card-balance {
+  color: var(--habino-ink);
+}
+
+#banks-module .bank-card-action {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface-secondary);
+  color: var(--habino-ink);
+}
+
+.habino-cardex-modal {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+  color: var(--habino-ink);
+}
+
+.habino-cardex-header,
+.habino-cardex-kpis,
+.habino-cardex-filters {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface-secondary);
+}
+
+.habino-cardex-kpi {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+}
+
+.habino-cardex-filter[aria-pressed='true'] {
+  border-color: var(--habino-accent);
+  background-color: var(--habino-accent);
+  color: var(--habino-accent-contrast);
+}
+
+#banks-module .bank-card-action:hover {
+  border-color: var(--habino-accent);
+  background-color: var(--habino-surface-secondary);
+}
+
+#banks-module :is(.habino-bank-card, .habino-cash-card):hover {
+  border-color: color-mix(in srgb, var(--habino-accent) 48%, var(--habino-border));
+  background-color: var(--habino-surface-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #banks-module :is(.habino-bank-card, .habino-cash-card) {
+    transition: none;
+  }
+}
+
+.habino-bank-modal-backdrop {
+  background: color-mix(in srgb, var(--habino-ink) 55%, transparent);
+}
+
+.habino-bank-danger-surface,
+.habino-bank-warning-surface,
+.habino-bank-success-surface {
+  border-color: color-mix(in srgb, currentColor 24%, var(--habino-border));
+}
+
+.habino-bank-danger-surface {
+  color: var(--habino-danger);
+  background-color: color-mix(in srgb, var(--habino-danger) 8%, var(--habino-surface));
+}
+
+.habino-bank-warning-surface {
+  color: var(--habino-ink-body);
+  background-color: color-mix(in srgb, var(--habino-accent) 9%, var(--habino-surface));
+}
+
+.habino-bank-success-surface {
+  color: var(--habino-positive);
+  background-color: color-mix(in srgb, var(--habino-positive) 8%, var(--habino-surface));
+}
+
+#banks-module [data-banks-view='list'] :is(.habino-bank-card, .habino-cash-card) {
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#banks-module [data-banks-view='list'] :is(.habino-bank-card, .habino-cash-card):hover {
+  border-color: transparent;
+  background-color: var(--habino-surface-secondary);
+}
+
+@media print {
+  body:has(#banks-cardex-printable) > *:not([data-modal-portal='true']),
+  body:has(#banks-cardex-printable) > [data-modal-portal='true']:not(:has(#banks-cardex-printable)) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body:has(#banks-cardex-printable) > [data-modal-portal='true']:has(#banks-cardex-printable) {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  #banks-cardex-printable,
+  #banks-cardex-printable * {
+    visibility: visible !important;
+  }
+
+  #banks-cardex-printable {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    color: #111 !important;
+    box-shadow: none !important;
+  }
+
+  #banks-cardex-printable .habino-cardex-print-hide,
+  #banks-cardex-printable [data-print-hidden='true'] {
+    display: none !important;
+  }
+
+  #banks-cardex-printable .overflow-auto,
+  #banks-cardex-printable .overflow-x-auto {
+    overflow: visible !important;
+  }
+}
+
+#equity-capital-management {
+  color: var(--habino-ink);
+}
+
+#equity-capital-management :where(section, form, article, .equity-table-wrap) {
+  border-color: var(--habino-border);
+  background-color: var(--habino-surface);
+  color: var(--habino-ink);
+}
+
+#equity-capital-management :where(th, td) {
+  border-color: var(--habino-border);
+}
+
+:where(button, a, [role='tab'], [data-accounting-nav]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--habino-accent);
+}
+
+:root {
+  --habino-surface-hover: color-mix(in srgb, var(--habino-ink) 8%, var(--habino-surface));
+}
+
+:root[data-habino-view='workspace'] body :is(
+  [class*='hover:bg-slate-'],
+  [class*='hover:bg-gray-']
+):not([data-invoice-isolated="true"] *):hover {
+  background-color: var(--habino-surface-hover) !important;
+}
+
+[data-invoice-template="classic"] .invoice-company-address,
+[data-invoice-template="classic"] .invoice-client-address {
+  min-width: 0;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  .habino-privacy-mode [data-private="true"] {
+    color: inherit !important;
+  }
+  .habino-privacy-mode [data-private="true"]::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  body.habino-print-portal-active > *:not(#habino-print-portal) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body.habino-print-portal-active > #habino-print-portal,
+  body.habino-print-portal-active > #habino-print-portal * {
+    visibility: visible !important;
+  }
+
+  body.habino-print-portal-active > #habino-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    direction: rtl !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(
+    .overflow-x-auto, .overflow-y-auto, .overflow-hidden
+  ) {
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(button, input, select, textarea, .no-print) {
+    display: none !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal table {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal :where(th, td) {
+    max-width: none !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  body.habino-print-portal-active #habino-print-portal .invoice-item-description {
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  body.habino-client-statement-print #client-statement-modal-portal {
+    display: none !important;
+  }
+
+  :root[data-habino-view='workspace'] {
+    --habino-surface: #ffffff;
+    --habino-surface-secondary: #ffffff;
+    --habino-canvas: #ffffff;
+    --habino-border: #e2e8f0;
+    --habino-ink: #0f172a;
+    --habino-ink-body: #475569;
+    --habino-ink-muted: #475569;
+    --habino-brand: #ea580c;
+    --habino-brand-hover: #c2410c;
+    --habino-brand-soft: #fff7ed;
+    --habino-brand-border: #fed7aa;
+    --habino-brand-ink: #ffffff;
+  }
+
+  body.habino-analytics-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-analytics-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-analytics-print #root {
+    height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.habino-analytics-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard,
+  body.habino-analytics-print #financial-analytics-dashboard * {
+    visibility: visible !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-exclude {
+    display: none !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header {
+    display: block !important;
+    margin-bottom: 12px !important;
+    text-align: center !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header h1 {
+    margin: 0 0 5px !important;
+    font-size: 16pt !important;
+    font-weight: 700 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-header p {
+    margin: 0 !important;
+    font-size: 9pt !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-chart {
+    break-inside: avoid !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .analytics-print-chart .recharts-responsive-container {
+    min-width: 0 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard .overflow-x-auto,
+  body.habino-analytics-print #financial-analytics-dashboard .overflow-hidden {
+    overflow: visible !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard th,
+  body.habino-analytics-print #financial-analytics-dashboard td {
+    padding: 4px !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.habino-analytics-print #financial-analytics-dashboard tr,
+  body.habino-analytics-print #financial-analytics-dashboard #analytics-kpi-cards > * {
+    break-inside: avoid !important;
+  }
+
+  body.habino-financial-report-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-financial-report-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-financial-report-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-financial-report-print #reports-module {
+    visibility: visible !important;
+  }
+
+  body.habino-financial-report-print #root {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body.habino-financial-report-print #reports-module {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    z-index: 999999 !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header,
+  body.habino-financial-report-print #official-report-print-header *,
+  body.habino-financial-report-print-pnl #pnl-statement-view,
+  body.habino-financial-report-print-pnl #pnl-statement-view *,
+  body.habino-financial-report-print-trial_balance #trial-balance-view,
+  body.habino-financial-report-print-trial_balance #trial-balance-view *,
+  body.habino-financial-report-print-balance_sheet #balance-sheet-view,
+  body.habino-financial-report-print-balance_sheet #balance-sheet-view *,
+  body.habino-financial-report-print-ratios #financial-ratios-view,
+  body.habino-financial-report-print-ratios #financial-ratios-view * {
+    visibility: visible !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header {
+    display: block !important;
+    margin: 0 0 12px !important;
+    padding: 0 0 12px !important;
+    text-align: center !important;
+  }
+
+  body.habino-financial-report-print #official-report-print-header h1 {
+    font-size: 16pt !important;
+  }
+
+  body.habino-financial-report-print #reports-module .overflow-hidden {
+    overflow: visible !important;
+  }
+
+  body.habino-ledger-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-ledger-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-ledger-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content,
+  body.habino-ledger-print #ledger-print-content * {
+    visibility: visible !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content button,
+  body.habino-ledger-print #ledger-print-content input,
+  body.habino-ledger-print #ledger-print-content select {
+    display: none !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    break-inside: auto !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content tr {
+    break-inside: avoid !important;
+  }
+
+  body.habino-ledger-print #ledger-print-content th,
+  body.habino-ledger-print #ledger-print-content td {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.habino-trial-balance-print > * {
+    visibility: hidden !important;
+  }
+
+  body.habino-trial-balance-print > *:not(#root) {
+    display: none !important;
+  }
+
+  body.habino-trial-balance-print #root {
+    height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #root * {
+    visibility: hidden !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content,
+  body.habino-trial-balance-print #trial-balance-print-content * {
+    visibility: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header {
+    display: block !important;
+    margin-bottom: 12px !important;
+    text-align: center !important;
+    color: #0f172a !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header h1 {
+    margin: 0 0 6px !important;
+    font-size: 16pt !important;
+    font-weight: 700 !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .trial-balance-print-header p {
+    margin: 2px 0 !important;
+    font-size: 9pt !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content th,
+  body.habino-trial-balance-print #trial-balance-print-content td {
+    padding: 4px !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  body.habino-trial-balance-print #trial-balance-print-content tr {
+    break-inside: avoid !important;
+  }
+
+  body.habino-client-statement-print #root {
+    display: none !important;
+  }
+
+  body.habino-client-statement-print #habino-client-statement-print-portal {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  #habino-client-statement-print-portal #client-statement-printable {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header {
+    color: #0f172a !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header h3,
+  #habino-client-statement-print-portal .client-statement-print-header p,
+  #habino-client-statement-print-portal .client-statement-print-header span {
+    color: #0f172a !important;
+  }
+
+  #habino-client-statement-print-portal .client-statement-print-header span {
+    background: #f1f5f9 !important;
+    border-color: #94a3b8 !important;
+  }
+
+  #habino-client-statement-print-portal .overflow-y-auto {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  /* Complete isolation: When printing an invoice, hide the entire #root application and all modal portals */
+  body.habino-invoice-modal-open #root,
+  body.habino-print-active #root,
+  body.is-printing-invoice #root,
+  body:has(#habino-invoice-print-portal) #root,
+  body.habino-print-active > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body.is-printing-invoice > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body:has(#habino-invoice-print-portal) > *:not(#habino-invoice-print-portal):not(script):not(style),
+  body.habino-print-active [data-habino-modal-portal="true"],
+  body.is-printing-invoice [data-habino-modal-portal="true"],
+  body:has(#habino-invoice-print-portal) [data-habino-modal-portal="true"],
+  body.habino-client-statement-print > *:not(#habino-client-statement-print-portal):not(script):not(style),
+  body.habino-client-statement-print [data-habino-modal-portal="true"] {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Hide non-printable UI elements */
+  .no-print,
+  #root header,
+  #root nav,
+  #root aside,
+  #top-navbar,
+  .modal-backdrop-nondoc {
+    display: none !important;
+  }
+
+  html, body {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Dedicated Print Portal that sits directly under body */
+  #habino-invoice-print-portal {
+    display: block !important;
+    position: static !important;
+    z-index: auto !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  #habino-invoice-print-portal .printable-invoice-container {
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  /* Base printable invoice sheet */
+  #printable-invoice {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+    page-break-after: auto !important;
+    page-break-inside: auto !important;
+    break-after: auto !important;
+    break-inside: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    /* فشرده‌سازی لایه‌های فونت وزیرمتن جهت افزایش سرعت رندر پرینت در موبایل */
+    font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif !important;
+    text-rendering: optimizeSpeed !important;
+    font-synthesis: none !important;
+    -webkit-font-smoothing: antialiased !important;
+    -moz-osx-font-smoothing: grayscale !important;
+    font-feature-settings: "kern" 0, "liga" 0 !important;
+  }
+
+  /* A4 Paper Format */
+  #printable-invoice.paper-a4 {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-inline: auto !important;
+    padding: 6mm 10mm !important;
+    font-size: 12px !important;
+    zoom: var(--invoice-print-fit-scale, 1) !important;
+  }
+
+  /* A5 Portrait Paper Format */
+  #printable-invoice.paper-a5_portrait {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-inline: auto !important;
+    padding: 4mm 6mm !important;
+    font-size: 10px !important;
+    line-height: 1.3 !important;
+    zoom: var(--invoice-print-fit-scale, 1) !important;
+  }
+
+  /* A5 Landscape Paper Format */
+  #printable-invoice.paper-a5_landscape {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-inline: auto !important;
+    padding: 4mm 6mm !important;
+    font-size: 10px !important;
+    line-height: 1.3 !important;
+    zoom: var(--invoice-print-fit-scale, 1) !important;
+  }
+
+  #printable-invoice .invoice-document-layout {
+    padding: 3mm !important;
+  }
+
+  #printable-invoice .invoice-document-layout > :not(:first-child) {
+    margin-block-start: 3mm !important;
+  }
+
+  #printable-invoice .invoice-document-header {
+    padding-bottom: 3mm !important;
+  }
+
+  #printable-invoice .invoice-document-parties,
+  #printable-invoice .invoice-document-total {
+    padding: 2mm !important;
+  }
+
+  #printable-invoice .invoice-document-items :is(th, td) {
+    padding: 1.5mm 2mm !important;
+  }
+
+  /* Thermal Receipt 80mm Paper Format */
+  #printable-invoice.paper-thermal_80 {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 2mm 3mm !important;
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+  }
+
+  /* Thermal Receipt 58mm Paper Format */
+  #printable-invoice.paper-thermal_58 {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    font-size: 9.5px !important;
+    line-height: 1.35 !important;
+  }
+
+  /* Prevent table rows and headers from awkward page cuts */
+  #printable-invoice table {
+    page-break-inside: auto;
+  }
+  #printable-invoice tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+}
