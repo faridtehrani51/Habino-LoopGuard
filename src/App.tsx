@@ -41,7 +41,8 @@ import {
 } from './lib/themePresets';
 
 const ISOLATED_ENGINEERING_MODULES = new Set([
-  'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification', 'agents_studio'
+  'roadmap', 'diagnostics', 'supabase_tester', 'pre_launch_qa', 'accounting_verification',
+  'agents_studio', 'stress_test', 'tenant_isolation'
 ]);
 
 const ThemeSynchronizer: React.FC = () => {
@@ -725,6 +726,17 @@ const MainLayout: React.FC = () => {
       window.history.replaceState({}, '', '/');
     }
   }, [activeTab, activeTenant, currentUser, isImpersonatingReadOnly]);
+
+  useEffect(() => {
+    if (!ISOLATED_ENGINEERING_MODULES.has(activeTab) || !currentUser) return;
+    const isPlatformRoute =
+      (currentUser.role === 'super_admin' || currentUser.role === 'hubino_support') &&
+      Boolean(isAdminRoute);
+    if (!isPlatformRoute) {
+      setActiveTab('dashboard');
+      setRovingNavId('dashboard');
+    }
+  }, [activeTab, currentUser, isAdminRoute, setRovingNavId]);
 
   useEffect(() => {
     const syncTheme = () => {
