@@ -44,6 +44,7 @@ import { InvoiceTemplateThumbnail } from './common/InvoiceTemplateThumbnail';
 import { getStoredSSOConfig, saveStoredSSOConfig } from '../lib/payrollEngine';
 import { COLOR_PALETTES, FONT_OPTIONS, InvoiceSettingsModal, TEMPLATE_METADATA } from './InvoiceSettingsModal';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
+import { SettingsSectionHeader } from './settings/SettingsSectionHeader';
 import { TenantPosDeviceSurvey } from './PosDeviceSurvey';
 import SupportMessagingCenter from './SupportMessagingCenter';
 import { TenantCrmAuditLogs } from './TenantCrm';
@@ -672,15 +673,11 @@ export const Settings: React.FC<SettingsProps> = ({
     <div className="space-y-6 max-w-4xl relative" id="settings-module">
       {/* Header with Title and Close / SQL buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <SettingsIcon className="w-5 h-5" />
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">تنظیمات کسب‌وکار و فاکتورها</h2>
-          </div>
-          <p className="text-sm text-slate-500 mt-1">مشخصات حقوقی، واحد پولی رسمی، نرخ مالیات، قالب‌ها و ذخیره‌سازی ابری</p>
-        </div>
+        <SettingsSectionHeader
+          icon={<SettingsIcon className="w-5 h-5" />}
+          title="تنظیمات کسب‌وکار و فاکتورها"
+          description="مشخصات حقوقی، واحد پولی رسمی، نرخ مالیات، قالب‌ها و ذخیره‌سازی ابری"
+        />
 
         <div className="flex items-center gap-2">
           {/* Explicit Close Button */}
