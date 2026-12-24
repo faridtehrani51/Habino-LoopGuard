@@ -1,0 +1,41 @@
+{
+  "layers": [
+    {
+      "id": "api-contract",
+      "probes": [
+        {
+          "id": "probe-auth-timeout",
+          "layer": "api-contract",
+          "titleFa": "Timeout on token refresh endpoint",
+          "title": "Timeout on token refresh endpoint",
+          "status": "critical",
+          "summaryFa": "Refresh endpoint exceeded 5000ms threshold under concurrent retry load.",
+          "summary": "Refresh endpoint exceeded 5000ms threshold under concurrent retry load.",
+          "reproductionBundle": {
+            "endpoint": "/api/auth/refresh",
+            "concurrentRequests": 12
+          }
+        },
+        {
+          "id": "probe-health-check",
+          "layer": "api-contract",
+          "title": "Health endpoint latency check",
+          "status": "pass",
+          "summary": "Responded in 18ms."
+        }
+      ]
+    },
+    {
+      "id": "ui-a11y",
+      "probes": [
+        {
+          "id": "probe-form-label",
+          "layer": "ui-a11y",
+          "title": "Missing aria-label on search input",
+          "status": "warning",
+          "summary": "Search field in header lacks an accessible label."
+        }
+      ]
+    }
+  ]
+}

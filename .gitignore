@@ -1,45 +1,6 @@
-# Dependencies
-node_modules/
-artifacts/
-bun.lock
-package-lock.json
-
-# Environment & Secrets
-.env
-.env.*
-!.env.example
-ca.crt
-ca.key
-cert.crt
-cert.key
-
-# Supabase CLI & Local Runtime Artifacts
-supabase/.temp/
-signatures/*.png
-supabase_logs*.json
-update_*.py
-*.vsix
-
-# Build outputs
+﻿node_modules/
+**/node_modules/
 dist/
-dev-dist/
-
-# IDE & OS files
-.vscode/
-.kilo/
-*.code-workspace
-
-# Habino LoopGuard (standalone product — keep excluded from Hubino-accounting GitHub updates)
-ai-engineering-loop/
-ai-engineering-loop-standalone.tar.gz
-habino-loopguard-skills.tar.gz
-# Local workspace, extensions, and internal docs/loops
-ai-engineering-loop/
-ACCOUNTING_STANDARDS_REFERENCE.md
-github.copilot-chat-0.48.1.vsix
-HABINO_CORE_AUDIT_AND_DEFECT_CATALOG.md
-HABINO_KNOWLEDGE_BASE.md
-HABINO_SYSTEM_MAP_AND_ARCHITECTURE_BLUEPRINT.md
-habino-accounting.code-workspace
-NEXT_STEP_MENA_HYBRID_PROMPT.md
-RESOLVED_ISSUES_LEDGER.md
+*.tar.gz
+*.vsix
+*.zip

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": {
+    "projectId": "my-project",
+    "projectName": "My Project",
+    "language": "en",
+    "verifyCommand": "npm test",
+    "ruleDocs": [
+      "AGENTS.md",
+      "README.md"
+    ],
+    "promptOutputDir": "artifacts/engineering-loop/prompts",
+    "ledgerOutputPath": "artifacts/engineering-loop/BUG_LEDGER.generated.md",
+    "roadmapSyncOutputPath": "artifacts/engineering-loop/ROADMAP_SYNC.generated.json"
+  },
+  "updatedAt": "2026-12-20T17:58:43.522Z",
+  "sequence": 0,
+  "issues": []
+}

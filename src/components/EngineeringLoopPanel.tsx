@@ -1,17 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardCopy,
   Download,
+  FileJson,
   GitBranch,
   Link2,
+  Play,
   Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Terminal,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import {
@@ -28,11 +31,17 @@ import {
 } from '../lib/engineeringLoopCore';
 import {
   buildHabinoLoopExports,
+  FAULT_AUDIT_UPDATED_EVENT,
   loadHabinoLoopLedger,
   loadLastFaultAuditReport,
+  LOOP_UPDATED_EVENT,
   mapFaultReportToProbes,
+  readDiskLedgerIfAvailable,
+  runEngineeringLoopCommand,
   saveHabinoLoopLedger,
   syncIssueToHabinoRoadmap,
+  writeDiskLedgerIfAvailable,
+  type CliRunResult,
 } from '../lib/habinoEngineeringLoopAdapter';
 import type { Milestone } from '../lib/roadmapEngine';
 
@@ -75,16 +84,16 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  window.setTimeout(() => {
-    if (a.parentNode) a.parentNode.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 120_000);
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
   context,
   onRoadmapMilestonesUpdated,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [ledger, setLedger] = useState<LoopLedgerDocument>(() => loadHabinoLoopLedger());
   const [hasCachedReport, setHasCachedReport] = useState<boolean>(() => Boolean(loadLastFaultAuditReport()));
   const [statusFilter, setStatusFilter] = useState<string>('open');
@@ -93,6 +102,12 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
   const [selectedBugId, setSelectedBugId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // CLI & JSON Inspector state
+  const [showCliDrawer, setShowCliDrawer] = useState(false);
+  const [cliBusy, setCliBusy] = useState(false);
+  const [cliLogs, setCliLogs] = useState<CliRunResult[]>([]);
+  const [jsonDraft, setJsonDraft] = useState<string>(() => JSON.stringify(loadHabinoLoopLedger(), null, 2));
 
   // Manual issue registration form
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -112,13 +127,27 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
   const [editApprovedBy, setEditApprovedBy] = useState('');
 
   useEffect(() => {
-    const syncLedger = () => setLedger(loadHabinoLoopLedger());
+    const syncLedger = () => {
+      const next = loadHabinoLoopLedger();
+      setLedger(next);
+      setJsonDraft(JSON.stringify(next, null, 2));
+    };
     const syncFaultFlag = () => setHasCachedReport(Boolean(loadLastFaultAuditReport()));
-    window.addEventListener('habino-engineering-loop-updated', syncLedger);
-    window.addEventListener('habino-fault-audit-updated', syncFaultFlag);
+
+    window.addEventListener(LOOP_UPDATED_EVENT, syncLedger);
+    window.addEventListener(FAULT_AUDIT_UPDATED_EVENT, syncFaultFlag);
+
+    void readDiskLedgerIfAvailable().then((diskLedger) => {
+      if (diskLedger) {
+        setLedger(diskLedger);
+        saveHabinoLoopLedger(diskLedger);
+        setJsonDraft(JSON.stringify(diskLedger, null, 2));
+      }
+    });
+
     return () => {
-      window.removeEventListener('habino-engineering-loop-updated', syncLedger);
-      window.removeEventListener('habino-fault-audit-updated', syncFaultFlag);
+      window.removeEventListener(LOOP_UPDATED_EVENT, syncLedger);
+      window.removeEventListener(FAULT_AUDIT_UPDATED_EVENT, syncFaultFlag);
     };
   }, []);
 
@@ -156,9 +185,13 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
     setEditApprovedBy(selectedIssue.approvedBy || '');
   }, [selectedIssue?.bugId, selectedIssue?.updatedAt]);
 
-  const commitLedger = (next: LoopLedgerDocument) => {
+  const commitLedger = (next: LoopLedgerDocument, syncDisk = true) => {
     setLedger(next);
+    setJsonDraft(JSON.stringify(next, null, 2));
     saveHabinoLoopLedger(next);
+    if (syncDisk) {
+      void writeDiskLedgerIfAvailable(next);
+    }
   };
 
   const handleImportLatestFaultRun = () => {
@@ -166,7 +199,7 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
     if (!report) {
       setNotice({
         kind: 'warn',
-        text: 'هنوز گزارشی از موتور عیب‌یابی ۴لایه ذخیره نشده است. ابتدا یک بار در تب «موتور عیب‌یابی اتوماتیک ۴لایه» ممیزی را اجرا کنید.',
+        text: 'هنوز گزارشی از موتور عیب‌یابی ۴لایه ذخیره نشده است. ابتدا یک بار ممیزی را اجرا کنید.',
       });
       return;
     }
@@ -206,14 +239,15 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
 
   const handleTransition = (target: LoopIssueStatus) => {
     if (!selectedIssue) return;
+    const actor = editApprovedBy.trim() || 'super_admin';
     const res = transitionLoopIssueStatus(ledger, selectedIssue.bugId, target, {
-      actor: editApprovedBy.trim() || 'super_admin',
+      actor,
       rootCause: editRootCause,
       fixSummary: editFixSummary,
       regressionTestRef: editTestRef,
       regressionTestPassed: editTestPassed,
       humanApproved: editHumanApproved,
-      approvedBy: editApprovedBy.trim() || 'super_admin',
+      approvedBy: editHumanApproved ? actor : selectedIssue.approvedBy,
     });
     if (!res.ok) {
       setNotice({ kind: 'err', text: res.errors.join(' | ') });
@@ -254,10 +288,77 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
     setTimeout(() => setCopiedKey((prev) => (prev === `prompt-${issue.bugId}` ? null : prev)), 2000);
   };
 
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as LoopLedgerDocument;
+      if (!Array.isArray(parsed.issues)) {
+        throw new Error('ساختار ledger.json معتبر نیست (آرایه issues یافت نشد).');
+      }
+      commitLedger(parsed);
+      setNotice({ kind: 'ok', text: `فایل ${file.name} با موفقیت بارگذاری شد.` });
+    } catch (err) {
+      setNotice({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'خطا در خواندن فایل JSON.',
+      });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyJsonDraft = () => {
+    try {
+      const parsed = JSON.parse(jsonDraft) as LoopLedgerDocument;
+      if (!Array.isArray(parsed.issues)) {
+        throw new Error('آرایه issues در JSON وجود ندارد.');
+      }
+      commitLedger(parsed);
+      setNotice({ kind: 'ok', text: 'تغییرات JSON روی دفترچه اعمال شد.' });
+    } catch (err) {
+      setNotice({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'JSON نامعتبر است.',
+      });
+    }
+  };
+
+  const handleRunCli = async (script: 'init' | 'typecheck' | 'eng-loop' | 'test') => {
+    setShowCliDrawer(true);
+    setCliBusy(true);
+    const result = await runEngineeringLoopCommand(script);
+    setCliLogs((prev) => [result, ...prev.slice(0, 19)]);
+    setCliBusy(false);
+
+    if (result.ok) {
+      const refreshed = await readDiskLedgerIfAvailable();
+      if (refreshed) {
+        commitLedger(refreshed, false);
+      }
+    }
+  };
+
   const exportsBundle = useMemo(() => buildHabinoLoopExports(ledger), [ledger]);
+  const canCloseIssue = Boolean(
+    editRootCause.trim() &&
+      editFixSummary.trim() &&
+      editTestRef.trim() &&
+      editTestPassed &&
+      editHumanApproved
+  );
 
   return (
     <div className="space-y-4">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleImportJsonFile}
+        className="hidden"
+      />
+
       {/* Header Banner */}
       <div className="bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -295,6 +396,15 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
 
             <button
               type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>بارگذاری ledger.json</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 triggerDownload('BUG_LEDGER.generated.md', exportsBundle.bugLedgerMd, 'text/markdown;charset=utf-8')
               }
@@ -313,6 +423,15 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               <span>JSON واحد</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCliDrawer((prev) => !prev)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-[var(--habino-border)] bg-[var(--habino-canvas)] text-[var(--habino-ink)] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              <span>کنترل CLI و JSON</span>
             </button>
           </div>
         </div>
@@ -372,6 +491,77 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* CLI & Ledger JSON Drawer */}
+      {showCliDrawer && (
+        <div className="bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold text-[var(--habino-ink)] flex items-center gap-2">
+              <FileJson className="w-4 h-4 text-[var(--habino-accent)]" />
+              <span>کنترل اسکریپت‌های ai-engineering-loop و ویرایش مستقیم Ledger</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" dir="ltr">
+              {(['init', 'typecheck', 'eng-loop', 'test'] as const).map((cmd) => (
+                <button
+                  key={cmd}
+                  type="button"
+                  disabled={cliBusy}
+                  onClick={() => void handleRunCli(cmd)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold border border-[var(--habino-border)] bg-[var(--habino-canvas)] text-[var(--habino-ink)] hover:border-[var(--habino-accent)] disabled:opacity-50 cursor-pointer"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>{cmd}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--habino-ink-muted)]">ویرایشگر JSON دفترچه</span>
+                <button
+                  type="button"
+                  onClick={handleApplyJsonDraft}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--habino-accent)] text-[var(--habino-accent-contrast)] font-bold cursor-pointer"
+                >
+                  اعمال JSON
+                </button>
+              </div>
+              <textarea
+                rows={8}
+                dir="ltr"
+                value={jsonDraft}
+                onChange={(e) => setJsonDraft(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-[var(--habino-border)] bg-slate-950 text-slate-100 font-mono text-[11px]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="font-semibold text-[var(--habino-ink-muted)] block">خروجی کنسول / پل محلی</span>
+              <div
+                dir="ltr"
+                className="h-[196px] overflow-y-auto p-2.5 rounded-xl border border-[var(--habino-border)] bg-slate-950 text-emerald-300 font-mono text-[11px] space-y-2"
+              >
+                {cliLogs.length === 0 ? (
+                  <div className="text-slate-400">
+                    هنوز دستوری اجرا نشده است. برای اجرای واقعی روی دیسک، endpoint محلی /api/eng-loop/run را به پوشه ai-engineering-loop متصل کنید.
+                  </div>
+                ) : (
+                  cliLogs.map((log, i) => (
+                    <div key={`${log.timestamp}-${i}`} className="border-b border-slate-800 pb-1.5 last:border-none">
+                      <div className={log.ok ? 'text-emerald-400' : 'text-amber-400'}>
+                        $ {log.command}
+                      </div>
+                      <pre className="whitespace-pre-wrap text-slate-200 mt-0.5">{log.output}</pre>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Manual Issue Form */}
       {isAddOpen && (
@@ -506,7 +696,7 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
       {/* Main Split View */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Issue List */}
-        <div className="lg:col-span-5 bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl p-3 space-y-2 max-h-[540px] overflow-y-auto">
+        <div className="lg:col-span-5 bg-[var(--habino-surface)] border border-[var(--habino-border)] rounded-2xl p-3 space-y-2 max-h-[560px] overflow-y-auto">
           {filteredIssues.length === 0 ? (
             <div className="py-12 text-center text-xs text-[var(--habino-ink-muted)] space-y-2">
               <CheckCircle2 className="w-8 h-8 mx-auto opacity-40 text-emerald-500" />
@@ -578,7 +768,7 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => handleCopyPrompt(selectedIssue)}
+                    onClick={() => void handleCopyPrompt(selectedIssue)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--habino-border)] bg-[var(--habino-canvas)] text-[var(--habino-ink)] cursor-pointer"
                   >
                     {copiedKey === `prompt-${selectedIssue.bugId}` ? (
@@ -670,75 +860,74 @@ export const EngineeringLoopPanel: React.FC<EngineeringLoopPanelProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 pt-1">
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={editTestPassed}
                       onChange={(e) => setEditTestPassed(e.target.checked)}
+                      className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
                     />
-                    <span>تست رگرسیون اجرا و با موفقیت پاس شد</span>
+                    <span className="font-semibold text-[var(--habino-ink)]">تست رگرسیون پاس شد</span>
                   </label>
 
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={editHumanApproved}
                       onChange={(e) => setEditHumanApproved(e.target.checked)}
+                      className="w-4 h-4 rounded accent-[#0066FF] cursor-pointer"
                     />
-                    <span>تأیید انسانی جهت بستن نهایی باگ</span>
+                    <span className="font-semibold text-[var(--habino-ink)]">تأیید انسانی نهایی انجام شد</span>
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--habino-border)]">
-                  <button
-                    type="button"
-                    onClick={() => handleTransition('prompt_ready')}
-                    className="px-3 py-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] font-semibold cursor-pointer"
-                  >
-                    پرامپت آماده
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTransition('fix_in_progress')}
-                    className="px-3 py-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] font-semibold cursor-pointer"
-                  >
-                    در حال اصلاح
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTransition('awaiting_approval')}
-                    className="px-3 py-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 font-semibold cursor-pointer"
-                  >
-                    ارسال به تأیید انسانی
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTransition('resolved')}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer flex items-center gap-1"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>تأیید نهایی و بستن باگ</span>
-                  </button>
-                </div>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--habino-border)]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleTransition('fix_in_progress')}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--habino-border)] bg-[var(--habino-surface)] text-[var(--habino-ink)] font-semibold cursor-pointer"
+                    >
+                      در حال اصلاح
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTransition('awaiting_test')}
+                      className="px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 font-semibold cursor-pointer"
+                    >
+                      ارسال به تست
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTransition('awaiting_approval')}
+                      className="px-2.5 py-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 font-semibold cursor-pointer"
+                    >
+                      درخواست تأیید انسانی
+                    </button>
+                  </div>
 
-              {/* Quick History */}
-              <div className="text-[11px] text-[var(--habino-ink-muted)] space-y-1">
-                <div className="font-bold flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>تاریخچه تغییر وضعیت ({selectedIssue.history.length})</span>
-                </div>
-                <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
-                  {[...selectedIssue.history].reverse().slice(0, 5).map((h, idx) => (
-                    <div key={`${h.at}-${idx}`} className="flex items-center justify-between gap-2 border-b border-[var(--habino-border)]/50 pb-1">
-                      <span>
-                        {h.from ? `${STATUS_LABELS[h.from]} → ` : ''}
-                        <strong className="text-[var(--habino-ink)]">{STATUS_LABELS[h.to]}</strong>
-                        {h.note ? ` — ${h.note}` : ''}
-                      </span>
-                      <span className="font-mono text-[10px] shrink-0">{h.actor}</span>
-                    </div>
-                  ))}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleTransition('wont_fix')}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--habino-border)] text-[var(--habino-ink-muted)] font-semibold cursor-pointer"
+                    >
+                      عدم اقدام
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTransition('resolved')}
+                      disabled={!canCloseIssue}
+                      title={
+                        canCloseIssue
+                          ? 'بستن و تأیید نهایی باگ'
+                          : 'علت ریشه‌ای، خلاصه رفع، مرجع تست، قبولی تست و تأیید انسانی الزامی است'
+                      }
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      بستن باگ (Resolved)
+                    </button>
+                  </div>
                 </div>
               </div>
             </>

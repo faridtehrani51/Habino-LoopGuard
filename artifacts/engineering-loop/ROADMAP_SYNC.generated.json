@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-12-20T17:58:43.618Z",
+  "projectId": "my-project",
+  "summary": {
+    "total": 0,
+    "openCount": 0,
+    "openP0": 0,
+    "openP1": 0,
+    "openP2": 0,
+    "byStatus": {
+      "detected": 0,
+      "prompt_ready": 0,
+      "fix_in_progress": 0,
+      "awaiting_test": 0,
+      "awaiting_approval": 0,
+      "resolved": 0,
+      "wont_fix": 0
+    },
+    "resolvedCount": 0,
+    "awaitingGateCount": 0,
+    "releaseGate": "pass",
+    "releaseGateReason": "No open P0 issues."
+  },
+  "proposals": []
+}

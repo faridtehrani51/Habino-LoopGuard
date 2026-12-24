@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+artifacts/
+bun.lock
+package-lock.json
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+ca.crt
+ca.key
+cert.crt
+cert.key
+
+# Supabase CLI & Local Runtime Artifacts
+supabase/.temp/
+signatures/*.png
+supabase_logs*.json
+update_*.py
+*.vsix
+
+# Build outputs
+dist/
+dev-dist/
+
+# IDE & OS files
+.vscode/
+.kilo/
+*.code-workspace
+
+# Habino LoopGuard (standalone product — keep excluded from Hubino-accounting GitHub updates)
+ai-engineering-loop/
+ai-engineering-loop-standalone.tar.gz
+habino-loopguard-skills.tar.gz
